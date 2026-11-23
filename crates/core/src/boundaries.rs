@@ -288,6 +288,9 @@ pub struct ModpackDatabaseJob {
     /// Text tags whose strings the Core needs outside the dump: those the Modpack's map
     /// scripts look up while the game scans them, before the dump is loaded (ADR-0008).
     pub text_tags: Vec<String>,
+    /// The stage the merge's progress lines belong to: [`crate::Stage::Modpack`] for a pack,
+    /// [`crate::Stage::Check`] when a Mods Deployment only checks its data.
+    pub stage: crate::Stage,
 }
 
 /// One string the merge added to the localization database: present after the mods'
@@ -300,6 +303,19 @@ pub struct LocalizedText {
     pub text: String,
 }
 
+/// What a merge finds besides the two dumps it writes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeReport {
+    /// The strings of `job.text_tags` the merge added, in every language that has them - the
+    /// game's languages in a fixed order, then by tag.
+    pub added_texts: Vec<LocalizedText>,
+    /// The Database Validation: each line the game's own check (`ValidateGameDatabase = 1`)
+    /// would log for the merged database and does not for the base, in its words and order -
+    /// `Invalid Reference on Buildings.Description - "TXT_KEY_X" does not exist in
+    /// Language_en_US`. What the mods broke, not what the game ships broken.
+    pub validation: Vec<String>,
+}
+
 /// Boundary three: the Modpack's database merge.
 ///
 /// A separate boundary for the same reason the toolchain is one: the work needs machinery -
@@ -309,12 +325,11 @@ pub trait ModpackAssembler: Send + Sync {
     /// Whether `gameplay_db` is a usable Modpack base - see [`CacheState`].
     fn cache_state(&self, gameplay_db: &std::path::Path) -> Result<CacheState, BoundaryError>;
 
-    /// Apply the updates to copies of the base databases and write both dumps. Returns the
-    /// strings of `job.text_tags` the merge added, in every language that has them - the
-    /// game's languages in a fixed order, then by tag.
+    /// Apply the updates to copies of the base databases, write both dumps, and run the
+    /// Database Validation on the result - see [`MergeReport`].
     fn merge_and_dump(
         &self,
         job: &ModpackDatabaseJob,
         progress: &ProgressReporter,
-    ) -> Result<Vec<LocalizedText>, BoundaryError>;
+    ) -> Result<MergeReport, BoundaryError>;
 }

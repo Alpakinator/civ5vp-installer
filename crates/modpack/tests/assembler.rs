@@ -26,6 +26,7 @@ struct Merged {
     gameplay: String,
     text: String,
     progress: Vec<String>,
+    validation: Vec<String>,
 }
 
 fn run_merge(
@@ -43,12 +44,14 @@ fn run_merge(
     }
 
     let (sender, receiver) = mpsc::channel::<ProgressEvent>();
-    SqliteModpackAssembler::new().merge_and_dump(&job, &ProgressReporter::to_channel(sender))?;
+    let report = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::to_channel(sender))?;
 
     Ok(Merged {
         gameplay: fs::read_to_string(&job.gameplay_dump).unwrap(),
         text: fs::read_to_string(&job.text_dump).unwrap(),
         progress: receiver.try_iter().map(|event| event.message).collect(),
+        validation: report.validation,
     })
 }
 
@@ -64,6 +67,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         text_dump: dir.join("text-dump.xml"),
         scratch_dir: dir.join("scratch"),
         text_tags: Vec::new(),
+        stage: civ5vp_core::Stage::Modpack,
     }
 }
 
@@ -703,7 +707,8 @@ fn the_merge_hands_back_the_requested_strings_it_added() {
 
     let added = SqliteModpackAssembler::new()
         .merge_and_dump(&job, &ProgressReporter::silent())
-        .unwrap();
+        .unwrap()
+        .added_texts;
 
     let added: Vec<(&str, &str, &str)> = added
         .iter()
@@ -1020,4 +1025,165 @@ fn merging_twice_produces_identical_bytes() {
 
     assert_eq!(fs::read(&job.gameplay_dump).unwrap(), first_gameplay);
     assert_eq!(fs::read(&job.text_dump).unwrap(), first_text);
+}
+
+// ---------------------------------------------------------------- Database Validation
+
+/// The game's schema in miniature: a gameplay table whose text column references the
+/// localization database, units and their 2D scripts, and a `Languages` table naming the
+/// language to check tags in.
+const VALIDATED_GAMEPLAY: &str = "\
+    PRAGMA foreign_keys = OFF; \
+    CREATE TABLE Buildings (Type text NOT NULL UNIQUE, \
+        Description text REFERENCES Language_en_US (Tag)); \
+    INSERT INTO Buildings VALUES ('BUILDING_LIGHTHOUSE', 'TXT_KEY_BUILDING_LIGHTHOUSE'); \
+    CREATE TABLE Units (Type text NOT NULL UNIQUE); \
+    INSERT INTO Units VALUES ('UNIT_WORKER'); \
+    CREATE TABLE UnitGameplay2DScripts (UnitType text REFERENCES Units (Type)); \
+    INSERT INTO UnitGameplay2DScripts VALUES ('UNIT_WORKER');";
+const VALIDATED_TEXT: &str = "\
+    CREATE TABLE Languages (Type text, TagColumnName text, TableName text); \
+    INSERT INTO Languages VALUES ('en_US', 'Tag', 'Language_en_US'); \
+    CREATE TABLE Language_en_US (Tag text, Text text, Gender text, Plurality text); \
+    INSERT INTO Language_en_US (Tag, Text) \
+        VALUES ('TXT_KEY_BUILDING_LIGHTHOUSE', 'Lighthouse');";
+
+fn validated_merge(update: &str) -> Merged {
+    run_merge(
+        VALIDATED_GAMEPLAY,
+        VALIDATED_TEXT,
+        &[("update.sql", update)],
+    )
+    .unwrap()
+}
+
+/// Upstream `d88c1c80f`: Vox Populi's Master Shipwright named a text its text file tagged
+/// with a stray letter. The game logs exactly this line; the check must too, and still build.
+#[test]
+fn a_text_reference_nothing_defines_is_reported_in_the_games_words() {
+    let merged = validated_merge(
+        "INSERT INTO Buildings VALUES ('BUILDING_MASTER_SHIPWRIGHT', \
+             'TXT_KEY_BUILDING_MASTER_SHIPWRIGHT'); \
+         INSERT INTO Language_en_US (Tag, Text) \
+             VALUES ('TXT_KEY_BUILDING_MASTER_SHIPWRIGHTE', 'Master Shipwright');",
+    );
+
+    assert_eq!(
+        merged.validation,
+        [
+            "Invalid Reference on Buildings.Description - \"TXT_KEY_BUILDING_MASTER_SHIPWRIGHT\" \
+             does not exist in Language_en_US"
+        ]
+    );
+    assert!(merged.gameplay.contains("BUILDING_MASTER_SHIPWRIGHT"));
+}
+
+/// Upstream's fix, `e325e3b5f`.
+#[test]
+fn a_text_reference_its_text_defines_is_not_reported() {
+    let merged = validated_merge(
+        "INSERT INTO Buildings VALUES ('BUILDING_MASTER_SHIPWRIGHT', \
+             'TXT_KEY_BUILDING_MASTER_SHIPWRIGHT'); \
+         INSERT INTO Language_en_US (Tag, Text) \
+             VALUES ('TXT_KEY_BUILDING_MASTER_SHIPWRIGHT', 'Master Shipwright');",
+    );
+
+    assert_eq!(merged.validation, Vec::<String>::new());
+}
+
+/// The game's vanilla data fails its own check (nine `ArtDefine_Landmarks` references), so
+/// what the base already fails is not the mods' doing. A second broken row is.
+#[test]
+fn only_what_the_mods_add_to_the_bases_own_problems_is_reported() {
+    let base = format!(
+        "{VALIDATED_GAMEPLAY} INSERT INTO Buildings VALUES ('BUILDING_BROKEN', 'TXT_KEY_NONE');"
+    );
+    let untouched = run_merge(&base, VALIDATED_TEXT, &[("update.sql", "SELECT 1;")]).unwrap();
+    let doubled = run_merge(
+        &base,
+        VALIDATED_TEXT,
+        &[(
+            "update.sql",
+            "INSERT INTO Buildings VALUES ('BUILDING_ALSO_BROKEN', 'TXT_KEY_NONE');",
+        )],
+    )
+    .unwrap();
+
+    assert_eq!(untouched.validation, Vec::<String>::new());
+    assert_eq!(
+        doubled.validation,
+        [
+            "Invalid Reference on Buildings.Description - \"TXT_KEY_NONE\" does not exist in Language_en_US"
+        ]
+    );
+}
+
+/// The game's query skips NULL and nothing else: an empty string is a value no text has.
+#[test]
+fn null_is_no_reference_and_an_empty_string_is_a_broken_one() {
+    let merged = validated_merge(
+        "INSERT INTO Buildings VALUES ('BUILDING_NULL', NULL); \
+         INSERT INTO Buildings VALUES ('BUILDING_EMPTY', '');",
+    );
+
+    assert_eq!(
+        merged.validation,
+        ["Invalid Reference on Buildings.Description - \"\" does not exist in Language_en_US"]
+    );
+}
+
+/// References between gameplay tables are checked the same way.
+#[test]
+fn a_reference_to_a_deleted_row_is_reported() {
+    let merged = validated_merge("DELETE FROM Units WHERE Type = 'UNIT_WORKER';");
+
+    assert_eq!(
+        merged.validation,
+        [
+            "Invalid Reference on UnitGameplay2DScripts.UnitType - \"UNIT_WORKER\" does not exist in Units"
+        ]
+    );
+}
+
+#[test]
+fn a_tag_the_game_would_not_accept_is_reported_once_per_fault() {
+    let merged = validated_merge(
+        "INSERT INTO Language_en_US (Tag, Text) VALUES ('TXT_KEY_A-B', 'dash'); \
+         INSERT INTO Language_en_US (Tag, Text) VALUES ('MY_TAG', 'no prefix');",
+    );
+
+    assert_eq!(
+        merged.validation,
+        [
+            "In table Language_en_US: Tag (TXT_KEY_A-B) contains invalid character (-)",
+            "In table Language_en_US: Tag (MY_TAG) does not start with 'TXT_KEY_'",
+        ]
+    );
+}
+
+#[test]
+fn a_unit_without_a_2d_script_is_reported() {
+    let merged = validated_merge("INSERT INTO Units VALUES ('UNIT_SHIP');");
+
+    assert_eq!(
+        merged.validation,
+        ["Missing Entry for UNIT_SHIP in UnitGameplay2DScripts"]
+    );
+}
+
+/// Most merge fixtures are not game databases at all: no `Languages`, no `Units`. The check
+/// has nothing to say about them, and must not fail the merge.
+#[test]
+fn a_database_without_the_games_tables_validates_quietly() {
+    let merged = run_merge(
+        POPULATED_GAMEPLAY,
+        "",
+        &[(
+            "update.sql",
+            "INSERT INTO Civilizations VALUES ('CIVILIZATION_X');",
+        )],
+    )
+    .unwrap();
+
+    assert_eq!(merged.validation, Vec::<String>::new());
 }

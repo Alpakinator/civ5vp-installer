@@ -124,9 +124,10 @@ fn a_missing_listed_file_is_called_out_and_the_deployment_goes_ahead() {
             .is_file(),
         "the rest of the mod is deployed"
     );
+    // The data check's own lines are tests/data_check.rs's business.
     let kept: Vec<String> = receiver
         .try_iter()
-        .filter(|event| event.heads_up)
+        .filter(|event| event.heads_up && event.stage != civ5vp_core::Stage::Check)
         .map(|event| event.message)
         .collect();
     assert_eq!(

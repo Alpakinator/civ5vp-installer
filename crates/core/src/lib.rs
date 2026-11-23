@@ -53,7 +53,7 @@ mod xml_scan;
 
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, LocalizedText, LuaJitBuildRequest, MaterializedSource,
-    ModpackAssembler, ModpackDatabaseJob, SourceProvider, ToolchainRunner,
+    MergeReport, ModpackAssembler, ModpackDatabaseJob, SourceProvider, ToolchainRunner,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};

@@ -254,6 +254,8 @@ pub const TEXT_DUMP_MARKER: &str = "marker standing in for the merged text dump"
 /// the seam.
 pub struct FixtureModpackAssembler {
     jobs: std::sync::Arc<std::sync::Mutex<Vec<ModpackDatabaseJob>>>,
+    /// What the merge's Database Validation "finds": none unless a test asks for some.
+    validation: Vec<String>,
 }
 
 impl FixtureModpackAssembler {
@@ -262,7 +264,21 @@ impl FixtureModpackAssembler {
         std::sync::Arc<std::sync::Mutex<Vec<ModpackDatabaseJob>>>,
     ) {
         let jobs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        (Self { jobs: jobs.clone() }, jobs)
+        (
+            Self {
+                jobs: jobs.clone(),
+                validation: Vec::new(),
+            },
+            jobs,
+        )
+    }
+
+    /// One whose merge reports these validation lines.
+    pub fn finding(validation: &[&str]) -> Self {
+        Self {
+            validation: validation.iter().map(|line| (*line).to_owned()).collect(),
+            ..Self::ignored()
+        }
     }
 
     /// The common case: the recorded jobs are not asserted on.
@@ -292,8 +308,8 @@ impl ModpackAssembler for FixtureModpackAssembler {
         &self,
         job: &ModpackDatabaseJob,
         progress: &ProgressReporter,
-    ) -> Result<Vec<civ5vp_core::LocalizedText>, BoundaryError> {
-        progress.report(Stage::Modpack, "Faking the database merge.");
+    ) -> Result<civ5vp_core::MergeReport, BoundaryError> {
+        progress.report(job.stage, "Faking the database merge.");
         let write = |path: &Path, marker: &str| {
             fs::write(path, marker).map_err(|err| {
                 BoundaryError::new(
@@ -308,15 +324,18 @@ impl ModpackAssembler for FixtureModpackAssembler {
             jobs.push(job.clone());
         }
         // Every requested tag the fixture's mods "added", worded so a test can recognise it.
-        Ok(job
-            .text_tags
-            .iter()
-            .map(|tag| civ5vp_core::LocalizedText {
-                language: "en_US".to_owned(),
-                tag: tag.clone(),
-                text: format!("{tag} & text"),
-            })
-            .collect())
+        Ok(civ5vp_core::MergeReport {
+            added_texts: job
+                .text_tags
+                .iter()
+                .map(|tag| civ5vp_core::LocalizedText {
+                    language: "en_US".to_owned(),
+                    tag: tag.clone(),
+                    text: format!("{tag} & text"),
+                })
+                .collect(),
+            validation: self.validation.clone(),
+        })
     }
 }
 

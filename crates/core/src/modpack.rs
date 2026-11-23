@@ -1058,7 +1058,7 @@ pub(crate) fn assemble(
     progress: &ProgressReporter,
 ) -> Result<AssembledModpack, InstallError> {
     let (gameplay_base, text_base) =
-        ensure_base_snapshot(work_dir, &plan.folders, assembler, progress)?;
+        ensure_base_snapshot(work_dir, &plan.folders, assembler, Stage::Modpack, progress)?;
 
     progress.report(Stage::Modpack, "Assembling the Modpack.");
     let stage = work_dir.join("modpack-stage");
@@ -1227,10 +1227,13 @@ pub(crate) fn assemble(
         text_dump: stage.join("Override").join(TEXT_DUMP_FILE_NAME),
         scratch_dir: work_dir.join("modpack-scratch"),
         text_tags: text_tags_in(&staged_scripts)?,
+        stage: Stage::Modpack,
     };
-    let added_texts = assembler
+    let merged = assembler
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
+    report_validation(Stage::Modpack, &merged.validation, progress);
+    let added_texts = merged.added_texts;
 
     progress.report(Stage::Modpack, "Modpack assembled.");
     Ok(AssembledModpack {
@@ -1238,6 +1241,163 @@ pub(crate) fn assemble(
         map_scripts,
         map_script_text: (!added_texts.is_empty()).then(|| map_script_text(&added_texts)),
     })
+}
+
+/// The Database Validation of a Mods Deployment from a Local Repo (ticket 23).
+///
+/// A Mods Deployment builds no database - the game does, when the mods are activated - so a
+/// broken reference would first show in the game, as a raw `TXT_KEY_`. For a developer's
+/// checkout that is too late: it is how upstream found the Master Shipwright's text missing
+/// at release time. So the merge a Modpack would run is run here, of exactly the files this
+/// Deployment puts in MODS (completed modinfos, selections and exclusions included), and kept
+/// only for what the game's own check would find.
+///
+/// Never a reason to stop: the game loads the data all the same. Whatever keeps the check
+/// from running is said, and the Deployment goes on.
+pub(crate) fn check_mods_deployment(
+    plan: &Plan,
+    source: &PackSource<'_>,
+    work_dir: &Path,
+    assembler: &dyn ModpackAssembler,
+    progress: &ProgressReporter,
+) {
+    let scratch = work_dir.join("data-check");
+    let checked = run_data_check(plan, source, &scratch, work_dir, assembler, progress);
+    // Hundreds of megabytes of working copies, of no use once read. A failure to remove them
+    // is no reason to fail the install: the next check replaces them.
+    let _ = tree::remove_if_present(&scratch);
+    match checked {
+        Ok(lines) => report_validation(Stage::Check, &lines, progress),
+        Err(InstallError::ModpackBaseUnavailable { .. }) => progress.heads_up(
+            Stage::Check,
+            "Skipped the game's database check: it needs a copy of the game's own data, \
+             which is saved the first time the game's cache holds an unmodded one. Start \
+             Civilization V with no mods active, quit at the main menu, and install again.",
+        ),
+        Err(error) => progress.heads_up(
+            Stage::Check,
+            format!(
+                "Skipped the game's database check: {} ({})",
+                error.user_message(),
+                error.log_detail()
+            ),
+        ),
+    }
+}
+
+fn run_data_check(
+    plan: &Plan,
+    source: &PackSource<'_>,
+    scratch: &Path,
+    work_dir: &Path,
+    assembler: &dyn ModpackAssembler,
+    progress: &ProgressReporter,
+) -> Result<Vec<String>, InstallError> {
+    // A Modpack in the game also means no base can be taken. Its wording is about building
+    // one; for the check, it is one more case of the base being unavailable.
+    let (gameplay_base, text_base) =
+        ensure_base_snapshot(work_dir, &plan.folders, assembler, Stage::Check, progress).map_err(
+            |error| match error {
+                InstallError::UnsupportedConfiguration { detail, .. } => {
+                    InstallError::ModpackBaseUnavailable { detail }
+                }
+                other => other,
+            },
+        )?;
+    // The Text Folder's files first, as the game loads them before any mod - and as
+    // `assemble` does.
+    let mut updates: Vec<PathBuf> = source
+        .resolved
+        .files
+        .iter()
+        .map(|(_, from)| from.clone())
+        .collect();
+    for crate::plan::ResolvedFolder { deployment, from } in &source.resolved.folders {
+        let Some(modinfo) = source
+            .modinfos
+            .iter()
+            .find(|modinfo| modinfo.claimed == deployment.claimed)
+        else {
+            continue;
+        };
+        // What `tree::copy_selected` would copy: a top-level entry the selection admits, and
+        // no part of the path among the standard exclusions.
+        let deployed = |relative: &Path| {
+            let mut parts = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy());
+            parts
+                .next()
+                .is_some_and(|top| deployment.selection.admits(&top) && !tree::is_excluded(&top))
+                && parts.all(|part| !tree::is_excluded(&part))
+        };
+        database_updates_of(
+            from,
+            &modinfo.text,
+            deployment.claimed.folder_name(),
+            &deployed,
+            Stage::Check,
+            &mut updates,
+            progress,
+        );
+    }
+    progress.report(
+        Stage::Check,
+        format!(
+            "Checking this install's data the way the game does: merging {} database updates.",
+            updates.len()
+        ),
+    );
+    let job = ModpackDatabaseJob {
+        gameplay_base,
+        text_base,
+        updates,
+        gameplay_dump: scratch.join(GAMEPLAY_DUMP_FILE_NAME),
+        text_dump: scratch.join(TEXT_DUMP_FILE_NAME),
+        scratch_dir: scratch.join("databases"),
+        text_tags: Vec::new(),
+        stage: Stage::Check,
+    };
+    tree::create_dir_all(scratch)?;
+    let merged = assembler
+        .merge_and_dump(&job, progress)
+        .map_err(InstallError::Modpack)?;
+    Ok(merged.validation)
+}
+
+/// The most validation lines said one by one; the rest are counted. A broken pick can break
+/// thousands of references, and the first few say what happened.
+const VALIDATION_LINES_SHOWN: usize = 20;
+
+/// Say what the Database Validation found, as heads-ups so the log keeps them. Not a
+/// refusal: the game loads the data all the same, and shows a broken text reference as its
+/// raw `TXT_KEY_`.
+fn report_validation(stage: Stage, lines: &[String], progress: &ProgressReporter) {
+    if lines.is_empty() {
+        progress.report(
+            stage,
+            "The game's database check finds nothing the mods broke.",
+        );
+        return;
+    }
+    progress.heads_up(
+        stage,
+        format!(
+            "The game's database check (ValidateGameDatabase) finds {} problem{} the mods \
+             brought. The game loads the pack anyway; a missing text shows as its TXT_KEY:",
+            lines.len(),
+            if lines.len() == 1 { "" } else { "s" },
+        ),
+    );
+    for line in lines.iter().take(VALIDATION_LINES_SHOWN) {
+        progress.heads_up(stage, format!("  {line}"));
+    }
+    if lines.len() > VALIDATION_LINES_SHOWN {
+        progress.heads_up(
+            stage,
+            format!("  ...and {} more.", lines.len() - VALIDATION_LINES_SHOWN),
+        );
+    }
 }
 
 /// Stage the map scripts the game would not list for a Modpack: every staged mod's
@@ -1454,6 +1614,7 @@ fn ensure_base_snapshot(
     work_dir: &Path,
     folders: &GameFolders,
     assembler: &dyn ModpackAssembler,
+    stage: Stage,
     progress: &ProgressReporter,
 ) -> Result<(PathBuf, PathBuf), InstallError> {
     let snapshot = work_dir.join("modpack-base");
@@ -1507,8 +1668,9 @@ fn ensure_base_snapshot(
             tree::copy_file(&cached_gameplay, &gameplay)?;
             tree::copy_file(&cached_text, &text)?;
             progress.report(
-                Stage::Modpack,
-                "Saved a copy of the game's own data - future Modpack builds reuse it.",
+                stage,
+                "Saved a copy of the game's own data - future Modpack builds and data checks \
+                 reuse it.",
             );
             Ok((gameplay, text))
         }
@@ -1694,10 +1856,35 @@ fn collect_database_updates(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    for relative in modinfo::update_database_entries(&text) {
-        let Some(path) = modinfo::resolve_case_insensitive(staged_mod, &relative) else {
+    database_updates_of(
+        staged_mod,
+        &text,
+        &mod_name,
+        &|_| true,
+        Stage::Modpack,
+        updates,
+        progress,
+    );
+    Ok(())
+}
+
+/// [`collect_database_updates`] for a mod whose modinfo is `modinfo`, with its files under
+/// `root`, taking only those `deployed` says the Deployment puts in the game.
+fn database_updates_of(
+    root: &Path,
+    modinfo: &str,
+    mod_name: &str,
+    deployed: &dyn Fn(&Path) -> bool,
+    stage: Stage,
+    updates: &mut Vec<PathBuf>,
+    progress: &ProgressReporter,
+) {
+    for relative in modinfo::update_database_entries(modinfo) {
+        let found = modinfo::resolve_case_insensitive(root, &relative)
+            .filter(|path| path.strip_prefix(root).is_ok_and(deployed));
+        let Some(path) = found else {
             progress.report(
-                Stage::Modpack,
+                stage,
                 format!(
                     "Skipped a database update of {mod_name}: its modinfo references \
                      \"{relative}\", which is not among its files - the game skips it the \
@@ -1708,7 +1895,6 @@ fn collect_database_updates(
         };
         updates.push(path);
     }
-    Ok(())
 }
 
 /// Every file under `dir` (recursively, sorted walk) whose name matches one of `names`.

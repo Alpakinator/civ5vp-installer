@@ -100,7 +100,8 @@ fn stage_order(stage: Stage) -> u8 {
         Stage::Fetch => 0,
         Stage::Build => 1,
         Stage::Modpack => 2,
-        Stage::Sync => 3,
+        Stage::Check => 3,
+        Stage::Sync => 4,
     }
 }
 

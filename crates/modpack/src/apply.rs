@@ -21,6 +21,19 @@ use std::fs;
 use std::path::Path;
 
 use civ5vp_core::{BoundaryError, ProgressReporter, Stage};
+
+/// Where the merge's lines go, under the stage its Core asked for: a Modpack build's, or a
+/// Mods Deployment's data check.
+pub(crate) struct Reporter<'a> {
+    pub(crate) progress: &'a ProgressReporter,
+    pub(crate) stage: Stage,
+}
+
+impl Reporter<'_> {
+    fn report(&self, message: impl Into<String>) {
+        self.progress.report(self.stage, message);
+    }
+}
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
@@ -31,7 +44,7 @@ pub(crate) fn apply_update(
     path: &Path,
     gameplay: &mut Connection,
     text: &mut Connection,
-    progress: &ProgressReporter,
+    progress: &Reporter<'_>,
 ) -> Result<(), BoundaryError> {
     let name = path
         .file_name()
@@ -45,7 +58,7 @@ pub(crate) fn apply_update(
 
     match extension.as_deref() {
         Some("sql") => {
-            progress.report(Stage::Build, format!("Applying {name}."));
+            progress.report(format!("Applying {name}."));
             let sql = fs::read_to_string(path)
                 .map_err(|error| file_error(&name, format!("read: {error}")))?;
             gameplay
@@ -53,7 +66,7 @@ pub(crate) fn apply_update(
                 .map_err(|error| file_error(&name, error.to_string()))
         }
         Some("xml") => {
-            progress.report(Stage::Build, format!("Applying {name}."));
+            progress.report(format!("Applying {name}."));
             let bytes =
                 fs::read(path).map_err(|error| file_error(&name, format!("read: {error}")))?;
             let document = gamedata::parse(&bytes).map_err(|detail| file_error(&name, detail))?;
@@ -75,10 +88,7 @@ pub(crate) fn apply_update(
         }
         _ => {
             // Not a database update at all - .lua, .dds and friends are the Core's problem.
-            progress.report(
-                Stage::Build,
-                format!("Skipping {name} - not a database update."),
-            );
+            progress.report(format!("Skipping {name} - not a database update."));
             Ok(())
         }
     }
@@ -98,7 +108,7 @@ fn apply_gamedata(
     gameplay: &Connection,
     text: &Connection,
     file_name: &str,
-    progress: &ProgressReporter,
+    progress: &Reporter<'_>,
 ) -> Result<(), String> {
     if document.name != "GameData" {
         return Err(format!(
@@ -142,13 +152,10 @@ fn apply_gamedata(
                 // installed ones, and the game drops the rest on the floor. So does the
                 // merge, out loud once per element.
                 if table.starts_with("Language_") && !has_table(text, table)? {
-                    progress.report(
-                        Stage::Build,
-                        format!(
-                            "Skipped {table} text in {file_name} - this game does not \
+                    progress.report(format!(
+                        "Skipped {table} text in {file_name} - this game does not \
                              have that language."
-                        ),
-                    );
+                    ));
                     continue;
                 }
                 apply_operations(route(table), table, child, file_name, progress)?;
@@ -368,7 +375,7 @@ fn apply_operations(
     table: &str,
     container: &Element,
     file_name: &str,
-    progress: &ProgressReporter,
+    progress: &Reporter<'_>,
 ) -> Result<(), String> {
     for operation in &container.children {
         match operation.name.as_str() {
@@ -462,7 +469,7 @@ fn insert(
     operation: &Element,
     kind: InsertKind,
     file_name: &str,
-    progress: &ProgressReporter,
+    progress: &Reporter<'_>,
 ) -> Result<(), String> {
     let pairs = pairs_of(operation, table)?;
     let verb = match kind {
@@ -490,10 +497,7 @@ fn insert(
         // The rows the base keeps from DLC the game drops first (see the module docs): log it,
         // skip it, keep the first one - the same rows an in-game activation ends up with.
         Err(error) if kind == InsertKind::Plain && is_duplicate(&error) => {
-            progress.report(
-                Stage::Build,
-                format!("Skipping a duplicate {table} row in {file_name}."),
-            );
+            progress.report(format!("Skipping a duplicate {table} row in {file_name}."));
             Ok(())
         }
         Err(error) => Err(format!("inserting into {table}: {error}")),

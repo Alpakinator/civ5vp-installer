@@ -17,6 +17,9 @@ pub enum Stage {
     /// Assembling a Modpack. Its own stage, because a Modpack built on a Release compiles
     /// nothing, and its lines must not read as a DLL build.
     Modpack,
+    /// The Database Validation of a Mods Deployment from a Local Repo: the merge a Modpack
+    /// would run, kept only for what the game's own check would find (ticket 23).
+    Check,
     Sync,
 }
 
@@ -28,6 +31,7 @@ impl Stage {
             // already deployed is kept. The messages say when it is actually compiled.
             Self::Build => "Preparing the DLL",
             Self::Modpack => "Building the modpack",
+            Self::Check => "Checking the game data",
             Self::Sync => "Installing into the game",
         }
     }

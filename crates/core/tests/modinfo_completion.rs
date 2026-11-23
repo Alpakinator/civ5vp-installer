@@ -85,6 +85,8 @@ fn core_over(game: &GameFixture, checkout: &Path, assembler: FixtureModpackAssem
 }
 
 /// Deploy `configuration` and return the run's heads-up lines - the ones kept in the log file.
+/// The data check's are left out (`tests/data_check.rs` has them): these fixtures have no
+/// game data for it, and it says so.
 fn deploy(core: &Core, game: &GameFixture, configuration: &InstallConfiguration) -> Vec<String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let plan = core.plan(configuration, &game.folders()).unwrap();
@@ -92,7 +94,7 @@ fn deploy(core: &Core, game: &GameFixture, configuration: &InstallConfiguration)
         .unwrap();
     receiver
         .try_iter()
-        .filter(|event| event.heads_up)
+        .filter(|event| event.heads_up && event.stage != civ5vp_core::Stage::Check)
         .map(|event| event.message)
         .collect()
 }

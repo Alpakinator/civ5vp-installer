@@ -1,0 +1,79 @@
+# The installer runs the game's database validation
+
+Preparing 5.5 from upstream `master` (`d88c1c80f`), upstream's developer got this from the
+game:
+
+```text
+Invalid Reference on Buildings.Description - "TXT_KEY_BUILDING_MASTER_SHIPWRIGHT" does not exist in Language_en_US
+Failed Validation.
+```
+
+The text file tagged the row `TXT_KEY_BUILDING_MASTER_SHIPWRIGHTE`. The typo came in on
+2026-10-09 (`fbda72475`) and sat on master for six weeks until `e325e3b5f` fixed it. Nothing
+the installer did would have noticed: a Mods Deployment builds no database, and the Modpack
+merge runs with foreign keys off, as the game does.
+
+## What the game checks
+
+With `ValidateGameDatabase = 1` in `config.ini` (0 by default), the Community Patch DLL's
+`CvDllDatabaseUtility::ValidateGameDatabase` runs three checks after the mods load. It's
+upstream's own source:
+
+- **Foreign keys**, through `Database::Connection::ValidateFKConstraints` in the game's
+  `CvGameDatabaseWin32Final Release.dll`. Its queries are among that DLL's strings:
+  - `select name from sqlite_master where type = 'table'`;
+  - `pragma foreign_key_list(%s);` for each table;
+  - `select "%s" from %s where %s not null and %s not in (select "%s" from %s);` for each key.
+
+  Every row it returns is logged as `Invalid Reference on %s.%s - "%s" does not exist in %s`.
+  Only NULL is exempt; an empty string counts as a value. The localization database is
+  attached, so a `REFERENCES Language_en_US` clause is checked against the merged text.
+- **Tag format**: in every table `Languages` names, a tag must be at most 128 bytes, start with
+  `TXT_KEY_`, and hold only `A-Z`, `0-9` and `_`.
+- **Unit 2D scripts**: every row of `Units` needs a `UnitGameplay2DScripts` row.
+
+The game ignores the verdict (`//TODO: Figure out how to handle cases where Validation has
+failed.`). The data loads, and a broken text reference shows on screen as its raw key.
+
+Vanilla fails too. The base the installer snapshots has nine broken
+`ArtDefine_Landmarks.LayoutHandler` references and a `UNIT_BARBARIAN_HORSEMAN` without a 2D
+script. Vox Populi happens to clear all ten.
+
+## The decision
+
+The Modpack assembler runs the same three checks, as the same queries, twice: on its working
+copies before the first update, and after the last. It reports the difference, counted per
+line: what the mods brought, in the game's words. Two additions make each line stand alone:
+a tag line names its table, which the game says on a line of its own, and a missing 2D script
+names the table it is missing from.
+
+- **A Modpack Deployment** says what the check finds, as heads-ups that the log keeps: the
+  first 20 lines, then a count. Never a refusal, because the game loads the pack anyway and
+  a player's own picks are theirs to judge.
+- **A Mods Deployment from a Local Repo** runs the same merge only for the check. It merges
+  what the Deployment puts in MODS: completed modinfos, selections and exclusions, with the
+  Text Folder's files first. Then it throws the merge away. Its lines come under their own
+  stage, "Checking the game data". When there is no base to merge onto, it says so and the
+  Deployment goes on.
+- **An Upstream Cache Version** is not checked when it is installed as mods. It is published,
+  and nothing a player could do would come of it.
+
+The merge ran 18 s on Vox Populi either way: the check adds well under a second to a
+Modpack. In a Local Repo's Mods Deployment the whole merge is new, which is the price of
+learning before the game does.
+
+## Evidence
+
+- Upstream `d88c1c80f`, merged onto the installer's real base: exactly the developer's line,
+  and nothing else. `e325e3b5f`: nothing. (`crates/modpack/tests/real_merge.rs` prints it.)
+- The fast suite holds each rule on miniature game schemas (`crates/modpack/tests/assembler.rs`,
+  "Database Validation"), and the Core's use of it in `crates/core/tests/data_check.rs` and
+  `modpack.rs`.
+- Not yet held against the game itself: that needs a launch with `ValidateGameDatabase = 1`.
+  The headless harness answers `ShouldValidateGameDatabase` with false today.
+
+## Consequences
+
+- The assembler's progress lines carry the stage the Core gives the job. Before this they
+  reported under "Preparing the DLL", which a Modpack build on a Release never does.
+- Prepare Release (ticket 22) can refuse on what this finds, where an install only warns.

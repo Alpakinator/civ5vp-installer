@@ -36,12 +36,13 @@ mod apply;
 mod cache;
 mod dump;
 mod gamedata;
+mod validate;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use civ5vp_core::{
-    BoundaryError, CacheState, LocalizedText, ModpackAssembler, ModpackDatabaseJob,
+    BoundaryError, CacheState, LocalizedText, MergeReport, ModpackAssembler, ModpackDatabaseJob,
     ProgressReporter,
 };
 use rusqlite::Connection;
@@ -72,7 +73,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
         &self,
         job: &ModpackDatabaseJob,
         progress: &ProgressReporter,
-    ) -> Result<Vec<LocalizedText>, BoundaryError> {
+    ) -> Result<MergeReport, BoundaryError> {
         fs::create_dir_all(&job.scratch_dir).map_err(|error| {
             scratch_error(
                 format!("create scratch directory {}", job.scratch_dir.display()),
@@ -96,13 +97,25 @@ impl ModpackAssembler for SqliteModpackAssembler {
         // CREATE TABLE still lands in `main`, exactly as it does in the game.
         attach_text(&gameplay, &text_copy)?;
 
+        // The game's vanilla data already fails its own validation, so the copies are
+        // checked before the first update too, and only the difference is reported.
+        let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
+
+        let reporter = apply::Reporter {
+            progress,
+            stage: job.stage,
+        };
         for update in &job.updates {
-            apply::apply_update(update, &mut gameplay, &mut text, progress)?;
+            apply::apply_update(update, &mut gameplay, &mut text, &reporter)?;
         }
 
+        let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
         dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
         dump::dump_text(&text, &job.text_dump)?;
-        added_texts(&text, &job.text_base, &job.text_tags)
+        Ok(MergeReport {
+            added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,
+            validation: validate::added(&base_problems, merged_problems),
+        })
     }
 }
 
@@ -176,6 +189,14 @@ fn attach_text(gameplay: &Connection, text_copy: &Path) -> Result<(), BoundaryEr
                 format!("attach {}: {error}", text_copy.display()),
             )
         })
+}
+
+fn validation_error(detail: String) -> BoundaryError {
+    BoundaryError::new(
+        "Checking the Modpack's merged data the way the game does failed - try again, and \
+         report it if it keeps happening.",
+        detail,
+    )
 }
 
 fn scratch_error(action: String, error: &std::io::Error) -> BoundaryError {

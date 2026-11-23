@@ -42,6 +42,7 @@ fn the_real_vox_populi_merge_runs_dry() {
         text_dump: out.join("CIV5Units_Mongol.xml"),
         scratch_dir: out.join("scratch"),
         text_tags: Vec::new(),
+        stage: civ5vp_core::Stage::Modpack,
     };
     let (sender, receiver) = std::sync::mpsc::channel();
     let started = std::time::Instant::now();
@@ -53,8 +54,15 @@ fn the_real_vox_populi_merge_runs_dry() {
             println!("note: {}", event.message);
         }
     }
-    if let Err(error) = &result {
-        panic!("merge failed: {} - {}", error.message(), error.detail());
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => panic!("merge failed: {} - {}", error.message(), error.detail()),
+    };
+    // What the game's ValidateGameDatabase would add to the base's own problems. Upstream
+    // d88c1c80f prints the Master Shipwright line; e325e3b5f, its fix, prints none.
+    println!("validation: {} problem(s)", report.validation.len());
+    for line in &report.validation {
+        println!("validation: {line}");
     }
     println!(
         "merged in {:?}; gameplay dump {} MB, text dump {} MB",

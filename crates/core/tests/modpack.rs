@@ -98,7 +98,8 @@ fn modpack_assembly_is_reported_as_its_own_stage() {
         Stage::Fetch => 0,
         Stage::Build => 1,
         Stage::Modpack => 2,
-        Stage::Sync => 3,
+        Stage::Check => 3,
+        Stage::Sync => 4,
     };
     assert!(
         events
@@ -112,6 +113,41 @@ fn modpack_assembly_is_reported_as_its_own_stage() {
         .expect("the assembly is reported");
     assert_eq!(assembly.stage, Stage::Modpack);
     assert!(!Stage::Modpack.label().contains("DLL"));
+}
+
+/// The Database Validation is a warning, never a refusal: the game loads data that fails it
+/// and only shows the broken text as its `TXT_KEY_`. The lines outlast the run, at most
+/// twenty of them, then a count.
+#[test]
+fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
+    let game = modpack_game();
+    let broken: Vec<String> = (0..22)
+        .map(|n| format!("Invalid Reference on Buildings.Description - \"TXT_KEY_{n}\" does not exist in Language_en_US"))
+        .collect();
+    let lines: Vec<&str> = broken.iter().map(String::as_str).collect();
+    let core = core_over(&game, FixtureModpackAssembler::finding(&lines));
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    let plan = core.plan(&vox_populi_modpack(), &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::to_channel(sender))
+        .expect("validation problems do not stop the Deployment");
+
+    let heads_ups: Vec<String> = receiver
+        .iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    let at = heads_ups
+        .iter()
+        .position(|line| line.contains("finds 22 problems the mods brought"))
+        .unwrap_or_else(|| panic!("the finding is announced: {heads_ups:#?}"));
+    assert_eq!(heads_ups[at + 1], format!("  {}", broken[0]));
+    assert_eq!(heads_ups[at + 20], format!("  {}", broken[19]));
+    assert_eq!(heads_ups[at + 21], "  ...and 2 more.");
+    assert!(
+        game.read("DLC/VP_MODPACK/MPModsPack.Civ5Pkg")
+            .contains("<GUID>{b5932ae4-0f4f-498f-9333-e2d31b20e095}</GUID>")
+    );
 }
 
 /// The whole Modpack path at once: the pack is assembled and deployed, the databases cross

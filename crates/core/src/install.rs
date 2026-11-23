@@ -262,6 +262,24 @@ impl Core {
                 progress,
             )?)
         } else {
+            // A developer's checkout is checked the way the game checks it before it goes in
+            // (ticket 23); a published Version has been loaded by everyone already.
+            if let (Some(from), crate::InstallationSource::LocalRepo { .. }) =
+                (&from_source, &plan.configuration.source)
+            {
+                let resolved = self.resolve_sources(plan, &from.root)?;
+                crate::modpack::check_mods_deployment(
+                    plan,
+                    &crate::modpack::PackSource {
+                        resolved: &resolved,
+                        modinfos: &from.modinfos,
+                        dll: from.dll.as_path(),
+                    },
+                    &self.work_dir,
+                    self.modpack_assembler.as_ref(),
+                    progress,
+                );
+            }
             None
         };
         self.sync(
