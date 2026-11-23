@@ -1,0 +1,15 @@
+[package]
+name = "civ5vp-standards"
+description = "CODING_STANDARDS.md rules a test can hold: the dependency graph and the shape of the sources. Tests only; nothing here ships."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# The Claimed Folders and Files, read through the Core's public API (rule 6).
+civ5vp-core = { path = "../core" }
+# `cargo metadata` speaks JSON. Already in the tree through `civ5vp-sources`.
+serde_json = "1"

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Branch history is preserved: new commits go on top, and a pushed branch is never rewritten.
+# Refuses a push that would move a remote branch to a commit that does not contain the branch's
+# current tip, which is what `push --force` after a rebase or amend does. Tags may be re-pointed.
+set -euo pipefail
+
+refused=0
+while read -r _local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+    # A new branch, or a deleted one: nothing that was there is rewritten.
+    if [[ "$remote_sha" =~ ^0+$ || "$local_sha" =~ ^0+$ ]]; then
+        continue
+    fi
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        branch="${remote_ref#refs/heads/}"
+        echo "pre-push: refusing to rewrite $branch on $1: its tip ${remote_sha:0:9} is not in what is being pushed." >&2
+        echo "  Fetch $branch, put your commits on top of it (merge, or rebase only what was never pushed), and push without --force." >&2
+        refused=1
+    fi
+done
+exit "$refused"

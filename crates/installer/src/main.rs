@@ -1,5 +1,11 @@
 //! Startup wiring only. Everything else lives in the library half of this crate.
 
+#![deny(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
+)]
+
 use std::process::ExitCode;
 use std::sync::Arc;
 

@@ -56,8 +56,10 @@ jobs:
       # costs a few extra minutes and saves a whole cycle each time.
       - name: Fast suite
         run: cargo test --workspace --locked --no-fail-fast
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
+      - name: Checks
+        shell: bash
+        run: bash scripts/check.sh
       # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
         run: cargo build --profile dist --locked -p civ5vp-installer
@@ -86,8 +88,10 @@ jobs:
         run: cargo test --workspace --locked --exclude civ5vp-installer --no-fail-fast
       - name: Shell tests that do not render
         run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --no-fail-fast
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
+      - name: Checks
+        shell: bash
+        run: bash scripts/check.sh
       # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
         run: cargo build --profile dist --locked -p civ5vp-installer

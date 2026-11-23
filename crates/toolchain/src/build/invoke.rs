@@ -62,6 +62,10 @@ pub trait ToolInvoker: Sync {
 pub struct ProcessInvoker;
 
 impl ToolInvoker for ProcessInvoker {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "rule 5's first exception: the bootstrapped clang/lld from the Toolchain Cache"
+    )]
     fn run(&self, command: &ToolCommand) -> Result<ToolOutput, String> {
         let result = Command::new(&command.program)
             .args(&command.args)

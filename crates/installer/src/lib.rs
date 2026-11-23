@@ -11,7 +11,14 @@
     clippy::expect_used,
     clippy::panic,
     clippy::todo,
-    clippy::unimplemented
+    clippy::unreachable,
+    clippy::unimplemented,
+    reason = "rule 9: a panic leaves the player's game in an unknown state; return a typed error"
+)]
+#![deny(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
 )]
 
 pub mod app;
@@ -48,6 +55,10 @@ pub fn log_file() -> Option<&'static std::path::Path> {
 /// convenience that invokes the desktop's own opener, never anything the user must install
 /// for the installer to work. If it fails, the path is on screen to copy and the log has the
 /// reason - no install is ever affected.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's second exception: the desktop's own opener, off the install path"
+)]
 pub fn open_path(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
     let opener = "explorer";

@@ -17,6 +17,10 @@ use std::process::{Command, Stdio};
 ///
 /// Returns whether the command could be started at all - not whether a window appeared,
 /// which nothing here can know.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's second exception: the desktop's own opener, off the install path"
+)]
 pub fn folder(folder: &Path) -> bool {
     if !folder.is_dir() {
         crate::log_detail(&format!("not opening {}: no such folder", folder.display()));

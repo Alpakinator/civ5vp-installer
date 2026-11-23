@@ -717,6 +717,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "civ5vp-standards"
+version = "0.1.11"
+dependencies = [
+ "civ5vp-core",
+ "serde_json",
+]
+
+[[package]]
 name = "civ5vp-toolchain"
 version = "0.1.11"
 dependencies = [

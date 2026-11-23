@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs scripts/check.sh, the same checks as CI, before a commit that touches code.
+# Turned on once per clone with: git config core.hooksPath .githooks
+set -euo pipefail
+
+# What the checks read: Rust sources, manifests, clippy.toml, CONTEXT.md (rule 6), the scripts.
+staged="$(git diff --cached --name-only)"
+if ! grep -qE '\.rs$|Cargo\.(toml|lock)$|clippy\.toml$|CONTEXT\.md$|^scripts/|^\.githooks/' <<<"$staged"; then
+    exit 0
+fi
+
+# rustup installs cargo to ~/.cargo/bin without always putting it on PATH.
+command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
+# The machine is shared with games: lowest priority, four jobs at most.
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+
+if ! nice -n 19 "$(git rev-parse --show-toplevel)/scripts/check.sh"; then
+    echo "pre-commit: scripts/check.sh failed; each error above says what to change." >&2
+    exit 1
+fi

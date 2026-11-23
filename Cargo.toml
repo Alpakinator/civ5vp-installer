@@ -5,6 +5,7 @@ members = [
     "crates/installer",
     "crates/modpack",
     "crates/sources",
+    "crates/standards",
     "crates/toolchain",
 ]
 # All of them, so a bare `cargo test` at the root really is the whole suite. `cargo run`
@@ -14,6 +15,7 @@ default-members = [
     "crates/installer",
     "crates/modpack",
     "crates/sources",
+    "crates/standards",
     "crates/toolchain",
 ]
 
