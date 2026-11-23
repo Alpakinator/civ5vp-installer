@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use civ5vp_core::{InstallationSource, ProgressReporter, SourceProvider};
-use civ5vp_sources::{InstallationSources, LuaJitCache, UpstreamCache};
+use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, UpstreamCache};
 use support::UpstreamFixture;
 
 /// A provider whose Upstream Cache is never reached - these tests only use the Local Repo arm.
@@ -15,6 +15,8 @@ fn sources(fixture: &UpstreamFixture) -> InstallationSources {
     InstallationSources::new(
         UpstreamCache::new(fixture.cache_root(), fixture.unreachable_url()),
         LuaJitCache::new(fixture.cache_root().join("luajit")),
+        // The fast suite stays offline; nothing here plays the intro.
+        IntroCache::with_url_base(fixture.cache_root().join("intro"), "http://127.0.0.1:9"),
     )
 }
 

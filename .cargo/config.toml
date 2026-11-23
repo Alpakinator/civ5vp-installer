@@ -1,0 +1,5 @@
+# The Windows build links the C runtime statically. Without this the exe imports
+# VCRUNTIME140.dll, which a Windows install without the Visual C++ redistributable lacks,
+# and the installer would not start there (spec: no runtime dependencies, ADR-0002).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -33,6 +33,8 @@ pub struct FixtureSourceProvider {
     shipped_dll_is_current: bool,
     /// What the real Local Repo provider reads from git; `None` is a tree git cannot name.
     git_description: Option<String>,
+    /// The file handed back as the downloaded intro; `None` is the repository's own.
+    intro: Option<PathBuf>,
 }
 
 impl FixtureSourceProvider {
@@ -43,7 +45,15 @@ impl FixtureSourceProvider {
             // has no commit that could vouch for the DLL sitting in it.
             shipped_dll_is_current: false,
             git_description: None,
+            intro: None,
         }
+    }
+
+    /// The same fixture tree, handing back `intro` as the downloaded Vox Populi intro.
+    #[must_use]
+    pub fn with_intro(mut self, intro: PathBuf) -> Self {
+        self.intro = Some(intro);
+        self
     }
 
     /// The same fixture tree, standing in for a checkout git can name.
@@ -60,6 +70,7 @@ impl FixtureSourceProvider {
             root,
             shipped_dll_is_current: true,
             git_description: None,
+            intro: None,
         }
     }
 }
@@ -159,6 +170,21 @@ impl SourceProvider for FixtureSourceProvider {
         }
         Ok(root)
     }
+
+    fn fetch_vox_populi_intro(
+        &self,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        progress.report(Stage::Fetch, "Using the intro in the repository.");
+        if let Some(intro) = &self.intro {
+            return Ok(intro.clone());
+        }
+        // The encoding the real provider downloads on this platform (ADR-0009).
+        let encoding = if cfg!(windows) { "wmv" } else { "webm" };
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../assets/intro/Civ5XP2_Opening_Movie_en_US.{encoding}"
+        )))
+    }
 }
 
 /// A source provider that always fails, for the abort-before-touch case.
@@ -203,6 +229,17 @@ impl SourceProvider for FailingSourceProvider {
         Err(BoundaryError::new(
             "Could not download the LuaJIT source. Check your internet connection and try \
              again.",
+            "fake provider: simulated network failure",
+        ))
+    }
+
+    fn fetch_vox_populi_intro(
+        &self,
+        _progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        Err(BoundaryError::new(
+            "Could not download the Vox Populi intro. Check your internet connection and try \
+             again, or untick the intro swap.",
             "fake provider: simulated network failure",
         ))
     }

@@ -74,9 +74,9 @@ impl ReplacedFile {
     /// Each Replaced File needs its own answer. The engine's and the theme's are structural
     /// rather than a hash: a hash would have to be pinned per game patch and would go stale,
     /// while these are true of any build of the replacement the installer could produce. The
-    /// movie is the exception, because it is not produced at all - the installer carries the
-    /// replacement it writes, so "is it ours" is "is it one of the intros it has written".
-    fn is_a_replacement(self, bytes: &[u8]) -> bool {
+    /// movie is the exception, because it is not produced at all - the installer downloads a
+    /// pinned file, so "is it ours" is "is it one of the intros it has written".
+    pub(crate) fn is_a_replacement(self, bytes: &[u8]) -> bool {
         match self {
             Self::LuaEngine => looks_like_luajit(bytes),
             Self::MenuTheme => is_silent_wav(bytes),
@@ -160,22 +160,13 @@ pub fn silent_theme() -> Vec<u8> {
 /// The Vox Populi intro: about 21 seconds closing on the Civilization V logo with "Vox Populi"
 /// beneath the gold V.
 ///
-/// Two encodings of one edit, and each build carries the one its game can play. On Windows
-/// that is the game's own format (ASF: WMV2 video, WMA2 audio). Under Proton it is not:
-/// Proton's media converter swaps every WMV it holds no pre-transcoded copy of for a
-/// placeholder of colour bars, so the Linux build writes a WebM (VP9, Opus) under the same
-/// `.wmv` name, which Wine recognises by its content and plays (ADR-0009).
+/// Two encodings of one edit, and each build writes the one its game can play: on Windows the
+/// game's own format (ASF: WMV2 video, WMA2 audio), under Proton a WebM under the same `.wmv`
+/// name (ADR-0009). Neither is carried in the binary any more: the Installation Sources
+/// boundary downloads this build's encoding when a configuration plays it
+/// ([`crate::SourceProvider::fetch_vox_populi_intro`]). The Core knows both only by length and
+/// hash, which is all it needs to tell them from the game's own movie.
 ///
-/// Carried in the binary rather than generated like the silent theme, because a video cannot
-/// be. That also makes it the one Replaced File recognised by its exact bytes - see
-/// [`INSTALLER_INTROS`].
-#[cfg(windows)]
-pub(crate) static VOX_POPULI_INTRO: &[u8] =
-    include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.wmv");
-#[cfg(not(windows))]
-pub(crate) static VOX_POPULI_INTRO: &[u8] =
-    include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.webm");
-
 /// Every intro an installer build has written, as (length, FNV-1a 64): both platforms'
 /// encodings, so each build knows the other's as its own too. The 0.1.8 Linux build wrote
 /// the WMV, and a game still holding it must not have it banked as the original. A re-edited
@@ -446,26 +437,17 @@ mod tests {
             PathBuf::from("/game/Assets/DLC/Expansion2/Civ5XP2_Opening_Movie_en_US.wmv")
         );
 
-        assert!(ReplacedFile::OpeningMovie.is_a_replacement(VOX_POPULI_INTRO));
-        let mut edited = VOX_POPULI_INTRO.to_vec();
-        edited[VOX_POPULI_INTRO.len() / 2] ^= 0xff;
+        let intro = &include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.webm")[..];
+        assert!(ReplacedFile::OpeningMovie.is_a_replacement(intro));
+        let mut edited = intro.to_vec();
+        edited[intro.len() / 2] ^= 0xff;
         assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&edited));
         assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&silent_theme()));
-        assert!(!ReplacedFile::MenuTheme.is_a_replacement(VOX_POPULI_INTRO));
-
-        // Windows gets the format the game's movie is in, an ASF container; the Proton
-        // build a WebM, which Wine plays by its content.
-        if cfg!(windows) {
-            assert!(
-                VOX_POPULI_INTRO.starts_with(&[0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])
-            );
-        } else {
-            assert!(VOX_POPULI_INTRO.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]));
-        }
+        assert!(!ReplacedFile::MenuTheme.is_a_replacement(intro));
     }
 
     /// Both platforms' intros are recognised by every build - the pinned lengths and hashes
-    /// are those of the files carried, so neither can drift from its asset.
+    /// are those of the files in `assets/intro/`, so neither can drift from its asset.
     #[test]
     fn every_build_knows_both_intros_as_its_own() {
         for intro in [

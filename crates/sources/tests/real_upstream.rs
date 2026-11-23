@@ -25,7 +25,7 @@ use civ5vp_core::{
     GameFolders, InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine,
     ProgressReporter, Stage, ToolchainRunner, Version,
 };
-use civ5vp_sources::{InstallationSources, LuaJitCache, UPSTREAM_URL, UpstreamCache};
+use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, UPSTREAM_URL, UpstreamCache};
 
 /// The ceiling for a first materialization.
 ///
@@ -208,6 +208,7 @@ fn a_real_release_installs_end_to_end() {
         Box::new(InstallationSources::new(
             UpstreamCache::new(root.join("upstream-cache"), UPSTREAM_URL),
             LuaJitCache::new(root.join("luajit-cache")),
+            IntroCache::new(root.join("intro-cache")),
         )),
         Box::new(MarkerToolchainRunner),
         Box::new(UnusedModpackAssembler),
@@ -381,22 +382,25 @@ fn the_unofficial_versions_list_and_install_for_real() {
     );
 }
 
-/// Live: the Shipped-DLL check says yes at the newest Release and no one commit later.
+/// Live: the Shipped-DLL check says yes at the newest Release, and holds upstream's history to
+/// account for the Releases that did not refresh their DLL.
 ///
-/// The whole change rests on one claim about how upstream works - that the Release commit is
-/// the commit that refreshes the checked-in DLLs, and that nothing after it does. This is the
-/// only test that can hold that claim against the real repository, and it holds both halves,
-/// because only the second one can go stale silently: if upstream ever started refreshing the
-/// DLL on ordinary commits, every unofficial build would quietly install a DLL nobody checked.
+/// The whole change rests on claims about how upstream works - that the Release commit is the
+/// commit that refreshes the checked-in DLLs, and that a Release which did not refresh them
+/// carries an earlier Release's DLL only when no game code changed in between. Only this test
+/// can hold those claims against the real repository. The historical cases are fixed facts,
+/// so they cannot drift with whatever upstream did this week:
+///
+/// - `Release-1.3.1` and `1.3.2` carry 1.3's DLL and changed only Lua and SQL after it - yes;
+/// - `Release-1.1` carries a DLL 63 commits of C++ older than it - no;
+/// - `Release-3.10.6` and `4.2.5a` changed game code after their DLL - no, they compile.
 #[test]
 #[ignore = "talks to the real GitHub API and clones the real upstream repository"]
-fn the_shipped_dll_is_current_at_a_release_and_stale_after_it() {
+fn the_shipped_dll_is_current_at_a_release_and_only_where_its_code_is() {
     let root = scratch("real-shipped-dll");
     let cache = UpstreamCache::new(&root, UPSTREAM_URL);
-    let dlls = [
-        "(1) Community Patch/CvGameCore_Expansion2.dll",
-        "(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll",
-    ];
+    let dll = "(1) Community Patch/CvGameCore_Expansion2.dll";
+    let modbuddy_dll = "Community Patch/CvGameCore_Expansion2.dll";
 
     let newest = cache
         .list_versions(&ProgressReporter::silent())
@@ -406,11 +410,13 @@ fn the_shipped_dll_is_current_at_a_release_and_stale_after_it() {
     let Version::Release(tag) = newest.clone() else {
         panic!("newest_release always names a Release");
     };
-
     cache
         .materialize(&newest, &ProgressReporter::silent())
         .unwrap();
-    for dll in dlls {
+    for dll in [
+        dll,
+        "(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll",
+    ] {
         assert!(
             cache
                 .shipped_dll_is_current(&newest, dll, &ProgressReporter::silent())
@@ -424,30 +430,24 @@ fn the_shipped_dll_is_current_at_a_release_and_stale_after_it() {
     }
     println!("{tag} ships both DLLs, current");
 
-    // One commit later. Right after a release there may be none, and that is not a failure -
-    // it is the state upstream is in for a day or two every few weeks.
-    let unofficial = cache
-        .list_unofficial(std::slice::from_ref(&tag), &ProgressReporter::silent())
-        .unwrap();
-    let Some(next) = unofficial.first() else {
-        println!("upstream has no commits since {tag} right now - nothing to contrast");
-        return;
-    };
-    let after = Version::UnofficialBuild {
-        label: next.label.clone(),
-        commit: next.commit.clone(),
-    };
-    cache
-        .materialize(&after, &ProgressReporter::silent())
-        .unwrap();
-    for dll in dlls {
-        assert!(
-            !cache
-                .shipped_dll_is_current(&after, dll, &ProgressReporter::silent())
-                .unwrap(),
-            "{}'s {dll} is the one {tag} shipped, not one built from its own sources",
-            next.label
-        );
+    for (release, dll, current) in [
+        ("Release-1.3.1", modbuddy_dll, true),
+        ("Release-1.3.2", modbuddy_dll, true),
+        ("Release-1.1", modbuddy_dll, false),
+        ("Release-3.10.6", dll, false),
+        ("Release-4.2.5a", dll, false),
+    ] {
+        let version = Version::Release(release.to_owned());
+        cache
+            .materialize(&version, &ProgressReporter::silent())
+            .unwrap();
+        let (sender, events) = std::sync::mpsc::channel();
+        let answer = cache
+            .shipped_dll_is_current(&version, dll, &ProgressReporter::to_channel(sender))
+            .unwrap();
+        let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
+        let said = said.join(" | ");
+        assert_eq!(answer, current, "{release}: {said}");
+        println!("{release}: {said}");
     }
-    println!("{} carries {tag}'s DLLs - stale, as expected", next.label);
 }

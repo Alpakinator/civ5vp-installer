@@ -73,3 +73,36 @@ What changes:
 The rejected option that stays rejected is CI-built artifacts. The one code path this ADR
 wanted is preserved where it matters: the DLL is produced or accepted in one place, verified
 against the commit it belongs to, and deployed by Sync like any other file.
+
+## Correction (a Release's DLL, unchanged since)
+
+Of upstream's 200 `Release-*` tags, 191 refresh the DLL in the Release commit. The other nine
+did not, and two of them were refused for no reason. `Release-1.3.1` and `1.3.2` changed only
+Lua and SQL after `Release-1.3`, so 1.3's DLL is theirs. But the check above answered no, and
+before 2.6 nothing can be compiled (ADR-0016).
+
+So a DLL last changed before the commit being installed is still accepted when both of these
+hold:
+
+* the commit that last changed it is a Release commit. A DLL committed between Releases may
+  have been built from changes never committed, and is not trusted;
+* GitHub's compare of the two commits shows no change under the DLL's source roots
+  (`DLL_SOURCE_INPUT_ROOTS`, the set that decides a Local Repo's rebuild), renames included.
+
+Anything less than the whole diff, seen and clean, counts as a change, and the DLL is
+compiled as before. That covers a head not simply ahead of the base, more than 250 commits, a
+file list at GitHub's 300-file cap, and an unreachable API.
+
+Consequences:
+
+* A Release that refreshed its DLL costs nothing more: the first check already said yes. The
+  compare runs only where that check says no, for four Releases and for unofficial builds.
+  It is one call, measured at 0.07 to 0.5 s.
+* An unofficial build with no game-code change since the last Release now deploys that
+  Release's DLL rather than compiling an equivalent one. It plays the same. The DLL carries
+  the Release's version name rather than the commit's, and nothing reads that name.
+* `Release-3.10.6` and `4.2.5a` changed game code after their DLL and compile. 1.0.1, 1.0.3,
+  1.1, 1.1.1 and 1.1.2 changed it too, cannot compile, and are not listed (ADR-0016).
+* The fallback above, "a `Release-*` tag points at this commit", is wrong for those seven:
+  it trusts a DLL older than its code. It now stands in only when even the first lookup
+  fails, and the five that cannot compile are not offered at all.

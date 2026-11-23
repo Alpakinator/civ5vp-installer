@@ -5,8 +5,9 @@
 //! a new Version gets a byte-identical engine out of a minute of compiling - so the engine is
 //! kept under a name made of exactly those inputs, and the minute is spent once.
 //!
-//! The name is a hash of the source the build reads, so it cannot go stale by accident: edit a
-//! patch, bump the pinned commit, or change the compiler, and the name changes with it. The
+//! The name is a hash of the source the build reads and of the installer that builds it, so it
+//! cannot go stale by accident: edit a patch, bump the pinned commit, change the compiler, or
+//! change how this code invokes it in a new installer, and the name changes with it. The
 //! opposite mistake - a cache that is *not* used when it could be - costs a rebuild and
 //! nothing else, which is the right way round for something the game loads.
 
@@ -17,9 +18,8 @@ use sha2::{Digest, Sha256};
 use crate::error::{ToolchainError, io_error};
 use crate::luajit::build::{ENGINE_FILE_NAME, LUAJIT_RELVER};
 
-/// Bumped by hand when something outside the hashed inputs changes what a build produces -
-/// the invocation plan, say, or a compiler flag.
-const CACHE_VERSION: u32 = 1;
+/// The name's own format. `v2` added the installer version.
+const CACHE_VERSION: u32 = 2;
 
 /// Files under `src/` that the build writes rather than reads.
 ///
@@ -45,10 +45,25 @@ const SOURCE_EXTENSIONS: [&str; 4] = ["c", "h", "dasc", "lua"];
 /// `source_root` is the LuaJIT checkout - both `src/` and `dynasm/` are inputs, and the
 /// patches are already in the files by the time this runs, so a change to one of them shows
 /// up here without needing to be listed.
+///
+/// The installer's version is in it because the invocation - the flags, the build plan, the
+/// exports - is this code, and nothing else would notice a new installer changing it. That
+/// used to rest on a number bumped by hand. Like the Build Fingerprint's `installer` line, it
+/// costs one rebuild per installer upgrade, about a minute.
 pub fn fingerprint(source_root: &Path, toolchain_identity: &str) -> Result<String, ToolchainError> {
+    fingerprint_by(source_root, toolchain_identity, env!("CARGO_PKG_VERSION"))
+}
+
+/// [`fingerprint`], as the installer of version `installer` would name it.
+fn fingerprint_by(
+    source_root: &Path,
+    toolchain_identity: &str,
+    installer: &str,
+) -> Result<String, ToolchainError> {
     let mut hasher = Sha256::new();
     hasher.update(format!(
-        "civ5vp-luajit-cache v{CACHE_VERSION}\n{toolchain_identity}\n{LUAJIT_RELVER}\n"
+        "civ5vp-luajit-cache v{CACHE_VERSION}\ninstaller {installer}\n{toolchain_identity}\n\
+         {LUAJIT_RELVER}\n"
     ));
 
     let mut files = Vec::new();
@@ -189,6 +204,12 @@ mod tests {
             fingerprint(dir.path(), "clang-19.0.0").unwrap(),
             original,
             "a different compiler builds a different engine"
+        );
+
+        assert_ne!(
+            fingerprint_by(dir.path(), "clang-18.1.8", "0.0.0-another-installer").unwrap(),
+            original,
+            "another installer may build it another way"
         );
 
         std::fs::write(dir.path().join("src/lib_table.c"), "int patched(void);\n").unwrap();

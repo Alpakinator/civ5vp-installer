@@ -49,7 +49,7 @@ pub(crate) fn managed_modinfo(
     progress: &ProgressReporter,
 ) -> Result<Option<ManagedModinfo>, InstallError> {
     let Some(modinfo_path) = crate::modinfo::find(source_folder)? else {
-        return Ok(None);
+        return generated_modinfo(deployment, source_folder, progress);
     };
     let Some(file_name) = modinfo_path.file_name().map(std::ffi::OsStr::to_os_string) else {
         return Ok(None);
@@ -133,6 +133,291 @@ pub(crate) fn managed_modinfo(
             as_committed(None)
         }
     }
+}
+
+/// The `.modinfo` ModBuddy's Build would have written for a mod folder that has a `.civ5proj` and
+/// no `.modinfo` - in practice the 1.x Versions up to 1.1.4, whose release build ran ModBuddy
+/// outside the repository (ADR-0016). `None` for a folder with neither, which is not a mod: the
+/// DLC folders.
+///
+/// Unlike completion this is not optional. Without a `.modinfo` the game does not see the mod at
+/// all, so a project that cannot be read stops the install before the game is touched.
+fn generated_modinfo(
+    deployment: &FolderDeployment,
+    source_folder: &Path,
+    progress: &ProgressReporter,
+) -> Result<Option<ManagedModinfo>, InstallError> {
+    let Some(project_path) = find_project(source_folder) else {
+        return Ok(None);
+    };
+    let folder = deployment.claimed.folder_name();
+    let deployed = |relative: &str| deployed_with_dll(deployment, source_folder, relative);
+    let generated = std::fs::read(&project_path)
+        .map_err(|cause| cause.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_owned()))
+        .and_then(|text| crate::civ5proj::parse(&text))
+        .and_then(|project| generate(&project, &deployed));
+    match generated {
+        Ok(Generated { file_name, bytes }) => {
+            progress.report(
+                Stage::Fetch,
+                format!(
+                    "This version has no .modinfo for {folder}, so it is written from its \
+                     .civ5proj, as ModBuddy's build would have: {file_name}."
+                ),
+            );
+            Ok(Some(ManagedModinfo {
+                claimed: deployment.claimed,
+                file_name: file_name.into(),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                completed: Some(bytes),
+            }))
+        }
+        Err(why) => {
+            let project_name = project_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            progress.heads_up(
+                Stage::Fetch,
+                format!(
+                    "{folder} has no .modinfo, and one could not be written from its \
+                     {project_name}: {why}."
+                ),
+            );
+            Err(InstallError::MissingInSource {
+                item: crate::error::SourceItem::Contents,
+                name: folder.to_owned(),
+                path: source_folder.to_path_buf(),
+            })
+        }
+    }
+}
+
+/// [`deployed_file`], and the DLL at the top of `(1)` as well. The copy leaves that out
+/// (`tree::is_excluded`) because Sync places the one DLL itself; it is deployed all the same, and
+/// a written modinfo must name it: its `OnGetDLLPath` action is what makes the game load it.
+fn deployed_with_dll(
+    deployment: &FolderDeployment,
+    source_folder: &Path,
+    relative: &str,
+) -> Option<PathBuf> {
+    let is_the_dll = relative
+        .trim_start_matches(['/', '\\'])
+        .eq_ignore_ascii_case(crate::BUILT_DLL_FILE_NAME);
+    if deployment.claimed == ClaimedFolder::CommunityPatch && is_the_dll {
+        return crate::modinfo::resolve_case_insensitive(source_folder, relative);
+    }
+    deployed_file(source_folder, relative, &|top| {
+        deployment.selection.admits(top)
+    })
+}
+
+/// A whole `.modinfo`, written from a `.civ5proj`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Generated {
+    /// `<Name> (v <ModVersion>).modinfo`, as `generate_modinfo.py` and ModBuddy name it.
+    pub(crate) file_name: String,
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// The `.modinfo` `generate_modinfo.py` writes for `project`: its header - the `<Mod>` element,
+/// the properties, dependencies, references and blocks - in that script's exact lines, and an
+/// empty `<Files>` section, completed with everything else. Completion already writes the
+/// script's lines for files, actions and entry points, in its order, and leaves out what
+/// `deployed` says this Deployment does not take. UTF-8 with a BOM and `\n` line ends, as the
+/// script writes the file.
+///
+/// Measured against the modinfos ModBuddy itself wrote for `Release-1.2`: the same lines, but
+/// for the md5 of text files git checks out with other line ends here (the game does not check
+/// it, ADR-0013) and the final newline.
+pub(crate) fn generate(
+    project: &Project,
+    deployed: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<Generated, String> {
+    let header = &project.header;
+    let raw = |name: &str| header.property(name).unwrap_or_default();
+    // `escape_xml(get_text(...))`: ElementTree unescapes, the script escapes again.
+    let text = |name: &str| escape_xml(&crate::modinfo::unescape_xml(raw(name)));
+    let value = |name: &str, default: &str| match header.property(name) {
+        Some(found) => crate::modinfo::unescape_xml(found),
+        None => default.to_owned(),
+    };
+    let flag = |name: &str, default: &str| {
+        if value(name, default).eq_ignore_ascii_case("true") {
+            "1"
+        } else {
+            "0"
+        }
+    };
+
+    let name = crate::modinfo::unescape_xml(raw("Name"));
+    let mod_version = value("ModVersion", "1");
+    if name.trim().is_empty()
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+    {
+        return Err(format!(
+            "its <Name> {name:?} cannot be the name of a .modinfo file"
+        ));
+    }
+    let guid = value("Guid", "");
+    if guid.is_empty() {
+        return Err("it has no <Guid>, the mod's ID".to_owned());
+    }
+
+    let mut lines = vec![
+        r#"<?xml version="1.0" encoding="utf-8"?>"#.to_owned(),
+        format!(r#"<Mod id="{guid}" version="{mod_version}">"#),
+        "  <Properties>".to_owned(),
+        format!("    <Name>{}</Name>", text("Name")),
+        format!("    <Teaser>{}</Teaser>", text("Teaser")),
+        format!("    <Description>{}</Description>", text("Description")),
+        format!("    <Authors>{}</Authors>", text("Authors")),
+    ];
+    let special_thanks = raw("SpecialThanks").trim();
+    if !special_thanks.is_empty() {
+        lines.push(format!(
+            "    <SpecialThanks>{}</SpecialThanks>",
+            escape_xml(&crate::modinfo::unescape_xml(special_thanks))
+        ));
+    }
+    lines.push(format!(
+        "    <HideSetupGame>{}</HideSetupGame>",
+        flag("HideSetupGame", "false")
+    ));
+    let homepage = raw("Homepage").trim();
+    if !homepage.is_empty() {
+        lines.push(format!(
+            "    <Homepage>{}</Homepage>",
+            escape_xml(&crate::modinfo::unescape_xml(homepage))
+        ));
+    }
+    lines.push(format!(
+        "    <AffectsSavedGames>{}</AffectsSavedGames>",
+        flag("AffectsSavedGames", "true")
+    ));
+    let min_save = value("MinCompatibleSaveVersion", "0");
+    if min_save != "0" {
+        lines.push(format!(
+            "    <MinCompatibleSaveVersion>{min_save}</MinCompatibleSaveVersion>"
+        ));
+    }
+    for (property, default) in [
+        ("SupportsSinglePlayer", "true"),
+        ("SupportsMultiplayer", "true"),
+        ("SupportsHotSeat", "false"),
+        ("SupportsMac", "true"),
+        ("ReloadAudioSystem", "false"),
+        ("ReloadLandmarkSystem", "false"),
+        ("ReloadStrategicViewSystem", "false"),
+        ("ReloadUnitSystem", "false"),
+    ] {
+        lines.push(format!(
+            "    <{property}>{}</{property}>",
+            flag(property, default)
+        ));
+    }
+    lines.push("  </Properties>".to_owned());
+
+    let versions = |association: &crate::civ5proj::Association| {
+        let or = |found: &str, default: &str| {
+            if found.is_empty() {
+                default.to_owned()
+            } else {
+                crate::modinfo::unescape_xml(found)
+            }
+        };
+        format!(
+            r#"minversion="{}" maxversion="{}""#,
+            or(&association.min_version, "0"),
+            or(&association.max_version, "999")
+        )
+    };
+    let id =
+        |association: &crate::civ5proj::Association| crate::modinfo::unescape_xml(&association.id);
+    let title = |association: &crate::civ5proj::Association| {
+        escape_xml(&crate::modinfo::unescape_xml(&association.name))
+    };
+    let mut section = |name: &str, entries: Vec<String>| {
+        if entries.is_empty() {
+            lines.push(format!("  <{name} />"));
+        } else {
+            lines.push(format!("  <{name}>"));
+            lines.extend(entries.into_iter().map(|entry| format!("    {entry}")));
+            lines.push(format!("  </{name}>"));
+        }
+    };
+    section(
+        "Dependencies",
+        header
+            .dependencies
+            .iter()
+            .filter_map(|dependency| match dependency.kind.as_str() {
+                "Game" => Some(format!("<Game {} />", versions(dependency))),
+                "Dlc" => Some(format!(
+                    r#"<Dlc id="{}" {} />"#,
+                    id(dependency),
+                    versions(dependency)
+                )),
+                "Mod" => Some(format!(
+                    r#"<Mod id="{}" {} title="{}" />"#,
+                    id(dependency),
+                    versions(dependency),
+                    title(dependency)
+                )),
+                _ => None,
+            })
+            .collect(),
+    );
+    section(
+        "References",
+        header
+            .references
+            .iter()
+            .map(|reference| {
+                format!(
+                    r#"<Mod id="{}" {} title="{}" />"#,
+                    id(reference),
+                    versions(reference),
+                    title(reference)
+                )
+            })
+            .collect(),
+    );
+    section(
+        "Blocks",
+        header
+            .blocks
+            .iter()
+            .map(|block| match block.kind.as_str() {
+                "Dlc" => format!(r#"<Dlc id="{}" {} />"#, id(block), versions(block)),
+                _ => format!(
+                    r#"<Mod id="{}" {} title="{}" />"#,
+                    id(block),
+                    versions(block),
+                    title(block)
+                ),
+            })
+            .collect(),
+    );
+    lines.push("  <Files>".to_owned());
+    lines.push("  </Files>".to_owned());
+    lines.push("</Mod>".to_owned());
+    lines.push(String::new());
+
+    let mut skeleton = b"\xEF\xBB\xBF".to_vec();
+    skeleton.extend_from_slice(lines.join("\n").as_bytes());
+    let bytes = match complete(&skeleton, project, deployed)? {
+        Some(completion) => completion.bytes,
+        None => skeleton,
+    };
+    Ok(Generated {
+        file_name: format!("{name} (v {mod_version}).modinfo"),
+        bytes,
+    })
 }
 
 /// Write `claimed`'s completed `.modinfo`, if it has one, over the copy just made at

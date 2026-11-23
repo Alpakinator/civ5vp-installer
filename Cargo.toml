@@ -23,3 +23,17 @@ version = "0.1.11"
 edition = "2024"
 rust-version = "1.97"
 publish = false
+
+# Symbols out of the Linux binary: about 12 MB of function names nothing at runtime reads
+# (panics still print their message; on Windows they were always in a separate .pdb).
+[profile.release]
+strip = true
+
+# What CI publishes: `cargo build --profile dist`. Whole-program LTO in one codegen unit cuts
+# the binary by about a fifth again and is no slower at runtime, but turns a 14-second
+# rebuild into two and a half minutes - so local `--release` builds, the ones handed back
+# and run from the menu, stay without it.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

@@ -10,6 +10,20 @@ use crate::configuration::Version;
 
 const RELEASE_PREFIX: &str = "Release-";
 
+/// Releases whose DLL is in no commit, and which are not listed for that reason (ADR-0016).
+///
+/// Their Release commit did not refresh the checked-in DLL, and the game code changed after
+/// it last was - by up to 82 commits of C++. The DLL their players got was built on a
+/// developer's machine and packed into the official `.exe` straight from it. Before 2.6 the
+/// sources cannot be compiled either, so the installer has no DLL to give them.
+const RELEASES_WITHOUT_THEIR_DLL: [&str; 5] = [
+    "Release-1.0.1",
+    "Release-1.0.3",
+    "Release-1.1",
+    "Release-1.1.1",
+    "Release-1.1.2",
+];
+
 /// The branch the Latest Development Version tracks.
 const DEVELOPMENT_BRANCH: &str = "master";
 
@@ -35,7 +49,7 @@ impl VersionCatalog {
                 if tag.ends_with("^{}") {
                     continue;
                 }
-                if tag.starts_with(RELEASE_PREFIX) {
+                if tag.starts_with(RELEASE_PREFIX) && !RELEASES_WITHOUT_THEIR_DLL.contains(&tag) {
                     releases.push(tag.to_owned());
                 }
             } else if name == format!("refs/heads/{DEVELOPMENT_BRANCH}") {
@@ -165,4 +179,23 @@ fn line_of(label: &str) -> Option<(u32, u32)> {
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
     Some((major, minor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_whose_dll_is_in_no_commit_is_not_listed() {
+        let refs = [
+            "refs/tags/Release-1.1.3",
+            "refs/tags/Release-1.1.2",
+            "refs/tags/Release-1.1",
+            "refs/tags/Release-1.0.2",
+            "refs/tags/Release-1.0.1",
+        ];
+        let catalog =
+            VersionCatalog::from_remote_refs(refs.iter().map(|name| (*name, String::new())));
+        assert_eq!(catalog.releases(), ["Release-1.1.3", "Release-1.0.2"]);
+    }
 }

@@ -144,6 +144,294 @@ fn a_fresh_machine_installs_the_newest_release_from_github() {
     assert!(folders.text.join("VPUI_tips_en_us.xml").is_file());
 }
 
+/// Old Releases from the real GitHub, one or more of each way upstream has packaged them
+/// (`SourceLayout`): 1.0 and 1.4.6 as ModBuddy projects - 1.0 without a `.modinfo` for
+/// `(1)` and `(2)`, which the installer writes - and 2.0, 3.0 and 4.8.1 with the DLC folders
+/// under `Vox Populi Installer Files/`. Every one deploys the DLL its Release shipped, so
+/// nothing compiles. Last, the newest Release over the 1.0 install, which has to clear out
+/// everything 1.0 put there.
+///
+/// ```bash
+/// cargo test --release -p civ5vp-installer --test real_install old_releases -- --ignored --nocapture --test-threads 1
+/// ```
+#[test]
+#[ignore = "fetches five old Releases from GitHub; slow"]
+fn old_releases_install_from_github() {
+    use civ5vp_core::{Eui, Version};
+    let store_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("old-releases-store");
+    fs::create_dir_all(&store_root).unwrap();
+    link_toolchain_cache(&store_root);
+    let core = wiring::core_at(&store_root);
+
+    let vox_populi = Flavor::VoxPopuli { eui: Eui::Disabled };
+    let with_eui = Flavor::VoxPopuli { eui: Eui::Enabled };
+    // Release, flavor, 43 Civs, MODS folders expected, DLC folders expected.
+    type Case<'a> = (
+        &'a str,
+        Flavor,
+        FortyThreeCivs,
+        &'a [&'a str],
+        &'a [&'a str],
+    );
+    let cases: [Case; 8] = [
+        (
+            "Release-1.0",
+            Flavor::CommunityPatch,
+            FortyThreeCivs::Disabled,
+            &["(1) Community Patch"],
+            &[],
+        ),
+        (
+            "Release-1.0",
+            with_eui.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(3) CSD for VP",
+                "(3a) VP - EUI Compatibility Files",
+                "(4) Civ IV Diplomatic Features",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+                "(5) More Luxuries",
+            ],
+            &["UI_bc1"],
+        ),
+        (
+            "Release-1.0",
+            vox_populi.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(3) CSD for VP",
+                "(4) Civ IV Diplomatic Features",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+                "(5) More Luxuries",
+                "(6b) Vox Populi - Compatibility Files (No-EUI)",
+            ],
+            &[],
+        ),
+        // Its Release commit did not refresh the DLL; 1.3's, unchanged in C++ since, is its.
+        (
+            "Release-1.3.1",
+            with_eui.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(3) CSD for VP",
+                "(3a) VP - EUI Compatibility Files",
+                "(4) Civ IV Diplomatic Features",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+                "(5) More Luxuries",
+            ],
+            &["UI_bc1"],
+        ),
+        (
+            "Release-1.4.6",
+            with_eui.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(3) CSD for VP",
+                "(3a) VP - EUI Compatibility Files",
+                "(4) Civ IV Diplomatic Features",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+                "(5) More Luxuries",
+            ],
+            &["UI_bc1"],
+        ),
+        (
+            "Release-2.0",
+            vox_populi.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+            ],
+            &[],
+        ),
+        (
+            "Release-3.0",
+            with_eui.clone(),
+            FortyThreeCivs::Enabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(3a) VP - EUI Compatibility Files",
+                "(3b) 43 Civs Community Patch",
+                "(4a) Promotion Icons for VP",
+                "(4a) UI - Promotion Tree for VP",
+            ],
+            &["UI_bc1", "VPUI"],
+        ),
+        (
+            "Release-4.8.1",
+            vox_populi.clone(),
+            FortyThreeCivs::Disabled,
+            &[
+                "(1) Community Patch",
+                "(2) Vox Populi",
+                "(4a) Squads for VP",
+            ],
+            &["VPUI"],
+        ),
+    ];
+
+    let mut game_of_1_0 = None;
+    for (index, (release, flavor, civs, mods, dlc)) in cases.into_iter().enumerate() {
+        println!("\n=== {release}, {flavor:?}, {civs:?}");
+        let game_root =
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("old-releases-game-{index}"));
+        let _ = fs::remove_dir_all(&game_root);
+        let folders = GameFolders {
+            mods: game_root.join("Documents/MODS"),
+            dlc: game_root.join("Game/Assets/DLC"),
+            text: game_root.join("Documents/Text"),
+            game_root: game_root.join("Game"),
+        };
+        for dir in [&folders.mods, &folders.dlc, &folders.text] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let configuration = InstallConfiguration {
+            source: InstallationSource::UpstreamCache {
+                version: Version::Release(release.to_owned()),
+            },
+            flavor: flavor.clone(),
+            forty_three_civs: civs,
+            build_configuration: BuildConfiguration::Release,
+            install_mode: InstallMode::Mods,
+            extra_mods: Vec::new(),
+            luajit: LuaJitEngine::Stock,
+            menu_theme: civ5vp_core::MenuTheme::Stock,
+            opening_movie: civ5vp_core::OpeningMovie::Stock,
+            dll_source: DllSource::ShippedWhenCurrent,
+        };
+        let (progress, printer) = printing_progress();
+        let plan = core.plan(&configuration, &folders).unwrap();
+        let outcome = core.execute(&plan, &progress).unwrap_or_else(|error| {
+            panic!(
+                "{release}: {}\n  detail: {}",
+                error.user_message(),
+                error.log_detail()
+            )
+        });
+        drop(progress);
+        let _ = printer.join();
+
+        let mut deployed_mods: Vec<String> = fs::read_dir(&folders.mods)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        deployed_mods.sort();
+        assert_eq!(deployed_mods, mods, "{release}: MODS");
+        let mut deployed_dlc: Vec<String> = fs::read_dir(&folders.dlc)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        deployed_dlc.sort();
+        assert_eq!(deployed_dlc, dlc, "{release}: DLC");
+        // Without its packages the game loads none of EUI's art: 1.0 to 1.1 never committed
+        // them, and the installer adds them.
+        if dlc.contains(&"UI_bc1") {
+            for package in ["EUI_0", "EUI_1", "EUI_2"] {
+                let path = folders.dlc.join(format!("UI_bc1/{package}.Civ5Pkg"));
+                assert!(path.is_file(), "{release}: {} missing", path.display());
+            }
+        }
+
+        // Every mod deployed has a .modinfo the game will read.
+        for name in mods {
+            let has_modinfo = fs::read_dir(folders.mods.join(name)).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".modinfo")
+            });
+            assert!(has_modinfo, "{release}: {name} has no .modinfo");
+        }
+        // The DLL the Release shipped, byte for byte - nothing compiled.
+        let dll = fs::read(outcome.built_dll.unwrap()).unwrap();
+        assert_eq!(&dll[..2], b"MZ", "{release}");
+        let cache = store_root.join("upstream-cache");
+        let shipped = [
+            "(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll",
+            "(1) Community Patch/CvGameCore_Expansion2.dll",
+            "Community Patch/CvGameCore_Expansion2.dll",
+        ]
+        .iter()
+        .filter(|path| civs == FortyThreeCivs::Enabled || !path.starts_with("(3b)"))
+        .map(|path| cache.join(path))
+        .find(|path| path.is_file())
+        .unwrap();
+        assert_eq!(
+            fs::read(shipped).unwrap(),
+            dll,
+            "{release}: not the shipped DLL"
+        );
+
+        if release == "Release-1.0" && matches!(flavor, Flavor::VoxPopuli { eui: Eui::Disabled }) {
+            let modinfo = folders
+                .mods
+                .join("(1) Community Patch/(1) Community Patch (v 94).modinfo");
+            let text = fs::read_to_string(&modinfo).unwrap();
+            assert!(text.contains("<SetDllPath>CvGameCore_Expansion2.dll</SetDllPath>"));
+            assert!(
+                text.matches("<File ").count() > 400,
+                "{release}: few files listed"
+            );
+            game_of_1_0 = Some(folders);
+        }
+    }
+
+    // The newest Release over 1.0: none of 1.0's eight mods may survive under an old name.
+    let folders = game_of_1_0.unwrap();
+    println!("\n=== the newest Release over 1.0");
+    let (progress, printer) = printing_progress();
+    let newest = core
+        .available_versions(&progress)
+        .unwrap()
+        .newest_release()
+        .unwrap();
+    let configuration = InstallConfiguration {
+        source: InstallationSource::UpstreamCache { version: newest },
+        flavor: vox_populi,
+        forty_three_civs: FortyThreeCivs::Disabled,
+        build_configuration: BuildConfiguration::Release,
+        install_mode: InstallMode::Mods,
+        extra_mods: Vec::new(),
+        luajit: LuaJitEngine::Stock,
+        menu_theme: civ5vp_core::MenuTheme::Stock,
+        opening_movie: civ5vp_core::OpeningMovie::Stock,
+        dll_source: DllSource::ShippedWhenCurrent,
+    };
+    let plan = core.plan(&configuration, &folders).unwrap();
+    core.execute(&plan, &progress).unwrap();
+    drop(progress);
+    let _ = printer.join();
+    let mut deployed_mods: Vec<String> = fs::read_dir(&folders.mods)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    deployed_mods.sort();
+    assert_eq!(
+        deployed_mods,
+        [
+            "(1) Community Patch",
+            "(2) Vox Populi",
+            "(4a) Squads for VP"
+        ]
+    );
+}
+
 fn printing_progress() -> (ProgressReporter, std::thread::JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel::<civ5vp_core::ProgressEvent>();
     let printer = std::thread::spawn(move || {

@@ -458,3 +458,63 @@ fn project(actions: &[&str], files: &[(&str, bool)]) -> String {
     xml.push_str("  </ItemGroup>\n</Project>\n");
     xml
 }
+
+/// A mod with a `.civ5proj` and no `.modinfo` at all - the 1.x Versions up to 1.1.4 for every
+/// project-only mod (ADR-0016) - deploys the one upstream's generator writes, byte for byte,
+/// under the generator's file name.
+#[test]
+fn a_mod_without_a_modinfo_deploys_the_one_the_generator_writes() {
+    let game = GameFixture::new();
+    let checkout = checkout_with_squads(&game, "");
+    fs::remove_file(checkout.join(SQUADS).join(SQUADS_MODINFO)).unwrap();
+    let core = core_over(&game, &checkout, FixtureModpackAssembler::ignored());
+
+    deploy(&core, &game, &configuration(&checkout));
+
+    let deployed = game
+        .game_root()
+        .join("MODS")
+        .join(SQUADS)
+        .join(SQUADS_MODINFO);
+    assert_eq!(
+        fs::read_to_string(deployed).unwrap(),
+        generated_squads_modinfo()
+    );
+    // The source is never written (rule 6).
+    assert!(!checkout.join(SQUADS).join(SQUADS_MODINFO).exists());
+}
+
+/// Without a `.modinfo` the game does not see a mod at all, so a project the installer cannot
+/// write one from stops the install before the game is touched.
+#[test]
+fn a_mod_without_a_modinfo_or_a_readable_civ5proj_stops_the_install() {
+    let game = GameFixture::new();
+    let checkout = checkout_with_squads(&game, "");
+    fs::remove_file(checkout.join(SQUADS).join(SQUADS_MODINFO)).unwrap();
+    fs::write(
+        checkout.join(SQUADS).join("Squads.civ5proj"),
+        "not a project",
+    )
+    .unwrap();
+    game.plant(
+        "MODS/(1) Community Patch/earlier.modinfo",
+        "an earlier install",
+    );
+    let core = core_over(&game, &checkout, FixtureModpackAssembler::ignored());
+
+    let plan = core
+        .plan(&configuration(&checkout), &game.folders())
+        .unwrap();
+    let error = core
+        .execute(&plan, &ProgressReporter::silent())
+        .unwrap_err();
+
+    assert!(
+        matches!(error, civ5vp_core::InstallError::MissingInSource { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        game.files(),
+        vec!["MODS/(1) Community Patch/earlier.modinfo".to_owned()]
+    );
+}

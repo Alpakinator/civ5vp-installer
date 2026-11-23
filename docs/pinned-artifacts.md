@@ -65,6 +65,14 @@ for it; the measuring test asserts that, so re-measuring against a differently-m
 fails loudly instead of quietly fetching nonsense. A wrong offset cannot pass silently
 either - the bytes would not match the member's SHA-256, and the download is refused.
 
+The members are fetched four at a time, one request each, largest first, while the compiler
+(section 2) downloads alongside from GitHub. Measured 2026-11-19, the Wayback Machine took 10 to
+70 seconds to send the first byte of every request and then gave each connection 0.73-0.87
+MB/s, 3.1 MB/s across four. So for nine of the eleven members the wait is most of the
+download, and waiting for four at once saves more than splitting one member into chunks, each
+of which waits again. Four connections is where it was before: the same politeness, spent on
+whole members.
+
 The whole-image SHA-256 above is still the pin of record. An image downloaded by a version of
 the installer that needed it (up to 0.1.2) is not re-fetched and not left to rot either: the
 members are read out of it locally, checked, and the image is then deleted - 1.35 GiB of a
@@ -332,3 +340,21 @@ Cost, timed natively against the unpatched engine on the same machine: string in
 access and table-heavy loops are unchanged within noise. Tables keyed by long strings that differ
 only in characters PUC's hash skips are about twice as slow, as they are in PUC, and still about
 nine times faster than PUC itself.
+
+## 8. The Vox Populi intro (only when opted into)
+
+Downloaded only when the configuration swaps the intro in, and kept in the App Data Store
+(`intro-cache/`) so it is downloaded once per machine. Each build fetches the one encoding its
+game plays (**ADR-0009**); why it is downloaded rather than carried is **ADR-0015**.
+
+| | |
+| --- | --- |
+| **From** | `https://raw.githubusercontent.com/Alpakinator/civ5vp-installer/<commit>/assets/intro/<file>` |
+| **Commit** | `f5b92a61e0a7ed2e3ee7a571b9c36ed8aa17b8a4` (0.1.8, which added the WebM) |
+| **Windows build** | `Civ5XP2_Opening_Movie_en_US.wmv` - 10,260,377 bytes, SHA-256 `0b8dd45ea2812dd8a590fbb775005920074534905559cc8ff807beb320d8664e` |
+| **Linux build** | `Civ5XP2_Opening_Movie_en_US.webm` - 2,180,033 bytes, SHA-256 `78dc48f0b9258c1ce62a9823e8aaeaa46d3c70e254d4832456bb899b490ade16` |
+
+The files are this project's own `assets/intro/`, unchanged since that commit; a test pins each
+build's length and hash to the asset (`crates/sources/src/intro.rs`). A raw file at a commit is
+byte-stable, unlike a generated archive, but it is checked by SHA-256 anyway, because the bytes
+arrive over a different route than a git fetch's self-verifying objects.

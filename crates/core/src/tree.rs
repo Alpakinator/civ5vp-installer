@@ -216,7 +216,7 @@ pub(crate) fn create_dir_all(path: &Path) -> Result<(), InstallError> {
 
 /// The entries of `dir`, sorted, so that two runs over the same source do the same operations
 /// in the same sequence.
-fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, InstallError> {
+pub(crate) fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, InstallError> {
     let read = fs::read_dir(dir).map_err(|cause| InstallError::Deployment {
         action: "read directory",
         path: dir.to_path_buf(),

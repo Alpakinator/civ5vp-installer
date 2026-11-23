@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use civ5vp_core::{BuildRequest, ProgressReporter, Stage};
+use civ5vp_core::{BuildConfiguration, BuildRequest, ProgressReporter, Stage};
 
 pub use invoke::{ProcessInvoker, ToolCommand, ToolInvoker, ToolOutput};
 
@@ -47,7 +47,18 @@ struct CompileTask {
     /// Path relative to the source root - what clang is given, and what the log names.
     source: String,
     command: ToolCommand,
+    /// The source file's size, which is what decides when it starts - see
+    /// [`DllBuild::compile_in_parallel`].
+    bytes: u64,
 }
+
+/// lld's ThinLTO cache, inside the variant directory so that a manifest change, which empties
+/// that directory, empties the cache with it.
+const LTO_CACHE_DIR: &str = "lto-cache";
+
+/// Entries unused for a month go, and the whole cache stays under 500 MB. One full build's
+/// entries were 150 MB (Release, 5.4.8.177), so this keeps about three.
+const LTO_CACHE_POLICY: &str = "prune_after=720h:cache_size_bytes=500m";
 
 /// The installer-owned compatibility source's file name inside the variant directory.
 const VC9_COMPAT_FILE: &str = "vc9-crt-compat.cpp";
@@ -421,6 +432,7 @@ impl<'a> DllBuild<'a> {
                     env: Vec::new(),
                 },
                 source: source_text,
+                bytes: fs::metadata(&source_path).map_or(0, |meta| meta.len()),
             });
         }
 
@@ -489,6 +501,12 @@ impl<'a> DllBuild<'a> {
     }
 
     /// Run `tasks` across worker threads, at most [`Self::parallelism`] at a time.
+    ///
+    /// Largest source first. A compile takes roughly as long as its source is big, and the
+    /// three biggest (`CvPlayer`, `CvUnit`, `CvCity`) take longer than the rest of the project
+    /// put together on one thread; started in project order they began two thirds of the way
+    /// through and finished long after every other worker was idle. The results stay in
+    /// project order, and so do the object list the linker reads and the build log.
     fn compile_in_parallel(
         &self,
         tasks: &[CompileTask],
@@ -496,17 +514,16 @@ impl<'a> DllBuild<'a> {
     ) -> Vec<OnceLock<Result<ToolOutput, String>>> {
         let results: Vec<OnceLock<Result<ToolOutput, String>>> =
             tasks.iter().map(|_| OnceLock::new()).collect();
+        let mut order: Vec<usize> = (0..tasks.len()).collect();
+        order.sort_by_key(|&index| std::cmp::Reverse(tasks[index].bytes));
         let next = AtomicUsize::new(0);
         let done = AtomicUsize::new(0);
         let workers = self.parallelism.clamp(1, tasks.len().max(1));
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| {
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(task) = tasks.get(index) else {
-                            break;
-                        };
+                    while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let task = &tasks[index];
                         let result = self.invoker.run(&task.command);
                         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
                         progress.report(
@@ -597,6 +614,28 @@ impl<'a> DllBuild<'a> {
             format!("/PDB:\"{}\"", pdb.display()),
         ];
         lines.extend(link_args.iter().cloned());
+        // How ThinLTO runs, not what it produces: a cached module is the one it would have
+        // generated, and the output does not depend on the number of threads. So these sit
+        // beside the paths rather than in `link_args`, where they would reach the Build
+        // Fingerprint and the optimisation override.
+        //
+        // The cache is what makes a rebuild after a few edited sources link in a second
+        // instead of a minute (measured on 5.4.8.177: 66 s cold, 1 s warm): ThinLTO
+        // regenerates only the modules whose own bitcode, or a module they import from,
+        // changed. A Version switch gains less, about 11 s. `CvGlobals.cpp` carries the
+        // version string and `__TIME__`, nearly every module imports from it, and its new
+        // bitcode is part of their cache keys. A Debug build has no bitcode; lld ignores both
+        // flags then.
+        if request.build_configuration == BuildConfiguration::Release {
+            lines.push(format!(
+                "/lldltocache:\"{}\"",
+                variant_dir.join(LTO_CACHE_DIR).display()
+            ));
+            lines.push(format!("/lldltocachepolicy:{LTO_CACHE_POLICY}"));
+            // lld's default is one thread per physical core; the compile before it already
+            // uses every hardware thread.
+            lines.push("/opt:lldltojobs=all".to_owned());
+        }
         for dir in lib_dirs {
             lines.push(format!("/LIBPATH:\"{}\"", dir.display()));
         }
@@ -1033,6 +1072,74 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(15));
         let contents = fs::read(path).unwrap();
         fs::write(path, contents).unwrap();
+    }
+
+    /// The linker's response file, read back from the fake's call.
+    fn response_of(invoker: &FakeInvoker) -> String {
+        let calls = invoker.calls();
+        let link = calls
+            .iter()
+            .find_map(|call| call.args.first()?.strip_prefix('@').map(str::to_owned))
+            .unwrap();
+        fs::read_to_string(link).unwrap()
+    }
+
+    /// The biggest source starts first, and the linker still reads the objects in project
+    /// order. One worker makes the start order observable.
+    #[test]
+    fn the_biggest_source_compiles_first_and_links_in_project_order() {
+        let fixture = fixture();
+        let project = fixture.source_root.join("CvGameCoreDLL_Expansion2");
+        fs::write(
+            project.join("Lua/CvLuaArea.cpp"),
+            "// a much bigger source\n".repeat(100),
+        )
+        .unwrap();
+        let invoker = FakeInvoker::new();
+        let mut build = DllBuild::new(&fixture.toolchain, &invoker);
+        build.parallelism = 1;
+        build
+            .run(&request(&fixture), &ProgressReporter::silent())
+            .unwrap();
+
+        let inputs: Vec<String> = invoker
+            .call_inputs()
+            .iter()
+            .map(|input| slashed(input).to_lowercase())
+            .collect();
+        assert_eq!(inputs[3], "cvgamecoredll_expansion2/lua/cvluaarea.cpp");
+        assert_eq!(inputs[4], "cvgamecoredll_expansion2/cvcity.cpp");
+        let response = response_of(&invoker).to_lowercase();
+        assert!(
+            response.find("cvcity").unwrap() < response.find("cvluaarea").unwrap(),
+            "objects in project order: {response}"
+        );
+    }
+
+    /// A Release link keeps ThinLTO's work for next time and runs it on every thread; a Debug
+    /// build has no bitcode to cache.
+    #[test]
+    fn a_release_link_caches_thinlto_inside_the_variant_and_a_debug_one_does_not() {
+        let fixture = fixture();
+        let invoker = FakeInvoker::new();
+        run(&fixture, &invoker, &request(&fixture));
+        let response = slashed(&response_of(&invoker));
+        assert!(
+            response.contains("/objects/release/lto-cache\""),
+            "the cache in the variant directory: {response}"
+        );
+        assert!(response.contains("/lldltocachepolicy:"));
+        assert!(response.contains("/opt:lldltojobs=all"));
+
+        let invoker = FakeInvoker::new();
+        let debug = BuildRequest {
+            build_configuration: BuildConfiguration::Debug,
+            ..request(&fixture)
+        };
+        run(&fixture, &invoker, &debug);
+        let response = response_of(&invoker);
+        assert!(!response.contains("lldltocache"), "{response}");
+        assert!(!response.contains("lldltojobs"), "{response}");
     }
 
     #[test]

@@ -18,7 +18,7 @@ Proton 11.
 
 ## Decision
 
-Each build carries one encoding of the same edit: the Windows build the WMV, the Linux build
+Each build writes one encoding of the same edit (carried in the binary until ADR-0015, downloaded since): the Windows build the WMV, the Linux build
 the WebM (`VOX_POPULI_INTRO`, chosen with `cfg(windows)`). The game's file name is unchanged.
 
 Both builds recognise *both* intros as the installer's own, by length and FNV-1a hash
@@ -34,6 +34,7 @@ intro costs a constant, not a second embedded video.
 
 - An intro re-edit adds its two encodings to `INSTALLER_INTROS` and keeps the old ones. A test
   pins the constants to the asset files, so neither can drift.
-- The Linux binary is about 8 MB smaller: the WebM is 2.2 MB, the WMV 10.3 MB.
+- The Linux build's intro is about 8 MB smaller: the WebM is 2.2 MB, the WMV 10.3 MB. Since
+  ADR-0015 neither is in a binary; each build downloads its own when the intro is wanted.
 - Windows decodes WMV1, 2 and 3 natively, except on N editions without the Media Feature Pack,
   which cannot play the game's own movie either.

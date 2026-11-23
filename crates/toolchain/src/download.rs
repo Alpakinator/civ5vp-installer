@@ -59,6 +59,10 @@ const PARALLEL_CHUNK: u64 = 8 * 1024 * 1024;
 /// per-connection throttle stops being the limit, and modest enough to stay polite.
 const PARALLEL_CONNECTIONS: usize = 4;
 
+/// How many members of the disc image are fetched at once, one connection each - the same
+/// politeness as [`PARALLEL_CONNECTIONS`], spent on whole members instead of chunks.
+pub const MEMBER_CONNECTIONS: usize = PARALLEL_CONNECTIONS;
+
 /// Artifacts smaller than this are not worth the extra requests.
 const PARALLEL_THRESHOLD: u64 = 64 * 1024 * 1024;
 
@@ -385,15 +389,16 @@ impl Tuning {
         }
     }
 
-    /// The same, with a lower bar for going parallel.
+    /// One request per member: the members are fetched several at a time instead
+    /// ([`MEMBER_CONNECTIONS`]), which keeps the connection count where it was.
     ///
-    /// The threshold exists so a small artifact is not split into requests that cost more
-    /// than they save - but that reasoning is about the *probe*, and a member's length is
-    /// pinned, so there is nothing to discover. The two large cabinets (30 MB and 43 MB) are
-    /// most of what a first bootstrap fetches and are well under [`PARALLEL_THRESHOLD`].
+    /// Splitting a member into chunks paid the Wayback Machine's wait before the first byte
+    /// (10 to 70 seconds, measured 2026-11-19) once per chunk, and fetching the members one
+    /// after another paid it eleven times in a row. Several whole members at once pay it a
+    /// few times, side by side.
     fn for_member() -> Self {
         Self {
-            parallel_threshold: 2 * PARALLEL_CHUNK,
+            parallel_threshold: u64::MAX,
             ..Self::shipped()
         }
     }
@@ -411,6 +416,7 @@ fn fetch_with(
     fs::create_dir_all(downloads_dir)
         .map_err(|error| io_error("create the downloads folder", downloads_dir, &error))?;
 
+    let started = Instant::now();
     let final_path = downloads_dir.join(wanted.file_name);
     let partial_path = downloads_dir.join(format!("{}.part", wanted.file_name));
     let sidecar_path = downloads_dir.join(format!("{}.parts", wanted.file_name));
@@ -483,9 +489,16 @@ fn fetch_with(
     fs::rename(&partial_path, &final_path)
         .map_err(|error| io_error("finish a download", &final_path, &error))?;
     let _ = fs::remove_file(&sidecar_path);
+    // With the time it took, because a slow bootstrap is only explainable from the log if
+    // the log says which download was slow.
     progress.report(
         Stage::Build,
-        format!("Downloaded {} and checked it.", wanted.label),
+        format!(
+            "Downloaded {} and checked it ({} in {}).",
+            wanted.label,
+            human_bytes(wanted.approximate_bytes),
+            human_duration(started.elapsed())
+        ),
     );
     Ok(final_path)
 }
@@ -1079,6 +1092,16 @@ fn human_rate(bytes: u64, over: Duration) -> String {
         format!("{:.1} MB/s", rate / MB)
     } else {
         format!("{:.0} KB/s", rate / 1024.0)
+    }
+}
+
+/// `1 min 32 s`, or `48 s` under a minute - how long a step took, for the activity log.
+pub(crate) fn human_duration(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min {} s", seconds / 60, seconds % 60)
     }
 }
 

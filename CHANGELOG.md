@@ -4,6 +4,56 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- The LuaJIT engine is rebuilt once after each installer update instead of reused, so an
+  engine an older installer built differently can never stay in place. About a minute, once.
+
+- Old versions install. Upstream packaged its releases three ways over the years, and the
+  installer only knew today's: 1.0 to 1.4.6 failed with "missing the (1) Community Patch
+  folder", and Vox Populi from any release before 4.9 failed on VPUI or Squads. Each now
+  installs what its own installer did:
+  - 1.x: the eight mods of the day - City-State Diplomacy, Civ IV Diplomatic Features, More
+    Luxuries and the rest - with a `.modinfo` written as ModBuddy would have, where 1.0 to
+    1.1.4 never committed one;
+  - 2.0 to 4.8.1: VPUI and EUI from where those releases kept them, and the Promotion mods
+    while they were separate.
+
+  1.3.1 and 1.3.2 install with 1.3's DLL, which is theirs: no game code changed in between.
+  1.0.1, 1.0.3, 1.1, 1.1.1 and 1.1.2 are no longer listed: the DLL they were released with was
+  never committed, so the installer has none to give them. 1.0 to 1.1 never committed EUI's three package files, so the installer adds them; without
+  them EUI's art fails to load. 43 Civs is not offered for 1.x, and versions before 2.6 can't be compiled, only installed
+  with the DLL they ship. A failed compile with "Compile the DLL myself" ticked now says when
+  unticking it would work.
+- Installing removes every mod an old official install left behind, as upstream's own
+  installer does: the old City-State Diplomacy, More Luxuries, Promotion Icons, Community
+  Balance Overhaul folders and the like no longer stay active beside a newer Vox Populi.
+
+### Changed
+
+- The installer is about half the size: 27 MB on Linux instead of 50, and smaller by more
+  still on Windows, which carried the larger intro. Whole-program optimisation for the
+  published builds, no symbol table on Linux, one HTTP client instead of two (git now runs
+  on the one every other download uses), and the Vox Populi intro moved out of the binary.
+- The Vox Populi intro is downloaded when "Swap the intro" is ticked, once per machine, from
+  this project's repository at a pinned commit and checked by SHA-256; putting the original
+  back never needs the internet.
+- Setting up the build tools takes half the time - 3 min 9 s instead of 7 min 5 s, measured
+  back to back: the Windows SDK's pieces download four at a time instead of one after
+  another, while the compiler downloads alongside, and each is unpacked as soon as it has
+  arrived. The activity log says how long each download took.
+- Compiling the DLL is faster: the biggest sources start first, the link uses every thread,
+  and lld keeps its ThinLTO work between builds. A full build took 1:50 instead of 2:08
+  (5.4.8.177); a rebuild after a few edited sources in Dev mode links in a second instead of a
+  minute.
+
+### Fixed
+
+- The Windows build no longer needs the Visual C++ runtime installed: it links it in. Before,
+  a Windows without the Visual C++ 2015+ redistributable could not start the installer.
+
 ## 0.1.11 - 2026-11-19
 
 ### Added

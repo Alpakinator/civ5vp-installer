@@ -6,6 +6,7 @@ use civ5vp_core::{
     BoundaryError, InstallationSource, MaterializedSource, ProgressReporter, SourceProvider,
 };
 
+use crate::intro::IntroCache;
 use crate::local;
 use crate::luajit::LuaJitCache;
 use crate::upstream::UpstreamCache;
@@ -18,15 +19,21 @@ use crate::upstream::UpstreamCache;
 ///
 /// The LuaJIT checkout rides along on the same boundary rather than getting one of its own: it
 /// is source code fetched from a git remote into the App Data Store, which is exactly what this
-/// boundary already means.
+/// boundary already means. The Vox Populi intro rides along for the same reason: a pinned file
+/// fetched into the App Data Store when a configuration needs it.
 pub struct InstallationSources {
     upstream: UpstreamCache,
     luajit: LuaJitCache,
+    intro: IntroCache,
 }
 
 impl InstallationSources {
-    pub fn new(upstream: UpstreamCache, luajit: LuaJitCache) -> Self {
-        Self { upstream, luajit }
+    pub fn new(upstream: UpstreamCache, luajit: LuaJitCache, intro: IntroCache) -> Self {
+        Self {
+            upstream,
+            luajit,
+            intro,
+        }
     }
 }
 
@@ -88,5 +95,12 @@ impl SourceProvider for InstallationSources {
 
     fn materialize_luajit(&self, progress: &ProgressReporter) -> Result<PathBuf, BoundaryError> {
         self.luajit.materialize(progress)
+    }
+
+    fn fetch_vox_populi_intro(
+        &self,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        self.intro.fetch(progress)
     }
 }

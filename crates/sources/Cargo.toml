@@ -14,8 +14,12 @@ civ5vp-core = { path = "../core" }
 # because commit messages contain every escape a hand parser would fumble.
 ureq = { version = "3.3", default-features = false, features = ["rustls"] }
 serde_json = "1"
+# Pins the downloaded Vox Populi intro (`intro.rs`), as the toolchain pins its downloads -
+# the same crate, already in the binary through `civ5vp-toolchain`.
+sha2 = "0.10"
 gix = { version = "0.74", default-features = false, features = [
-    "blocking-http-transport-reqwest-rust-tls",
+    # HTTPS goes through `ureq` (`https.rs`), not one of gix's own HTTP stacks.
+    "blocking-network-client",
     "max-performance-safe",
     "zlib-rs",
     "worktree-mutation",
@@ -23,6 +27,8 @@ gix = { version = "0.74", default-features = false, features = [
     # `is_dirty`, for the Clean/Dirty half of a Local Repo's name (`local.rs`).
     "status",
 ] }
+# The `Http` trait `https.rs` implements. Kept at the version `gix` itself uses.
+gix-transport = { version = "0.49", features = ["http-client"] }
 
 [dev-dependencies]
 tempfile = "3.27"

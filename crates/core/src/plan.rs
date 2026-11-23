@@ -1,8 +1,11 @@
 //! Turning an Install Configuration into the list of folder operations it implies.
 
+use std::path::PathBuf;
+
 use crate::claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
 use crate::configuration::{Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode};
 use crate::error::InstallError;
+use crate::layout::SourceLayout;
 
 /// The top-level `LUA` folder of `(1)` and `(2)`.
 ///
@@ -63,17 +66,28 @@ impl SourceSelection {
 pub(crate) struct FolderDeployment {
     pub(crate) claimed: ClaimedFolder,
     pub(crate) selection: SourceSelection,
+    /// Where to look in the Installation Source, relative to its root, in order of preference
+    /// ([`SourceLayout::sources_of`]).
+    pub(crate) sources: &'static [&'static str],
+    /// Whether the Version must have it. Only a layout whose Releases differed in what they
+    /// shipped has folders that are not (see [`SourceLayout::InstallerFiles`]).
+    pub(crate) required: bool,
 }
 
-impl FolderDeployment {
-    /// The names to look for in the Installation Source, in order of preference.
-    ///
-    /// More than one, because upstream renames folders: which name a given Version uses is a
-    /// fact about that Version, so it is settled by looking, not by the Plan (see
-    /// [`ClaimedFolder::folder_names`]).
-    pub(crate) fn source_candidates(&self) -> &'static [&'static str] {
-        self.claimed.folder_names()
-    }
+/// A Deployment matched to the folder in this Installation Source that fills it.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedFolder {
+    pub(crate) deployment: FolderDeployment,
+    pub(crate) from: PathBuf,
+}
+
+/// What a Plan deploys from one Installation Source in hand: its folders and its files, each
+/// with where in the source it comes from. A Plan is made before anything is fetched, and
+/// which folders a Version has - and under which names - is a fact about that Version.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Resolved {
+    pub(crate) folders: Vec<ResolvedFolder>,
+    pub(crate) files: Vec<(ClaimedFile, PathBuf)>,
 }
 
 /// What a Deployment is going to do. Produced by [`crate::Core::plan`], executed by
@@ -82,7 +96,6 @@ impl FolderDeployment {
 pub struct Plan {
     pub(crate) configuration: InstallConfiguration,
     pub(crate) folders: GameFolders,
-    pub(crate) deployments: Vec<FolderDeployment>,
     pub(crate) files: Vec<ClaimedFile>,
 }
 
@@ -171,19 +184,21 @@ impl Plan {
         }
 
         Ok(Self {
-            deployments: deployments_for(configuration),
             files: files_for(configuration),
             configuration: configuration.clone(),
             folders: folders.clone(),
         })
     }
 
-    /// The Claimed Files that do not belong to this configuration and will be removed if
-    /// they are present.
-    pub(crate) fn removed_files(&self) -> Vec<ClaimedFile> {
+    /// The Claimed Files that this Deployment does not install and that will be removed if
+    /// they are present: those of another configuration, and those the Version does not have.
+    pub(crate) fn removed_files(&self, resolved: &Resolved) -> Vec<ClaimedFile> {
         ClaimedFile::ALL
             .into_iter()
-            .filter(|file| !self.files.contains(file) && !self.generated_files().contains(file))
+            .filter(|file| {
+                !resolved.files.iter().any(|(deployed, _)| deployed == file)
+                    && !self.generated_files().contains(file)
+            })
             .collect()
     }
 
@@ -222,10 +237,11 @@ impl Plan {
     /// The Claimed Folders this Deployment will create or refresh in the game, in a fixed
     /// order. In Modpack mode that includes the Modpack itself and not the folders staged
     /// inside it.
-    pub(crate) fn deployed_folders(&self) -> Vec<ClaimedFolder> {
-        let mut folders: Vec<_> = self
-            .deployments
+    pub(crate) fn deployed_folders(&self, resolved: &Resolved) -> Vec<ClaimedFolder> {
+        let mut folders: Vec<_> = resolved
+            .folders
             .iter()
+            .map(|folder| &folder.deployment)
             .filter(|d| self.deploys_directly(d))
             .map(|d| d.claimed)
             .collect();
@@ -246,8 +262,8 @@ impl Plan {
     /// - A Modpack-mode Deployment does *not* remove the MODS folders. Inactive mods in the
     ///   Mods menu conflict with nothing, and deleting them would destroy a working install
     ///   the player may want to keep.
-    pub(crate) fn removed_folders(&self) -> Vec<ClaimedFolder> {
-        let deployed = self.deployed_folders();
+    pub(crate) fn removed_folders(&self, resolved: &Resolved) -> Vec<ClaimedFolder> {
+        let deployed = self.deployed_folders(resolved);
         ClaimedFolder::ALL
             .into_iter()
             .filter(|folder| !deployed.contains(folder))
@@ -280,56 +296,127 @@ impl Plan {
 /// component - because it deploys nothing from the Installation Source at all: its Modpack
 /// is the player's own mods alone. 43 Civs has nothing to apply to without `(1)`, whose DLL
 /// it changes, so it is ignored there.
-pub(crate) fn deployments_for(configuration: &InstallConfiguration) -> Vec<FolderDeployment> {
+///
+/// The rows are the same for every Version; what fills them is the `layout`'s, after that
+/// era's own script ([`SourceLayout`]). Before 2.0 a Vox Populi install is eight mods, and
+/// with or without EUI the interface Lua is `(6a)`'s or `(6b)`'s alone, so `(1)` and `(2)`
+/// always lose theirs. 43 Civs is not offered for those Versions at all
+/// ([`refused_for`]).
+pub(crate) fn deployments_for(
+    configuration: &InstallConfiguration,
+    layout: SourceLayout,
+) -> Vec<FolderDeployment> {
     let eui = match configuration.flavor {
         Flavor::VoxPopuli { eui } => eui,
         Flavor::CommunityPatch => Eui::Disabled,
         Flavor::OwnModsOnly => return Vec::new(),
     };
-    // With EUI on, `(3a)` supplies the Lua for `(1)` and `(2)`, so theirs is left behind.
-    let base_selection = match eui {
-        Eui::Enabled => SourceSelection::Without(LUA),
-        Eui::Disabled => SourceSelection::Everything,
+    let vox_populi = matches!(configuration.flavor, Flavor::VoxPopuli { .. });
+    // With EUI on, `(3a)` supplies the Lua for `(1)` and `(2)`, so theirs is left behind - and
+    // before 2.0 the interface mods supply it either way.
+    let base_selection = match (eui, layout) {
+        (Eui::Enabled, _) => SourceSelection::Without(LUA),
+        (Eui::Disabled, SourceLayout::ModBuddyProjects) if vox_populi => {
+            SourceSelection::Without(LUA)
+        }
+        (Eui::Disabled, _) => SourceSelection::Everything,
+    };
+    let deploy = |claimed: ClaimedFolder, selection: SourceSelection| FolderDeployment {
+        claimed,
+        selection,
+        sources: layout.sources_of(claimed),
+        required: true,
+    };
+    // What only some Releases of the layout have: deployed when this one does.
+    let deploy_if_there = |claimed: ClaimedFolder| FolderDeployment {
+        required: false,
+        ..deploy(claimed, SourceSelection::Everything)
     };
 
     // Every Flavor left includes the Community Patch - Vox Populi implies it.
-    let mut deployments = vec![at_own_name(
+    let mut deployments = vec![deploy(
         ClaimedFolder::CommunityPatch,
         base_selection.clone(),
     )];
 
-    if let Flavor::VoxPopuli { .. } = configuration.flavor {
-        deployments.push(at_own_name(ClaimedFolder::VoxPopuli, base_selection));
-        // Squads and VPUI come with Vox Populi and are never a user-facing choice.
-        deployments.push(at_own_name(
-            ClaimedFolder::SquadsForVoxPopuli,
-            SourceSelection::Everything,
-        ));
-        deployments.push(at_own_name(
-            ClaimedFolder::Vpui,
-            SourceSelection::Everything,
-        ));
+    if vox_populi {
+        deployments.push(deploy(ClaimedFolder::VoxPopuli, base_selection));
+        // What comes with Vox Populi and is never a user-facing choice.
+        match layout {
+            SourceLayout::Current => {
+                deployments.push(deploy(
+                    ClaimedFolder::SquadsForVoxPopuli,
+                    SourceSelection::Everything,
+                ));
+                deployments.push(deploy(ClaimedFolder::Vpui, SourceSelection::Everything));
+            }
+            SourceLayout::InstallerFiles => {
+                for claimed in [
+                    ClaimedFolder::SquadsForVoxPopuli,
+                    ClaimedFolder::PromotionIcons,
+                    ClaimedFolder::PromotionTree,
+                    ClaimedFolder::Vpui,
+                ] {
+                    deployments.push(deploy_if_there(claimed));
+                }
+            }
+            SourceLayout::ModBuddyProjects => {
+                for claimed in [
+                    ClaimedFolder::CityStateDiplomacy,
+                    ClaimedFolder::CivIvDiplomaticFeatures,
+                    ClaimedFolder::MoreLuxuries,
+                    ClaimedFolder::PromotionIcons,
+                    ClaimedFolder::PromotionTree,
+                ] {
+                    deployments.push(deploy(claimed, SourceSelection::Everything));
+                }
+                if eui == Eui::Disabled {
+                    deployments.push(deploy(
+                        ClaimedFolder::NoEuiCompatibilityFiles,
+                        SourceSelection::Everything,
+                    ));
+                }
+            }
+        }
     }
 
     if eui == Eui::Enabled {
-        deployments.push(at_own_name(
+        deployments.push(deploy(
             ClaimedFolder::EuiCompatibilityFiles,
             SourceSelection::Everything,
         ));
-        deployments.push(at_own_name(
-            ClaimedFolder::UiBc1,
-            SourceSelection::Everything,
-        ));
+        deployments.push(deploy(ClaimedFolder::UiBc1, SourceSelection::Everything));
     }
 
-    if configuration.forty_three_civs == FortyThreeCivs::Enabled {
-        deployments.push(at_own_name(
+    if configuration.forty_three_civs == FortyThreeCivs::Enabled
+        && layout != SourceLayout::ModBuddyProjects
+    {
+        deployments.push(deploy(
             ClaimedFolder::FortyThreeCivsCommunityPatch,
             SourceSelection::Only(FORTY_THREE_CIVS_FILES),
         ));
     }
 
     deployments
+}
+
+/// Why `configuration` cannot be installed from a Version of `layout`, if it cannot.
+///
+/// 43 Civs before 2.0 was a mod with a folder per interface and its own map script for the
+/// Community Patch alone, put together by hand at release time; nothing here reproduces that.
+pub(crate) fn refused_for(
+    configuration: &InstallConfiguration,
+    layout: SourceLayout,
+) -> Option<InstallError> {
+    let refused = layout == SourceLayout::ModBuddyProjects
+        && configuration.forty_three_civs == FortyThreeCivs::Enabled
+        && configuration.flavor.includes_community_patch();
+    refused.then(|| InstallError::UnsupportedConfiguration {
+        message: "43 Civs is not available for versions before 2.0, which packaged it \
+                  differently. Turn 43 Civs off, or pick version 2.0 or later."
+            .to_owned(),
+        detail: "43 Civs with a ModBuddy-projects (1.x) source".to_owned(),
+    })
 }
 
 /// The Claimed Files this configuration installs.
@@ -341,13 +428,4 @@ fn files_for(configuration: &InstallConfiguration) -> Vec<ClaimedFile> {
         Flavor::VoxPopuli { .. } => vec![ClaimedFile::VpuiTips],
         Flavor::CommunityPatch | Flavor::OwnModsOnly => Vec::new(),
     }
-}
-
-/// A Claimed Folder filled from the folder of the same name at the source root.
-///
-/// That is every one of them: the DLC folders `VPUI` and `UI_bc1` sit at the repository root
-/// beside the mod folders, not under a `DLC` directory. "The same name" means any of the names
-/// that folder has gone by - which one a Version uses is settled when the source is in hand.
-fn at_own_name(claimed: ClaimedFolder, selection: SourceSelection) -> FolderDeployment {
-    FolderDeployment { claimed, selection }
 }

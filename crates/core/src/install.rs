@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 
 use crate::BUILT_DLL_FILE_NAME;
 use crate::boundaries::{
-    BuildRequest, LuaJitBuildRequest, MaterializedSource, ModpackAssembler, SourceProvider,
-    ToolchainRunner,
+    BoundaryError, BuildRequest, LuaJitBuildRequest, MaterializedSource, ModpackAssembler,
+    SourceProvider, ToolchainRunner,
 };
 use crate::claimed::{ClaimedFile, ClaimedFolder, GameFolders};
 use crate::completion::ManagedModinfo;
 use crate::configuration::{DllSource, InstallConfiguration};
 use crate::error::{InstallError, SourceItem};
 use crate::fingerprint::{BuildFingerprint, DllProvenance, FINGERPRINT_FILE_NAME, fnv1a64_of_file};
-use crate::plan::Plan;
+use crate::layout::SourceLayout;
+use crate::plan::{Plan, Resolved, ResolvedFolder};
 use crate::progress::{ProgressReporter, Stage};
 use crate::replaced::{BackupStore, EngineOutcome, ReplacedFile, Restored};
 use crate::tree;
@@ -32,6 +33,8 @@ struct Built<'a> {
     modpack: Option<&'a crate::modpack::AssembledModpack>,
     /// The LuaJIT engine, when the configuration opted into it.
     luajit: Option<&'a Path>,
+    /// The Vox Populi intro, when the configuration plays it.
+    intro: Option<&'a [u8]>,
 }
 
 /// What a Deployment takes from the Installation Source: the materialized sources, the DLL
@@ -192,6 +195,13 @@ impl Core {
         plan: &Plan,
         progress: &ProgressReporter,
     ) -> Result<InstallOutcome, InstallError> {
+        // First of all: a few megabytes that fail fast, rather than after a DLL build. Before
+        // Sync like everything else, so a failed download leaves the game's movie as it was.
+        let intro = if plan.configuration.plays_the_vox_populi_intro() {
+            Some(self.fetch_vox_populi_intro(progress)?)
+        } else {
+            None
+        };
         // A Modpack of only the player's own mods takes nothing from the Installation Source:
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
@@ -237,10 +247,9 @@ impl Core {
             let source_root = from_source.as_ref().map(|from| from.root.as_path());
             let resolved = match source_root {
                 Some(root) => self.resolve_sources(plan, root)?,
-                None => Vec::new(),
+                None => Resolved::default(),
             };
             let source = from_source.as_ref().map(|from| crate::modpack::PackSource {
-                root: from.root.as_path(),
                 resolved: &resolved,
                 modinfos: &from.modinfos,
                 dll: from.dll.as_path(),
@@ -261,6 +270,7 @@ impl Core {
                 from_source: from_source.as_ref(),
                 modpack: staged_modpack.as_ref(),
                 luajit: built_luajit.as_deref(),
+                intro: intro.as_deref(),
             },
             progress,
         )
@@ -302,7 +312,9 @@ impl Core {
             Some(deployed) => deployed,
             None => match shipped_dll {
                 Some(shipped) => self.stage_shipped_dll(&shipped, progress)?,
-                None => self.build(plan, &source.root, &version_string, progress)?,
+                None => self
+                    .build(plan, &source.root, &version_string, progress)
+                    .map_err(|error| self.point_at_the_shipped_dll(plan, &source.root, error))?,
             },
         };
         Ok(FromSource {
@@ -362,28 +374,37 @@ impl Core {
         Ok(None)
     }
 
-    /// One Claimed Folder and the folder in *this* Installation Source that fills it.
+    /// What the plan deploys from *this* Installation Source, and where in it each part is.
     ///
-    /// Separate from [`crate::plan::FolderDeployment`] because the source folder's name is a
-    /// fact about the Version in hand, not about the configuration: a Plan is made before
-    /// anything is fetched, and older Versions spell some of these differently.
-    fn resolve_sources(
-        &self,
-        plan: &Plan,
-        source_root: &Path,
-    ) -> Result<Vec<(usize, PathBuf)>, InstallError> {
-        let mut resolved = Vec::new();
-        for (index, deployment) in plan.deployments.iter().enumerate() {
-            let candidates = deployment.source_candidates();
-            let found = candidates
+    /// Separate from the [`Plan`] because both are facts about the Version in hand, not about
+    /// the configuration: a Plan is made before anything is fetched, and Versions lay their
+    /// mods out differently ([`SourceLayout`]). Everything the Version must have is checked
+    /// here; what it may lack and does not have is left out, as its own installer did.
+    fn resolve_sources(&self, plan: &Plan, source_root: &Path) -> Result<Resolved, InstallError> {
+        let layout = SourceLayout::of(source_root);
+        if let Some(refusal) = crate::plan::refused_for(&plan.configuration, layout) {
+            return Err(refusal);
+        }
+        let mut resolved = Resolved::default();
+        for deployment in crate::plan::deployments_for(&plan.configuration, layout) {
+            let found = deployment
+                .sources
                 .iter()
                 .map(|name| source_root.join(name))
                 .find(|path| path.is_dir());
             let Some(path) = found else {
+                if !deployment.required {
+                    continue;
+                }
+                let expected = deployment
+                    .sources
+                    .first()
+                    .copied()
+                    .unwrap_or(deployment.claimed.folder_name());
                 return Err(InstallError::MissingInSource {
                     item: SourceItem::Folder,
-                    name: deployment.claimed.folder_name().to_owned(),
-                    path: source_root.join(deployment.claimed.folder_name()),
+                    name: expected.to_owned(),
+                    path: source_root.join(expected),
                 });
             };
             if !tree::holds_anything_selected(&path, &deployment.selection)? {
@@ -393,7 +414,25 @@ impl Core {
                     path,
                 });
             }
-            resolved.push((index, path));
+            resolved.folders.push(ResolvedFolder {
+                deployment,
+                from: path,
+            });
+        }
+        for &file in &plan.files {
+            let Some(relative) = layout.source_of_file(file) else {
+                continue;
+            };
+            let path = source_root.join(relative);
+            if path.is_file() {
+                resolved.files.push((file, path));
+            } else if !layout.file_is_optional(file) {
+                return Err(InstallError::MissingInSource {
+                    item: SourceItem::File,
+                    name: relative.to_owned(),
+                    path,
+                });
+            }
         }
         Ok(resolved)
     }
@@ -420,10 +459,11 @@ impl Core {
         // it (ADR-0014). Read from the source folder, which the copy below never carries the
         // .civ5proj into; nothing in the source is written.
         let mut modinfos = Vec::new();
-        for (index, path) in &resolved {
-            let Some(deployment) = plan.deployments.get(*index) else {
-                continue;
-            };
+        for ResolvedFolder {
+            deployment,
+            from: path,
+        } in &resolved.folders
+        {
             let Some(modinfo) = crate::completion::managed_modinfo(deployment, path, progress)?
             else {
                 continue;
@@ -444,17 +484,6 @@ impl Core {
                 )?;
             }
             modinfos.push(modinfo);
-        }
-
-        for source_path in plan.files.iter().filter_map(|file| file.source_path()) {
-            let path = source.root.join(source_path);
-            if !path.is_file() {
-                return Err(InstallError::MissingInSource {
-                    item: SourceItem::File,
-                    name: source_path.to_owned(),
-                    path,
-                });
-            }
         }
 
         progress.report(Stage::Fetch, "Mod files ready.");
@@ -481,7 +510,47 @@ impl Core {
             );
             return None;
         }
+        self.current_shipped_dll(plan, source_root, progress)
+    }
 
+    /// A failed build the player asked for, of a Version whose Shipped DLL would have done:
+    /// say so, since the way out is one checkbox. A Release older than 2.6 cannot be compiled
+    /// here at all - it predates upstream's `clang.cpp` - but always ships its DLL.
+    fn point_at_the_shipped_dll(
+        &self,
+        plan: &Plan,
+        source_root: &Path,
+        error: InstallError,
+    ) -> InstallError {
+        let InstallError::Build(failure) = &error else {
+            return error;
+        };
+        if plan.configuration.dll_source != DllSource::AlwaysCompile
+            || self
+                .current_shipped_dll(plan, source_root, &ProgressReporter::silent())
+                .is_none()
+        {
+            return error;
+        }
+        InstallError::UnsupportedConfiguration {
+            message: format!(
+                "{} {} ships its own DLL, though: untick \"Compile the DLL myself\" and it \
+                 installs with that one.",
+                failure.message(),
+                plan.configuration.source.version_label()
+            ),
+            detail: format!("build failed: {}", failure.detail()),
+        }
+    }
+
+    /// The Shipped DLL this configuration's 43-Civs setting takes, when the Version has one and
+    /// the source provider can show it is current.
+    fn current_shipped_dll(
+        &self,
+        plan: &Plan,
+        source_root: &Path,
+        progress: &ProgressReporter,
+    ) -> Option<PathBuf> {
         // Which DLL matters is the 43-Civs toggle: upstream ships the 43-civ build in
         // `(3b)` and the ordinary one in `(1)`. Either way it is deployed into `(1)`, which
         // is where `(3b)`'s modinfo hook looks for it.
@@ -489,10 +558,10 @@ impl Core {
             crate::FortyThreeCivs::Enabled => ClaimedFolder::FortyThreeCivsCommunityPatch,
             crate::FortyThreeCivs::Disabled => ClaimedFolder::CommunityPatch,
         };
-        // The folder's name is a fact about the Version in hand, exactly as it is for a
-        // Deployment - older Versions spell some of these differently.
-        let found = folder
-            .folder_names()
+        // Where that folder is is a fact about the Version in hand, exactly as it is for a
+        // Deployment - older Versions keep it elsewhere.
+        let found = SourceLayout::of(source_root)
+            .sources_of(folder)
             .iter()
             .map(|name| (*name, source_root.join(name).join(BUILT_DLL_FILE_NAME)))
             .find(|(_, path)| path.is_file());
@@ -626,6 +695,7 @@ impl Core {
             from_source,
             modpack: staged_modpack,
             luajit: built_luajit,
+            intro,
         } = *built;
         progress.report(Stage::Sync, "Installing into the game.");
 
@@ -636,11 +706,11 @@ impl Core {
         // plan then deploys nothing from it either.
         let sources = match from_source {
             Some(from) => self.resolve_sources(plan, &from.root)?,
-            None => Vec::new(),
+            None => Resolved::default(),
         };
 
         let mut removed = Vec::new();
-        for folder in plan.removed_folders() {
+        for folder in plan.removed_folders(&sources) {
             for path in folder.every_path_in(&plan.folders) {
                 if !path.exists() {
                     continue;
@@ -660,7 +730,7 @@ impl Core {
 
         // Claimed Files sit among content the installer does not own, so they are removed one
         // by one rather than with the folder around them.
-        for file in plan.removed_files() {
+        for file in plan.removed_files(&sources) {
             let path = file.path_in(&plan.folders);
             if path.exists() {
                 tree::remove_file_if_present(&path)?;
@@ -672,10 +742,7 @@ impl Core {
         }
 
         let mut deployed = Vec::new();
-        for (index, from) in sources {
-            let Some(deployment) = plan.deployments.get(index) else {
-                continue;
-            };
+        for ResolvedFolder { deployment, from } in &sources.folders {
             // In Modpack mode the MODS-target folders were staged inside the pack instead
             // of deploying here - and, deliberately, whatever is in MODS stays.
             if !plan.deploys_directly(deployment) {
@@ -692,7 +759,16 @@ impl Core {
                 }
             }
             tree::remove_if_present(&destination)?;
-            tree::copy_selected(&from, &destination, &deployment.selection)?;
+            tree::copy_selected(from, &destination, &deployment.selection)?;
+            if deployment.claimed == ClaimedFolder::UiBc1
+                && crate::layout::add_missing_eui_packages(&destination)?
+            {
+                progress.report(
+                    Stage::Sync,
+                    "This version's UI_bc1 has no EUI packages, so the installer adds them, as \
+                     its own installer did.",
+                );
+            }
             if let Some(source) = from_source {
                 crate::completion::write_completed(
                     &source.modinfos,
@@ -749,12 +825,9 @@ impl Core {
             deployed.sort_unstable();
         }
 
-        for file in &plan.files {
-            // A Flavor that takes nothing from the source plans no file from it either.
-            let (Some(source_path), Some(from)) = (file.source_path(), from_source) else {
-                continue;
-            };
-            tree::copy_file(&from.root.join(source_path), &file.path_in(&plan.folders))?;
+        // A Flavor that takes nothing from the source resolves no file from it either.
+        for (file, from) in &sources.files {
+            tree::copy_file(from, &file.path_in(&plan.folders))?;
             progress.report(Stage::Sync, format!("Installed {}.", file.file_name()));
             deployed_files.push(*file);
         }
@@ -769,7 +842,7 @@ impl Core {
         // (ADR-0006), so it happens only once everything the installer owns is already right.
         let engine = self.settle_engine(plan, built_luajit, progress)?;
         self.settle_menu_theme(plan, progress)?;
-        self.settle_opening_movie(plan, progress)?;
+        self.settle_opening_movie(plan, intro, progress)?;
 
         clear_game_cache(&plan.folders, progress)?;
 
@@ -849,17 +922,47 @@ impl Core {
         )
     }
 
-    /// Bring the game's opening movie into line with the configuration.
+    /// The Vox Populi intro, from the Installation Sources boundary.
+    ///
+    /// Checked against the intros the installer knows by length and hash before anything is
+    /// written: one it did not recognise could never be told apart from the game's own movie
+    /// again, and would be banked as the original by the next install.
+    fn fetch_vox_populi_intro(&self, progress: &ProgressReporter) -> Result<Vec<u8>, InstallError> {
+        let path = self
+            .source_provider
+            .fetch_vox_populi_intro(progress)
+            .map_err(InstallError::Fetch)?;
+        let unusable = |detail: String| {
+            InstallError::Fetch(BoundaryError::new(
+                "The downloaded Vox Populi intro is not usable. Try again, or untick the intro \
+                 swap.",
+                detail,
+            ))
+        };
+        let intro = std::fs::read(&path)
+            .map_err(|error| unusable(format!("read {}: {error}", path.display())))?;
+        if !ReplacedFile::OpeningMovie.is_a_replacement(&intro) {
+            return Err(unusable(format!(
+                "{} ({} bytes) is not an intro this installer wrote",
+                path.display(),
+                intro.len()
+            )));
+        }
+        Ok(intro)
+    }
+
+    /// Bring the game's opening movie into line with the configuration: `intro` is the Vox
+    /// Populi one when the configuration plays it.
     fn settle_opening_movie(
         &self,
         plan: &Plan,
+        intro: Option<&[u8]>,
         progress: &ProgressReporter,
     ) -> Result<(), InstallError> {
-        let wanted = plan.configuration.plays_the_vox_populi_intro();
         self.settle_carried_replacement(
             plan,
             ReplacedFile::OpeningMovie,
-            wanted.then_some(crate::replaced::VOX_POPULI_INTRO),
+            intro,
             "Installed the Vox Populi intro. Your original was saved.",
             progress,
         )

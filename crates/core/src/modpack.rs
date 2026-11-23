@@ -197,6 +197,8 @@ pub struct ExtraModScan {
     mods: Vec<ScannedMod>,
     /// The managed mods' files, for those whose source was on disk.
     managed: Vec<ManagedFiles>,
+    /// How that source lays its mods out; the current way when none was on disk.
+    layout: crate::layout::SourceLayout,
 }
 
 /// One managed mod's files as they sit at the source, by top-level entry: which entries a
@@ -240,6 +242,7 @@ impl ExtraModScan {
         Self {
             mods,
             managed: Vec::new(),
+            layout: crate::layout::SourceLayout::Current,
         }
     }
 
@@ -248,9 +251,11 @@ impl ExtraModScan {
         let Some(source_root) = source_root else {
             return self;
         };
+        let layout = crate::layout::SourceLayout::of(source_root);
+        self.layout = layout;
         for claimed in ClaimedFolder::ALL {
-            let folder = claimed
-                .folder_names()
+            let folder = layout
+                .sources_of(claimed)
                 .iter()
                 .map(|name| source_root.join(name))
                 .find(|folder| folder.is_dir());
@@ -281,7 +286,7 @@ impl ExtraModScan {
     /// The managed mods `configuration` deploys whose files are known, with the parts of them
     /// it takes. By reference: this runs every frame, and these lists are long.
     fn managed_carriers(&self, configuration: &InstallConfiguration) -> Vec<Carrier<'_>> {
-        crate::plan::deployments_for(configuration)
+        crate::plan::deployments_for(configuration, self.layout)
             .iter()
             .filter_map(|deployment| {
                 let scanned = self
@@ -541,7 +546,11 @@ impl Selection {
         if configuration.flavor.includes_community_patch() {
             selection.add_targets(&COMMUNITY_PATCH_BRINGS);
         }
-        for deployment in crate::plan::deployments_for(configuration) {
+        // The current layout's: the offer cannot know which Version's mods it is about, and
+        // an older one brings no mod a player's own could need that a current one lacks.
+        for deployment in
+            crate::plan::deployments_for(configuration, crate::layout::SourceLayout::Current)
+        {
             let claimed = deployment.claimed;
             selection
                 .mod_ids
@@ -1029,11 +1038,10 @@ pub(crate) struct AssembledModpack {
 /// What a Modpack takes from the Installation Source. None of it for a Flavor that takes
 /// nothing from there: the pack is then the player's own mods alone, on the bare game.
 pub(crate) struct PackSource<'a> {
-    pub(crate) root: &'a Path,
-    /// [`crate::Core`]'s resolve of the plan's deployments against `root` - the same list Sync
+    /// [`crate::Core`]'s resolve of the plan's deployments against the source - the same list Sync
     /// uses, so what lands inside the Modpack is exactly what a Mods-mode Deployment would have
     /// put in MODS.
-    pub(crate) resolved: &'a [(usize, PathBuf)],
+    pub(crate) resolved: &'a crate::plan::Resolved,
     /// The managed mods' `.modinfo` files as deployed - completed from their `.civ5proj` where
     /// needed (ADR-0014) - written over each copy before anything reads it.
     pub(crate) modinfos: &'a [ManagedModinfo],
@@ -1062,12 +1070,9 @@ pub(crate) fn assemble(
     let mods_dir = stage.join("Mods");
     let mut staged_mods = Vec::new();
     let (resolved, modinfos) = source.as_ref().map_or((&[][..], &[][..]), |source| {
-        (source.resolved, source.modinfos)
+        (&source.resolved.folders[..], source.modinfos)
     });
-    for (index, from) in resolved {
-        let Some(deployment) = plan.deployments.get(*index) else {
-            continue;
-        };
+    for crate::plan::ResolvedFolder { deployment, from } in resolved {
         if plan.deploys_directly(deployment) {
             continue;
         }
@@ -1195,12 +1200,12 @@ pub(crate) fn assemble(
     // labels (or hold an older Version's). Bake the selected source's Claimed Files into
     // the dump too: distributing the DLC must not depend on the creator's Text folder.
     // Apply these before mod actions, as the game does, so modmods can override them.
-    let mut updates: Vec<PathBuf> = match source.as_ref().map(|source| source.root) {
-        Some(source_root) => plan
+    let mut updates: Vec<PathBuf> = match &source {
+        Some(source) => source
+            .resolved
             .files
             .iter()
-            .filter_map(|file| file.source_path())
-            .map(|source_path| source_root.join(source_path))
+            .map(|(_, from)| from.clone())
             .collect(),
         None => Vec::new(),
     };

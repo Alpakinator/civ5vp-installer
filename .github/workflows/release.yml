@@ -58,12 +58,13 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
-        run: cargo build --release --locked -p civ5vp-installer
+        run: cargo build --profile dist --locked -p civ5vp-installer
       - uses: actions/upload-artifact@v4
         with:
           name: civ5vp-installer-linux-x86_64
-          path: target/release/civ5vp-installer
+          path: target/dist/civ5vp-installer
 
   windows:
     runs-on: windows-latest
@@ -87,12 +88,13 @@ jobs:
         run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --no-fail-fast
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
-        run: cargo build --release --locked -p civ5vp-installer
+        run: cargo build --profile dist --locked -p civ5vp-installer
       - uses: actions/upload-artifact@v4
         with:
           name: civ5vp-installer-windows-x86_64
-          path: target/release/civ5vp-installer.exe
+          path: target/dist/civ5vp-installer.exe
 
   # Publishing is its own job, and it needs both builds.
   #

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use civ5vp_core::{AppDataStore, Core};
-use civ5vp_sources::{InstallationSources, LuaJitCache, UPSTREAM_URL, UpstreamCache};
+use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, UPSTREAM_URL, UpstreamCache};
 use civ5vp_toolchain::BootstrappedToolchain;
 
 /// A Core over the real boundaries, everything installer-owned inside the App Data Store.
@@ -25,8 +25,9 @@ pub fn core_at(root: &Path) -> Core {
     // and have different lifetimes, and the Upstream Cache empties its working tree on every
     // Version switch.
     let luajit = LuaJitCache::new(root.join("luajit-cache"));
+    let intro = IntroCache::new(root.join("intro-cache"));
     Core::new(
-        Box::new(InstallationSources::new(upstream, luajit)),
+        Box::new(InstallationSources::new(upstream, luajit, intro)),
         Box::new(BootstrappedToolchain::new(root.join("toolchain-cache"))),
         Box::new(civ5vp_modpack::SqliteModpackAssembler::new()),
         root.to_path_buf(),

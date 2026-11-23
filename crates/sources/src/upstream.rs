@@ -178,20 +178,90 @@ impl UpstreamCache {
             }
         };
 
-        let current = last_touched == commit;
+        if last_touched == commit {
+            progress.report(
+                Stage::Fetch,
+                format!("{} ships the DLL it was released with.", target.label),
+            );
+            return Ok(true);
+        }
+        Ok(self.unchanged_since_a_release(&target.label, &last_touched, &commit, progress))
+    }
+
+    /// Whether a DLL last refreshed at `last_touched`, an earlier commit, is still the one the
+    /// code at `commit` builds: refreshed at a Release, and no DLL source changed since.
+    ///
+    /// Upstream sometimes releases without refreshing the DLL - `Release-1.3.1` and `1.3.2`
+    /// changed only Lua and SQL after `1.3`, and carry 1.3's - and before 2.6 nothing can be
+    /// compiled, so the narrower question alone would leave them uninstallable. Only a
+    /// Release's DLL counts: one committed between Releases may have been built from changes
+    /// never committed. Anything that cannot be settled - the API unreachable, a diff too long
+    /// to see whole - answers no, and the DLL is compiled, as before (ADR-0001).
+    fn unchanged_since_a_release(
+        &self,
+        label: &str,
+        last_touched: &str,
+        commit: &str,
+        progress: &ProgressReporter,
+    ) -> bool {
+        let short = &last_touched[..last_touched.len().min(12)];
+        let stale = |why: &str| {
+            progress.report(
+                Stage::Fetch,
+                format!("{label}'s checked-in DLL was last changed in {short}{why}."),
+            );
+            false
+        };
+        match self.dll_sources_changed(last_touched, commit) {
+            Ok(false) => {}
+            Ok(true) => return stale(", and the game code has changed since"),
+            Err(_) => return stale(" - what changed since could not be checked"),
+        }
+        let release = match self.release_at(last_touched) {
+            Ok(Some(release)) => release,
+            Ok(None) => return stale(", which is not a Release"),
+            Err(_) => return stale(" - whether that is a Release could not be checked"),
+        };
         progress.report(
             Stage::Fetch,
-            if current {
-                format!("{} ships the DLL it was released with.", target.label)
-            } else {
-                format!(
-                    "{}'s checked-in DLL was last changed in {}.",
-                    target.label,
-                    &last_touched[..last_touched.len().min(12)]
-                )
-            },
+            format!(
+                "{label} ships the DLL of {release}, and no game code has changed since - \
+                 using it."
+            ),
         );
-        Ok(current)
+        true
+    }
+
+    /// Whether any DLL source differs between `base` and `head`, by GitHub's compare. One call;
+    /// the Upstream Cache holds one commit and cannot diff two.
+    fn dll_sources_changed(&self, base: &str, head: &str) -> Result<bool, SourceError> {
+        let url = format!(
+            "{}/compare/{base}...{head}?per_page=1",
+            self.repository_api("checking whether the DLL is up to date")?
+        );
+        let unreachable = |detail: String| SourceError::UpstreamUnreachable {
+            url: url.clone(),
+            detail,
+        };
+        let mut response = ureq::get(&url)
+            // GitHub's API refuses requests without a User-Agent.
+            .header("User-Agent", "civ5vp-installer")
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|error| unreachable(error.to_string()))?;
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|error| unreachable(error.to_string()))?;
+        compare_changes_dll_sources(&body).map_err(unreachable)
+    }
+
+    /// The Release tag on `commit`, if it carries one.
+    fn release_at(&self, commit: &str) -> Result<Option<String>, SourceError> {
+        Ok(self.advertised_refs()?.into_iter().find_map(|(name, id)| {
+            let tag = name.strip_prefix("refs/tags/")?;
+            (id == commit && tag.starts_with("Release-")).then(|| tag.to_owned())
+        }))
     }
 
     /// The newest commit at or before `commit` that changed `dll_path`, if any.
@@ -427,9 +497,7 @@ impl UpstreamCache {
         let remote = repo
             .remote_at(self.url.as_str())
             .map_err(|err| self.unreachable(&err))?;
-        let connection = remote
-            .connect(Direction::Fetch)
-            .map_err(|err| self.unreachable(&err))?;
+        let connection = crate::https::connect(&remote).map_err(|err| self.unreachable(&err))?;
         // Without this the remote is asked only for `refs/tags/`, because a remote with no
         // refspecs still carries the implicit "fetch all tags" one and its prefix is used to
         // filter the listing. The picker needs `master` as well.
@@ -463,12 +531,7 @@ impl UpstreamCache {
     /// the commit that refreshes both DLLs - and because the alternative is telling a player
     /// who picked a Release that they now owe a gigabyte of build tools.
     fn is_a_release_commit(&self, commit: &str) -> Result<bool, SourceError> {
-        Ok(self.advertised_refs()?.iter().any(|(name, id)| {
-            id == commit
-                && name
-                    .strip_prefix("refs/tags/")
-                    .is_some_and(|tag| tag.starts_with("Release-"))
-        }))
+        Ok(self.release_at(commit)?.is_some())
     }
 
     fn open_or_init(&self) -> Result<gix::Repository, SourceError> {
@@ -515,9 +578,7 @@ impl UpstreamCache {
             // every Version would drag in a snapshot per tag.
             .with_fetch_tags(Tags::None);
 
-        let connection = remote
-            .connect(Direction::Fetch)
-            .map_err(|err| self.unreachable(&err))?;
+        let connection = crate::https::connect(&remote).map_err(|err| self.unreachable(&err))?;
         let prepared = connection
             .prepare_fetch(
                 gix::progress::Discard,
@@ -665,6 +726,52 @@ fn first_commit_sha(body: &str) -> Option<String> {
     Some(sha.to_owned())
 }
 
+/// The most files GitHub's compare lists; a diff with this many may have more it leaves out.
+const COMPARE_FILE_LIMIT: usize = 300;
+
+/// The most commits GitHub's compare lists.
+const COMPARE_COMMIT_LIMIT: u64 = 250;
+
+/// Whether a GitHub compare response shows a change to any DLL source - a file under
+/// [`civ5vp_core::DLL_SOURCE_INPUT_ROOTS`], before or after a rename.
+///
+/// Anything short of the whole diff, seen and clean, is a change: a head that is not simply
+/// ahead of the base, a range longer than the response lists, a file list at its cap. The
+/// cost of a wrong yes is a compile; of a wrong no, a DLL built from other code.
+fn compare_changes_dll_sources(body: &str) -> Result<bool, String> {
+    let parsed: serde_json::Value = serde_json::from_str(body)
+        .map_err(|error| format!("compare response was not JSON: {error}"))?;
+    let status = parsed.get("status").and_then(|status| status.as_str());
+    let files = parsed
+        .get("files")
+        .and_then(|files| files.as_array())
+        .ok_or_else(|| "compare response had no files list".to_owned())?;
+    let commits = parsed
+        .get("total_commits")
+        .and_then(|total| total.as_u64())
+        .ok_or_else(|| "compare response had no commit count".to_owned())?;
+    if !matches!(status, Some("ahead" | "identical"))
+        || commits > COMPARE_COMMIT_LIMIT
+        || files.len() >= COMPARE_FILE_LIMIT
+    {
+        return Ok(true);
+    }
+    let is_dll_source = |path: &str| {
+        civ5vp_core::DLL_SOURCE_INPUT_ROOTS.iter().any(|root| {
+            path == *root
+                || path
+                    .strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    };
+    Ok(files.iter().any(|file| {
+        ["filename", "previous_filename"]
+            .iter()
+            .filter_map(|key| file.get(*key).and_then(|path| path.as_str()))
+            .any(is_dll_source)
+    }))
+}
+
 /// Percent-encode one query-string value.
 ///
 /// Written out rather than pulled in: the paths that go through it are mod folder names, and
@@ -720,7 +827,88 @@ fn parse_compare(
 // The crate-level deny is for code the UI can reach; tests may unwrap.
 #[allow(clippy::unwrap_used)]
 mod shipped_dll_tests {
-    use super::{first_commit_sha, percent_encode};
+    use super::{compare_changes_dll_sources, first_commit_sha, percent_encode};
+
+    fn compare(status: &str, commits: u64, files: &[&str]) -> String {
+        let files: Vec<String> = files
+            .iter()
+            .map(|file| format!(r#"{{"filename": "{file}", "status": "modified"}}"#))
+            .collect();
+        format!(
+            r#"{{"status": "{status}", "total_commits": {commits}, "files": [{}]}}"#,
+            files.join(",")
+        )
+    }
+
+    /// 1.3 to 1.3.2, in short: Lua, SQL and text, no game code. The DLL 1.3 shipped is 1.3.2's.
+    #[test]
+    fn mod_files_alone_leave_the_dll_current() {
+        let body = compare(
+            "ahead",
+            7,
+            &[
+                "(1) Community Patch/LUA/CityView.lua",
+                "(2) Vox Populi/Balance Changes/Units.sql",
+                "CvGameCoreDLL_Expansion2.txt",
+                "README.md",
+            ],
+        );
+        assert_eq!(compare_changes_dll_sources(&body), Ok(false));
+    }
+
+    #[test]
+    fn any_change_under_a_dll_source_root_is_a_change() {
+        for file in [
+            "CvGameCoreDLL_Expansion2/CvUnit.cpp",
+            "CvGameCoreDLLUtil/include/CustomModsGlobal.h",
+            "FirePlace/lib/FireWorksWin32.obj",
+            "clang.cpp",
+        ] {
+            let body = compare("ahead", 1, &["(2) Vox Populi/a.sql", file]);
+            assert_eq!(compare_changes_dll_sources(&body), Ok(true), "{file}");
+        }
+    }
+
+    /// A file moved out of the game code took something out of the build.
+    #[test]
+    fn a_file_renamed_out_of_the_dll_sources_is_a_change() {
+        let body = r#"{"status": "ahead", "total_commits": 1, "files": [
+            {"filename": "Attic/CvOld.cpp", "previous_filename": "CvGameCoreDLL_Expansion2/CvOld.cpp",
+             "status": "renamed"}]}"#;
+        assert_eq!(compare_changes_dll_sources(body), Ok(true));
+    }
+
+    /// What the response cannot show whole is not shown clean.
+    #[test]
+    fn a_diff_not_seen_whole_is_a_change() {
+        let many: Vec<String> = (0..300)
+            .map(|n| format!("(2) Vox Populi/{n}.sql"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            compare_changes_dll_sources(&compare("ahead", 9, &many)),
+            Ok(true)
+        );
+        assert_eq!(
+            compare_changes_dll_sources(&compare("ahead", 251, &[])),
+            Ok(true)
+        );
+        assert_eq!(
+            compare_changes_dll_sources(&compare("diverged", 1, &[])),
+            Ok(true)
+        );
+        assert_eq!(
+            compare_changes_dll_sources(&compare("behind", 1, &[])),
+            Ok(true)
+        );
+    }
+
+    /// A rate-limit refusal, an error page: no answer at all, not a clean one.
+    #[test]
+    fn a_body_that_is_no_compare_is_an_error() {
+        assert!(compare_changes_dll_sources(r#"{"message": "API rate limit exceeded"}"#).is_err());
+        assert!(compare_changes_dll_sources("<html>502</html>").is_err());
+    }
 
     /// One entry, which is all `per_page=1` ever returns: the newest commit at or before the
     /// queried ref that touched the queried path.

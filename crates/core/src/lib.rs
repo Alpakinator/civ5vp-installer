@@ -32,6 +32,7 @@ mod detect;
 mod error;
 mod fingerprint;
 mod install;
+mod layout;
 mod md5;
 mod modinfo;
 mod modpack;
@@ -60,7 +61,9 @@ pub use detect::{
     validate_game_installation,
 };
 pub use error::{GameFolderProblem, InstallError, SourceItem};
-pub use fingerprint::{DllProvenance, dll_source_identity, label_in_sidecar};
+pub use fingerprint::{
+    DLL_SOURCE_INPUT_ROOTS, DllProvenance, dll_source_identity, label_in_sidecar,
+};
 pub use install::{Core, InstallOutcome, UninstallOutcome};
 pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};
 pub use plan::Plan;

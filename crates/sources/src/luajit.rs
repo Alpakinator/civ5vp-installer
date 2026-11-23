@@ -143,9 +143,8 @@ impl LuaJitCache {
             // a snapshot of its own.
             .with_fetch_tags(Tags::None);
 
-        let connection = remote
-            .connect(Direction::Fetch)
-            .map_err(|error| self.unreachable(&error))?;
+        let connection =
+            crate::https::connect(&remote).map_err(|error| self.unreachable(&error))?;
         let prepared = connection
             .prepare_fetch(
                 gix::progress::Discard,

@@ -15,12 +15,14 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use civ5vp_core::{ProgressReporter, Stage};
 use sha2::{Digest, Sha256};
 
 use crate::disc::{self, Disc};
-use crate::download::{ByteSource, fetch_member, hash_file};
+use crate::download::{ByteSource, MEMBER_CONNECTIONS, fetch_member, hash_file};
 use crate::error::{ToolchainError, io_error, missing_member};
 use crate::pinned::{IsoMember, PinnedDownload, PinnedMember, member_cache_name};
 
@@ -82,10 +84,12 @@ impl StagedMembers {
     }
 }
 
-/// Fetch whatever is missing, one windowed download at a time.
+/// Fetch whatever is missing: [`MEMBER_CONNECTIONS`] windowed downloads at a time, largest
+/// first, so the longest one is not left running alone at the end.
 ///
 /// Idempotent: a member already present and verified costs nothing, so an interrupted
-/// bootstrap picks up where it stopped.
+/// bootstrap picks up where it stopped. The first failure stops new members from starting;
+/// the ones already under way finish, and are kept for the retry.
 pub fn fetch_missing(
     source: &dyn ByteSource,
     image: &PinnedDownload,
@@ -106,6 +110,7 @@ pub fn fetch_missing(
         ),
     );
 
+    let mut jobs: Vec<(&PinnedMember, String)> = Vec::new();
     for member in members {
         let pieces = member.files().count();
         for (index, file) in member.files().enumerate() {
@@ -116,10 +121,39 @@ pub fn fetch_missing(
             } else {
                 format!("the {} ({} of {pieces})", member.label, index + 1)
             };
-            fetch_member(source, image, file, &label, into, progress)?;
+            jobs.push((file, label));
         }
     }
-    Ok(StagedMembers::new(into.to_path_buf()))
+    jobs.sort_by_key(|(file, _)| std::cmp::Reverse(file.bytes));
+
+    let next = AtomicUsize::new(0);
+    let failure: Mutex<Option<ToolchainError>> = Mutex::new(None);
+    let failed = || failure.lock().map_or(true, |slot| slot.is_some());
+    std::thread::scope(|scope| {
+        for _ in 0..MEMBER_CONNECTIONS.min(jobs.len()) {
+            scope.spawn(|| {
+                while !failed() {
+                    let Some((file, label)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    if let Err(error) = fetch_member(source, image, file, label, into, progress) {
+                        if let Ok(mut slot) = failure.lock() {
+                            slot.get_or_insert(error);
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    match failure.into_inner() {
+        Ok(None) => Ok(StagedMembers::new(into.to_path_buf())),
+        Ok(Some(error)) => Err(error),
+        Err(_) => Err(ToolchainError::new(
+            "The Windows SDK download stopped unexpectedly. Try again.",
+            "a member download thread panicked",
+        )),
+    }
 }
 
 /// Read the members out of a whole disc image on disk, and then remove the image.

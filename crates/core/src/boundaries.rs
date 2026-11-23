@@ -146,6 +146,15 @@ pub trait SourceProvider: Send + Sync {
     /// Only called when the configuration opts into the LuaJIT engine, so a player on the
     /// stock engine never fetches it. Returns the directory holding `src/` and `dynasm/`.
     fn materialize_luajit(&self, progress: &ProgressReporter) -> Result<PathBuf, BoundaryError>;
+
+    /// The Vox Populi intro this build writes over the game's opening movie, downloaded if it
+    /// is not cached yet - the one encoding this platform's game plays (ADR-0009).
+    ///
+    /// Only called when the configuration plays the intro, so the player who leaves it
+    /// unticked never downloads it. Returns the file; the Core reads it, and refuses one it
+    /// does not recognise as an installer intro.
+    fn fetch_vox_populi_intro(&self, progress: &ProgressReporter)
+    -> Result<PathBuf, BoundaryError>;
 }
 
 /// What the Core asks the toolchain runner to compile.

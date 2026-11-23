@@ -88,9 +88,11 @@ use civ5vp_core::{BuildConfiguration, FortyThreeCivs};
 /// the program is not whole, and that assumption breaking is the exact shape of the bug that
 /// cost this project its inlining in the first place.
 ///
-/// The cost is link time - a full build went from about 1:40-2:00 to 2:23, and it falls on
+/// The cost is link time - a full build went from about 1:40-2:00 to 2:23, and it fell on
 /// every rebuild, not just the first install, because the link runs even when one file
-/// changed. Thirty seconds a build against 9% of every AI turn, forever.
+/// changed. Thirty seconds a build against 9% of every AI turn, forever. Since lld's ThinLTO
+/// cache (`build/mod.rs`) a rebuild after a few edited sources links in about a second, and a
+/// full build takes 1:50 (5.4.8.177, 2026-11-19).
 pub const DEFAULT_RELEASE_OPTIMISATION: [&str; 3] = ["/Ox", "/Ob2", "-flto=thin"];
 
 /// The Release link-time optimisation flags the reference build proved, and today's default.

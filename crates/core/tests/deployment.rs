@@ -531,7 +531,7 @@ fn with_a_stock_opening_movie(game: &GameFixture) -> PathBuf {
     movie
 }
 
-/// The intro the installer carries, read from the repository rather than from the Core: the
+/// The intro the installer downloads, read from the repository rather than from the Core: the
 /// test is that the game ends up with this file, not with whatever the Core says it is.
 /// The intro this platform's build writes: the WMV on Windows, the WebM Proton can play
 /// everywhere else (ADR-0009).
@@ -603,6 +603,42 @@ fn the_vox_populi_intro_replaces_the_opening_movie_and_uninstall_puts_it_back() 
         std::fs::read(&movie).expect("the movie"),
         before,
         "Uninstall restores the game's own movie byte for byte"
+    );
+}
+
+/// A download the Core does not recognise as one of its intros stops the install before the
+/// game is touched: written, it could never be told apart from the game's own movie again.
+#[test]
+fn an_intro_download_that_is_not_an_installer_intro_is_refused_before_the_game_is_touched() {
+    let game = GameFixture::new();
+    let movie = with_a_stock_opening_movie(&game);
+    let files_before = game.files();
+    let stranger = game.work_dir().join("downloaded-intro.wmv");
+    std::fs::create_dir_all(game.work_dir()).expect("the work dir");
+    std::fs::write(&stranger, b"a movie, but not the installer's").expect("the stranger");
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo()).with_intro(stranger)),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    );
+
+    let plan = core
+        .plan(&with_the_vox_populi_intro(), &game.folders())
+        .expect("a plan");
+    let error = core
+        .execute(&plan, &ProgressReporter::silent())
+        .expect_err("the install stops");
+
+    assert!(
+        error.user_message().contains("intro"),
+        "{}",
+        error.user_message()
+    );
+    assert_eq!(game.files(), files_before, "nothing was deployed");
+    assert_eq!(
+        std::fs::read(&movie).expect("the movie"),
+        b"Brave New World's own opening movie"
     );
 }
 

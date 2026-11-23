@@ -120,6 +120,18 @@ impl SourceProvider for DirectorySourceProvider {
         progress.report(Stage::Fetch, "Using a placeholder LuaJIT source tree.");
         placeholder_luajit_source()
     }
+
+    /// Refused, like the Upstream Cache: the intro is a download, and the shipped binary no
+    /// longer carries a copy to stand in for it.
+    fn fetch_vox_populi_intro(
+        &self,
+        _progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        Err(BoundaryError::new(
+            "The Vox Populi intro is downloaded, and this preview does not download anything.",
+            "placeholder provider: no intro",
+        ))
+    }
 }
 
 /// An empty stand-in for the pinned LuaJIT checkout: the two directories the build looks for

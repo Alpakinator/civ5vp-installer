@@ -138,15 +138,8 @@ impl ToolchainBootstrap {
         // survive, so a retry does not pay for the bytes twice.
         self.cache.discard_partial_state()?;
 
+        let started = std::time::Instant::now();
         let downloads = self.cache.downloads_dir();
-        let sdk = members::fetch_missing(
-            self.source.as_ref(),
-            &self.sdk_iso,
-            self.sdk_members,
-            &downloads.join(SDK_MEMBERS_DIR),
-            progress,
-        )?;
-
         let Some(llvm) = self.llvm else {
             return Err(ToolchainError::new(
                 "The installer does not have a compiler for this kind of computer, so it \
@@ -158,18 +151,45 @@ impl ToolchainBootstrap {
                 ),
             ));
         };
-        let llvm_archive = fetch(self.source.as_ref(), &llvm.download, &downloads, progress)?;
 
+        // The Windows SDK and the compiler come from different servers and are held back by
+        // different things: the SDK by the Wayback Machine's long wait before each answer, the
+        // compiler by bandwidth. Fetched and unpacked side by side, most of the SDK's waiting
+        // hides behind the compiler's download, and each unpacks as soon as it has arrived.
+        //
+        // A failure on one side does not stop the other: what it downloads is verified and
+        // kept, so the retry the error asks for does not pay for those bytes again.
         let sdk_root = self.cache.sdk_root();
-        let counts = extract::extract_members(&sdk, self.sdk_members, &sdk_root, progress)?;
-
-        progress.report(Stage::Build, "Unpacking the compiler.");
-        tarball::extract_llvm(
-            &llvm_archive,
-            llvm.archive_root,
-            &self.cache.llvm_root(),
-            progress,
-        )?;
+        let (sdk, compiler) = std::thread::scope(|scope| {
+            let sdk = scope.spawn(|| {
+                let staged = members::fetch_missing(
+                    self.source.as_ref(),
+                    &self.sdk_iso,
+                    self.sdk_members,
+                    &downloads.join(SDK_MEMBERS_DIR),
+                    progress,
+                )?;
+                extract::extract_members(&staged, self.sdk_members, &sdk_root, progress)
+            });
+            let compiler = fetch(self.source.as_ref(), &llvm.download, &downloads, progress)
+                .and_then(|archive| {
+                    progress.report(Stage::Build, "Unpacking the compiler.");
+                    tarball::extract_llvm(
+                        &archive,
+                        llvm.archive_root,
+                        &self.cache.llvm_root(),
+                        progress,
+                    )
+                });
+            (sdk.join(), compiler)
+        });
+        let counts = sdk.map_err(|_| {
+            ToolchainError::new(
+                "The Windows SDK could not be set up. Try again.",
+                "the SDK download and unpack thread panicked",
+            )
+        })??;
+        compiler?;
 
         // The compiler will not start without this, so it goes in before anything tries to run
         // it. Inside the compiler's own `lib/`, which its `RUNPATH: $ORIGIN/../lib` already
@@ -211,9 +231,10 @@ impl ToolchainBootstrap {
         progress.report(
             Stage::Build,
             format!(
-                "Build tools ready - {} files unpacked ({} MB).",
+                "Build tools ready - {} files unpacked ({} MB) in {}.",
                 counts.files_written,
-                counts.bytes_written / (1024 * 1024)
+                counts.bytes_written / (1024 * 1024),
+                crate::download::human_duration(started.elapsed())
             ),
         );
 

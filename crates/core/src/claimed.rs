@@ -121,6 +121,24 @@ pub enum ClaimedFolder {
     EuiCompatibilityFiles,
     FortyThreeCivsCommunityPatch,
     SquadsForVoxPopuli,
+    /// The mods older Versions ship beside `(1)` and `(2)` that later ones folded into `(2)`
+    /// or dropped. Claimed even by an install of a Version that does not have them, as the
+    /// official installer deletes them on every install: a player coming from an old Version
+    /// must not keep, say, the old City-State Diplomacy mod active beside a newer Vox Populi.
+    ///
+    /// `(6b)`, the 1.x Vox Populi's interface without EUI. With EUI, `(6a)` - the same mod as
+    /// today's `(3a)`, so that is [`Self::EuiCompatibilityFiles`].
+    NoEuiCompatibilityFiles,
+    /// `(3)` City-State Diplomacy, its own mod in 1.x.
+    CityStateDiplomacy,
+    /// `(4)` Civ IV Diplomatic Features, its own mod in 1.x.
+    CivIvDiplomaticFeatures,
+    /// `(5)` More Luxuries, its own mod in 1.x.
+    MoreLuxuries,
+    /// Promotion Icons for VP, its own mod from 1.0 to 3.7.3.
+    PromotionIcons,
+    /// The Promotion Tree, its own mod from 1.0 to 4.6.2.
+    PromotionTree,
     Vpui,
     UiBc1,
     /// The generated Modpack. Unlike every other Claimed Folder it is not filled
@@ -137,26 +155,24 @@ pub enum ClaimedFolder {
 impl ClaimedFolder {
     /// Every Claimed Folder, in a fixed order. Iterating this - rather than a `HashSet` - is
     /// what keeps Sync's file operations deterministic.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
         Self::CommunityPatch,
         Self::VoxPopuli,
         Self::EuiCompatibilityFiles,
         Self::FortyThreeCivsCommunityPatch,
         Self::SquadsForVoxPopuli,
+        Self::NoEuiCompatibilityFiles,
+        Self::CityStateDiplomacy,
+        Self::CivIvDiplomaticFeatures,
+        Self::MoreLuxuries,
+        Self::PromotionIcons,
+        Self::PromotionTree,
         Self::Vpui,
         Self::UiBc1,
         Self::Modpack,
         Self::ModpackMaps,
     ];
 
-    /// Every name this folder has been known by, the one in current use first.
-    ///
-    /// Upstream renames these. `(3a)` was `(3a) EUI Compatibility Files` up to and including
-    /// `Release-5.1`, and `(3a) VP - EUI Compatibility Files` from `Release-5.2` onwards. The
-    /// installer offers every one of those Versions, so a single hardcoded name would make an
-    /// older Release fail with "the mod files are missing …" for a folder that is right there
-    /// under its old name.
-    ///
     /// The mod ID this folder's `.modinfo` carries, for a Claimed Folder that is a mod. Stable
     /// across Versions: other mods name these in their `<Dependencies>`, and what the player's
     /// mods need has to be answerable before any source is in hand.
@@ -208,19 +224,55 @@ impl ClaimedFolder {
         }
     }
 
+    /// Every name this folder has been known by in the game, the one it is deployed under
+    /// first: the latest upstream used.
+    ///
     /// Every name here is Claimed. That matters as much for removal as for deployment: a player
     /// who installs an old Release and then a new one must not be left with both folders, which
-    /// is exactly the stale-install corruption Sync exists to prevent.
+    /// is exactly the stale-install corruption Sync exists to prevent. The old names are the
+    /// ones upstream's own installer deletes (`[InstallDelete]` in `VPSetupData.iss`).
+    ///
+    /// Where a Version keeps a folder in its repository is a different question, answered by
+    /// [`crate::layout::SourceLayout`]: from `Release-2.0` on mostly one of these names, before
+    /// that a ModBuddy project folder such as `Community Patch`.
     pub fn folder_names(self) -> &'static [&'static str] {
         match self {
             Self::CommunityPatch => &["(1) Community Patch"],
-            Self::VoxPopuli => &["(2) Vox Populi"],
+            Self::VoxPopuli => &[
+                "(2) Vox Populi",
+                "(2) Community Balance Overhaul",
+                "(2) Community Balance Patch",
+            ],
+            // `(3a) EUI Compatibility Files` in the repository up to and including
+            // `Release-5.1`; the official installer always deployed it under the VP name. In
+            // 1.x it was `(6a)`, the same mod by ID.
             Self::EuiCompatibilityFiles => &[
                 "(3a) VP - EUI Compatibility Files",
                 "(3a) EUI Compatibility Files",
+                "(6a) Vox Populi - Compatibility Files (EUI)",
+                "(6a) Community Balance Overhaul - Compatibility Files (EUI)",
+                "(6a) Community Balance Patch - Compatibility Files (EUI)",
             ],
-            Self::FortyThreeCivsCommunityPatch => &["(3b) 43 Civs Community Patch"],
+            Self::FortyThreeCivsCommunityPatch => &[
+                "(3b) 43 Civs Community Patch",
+                "(6c) 43 Civs Community Patch",
+                "(6c) 43 Civs CP",
+            ],
             Self::SquadsForVoxPopuli => &["(4a) Squads for VP"],
+            Self::NoEuiCompatibilityFiles => &[
+                "(6b) Vox Populi - Compatibility Files (No-EUI)",
+                "(6b) Community Balance Overhaul - Compatibility Files (No-EUI)",
+                "(6b) Community Balance Patch - Compatibility Files (No-EUI)",
+            ],
+            Self::CityStateDiplomacy => &["(3) CSD for VP", "(3) CSD for CBP"],
+            Self::CivIvDiplomaticFeatures => &["(4) Civ IV Diplomatic Features"],
+            Self::MoreLuxuries => &["(5) More Luxuries"],
+            Self::PromotionIcons => &["(4a) Promotion Icons for VP", "(7a) Promotion Icons for VP"],
+            Self::PromotionTree => &[
+                "(4a) UI - Promotion Tree for VP",
+                "(4b) UI - Promotion Tree for VP",
+                "(7b) UI - Promotion Tree for VP",
+            ],
             Self::Vpui => &["VPUI"],
             Self::UiBc1 => &["UI_bc1"],
             // The name is the Community Patch DLL's own (`CvGame::CreateMPMP`), and the
@@ -258,7 +310,13 @@ impl ClaimedFolder {
             | Self::VoxPopuli
             | Self::EuiCompatibilityFiles
             | Self::FortyThreeCivsCommunityPatch
-            | Self::SquadsForVoxPopuli => DeploymentTarget::ModsFolder,
+            | Self::SquadsForVoxPopuli
+            | Self::NoEuiCompatibilityFiles
+            | Self::CityStateDiplomacy
+            | Self::CivIvDiplomaticFeatures
+            | Self::MoreLuxuries
+            | Self::PromotionIcons
+            | Self::PromotionTree => DeploymentTarget::ModsFolder,
             Self::Vpui | Self::UiBc1 | Self::Modpack => DeploymentTarget::DlcFolder,
             Self::ModpackMaps => DeploymentTarget::MapsFolder,
         }
@@ -309,18 +367,6 @@ impl ClaimedFile {
         match self {
             Self::VpuiTips => "VPUI_tips_en_us.xml",
             Self::ModpackMapScriptText => "VP_MODPACK_MapScripts.xml",
-        }
-    }
-
-    /// Where it comes from, relative to the Installation Source root - `None` for a file the
-    /// installer generates.
-    ///
-    /// Note the space in `VPUI Text`, and that it is a different folder from the `VPUI` that
-    /// is deployed as DLC.
-    pub(crate) fn source_path(self) -> Option<&'static str> {
-        match self {
-            Self::VpuiTips => Some("VPUI Text/VPUI_tips_en_us.xml"),
-            Self::ModpackMapScriptText => None,
         }
     }
 

@@ -30,6 +30,8 @@
 )]
 
 mod error;
+mod https;
+mod intro;
 mod local;
 mod luajit;
 mod provider;
@@ -38,6 +40,7 @@ mod version;
 
 pub use civ5vp_core::VersionCatalog;
 pub use error::{LocalRepoProblem, SourceError};
+pub use intro::{INTRO_COMMIT, IntroCache, IntroEncoding, THIS_BUILDS_INTRO};
 pub use luajit::{LUAJIT_COMMIT, LUAJIT_URL, LuaJitCache};
 pub use provider::InstallationSources;
 pub use upstream::{UPSTREAM_URL, UpstreamCache};

@@ -322,3 +322,47 @@ fn what_needs_the_toolchain_is_answered_before_anything_is_fetched() {
     };
     assert!(local.needs_the_toolchain());
 }
+
+/// "Compile the DLL myself" on a Release whose compile fails - every Release before 2.6, which
+/// predates upstream's `clang.cpp` - says the way out: the Release ships a DLL, and unticking
+/// the box installs with it. The game is untouched either way.
+#[test]
+fn a_failed_compile_the_player_asked_for_points_at_the_shipped_dll() {
+    let game = GameFixture::new();
+    let assert_says = |provider: FixtureSourceProvider, expected: bool| {
+        let core = Core::new(
+            Box::new(provider),
+            Box::new(support::FailingToolchainRunner),
+            Box::new(FixtureModpackAssembler::ignored()),
+            game.work_dir(),
+        );
+        let plan = core
+            .plan(
+                &a_release(FortyThreeCivs::Disabled, DllSource::AlwaysCompile),
+                &game.folders(),
+            )
+            .unwrap();
+        let message = core
+            .execute(&plan, &ProgressReporter::silent())
+            .unwrap_err()
+            .user_message();
+        assert!(
+            message.starts_with("The DLL could not be built."),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains(
+                "Release-2.0 ships its own DLL, though: untick \"Compile the DLL myself\""
+            ),
+            expected,
+            "{message}"
+        );
+    };
+    assert_says(
+        FixtureSourceProvider::at_a_release_commit(miniature_repo()),
+        true,
+    );
+    // Not where no commit vouches for the checked-in DLL: there is nothing to point at.
+    assert_says(FixtureSourceProvider::new(miniature_repo()), false);
+    assert!(game.files().is_empty());
+}
