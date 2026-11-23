@@ -13,3 +13,6 @@ publish.workspace = true
 [dev-dependencies]
 # Temp MODS/DLC/Text directories for the Core-seam tests (rule 12). Pure Rust.
 tempfile = "3.27"
+# Random game folders for the Sync properties (tests/sync_properties.rs). `std` alone: no
+# forking or timeouts, which a plain property run does not need.
+proptest = { version = "1", default-features = false, features = ["std"] }
