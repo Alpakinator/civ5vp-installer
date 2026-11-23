@@ -95,12 +95,6 @@ fn art(ctx: &egui::Context) -> Option<Art> {
     ctx.data(|data| data.get_temp::<Art>(art_id()))
 }
 
-/// Whether the game's painting is behind the page. While it is, text set straight on the page
-/// needs its shadow to stay readable over the painting's light patches.
-fn has_backdrop(ctx: &egui::Context) -> bool {
-    art(ctx).is_some_and(|art| art.backdrop.is_some())
-}
-
 /// The window's ground: page navy, and over it the game's main-menu painting, covering the
 /// window as the Civilopedia's backdrop does - scaled to fill it, centred, cropped at the
 /// edges, and fixed to the window while the page scrolls over it.
@@ -125,8 +119,15 @@ pub fn backdrop(ui: &egui::Ui) {
 /// any part of the painting: Parchment bright, the plate shrink-wrapped to the text with a
 /// little air, its corners rounded as every box is.
 pub fn page_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+    on_plate(ui, text.color(theme::PARCHMENT_BRIGHT).into())
+}
+
+/// Text on its plate: the one way anything is laid straight on the painting. The plate is
+/// uniform - the same see-through black under every line, never a haze fading out - so the
+/// page reads as boxes over a picture, as the panels do. Wraps as a label does.
+fn on_plate(ui: &mut egui::Ui, text: egui::WidgetText) -> egui::Response {
     let spoken = text.text().to_owned();
-    let galley = egui::WidgetText::from(text.color(theme::PARCHMENT_BRIGHT)).into_galley(
+    let galley = text.into_galley(
         ui,
         Some(egui::TextWrapMode::Wrap),
         ui.available_width() - 2.0 * NOTE_PADDING.x,
@@ -137,10 +138,47 @@ pub fn page_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &spoken));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, 4.0, Color32::from_black_alpha(NOTE_PLATE_ALPHA));
-        painter.galley(rect.min + NOTE_PADDING, galley, theme::PARCHMENT_BRIGHT);
+        painter.rect_filled(rect, NOTE_RADIUS, plate_fill());
+        painter.galley(rect.min + NOTE_PADDING, galley, ui.visuals().text_color());
     }
     response
+}
+
+/// The plate's see-through black.
+fn plate_fill() -> Color32 {
+    Color32::from_black_alpha(NOTE_PLATE_ALPHA)
+}
+
+/// A plate's corners, rounded as every box is.
+const NOTE_RADIUS: f32 = 4.0;
+
+/// Several widgets in a row on one plate, as a note sits on its own: the installing line and
+/// its clock. Each stays its own label, for a screen reader as for the eye.
+pub fn plate_row<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(plate_fill())
+        .corner_radius(NOTE_RADIUS)
+        .inner_margin(egui::Margin::symmetric(
+            NOTE_PADDING.x as i8,
+            NOTE_PADDING.y as i8,
+        ))
+        .show(ui, |ui| ui.horizontal(contents).inner)
+        .inner
+}
+
+/// The plate under something on the page that is more than a line of text - the Storage
+/// section, its heading and what it opens to. Shrinks to its contents as a note's plate does.
+pub fn plate_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(plate_fill())
+        .corner_radius(NOTE_RADIUS)
+        // Less air than a note's: the Storage heading is a button and brings its own.
+        .inner_margin(egui::Margin {
+            left: 6,
+            right: 2,
+            top: 0,
+            bottom: 0,
+        })
 }
 
 /// The air between a page note and the edge of its plate.
@@ -444,44 +482,9 @@ fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tone
 
 // ── Text on the page ─────────────────────────────────────────────────────────
 
-/// Paint `galley` with the shadow the game gives lettering laid straight on a picture
-/// (`FontStyle="Shadow"`): a dark haze round the line, soft enough to read as shade rather
-/// than as a box, and a black drop a pixel down.
-fn shadowed(painter: &egui::Painter, at: Pos2, galley: &Arc<egui::Galley>, colour: Color32) {
-    let line = Rect::from_min_size(at, galley.size()).shrink2(vec2(0.0, galley.size().y * 0.15));
-    painter.add(
-        egui::epaint::RectShape::filled(line, 4.0, Color32::from_black_alpha(165))
-            .with_blur_width(14.0),
-    );
-    painter.galley_with_override_text_color(
-        at + vec2(0.0, 1.0),
-        galley.clone(),
-        Color32::from_black_alpha(170),
-    );
-    painter.galley(at, galley.clone(), colour);
-}
-
-/// A label laid straight on the page rather than in a panel, which carries its shadow so it
-/// reads over the painting behind it. Wraps as a label does.
-pub fn page_label(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
-    let spoken = text.text().to_owned();
-    let galley = egui::WidgetText::from(text).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Wrap),
-        ui.available_width(),
-        egui::TextStyle::Body,
-    );
-    let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &spoken));
-    if ui.is_rect_visible(rect) {
-        let colour = ui.visuals().text_color();
-        if has_backdrop(ui.ctx()) {
-            shadowed(ui.painter(), rect.min, &galley, colour);
-        } else {
-            ui.painter().galley(rect.min, galley, colour);
-        }
-    }
-    response
+/// A label laid straight on the page rather than in a panel: on its plate, in its own colour.
+pub fn page_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    on_plate(ui, text.into())
 }
 
 // ── Panels ───────────────────────────────────────────────────────────────────
@@ -751,14 +754,10 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
     let tile_radius = TILE_RADIUS;
     let tile_half_width = (tile_radius * HEX_WIDTH_RATIO).round();
 
-    let shadow = has_backdrop(ui.ctx());
+    // Straight on the bar: its glass is the words' backing, as a plate is elsewhere.
     let word = |galley: &Arc<egui::Galley>, x: f32| {
         let at = pos2(x, middle - galley.size().y / 2.0 + TEXT_DROP).round_to_pixels(ppp);
-        if shadow {
-            shadowed(painter, at, galley, theme::PARCHMENT_BRIGHT);
-        } else {
-            painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
-        }
+        painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
     };
     // The whole wordmark on the window's centre.
     let width = before.size().x + 2.0 * (TILE_GAP + tile_half_width) + after.size().x;

@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use civ5vp_core::{
     BuildConfiguration, Core, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration,
-    InstallMode, InstallationSource, LuaJitEngine, ProgressEvent, ProgressReporter, Stage, Version,
+    InstallMode, InstallOutcome, InstallationSource, LuaJitEngine, ProgressEvent, ProgressReporter,
+    Stage, Version,
 };
 use support::{
     FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
@@ -68,7 +69,7 @@ fn deploy(
     checkout: &Path,
     assembler: FixtureModpackAssembler,
     configuration: &InstallConfiguration,
-) -> Vec<ProgressEvent> {
+) -> (InstallOutcome, Vec<ProgressEvent>) {
     let core = Core::new(
         Box::new(FixtureSourceProvider::new(checkout.to_path_buf())),
         Box::new(MarkerToolchainRunner),
@@ -77,9 +78,10 @@ fn deploy(
     );
     let (sender, receiver) = std::sync::mpsc::channel();
     let plan = core.plan(configuration, &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::to_channel(sender))
+    let outcome = core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
         .expect("the data check never stops a Deployment");
-    receiver.try_iter().collect()
+    (outcome, receiver.try_iter().collect())
 }
 
 fn relative_updates(updates: &[PathBuf], checkout: &Path) -> Vec<String> {
@@ -94,7 +96,7 @@ fn relative_updates(updates: &[PathBuf], checkout: &Path) -> Vec<String> {
 fn a_local_repo_deployment_says_what_the_games_check_would_find() {
     let (game, checkout) = game_and_checkout();
 
-    let events = deploy(
+    let (outcome, events) = deploy(
         &game,
         &checkout,
         FixtureModpackAssembler::finding(&[SHIPWRIGHT]),
@@ -112,6 +114,8 @@ fn a_local_repo_deployment_says_what_the_games_check_would_find() {
         "{checks:#?}"
     );
     assert_eq!(checks[1].message, format!("  {SHIPWRIGHT}"));
+    // And the outcome carries it, for the shell to show where the result is.
+    assert_eq!(outcome.validation, [SHIPWRIGHT]);
     // And the mods are in the game all the same.
     assert!(
         game.game_root()
@@ -128,7 +132,7 @@ fn the_check_merges_exactly_what_the_deployment_puts_in_mods() {
     let (game, checkout) = game_and_checkout();
     let (assembler, jobs) = FixtureModpackAssembler::new();
 
-    let events = deploy(
+    let (_, events) = deploy(
         &game,
         &checkout,
         assembler,
@@ -173,7 +177,7 @@ fn an_update_the_selection_leaves_out_is_not_checked() {
         )
         .unwrap();
         let (assembler, jobs) = FixtureModpackAssembler::new();
-        deploy(&game, &checkout, assembler, &local_repo(&checkout, eui));
+        let _ = deploy(&game, &checkout, assembler, &local_repo(&checkout, eui));
         let jobs = jobs.lock().unwrap();
         relative_updates(&jobs[0].updates, &checkout)
             .iter()
@@ -193,7 +197,7 @@ fn without_the_games_own_data_the_check_is_skipped_and_said() {
     copy_tree(&miniature_repo(), &checkout);
     let (assembler, jobs) = FixtureModpackAssembler::new();
 
-    let events = deploy(
+    let (_, events) = deploy(
         &game,
         &checkout,
         assembler,
@@ -223,7 +227,7 @@ fn an_upstream_version_is_not_checked() {
         version: Version::Release("Release-2.0".to_owned()),
     };
 
-    let events = deploy(&game, &checkout, assembler, &configuration);
+    let (_, events) = deploy(&game, &checkout, assembler, &configuration);
 
     assert!(jobs.lock().unwrap().is_empty());
     assert!(!events.iter().any(|event| event.stage == Stage::Check));

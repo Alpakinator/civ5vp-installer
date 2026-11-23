@@ -1033,6 +1033,8 @@ pub(crate) struct AssembledModpack {
     pub(crate) map_scripts: PathBuf,
     /// The Text file their scan-time strings go into, if they look any up.
     pub(crate) map_script_text: Option<String>,
+    /// What the Database Validation found that the mods brought.
+    pub(crate) validation: Vec<String>,
 }
 
 /// What a Modpack takes from the Installation Source. None of it for a Flavor that takes
@@ -1233,6 +1235,7 @@ pub(crate) fn assemble(
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
     report_validation(Stage::Modpack, &merged.validation, progress);
+    let validation = merged.validation;
     let added_texts = merged.added_texts;
 
     progress.report(Stage::Modpack, "Modpack assembled.");
@@ -1240,6 +1243,7 @@ pub(crate) fn assemble(
         stage,
         map_scripts,
         map_script_text: (!added_texts.is_empty()).then(|| map_script_text(&added_texts)),
+        validation,
     })
 }
 
@@ -1253,21 +1257,24 @@ pub(crate) fn assemble(
 /// only for what the game's own check would find.
 ///
 /// Never a reason to stop: the game loads the data all the same. Whatever keeps the check
-/// from running is said, and the Deployment goes on.
+/// from running is said, and the Deployment goes on. Returns what it found.
 pub(crate) fn check_mods_deployment(
     plan: &Plan,
     source: &PackSource<'_>,
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
-) {
+) -> Vec<String> {
     let scratch = work_dir.join("data-check");
     let checked = run_data_check(plan, source, &scratch, work_dir, assembler, progress);
     // Hundreds of megabytes of working copies, of no use once read. A failure to remove them
     // is no reason to fail the install: the next check replaces them.
     let _ = tree::remove_if_present(&scratch);
     match checked {
-        Ok(lines) => report_validation(Stage::Check, &lines, progress),
+        Ok(lines) => {
+            report_validation(Stage::Check, &lines, progress);
+            return lines;
+        }
         Err(InstallError::ModpackBaseUnavailable { .. }) => progress.heads_up(
             Stage::Check,
             "Skipped the game's database check: it needs a copy of the game's own data, \
@@ -1283,6 +1290,7 @@ pub(crate) fn check_mods_deployment(
             ),
         ),
     }
+    Vec::new()
 }
 
 fn run_data_check(
@@ -1365,10 +1373,6 @@ fn run_data_check(
     Ok(merged.validation)
 }
 
-/// The most validation lines said one by one; the rest are counted. A broken pick can break
-/// thousands of references, and the first few say what happened.
-const VALIDATION_LINES_SHOWN: usize = 20;
-
 /// Say what the Database Validation found, as heads-ups so the log keeps them. Not a
 /// refusal: the game loads the data all the same, and shows a broken text reference as its
 /// raw `TXT_KEY_`.
@@ -1389,14 +1393,10 @@ fn report_validation(stage: Stage, lines: &[String], progress: &ProgressReporter
             if lines.len() == 1 { "" } else { "s" },
         ),
     );
-    for line in lines.iter().take(VALIDATION_LINES_SHOWN) {
+    // Every one: the log is where the whole list is kept, and the shell shows the findings
+    // where the result is (`InstallOutcome::validation`).
+    for line in lines {
         progress.heads_up(stage, format!("  {line}"));
-    }
-    if lines.len() > VALIDATION_LINES_SHOWN {
-        progress.heads_up(
-            stage,
-            format!("  ...and {} more.", lines.len() - VALIDATION_LINES_SHOWN),
-        );
     }
 }
 

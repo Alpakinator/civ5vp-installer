@@ -89,6 +89,9 @@ pub const FOCUS_SIDE: Color32 = Color32::from_rgb(0xB4, 0x95, 0x5A);
 pub const LAUREL: Color32 = Color32::from_rgb(0x9D, 0xBB, 0x61);
 /// Failure and refusal - the same restraint.
 pub const EMBER: Color32 = Color32::from_rgb(0xC9, 0x6A, 0x45);
+/// Something the game will get wrong: the game's own negative text (`COLOR_NEGATIVE_TEXT`),
+/// as the Civilopedia sets a losing combat modifier. Text and notice borders only.
+pub const NEGATIVE: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x4D);
 
 /// The type scale, as named in the visual language. `Display` is egui's `Heading`; `Caption`,
 /// a section heading, is drawn by `deco`, so it has no `TextStyle` of its own.

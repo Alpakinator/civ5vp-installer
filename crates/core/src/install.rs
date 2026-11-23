@@ -65,6 +65,11 @@ pub struct InstallOutcome {
     pub built_dll: Option<PathBuf>,
     /// What this Deployment did to the game's Lua engine.
     pub engine: EngineOutcome,
+    /// What the Database Validation found that the mods brought, every line in the game's
+    /// words (ADR-0017): from the Modpack's merge, or a Local Repo's data check. Empty when
+    /// it found nothing or did not run. The progress events carry the same, for the log;
+    /// this is for showing it where the result is shown.
+    pub validation: Vec<String>,
 }
 
 /// What an Uninstall removed.
@@ -262,13 +267,20 @@ impl Core {
                 progress,
             )?)
         } else {
+            None
+        };
+        let mut validation = staged_modpack
+            .as_ref()
+            .map(|pack| pack.validation.clone())
+            .unwrap_or_default();
+        if !plan.modpack() {
             // A developer's checkout is checked the way the game checks it before it goes in
             // (ticket 23); a published Version has been loaded by everyone already.
             if let (Some(from), crate::InstallationSource::LocalRepo { .. }) =
                 (&from_source, &plan.configuration.source)
             {
                 let resolved = self.resolve_sources(plan, &from.root)?;
-                crate::modpack::check_mods_deployment(
+                validation = crate::modpack::check_mods_deployment(
                     plan,
                     &crate::modpack::PackSource {
                         resolved: &resolved,
@@ -280,9 +292,8 @@ impl Core {
                     progress,
                 );
             }
-            None
-        };
-        self.sync(
+        }
+        let mut outcome = self.sync(
             plan,
             &Built {
                 from_source: from_source.as_ref(),
@@ -291,7 +302,9 @@ impl Core {
                 intro: intro.as_deref(),
             },
             progress,
-        )
+        )?;
+        outcome.validation = validation;
+        Ok(outcome)
     }
 
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one
@@ -870,6 +883,7 @@ impl Core {
             deployed_files,
             built_dll,
             engine,
+            validation: Vec::new(),
         })
     }
 

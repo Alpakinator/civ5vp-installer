@@ -116,8 +116,8 @@ fn modpack_assembly_is_reported_as_its_own_stage() {
 }
 
 /// The Database Validation is a warning, never a refusal: the game loads data that fails it
-/// and only shows the broken text as its `TXT_KEY_`. The lines outlast the run, at most
-/// twenty of them, then a count.
+/// and only shows the broken text as its `TXT_KEY_`. Every line outlasts the run, and the
+/// outcome carries them for the shell to show beside the result.
 #[test]
 fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
     let game = modpack_game();
@@ -129,7 +129,8 @@ fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
     let (sender, receiver) = std::sync::mpsc::channel();
 
     let plan = core.plan(&vox_populi_modpack(), &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::to_channel(sender))
+    let outcome = core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
         .expect("validation problems do not stop the Deployment");
 
     let heads_ups: Vec<String> = receiver
@@ -142,8 +143,8 @@ fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
         .position(|line| line.contains("finds 22 problems the mods brought"))
         .unwrap_or_else(|| panic!("the finding is announced: {heads_ups:#?}"));
     assert_eq!(heads_ups[at + 1], format!("  {}", broken[0]));
-    assert_eq!(heads_ups[at + 20], format!("  {}", broken[19]));
-    assert_eq!(heads_ups[at + 21], "  ...and 2 more.");
+    assert_eq!(heads_ups[at + 22], format!("  {}", broken[21]));
+    assert_eq!(outcome.validation, broken);
     assert!(
         game.read("DLC/VP_MODPACK/MPModsPack.Civ5Pkg")
             .contains("<GUID>{b5932ae4-0f4f-498f-9333-e2d31b20e095}</GUID>")

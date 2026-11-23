@@ -54,8 +54,14 @@ const MIN_ACTIVITY_LINES: f32 = 5.0;
 enum Status {
     Ready,
     Installing,
-    Installed { summary: String },
-    Failed { message: String },
+    Installed {
+        summary: String,
+        /// What the game's own database check would find that this install brought.
+        validation: Vec<String>,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 /// The screens `--screenshot` renders.
@@ -65,6 +71,9 @@ pub enum Screen {
     Ready,
     Installing,
     Installed,
+    /// Installed from a Local Repo whose data the game's own check would fault: the finding
+    /// in red under the result (ADR-0017).
+    InstalledWithProblems,
     Failed,
     /// The Ready page with the file browser open over it - what a `Browse` click looks like.
     Browsing,
@@ -79,11 +88,12 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
         Self::Installed,
+        Self::InstalledWithProblems,
         Self::Failed,
         Self::Browsing,
         Self::CommunityPatchOnly,
@@ -98,6 +108,7 @@ impl Screen {
             Self::Ready => "ready",
             Self::Installing => "installing",
             Self::Installed => "installed",
+            Self::InstalledWithProblems => "installed-with-problems",
             Self::Failed => "failed",
             Self::Browsing => "browsing",
             Self::CommunityPatchOnly => "ready-community-patch",
@@ -111,10 +122,17 @@ impl Screen {
 /// built by the worker from the Core's outcome - so both operations share one shape.
 struct RunningInstall {
     progress: Receiver<ProgressEvent>,
-    result: Receiver<Result<String, InstallError>>,
+    result: Receiver<Result<Finished, InstallError>>,
     /// When the click happened - the finished line reports the honest wall-clock cost,
     /// which on a first run is dominated by the Toolchain Bootstrap.
     started: std::time::Instant,
+}
+
+/// What a finished run hands back: the sentence for the status line, and what the game's
+/// own database check found, shown beside it.
+struct Finished {
+    summary: String,
+    validation: Vec<String>,
 }
 
 /// Which kind of Installation Source the player is using. Presentation state - the Core
@@ -609,10 +627,27 @@ impl InstallerApp {
                                UI_bc1.";
                 app.status = Status::Installed {
                     summary: summary.to_owned(),
+                    validation: Vec::new(),
                 };
                 app.activity = vec![
                     "Fetching sources: Mod files ready.".to_owned(),
                     "Preparing the DLL: DLL built.".to_owned(),
+                    format!("Installing into the game: {summary}"),
+                ];
+            }
+            // Upstream d88c1c80f, the commit that sent a typo to the 5.5 release preparations.
+            Screen::InstalledWithProblems => {
+                let summary = "Installed (1) Community Patch, (2) Vox Populi, (4a) Squads for VP, \
+                               VPUI.";
+                app.status = Status::Installed {
+                    summary: summary.to_owned(),
+                    validation: vec![PREVIEW_FINDING.to_owned()],
+                };
+                app.activity = vec![
+                    "Preparing the DLL: DLL built.".to_owned(),
+                    "Checking the game data: Checking this install's data the way the game \
+                     does: merging 418 database updates."
+                        .to_owned(),
                     format!("Installing into the game: {summary}"),
                 ];
             }
@@ -644,7 +679,7 @@ impl InstallerApp {
         match &self.status {
             Status::Ready => "Ready.".to_owned(),
             Status::Installing => "Installing…".to_owned(),
-            Status::Installed { summary } => summary.clone(),
+            Status::Installed { summary, .. } => summary.clone(),
             Status::Failed { message } => message.clone(),
         }
     }
@@ -1084,20 +1119,25 @@ impl InstallerApp {
                     .as_ref()
                     .map(|run| run.started.elapsed())
                     .or(self.preview_elapsed);
-                ui.horizontal(|ui| {
-                    deco::page_label(ui, egui::RichText::new(line).color(theme::GOLD_BRIGHT));
+                // One plate for the line and its clock, each its own label.
+                deco::plate_row(ui, |ui| {
+                    ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
                     if let Some(elapsed) = elapsed {
-                        deco::page_label(
-                            ui,
+                        ui.add_space(6.0);
+                        ui.label(
                             egui::RichText::new(elapsed_label(elapsed)).color(theme::PARCHMENT_DIM),
                         );
                     }
                 });
             }
-            Status::Installed { .. } => {
+            Status::Installed { validation, .. } => {
                 deco::progress(ui, Some(1.0));
                 ui.add_space(2.0);
                 deco::page_label(ui, egui::RichText::new(line).color(theme::LAUREL));
+                if !validation.is_empty() {
+                    ui.add_space(4.0);
+                    validation_notice(ui, validation);
+                }
             }
             Status::Failed { .. } => {
                 deco::notice(ui, theme::EMBER, |ui| {
@@ -1110,7 +1150,7 @@ impl InstallerApp {
         }
 
         ui.add_space(6.0);
-        self.storage_section(ui);
+        deco::plate_frame().show(ui, |ui| self.storage_section(ui));
 
         if !self.activity.is_empty() {
             self.activity_panel(ui);
@@ -1987,7 +2027,10 @@ impl InstallerApp {
                     .iter()
                     .map(|folder| folder.label())
                     .collect();
-                format!("Installed {}.", names.join(", "))
+                Finished {
+                    summary: format!("Installed {}.", names.join(", ")),
+                    validation: outcome.validation,
+                }
             });
             let _ = result_sender.send(finished);
         });
@@ -2020,7 +2063,7 @@ impl InstallerApp {
         std::thread::spawn(move || {
             let reporter = ProgressReporter::to_channel(progress_sender);
             let finished = core.uninstall(&folders, &reporter).map(|outcome| {
-                if outcome.removed.is_empty() && outcome.removed_files.is_empty() {
+                let summary = if outcome.removed.is_empty() && outcome.removed_files.is_empty() {
                     "Nothing of Vox Populi was installed - your game is already unmodded."
                         .to_owned()
                 } else {
@@ -2033,6 +2076,10 @@ impl InstallerApp {
                         "Removed {}. Your game is back to how it was.",
                         names.join(", ")
                     )
+                };
+                Finished {
+                    summary,
+                    validation: Vec::new(),
                 }
             });
             let _ = result_sender.send(finished);
@@ -2104,8 +2151,14 @@ impl InstallerApp {
         }
 
         let finished = match run.result.try_recv() {
-            Ok(Ok(summary)) => {
-                self.status = Status::Installed { summary };
+            Ok(Ok(Finished {
+                summary,
+                validation,
+            })) => {
+                self.status = Status::Installed {
+                    summary,
+                    validation,
+                };
                 // A finished Deployment is the moment the first-run warning can stop
                 // being true - ask again rather than guess.
                 self.first_run_note = self.core.first_run_expectation();
@@ -2410,6 +2463,48 @@ impl eframe::App for InstallerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+}
+
+/// The line the installed-with-problems preview shows: the one upstream's developer met.
+const PREVIEW_FINDING: &str = "Invalid Reference on Buildings.Description - \
+     \"TXT_KEY_BUILDING_MASTER_SHIPWRIGHT\" does not exist in Language_en_US";
+
+/// The most findings listed in the notice; the log has every one.
+const FINDINGS_SHOWN: usize = 12;
+
+/// What the game's own database check would find, where the result is: under the status line,
+/// in red, before anything else on the page - a typo found only in the activity log was found
+/// too late once already (ADR-0017). Every finding the notice has room for, in the game's words.
+fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
+    deco::notice(ui, theme::NEGATIVE, |ui| {
+        let count = validation.len();
+        ui.label(
+            egui::RichText::new(format!(
+                "The game's database check finds {count} problem{} this install brought. The \
+                 game loads it anyway, but what is listed will be missing or broken in the game:",
+                if count == 1 { "" } else { "s" },
+            ))
+            .color(theme::NEGATIVE),
+        );
+        ui.add_space(4.0);
+        for finding in validation.iter().take(FINDINGS_SHOWN) {
+            ui.label(
+                egui::RichText::new(finding.as_str())
+                    .small()
+                    .color(theme::NEGATIVE),
+            );
+        }
+        if count > FINDINGS_SHOWN {
+            ui.label(
+                egui::RichText::new(format!(
+                    "...and {} more - the installer's log file lists every one.",
+                    count - FINDINGS_SHOWN
+                ))
+                .small()
+                .color(theme::NEGATIVE),
+            );
+        }
+    });
 }
 
 #[cfg(test)]

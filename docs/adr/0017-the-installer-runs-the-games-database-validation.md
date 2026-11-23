@@ -47,9 +47,12 @@ line: what the mods brought, in the game's words. Two additions make each line s
 a tag line names its table, which the game says on a line of its own, and a missing 2D script
 names the table it is missing from.
 
-- **A Modpack Deployment** says what the check finds, as heads-ups that the log keeps: the
-  first 20 lines, then a count. Never a refusal, because the game loads the pack anyway and
-  a player's own picks are theirs to judge.
+- **Where it is said**: under the result line, in a notice in the game's negative red, before
+  anything else on the page. It lists up to 12 findings and says how many more there are; the
+  log keeps every one. An activity line alone was not enough, because a finding read
+  there is easily missed among the lines that follow. Never a refusal, because the game loads
+  the data anyway and a player's own picks are theirs to judge.
+- **A Modpack Deployment** checks its pack.
 - **A Mods Deployment from a Local Repo** runs the same merge only for the check. It merges
   what the Deployment puts in MODS: completed modinfos, selections and exclusions, with the
   Text Folder's files first. Then it throws the merge away. Its lines come under their own
