@@ -188,7 +188,7 @@ mod tests {
             Path::new("/cache/wineprefix"),
         );
 
-        let env: std::collections::HashMap<&str, &str> = command
+        let env: std::collections::BTreeMap<&str, &str> = command
             .env
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))

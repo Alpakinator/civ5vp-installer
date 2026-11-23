@@ -336,6 +336,7 @@ impl BackupStore {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreachable)]
 mod tests {
     use super::*;
 

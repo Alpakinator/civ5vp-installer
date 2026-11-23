@@ -349,6 +349,7 @@ fn luminance([r, g, b]: [f32; 3]) -> f32 {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreachable)]
 mod tests {
     use super::*;
 

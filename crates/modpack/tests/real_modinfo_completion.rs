@@ -28,6 +28,11 @@
 //! - `Release-5.2`: shipped without `(4a)`'s `UI/Squads.xml` entry point (a generator bug, fixed
 //!   upstream in `b17886d44`). Completion restores it.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "rule 5 is about the shipped installer; this test exports trees with the real git"
+)]
+
 #[path = "../../core/tests/support/mod.rs"]
 mod support;
 

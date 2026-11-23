@@ -275,6 +275,7 @@ impl LuaJitCache {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreachable)]
 mod tests {
     use super::*;
 

@@ -23,7 +23,13 @@
     clippy::panic,
     clippy::todo,
     clippy::unreachable,
-    clippy::unimplemented
+    clippy::unimplemented,
+    reason = "rule 9: a panic leaves the player's game in an unknown state; return a typed error"
+)]
+#![deny(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
 )]
 
 mod apply;

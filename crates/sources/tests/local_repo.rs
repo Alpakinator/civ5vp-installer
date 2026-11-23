@@ -1,5 +1,10 @@
 //! A Local Repo is used byte-for-byte as it is.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "rule 5 is about the shipped installer; this test reads the Local Repo with the real git"
+)]
+
 mod support;
 
 use std::fs;

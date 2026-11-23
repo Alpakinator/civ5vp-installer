@@ -331,6 +331,7 @@ impl ClaimedFile {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreachable)]
 mod tests {
     use super::*;
 

@@ -265,6 +265,7 @@ fn visuals() -> egui::Visuals {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreachable)]
 mod tests {
     use super::*;
 

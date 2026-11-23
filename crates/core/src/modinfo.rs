@@ -319,7 +319,7 @@ pub(crate) fn validate_dev_manifest(
         );
     }
 
-    let listed_set: std::collections::HashSet<String> =
+    let listed_set: std::collections::BTreeSet<String> =
         listed.iter().map(|entry| normalized(entry)).collect();
     let mut extra = Vec::new();
     collect_unlisted(source_folder, String::new(), &listed_set, &mut extra)?;
@@ -354,7 +354,7 @@ pub(crate) fn first_few(names: &[String], count: usize) -> String {
 fn collect_unlisted(
     dir: &Path,
     prefix: String,
-    listed: &std::collections::HashSet<String>,
+    listed: &std::collections::BTreeSet<String>,
     extra: &mut Vec<String>,
 ) -> Result<(), InstallError> {
     let entries = std::fs::read_dir(dir).map_err(|cause| InstallError::Deployment {
