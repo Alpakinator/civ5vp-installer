@@ -212,8 +212,12 @@ fn report_drift(drift: &ModinfoDrift, progress: &ProgressReporter) {
         progress.report(
             Stage::Check,
             format!(
-                "{folder}: the .modinfo has {} that no longer match their files.",
-                count(*stale_md5s, "md5", "md5s")
+                "{folder}: the .modinfo has {}.",
+                count(
+                    *stale_md5s,
+                    "md5 that no longer matches its file",
+                    "md5s that no longer match their files"
+                )
             ),
         );
     }

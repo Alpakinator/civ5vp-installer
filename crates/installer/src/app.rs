@@ -49,6 +49,14 @@ const RUNNING_POLL: Duration = Duration::from_millis(100);
 
 const MIN_ACTIVITY_LINES: f32 = 5.0;
 
+/// The right column's width when the page is wide enough for two: the Flavor dropdown and the
+/// longest option line, with room to spare.
+const WHAT_COLUMN_WIDTH: f32 = 520.0;
+
+/// From this page width (points) the sections stand in two columns: the right one, and a left
+/// one wide enough for a folder field with its caption and buttons. Below it, one column.
+const TWO_COLUMNS_FROM: f32 = 1100.0;
+
 /// Presentation state, not domain state - deliberately not public.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Status {
@@ -796,6 +804,167 @@ impl InstallerApp {
         // Greyed out, not hidden, while the Flavor takes nothing from a source: nothing moves,
         // and what was chosen here is still chosen when a Flavor with the Community Patch is
         // picked again.
+        // Side by side when there is room for both: where from and where to on the left,
+        // what to install on the right. egui lays out in points, so a small screen and a large
+        // OS scale both read as a narrow window and get the one column (ADR-0018).
+        if ui.available_width() >= TWO_COLUMNS_FROM {
+            let gap = 8.0;
+            let right = WHAT_COLUMN_WIDTH;
+            let left = ui.available_width() - right - gap;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(left);
+                        self.where_sections(ui);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(right);
+                        self.what_section(ui);
+                    },
+                );
+            });
+        } else {
+            self.where_sections(ui);
+            ui.add_space(6.0);
+            self.what_section(ui);
+        }
+
+
+        ui.add_space(8.0);
+        // The Core's up-front cost warning: the 1.1 GB first-run bootstrap
+        // must be known before the click, and the sentence disappears the moment the
+        // Toolchain Cache makes it untrue.
+        //
+        // Two conditions, both the Core's: the tools are not there yet, *and* this
+        // configuration would have to compile something. A Release install taking the
+        // Shipped DLL downloads nothing however empty the cache is, so warning about it
+        // would send players away from the fast path for a cost they were never going to pay.
+        // `needs_the_toolchain` errs towards showing it - a typed ref is not known to be a
+        // Release until it is resolved - so the note is never missing when it is due.
+        if self.configuration().needs_the_toolchain()
+            && let Some(note) = &self.first_run_note
+        {
+            ui.vertical_centered(|ui| {
+                deco::page_label(
+                    ui,
+                    egui::RichText::new(note.as_str())
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+            });
+            ui.add_space(4.0);
+        }
+        let busy = self.busy();
+        let (install_clicked, uninstall_clicked) = ui
+            .vertical_centered(|ui| {
+                ui.horizontal(|ui| {
+                    // Centre the pair by hand: total width = primary + gap + uninstall.
+                    let free = ui.available_width();
+                    ui.add_space((free - 220.0).max(0.0) / 2.0);
+                    let install = deco::primary_button(ui, self.can_install(), "Install").clicked();
+                    let uninstall =
+                        deco::button(ui, !busy, egui::Button::new("Uninstall")).clicked();
+                    (install, uninstall)
+                })
+                .inner
+            })
+            .inner;
+        if install_clicked {
+            self.start_install();
+        }
+        if uninstall_clicked {
+            self.start_uninstall();
+        }
+
+        ui.add_space(6.0);
+        // What the states mean is the Core's business; this is only their colour.
+        let line = self.status_line();
+        match &self.status {
+            Status::Ready => {
+                deco::page_label(ui, egui::RichText::new(line).color(theme::PARCHMENT_DIM));
+            }
+            Status::Installing | Status::Checking => {
+                deco::progress(ui, None);
+                ui.add_space(2.0);
+                // The time the run has taken so far. Linking the DLL is minutes with nothing
+                // to report, and the bar never moves, so a clock still counting is what says
+                // the window has not stopped.
+                let elapsed = self
+                    .running
+                    .as_ref()
+                    .map(|run| run.started.elapsed())
+                    .or(self.preview_elapsed);
+                // One plate for the line and its clock, each its own label.
+                deco::plate_row(ui, |ui| {
+                    ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
+                    if let Some(elapsed) = elapsed {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(elapsed_label(elapsed)).color(theme::PARCHMENT_DIM),
+                        );
+                    }
+                });
+            }
+            Status::Installed { validation, .. } => {
+                deco::progress(ui, Some(1.0));
+                ui.add_space(2.0);
+                deco::page_label(ui, egui::RichText::new(line).color(theme::LAUREL));
+                if !validation.is_empty() {
+                    ui.add_space(4.0);
+                    validation_notice(ui, validation);
+                }
+            }
+            Status::Checked(report) => {
+                deco::progress(ui, Some(1.0));
+                ui.add_space(2.0);
+                let colour = if report.is_clean() {
+                    theme::LAUREL
+                } else {
+                    theme::GOLD_BRIGHT
+                };
+                let shown = deco::page_label(ui, egui::RichText::new(line).color(colour));
+                if std::mem::take(&mut self.reveal_result) {
+                    shown.scroll_to_me(Some(egui::Align::TOP));
+                }
+                ui.add_space(4.0);
+                check_report(ui, report);
+            }
+            Status::Failed { .. } => {
+                deco::notice(ui, theme::EMBER, |ui| {
+                    ui.label(line.clone());
+                    // The full detail is in the log file; these put it in
+                    // reach without raw compiler output ever entering the panel.
+                    self.support_buttons(ui, &line);
+                });
+            }
+        }
+
+        ui.add_space(6.0);
+        deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+
+        if !self.activity.is_empty() {
+            self.activity_panel(ui);
+        }
+
+        if self.running.is_some() {
+            // Keyed on a real running install, not on the status, so a preview of the
+            // installing screen still settles into a still frame for the renderer.
+            ui.ctx().request_repaint_after(RUNNING_POLL);
+        }
+    }
+
+    /// Where from and where to: the Installation Source and the game's folders.
+    fn where_sections(&mut self, ui: &mut egui::Ui) {
+        // Greyed out, not hidden, while the Flavor takes nothing from a source: nothing moves,
+        // and what was chosen here is still chosen when a Flavor with the Community Patch is
+        // picked again.
         ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
             self.source_section(ui);
         });
@@ -872,8 +1041,10 @@ impl InstallerApp {
                 self.support_buttons(ui, &explanation);
             });
         }
+    }
 
-        ui.add_space(6.0);
+    /// What to install: the Flavor, the options, and how it reaches the game.
+    fn what_section(&mut self, ui: &mut egui::Ui) {
         let mut chosen = false;
         deco::panel(ui, Some("What to install"), |ui| {
             // One dropdown rather than four radios: the Civilopedia search's cards, each with
@@ -1089,128 +1260,6 @@ impl InstallerApp {
         if chosen && self.resolved.is_ok() {
             // Remembered like the folders are, so the next launch starts from the same choice.
             self.remember();
-        }
-
-        ui.add_space(8.0);
-        // The Core's up-front cost warning: the 1.1 GB first-run bootstrap
-        // must be known before the click, and the sentence disappears the moment the
-        // Toolchain Cache makes it untrue.
-        //
-        // Two conditions, both the Core's: the tools are not there yet, *and* this
-        // configuration would have to compile something. A Release install taking the
-        // Shipped DLL downloads nothing however empty the cache is, so warning about it
-        // would send players away from the fast path for a cost they were never going to pay.
-        // `needs_the_toolchain` errs towards showing it - a typed ref is not known to be a
-        // Release until it is resolved - so the note is never missing when it is due.
-        if self.configuration().needs_the_toolchain()
-            && let Some(note) = &self.first_run_note
-        {
-            ui.vertical_centered(|ui| {
-                deco::page_label(
-                    ui,
-                    egui::RichText::new(note.as_str())
-                        .small()
-                        .color(theme::PARCHMENT_DIM),
-                );
-            });
-            ui.add_space(4.0);
-        }
-        let busy = self.busy();
-        let (install_clicked, uninstall_clicked) = ui
-            .vertical_centered(|ui| {
-                ui.horizontal(|ui| {
-                    // Centre the pair by hand: total width = primary + gap + uninstall.
-                    let free = ui.available_width();
-                    ui.add_space((free - 220.0).max(0.0) / 2.0);
-                    let install = deco::primary_button(ui, self.can_install(), "Install").clicked();
-                    let uninstall =
-                        deco::button(ui, !busy, egui::Button::new("Uninstall")).clicked();
-                    (install, uninstall)
-                })
-                .inner
-            })
-            .inner;
-        if install_clicked {
-            self.start_install();
-        }
-        if uninstall_clicked {
-            self.start_uninstall();
-        }
-
-        ui.add_space(6.0);
-        // What the states mean is the Core's business; this is only their colour.
-        let line = self.status_line();
-        match &self.status {
-            Status::Ready => {
-                deco::page_label(ui, egui::RichText::new(line).color(theme::PARCHMENT_DIM));
-            }
-            Status::Installing | Status::Checking => {
-                deco::progress(ui, None);
-                ui.add_space(2.0);
-                // The time the run has taken so far. Linking the DLL is minutes with nothing
-                // to report, and the bar never moves, so a clock still counting is what says
-                // the window has not stopped.
-                let elapsed = self
-                    .running
-                    .as_ref()
-                    .map(|run| run.started.elapsed())
-                    .or(self.preview_elapsed);
-                // One plate for the line and its clock, each its own label.
-                deco::plate_row(ui, |ui| {
-                    ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
-                    if let Some(elapsed) = elapsed {
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(elapsed_label(elapsed)).color(theme::PARCHMENT_DIM),
-                        );
-                    }
-                });
-            }
-            Status::Installed { validation, .. } => {
-                deco::progress(ui, Some(1.0));
-                ui.add_space(2.0);
-                deco::page_label(ui, egui::RichText::new(line).color(theme::LAUREL));
-                if !validation.is_empty() {
-                    ui.add_space(4.0);
-                    validation_notice(ui, validation);
-                }
-            }
-            Status::Checked(report) => {
-                deco::progress(ui, Some(1.0));
-                ui.add_space(2.0);
-                let colour = if report.is_clean() {
-                    theme::LAUREL
-                } else {
-                    theme::GOLD_BRIGHT
-                };
-                let shown = deco::page_label(ui, egui::RichText::new(line).color(colour));
-                if std::mem::take(&mut self.reveal_result) {
-                    shown.scroll_to_me(Some(egui::Align::TOP));
-                }
-                ui.add_space(4.0);
-                check_report(ui, report);
-            }
-            Status::Failed { .. } => {
-                deco::notice(ui, theme::EMBER, |ui| {
-                    ui.label(line.clone());
-                    // The full detail is in the log file; these put it in
-                    // reach without raw compiler output ever entering the panel.
-                    self.support_buttons(ui, &line);
-                });
-            }
-        }
-
-        ui.add_space(6.0);
-        deco::plate_frame().show(ui, |ui| self.storage_section(ui));
-
-        if !self.activity.is_empty() {
-            self.activity_panel(ui);
-        }
-
-        if self.running.is_some() {
-            // Keyed on a real running install, not on the status, so a preview of the
-            // installing screen still settles into a still frame for the renderer.
-            ui.ctx().request_repaint_after(RUNNING_POLL);
         }
     }
 
