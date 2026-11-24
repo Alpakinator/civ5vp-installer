@@ -75,6 +75,26 @@ impl UpstreamFixture {
             &[second],
         );
 
+        // Line ends, on a branch of their own: a `.gitattributes` like upstream's, a text
+        // file it names, one it does not, and two it keeps as stored.
+        let line_ends = commit(
+            &repo,
+            "files with every line-end rule",
+            &[
+                (".gitattributes", "*.lua eol=crlf\n*.sh eol=lf\n*.ico -text\n"),
+                ("(1) Community Patch/(1) Community Patch.modinfo", "<Mod>\n</Mod>\n"),
+                ("(1) Community Patch/Named.lua", "a\nb\n"),
+                ("(2) Vox Populi/Unnamed.fxsxml", "a\nb\n"),
+                ("(2) Vox Populi/AlreadyWindows.fxsxml", "a\r\nb\r\n"),
+                ("(2) Vox Populi/Unix.sh", "a\nb\n"),
+                ("(2) Vox Populi/Icon.ico", "a\nb\n"),
+                ("(2) Vox Populi/Art.dds", "DDS \0a\nb\n"),
+            ],
+            // `commit` advances one building ref, so this has to follow the last commit.
+            &[master_head],
+        );
+        set_ref(&repo, "refs/heads/line-ends", line_ends);
+
         set_ref(&repo, "refs/heads/master", master_head);
         // A branch that is not `master`, so an Arbitrary Ref has something to point at.
         set_ref(&repo, "refs/heads/experimental", second);

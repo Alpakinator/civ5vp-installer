@@ -451,3 +451,23 @@ fn the_shipped_dll_is_current_at_a_release_and_only_where_its_code_is() {
         println!("{release}: {said}");
     }
 }
+
+/// A Release unpacks to the bytes its own `.modinfo` files hash: the files a Windows checkout
+/// holds, which ModBuddy and `generate_modinfo.py` hashed on the Release machine. Prints the
+/// folder; `scripts/` or a one-liner then checks every md5 against it.
+///
+/// `CIV5VP_LINE_ENDS_URL` may name a local clone (`file:///…`) instead of GitHub.
+#[test]
+#[ignore = "downloads a Release; see the module docs"]
+fn a_release_unpacks_to_the_bytes_its_modinfos_hash() {
+    let url = std::env::var("CIV5VP_LINE_ENDS_URL").unwrap_or_else(|_| UPSTREAM_URL.to_owned());
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("line-ends-cache");
+    let cache = UpstreamCache::new(root, url);
+    let materialized = cache
+        .materialize(
+            &Version::Release("Release-5.5".to_owned()),
+            &ProgressReporter::silent(),
+        )
+        .unwrap();
+    println!("unpacked into {}", materialized.root.display());
+}

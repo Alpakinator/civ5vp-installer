@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use crate::civ5proj::{Project, ProjectAction};
 use crate::claimed::ClaimedFolder;
 use crate::error::InstallError;
-use crate::md5::md5_hex_upper;
+use crate::md5::modinfo_md5;
 use crate::plan::FolderDeployment;
 use crate::progress::{ProgressReporter, Stage};
 use crate::xml_scan::{self, Element};
@@ -229,8 +229,8 @@ pub(crate) struct Generated {
 /// script writes the file.
 ///
 /// Measured against the modinfos ModBuddy itself wrote for `Release-1.2`: the same lines, but
-/// for the md5 of text files git checks out with other line ends here (the game does not check
-/// it, ADR-0013) and the final newline.
+/// for the final newline. The md5s are taken as a Windows checkout holds each file (ADR-0018),
+/// as ModBuddy took them.
 pub(crate) fn generate(
     project: &Project,
     deployed: &dyn Fn(&str) -> Option<PathBuf>,
@@ -539,8 +539,9 @@ pub(crate) fn not_in_project(modinfo: &str, project: &Project) -> Vec<String> {
     lost
 }
 
-/// How many of a committed `.modinfo`'s `<File>` md5s no longer match the file in `folder`,
-/// with either line ends. The game does not check them (ADR-0013); a Release rewrites them all.
+/// How many of a committed `.modinfo`'s `<File>` md5s no longer match the file in `folder`, by
+/// the one md5 rule ([`modinfo_md5`]). The game does not check them (ADR-0013); a Release
+/// rewrites them all.
 pub(crate) fn stale_md5s(modinfo: &str, folder: &Path) -> usize {
     let xml = xml_scan::mask_comments(modinfo);
     let Some(section) = xml_scan::first(&xml, 0..xml.len(), "Files")
@@ -557,29 +558,11 @@ pub(crate) fn stale_md5s(modinfo: &str, folder: &Path) -> usize {
             let path = crate::modinfo::unescape_xml(xml_scan::text(&xml, file).trim());
             crate::modinfo::resolve_case_insensitive(folder, &path)
                 .and_then(|on_disk| std::fs::read(on_disk).ok())
-                .is_some_and(|bytes| {
-                    // The md5s are written on Windows, where git checks text files out with
-                    // CRLF; here they come out with LF. Either is the same file.
-                    !md5_hex_upper(&bytes).eq_ignore_ascii_case(listed)
-                        && !md5_hex_upper(&with_crlf(&bytes)).eq_ignore_ascii_case(listed)
-                })
+                .is_some_and(|bytes| !modinfo_md5(&bytes).eq_ignore_ascii_case(listed))
         })
         .count()
 }
 
-/// `bytes` with every bare `\n` made `\r\n`: the file as a Windows checkout holds it.
-fn with_crlf(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 32);
-    let mut previous = 0u8;
-    for &byte in bytes {
-        if byte == b'\n' && previous != b'\r' {
-            out.push(b'\r');
-        }
-        out.push(byte);
-        previous = byte;
-    }
-    out
-}
 
 /// What completing one modinfo did: the bytes to deploy, and a short phrase per added line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -697,7 +680,7 @@ fn complete_files(
             .map_err(|cause| format!("{} could not be read: {cause}", on_disk.display()))?;
         let line = format!(
             "<File md5=\"{}\" import=\"{}\">{}</File>",
-            md5_hex_upper(&bytes),
+            modinfo_md5(&bytes),
             if file.import { "1" } else { "0" },
             forward_slashes(&file.path)
         );
@@ -1020,24 +1003,27 @@ mod tests {
     use super::*;
 
     /// 5.5's modinfos were written on Windows: an md5 of the CRLF file is current for the same
-    /// file checked out here with LF. Only a changed file is stale.
+    /// file checked out here with LF. One rule: an md5 of the LF bytes is not.
     #[test]
     fn an_md5_of_the_windows_line_ends_is_not_stale() {
         let folder = std::env::temp_dir().join(format!("civ5vp-md5-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("Same.lua"), "a\nb\n").unwrap();
         std::fs::write(folder.join("Changed.lua"), "a\nc\n").unwrap();
-        let windows = md5_hex_upper(b"a\r\nb\r\n");
+        let windows = crate::md5::md5_hex_upper(b"a\r\nb\r\n");
+        let linux = crate::md5::md5_hex_upper(b"a\nb\n");
         let modinfo = format!(
             "<Mod><Files>\
              <File md5=\"{windows}\" import=\"1\">Same.lua</File>\
              <File md5=\"{windows}\" import=\"1\">Changed.lua</File>\
+             <File md5=\"{linux}\" import=\"1\">Same.lua</File>\
              </Files></Mod>"
         );
 
         let stale = stale_md5s(&modinfo, &folder);
         std::fs::remove_dir_all(&folder).unwrap();
 
-        assert_eq!(stale, 1);
+        // The changed file, and an md5 taken over the LF bytes: not what a Release writes.
+        assert_eq!(stale, 2);
     }
 }

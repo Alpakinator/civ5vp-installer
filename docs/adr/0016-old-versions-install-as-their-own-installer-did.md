@@ -80,7 +80,8 @@ so the folder name only decides what Sync replaces.
 - Measured against `Release-1.2`, the first Release whose modinfos ModBuddy built and committed,
   the generator writes the same lines, apart from two things:
   - the md5 of text files that git checks out with other line ends on Linux, which the game does
-    not check (ADR-0013);
+    not check (ADR-0013). Since ADR-0018 every md5 is taken as a Windows checkout holds the
+    file, which is what ModBuddy hashed;
   - the final newline.
 - Against `generate_modinfo.py` on 1.0 the only lines missing are of files the installer never
   deploys: `SampleEvents.xml`, `INSTRUCTIONS.txt`, and an action naming a file the mod lacks.

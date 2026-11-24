@@ -290,7 +290,7 @@ fn with_43_civs_nothing_is_added_to_3b_for_files_it_does_not_deploy() {
          \x20   <Name>(3b) 43 Civs Community Patch</Name>\n\
          \x20 </Properties>\n\
          \x20 <Files>\n\
-         \x20   <File md5=\"AC34333A6DAE2C880A6390F92351C9CD\" import=\"1\">AdvancedSetup.lua</File>\n\
+         \x20   <File md5=\"29BE3C3905B0E6DA3D71E12A7ACCD0F3\" import=\"1\">AdvancedSetup.lua</File>\n\
          \x20 </Files>\n\
          </Mod>\n"
     );

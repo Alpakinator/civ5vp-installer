@@ -26,9 +26,9 @@
     <Mod id="a4a8d2bb-cffd-4d8e-8893-d773f25b6fe1" minversion="0" maxversion="999" title="Artificial Unintelligence" />
   </Blocks>
   <Files>
-    <File md5="C6425C693A168576AA7DB9E5D4484221" import="0">CvGameCore_Expansion2.dll</File>
-    <File md5="DB559B58D67FC514002FAFCC1A41FA66" import="0">Core Files/Core Tables/CommunityOptionsTable.sql</File>
-    <File md5="299760727205E6C95912A20CCF2A0F88" import="1">LUA/CityView.lua</File>
+    <File md5="469C6EA98EC29E8F01684E3111B20F34" import="0">CvGameCore_Expansion2.dll</File>
+    <File md5="D834A1C384C6A4F25678FC96F3FB5698" import="0">Core Files/Core Tables/CommunityOptionsTable.sql</File>
+    <File md5="1B8F088790ADAC5518132130D80CCB0C" import="1">LUA/CityView.lua</File>
   </Files>
   <Actions>
     <OnGetDLLPath>

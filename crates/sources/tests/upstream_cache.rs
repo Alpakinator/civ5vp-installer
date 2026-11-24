@@ -341,3 +341,33 @@ fn a_checkout_that_did_not_finish_is_redone_rather_than_trusted() {
         ]
     );
 }
+
+/// A Version is unpacked as `git` on Windows unpacks it, on every machine: those are the bytes
+/// upstream's Release hashes into each `.modinfo` and the official installer ships. The
+/// commit's `.gitattributes` decides where it speaks; every other text file gets `\r\n`, as
+/// Git for Windows' `core.autocrlf = true` gives it; binary files are written as stored.
+#[test]
+fn a_version_is_unpacked_with_windows_line_ends() {
+    let fixture = UpstreamFixture::new();
+    let cache = UpstreamCache::new(fixture.cache_root(), fixture.url());
+
+    let root = cache
+        .materialize(
+            &Version::ArbitraryRef("line-ends".to_owned()),
+            &ProgressReporter::silent(),
+        )
+        .unwrap()
+        .root;
+
+    let bytes = |relative: &str| std::fs::read(root.join(relative)).unwrap();
+    assert_eq!(bytes("(1) Community Patch/Named.lua"), b"a\r\nb\r\n");
+    assert_eq!(
+        bytes("(1) Community Patch/(1) Community Patch.modinfo"),
+        b"<Mod>\r\n</Mod>\r\n"
+    );
+    assert_eq!(bytes("(2) Vox Populi/Unnamed.fxsxml"), b"a\r\nb\r\n");
+    assert_eq!(bytes("(2) Vox Populi/AlreadyWindows.fxsxml"), b"a\r\nb\r\n");
+    assert_eq!(bytes("(2) Vox Populi/Unix.sh"), b"a\nb\n");
+    assert_eq!(bytes("(2) Vox Populi/Icon.ico"), b"a\nb\n");
+    assert_eq!(bytes("(2) Vox Populi/Art.dds"), b"DDS \0a\nb\n");
+}

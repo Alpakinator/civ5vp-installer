@@ -1,11 +1,48 @@
-//! MD5 (RFC 1321), for the one place the Core needs it: the `md5="…"` of a `<File>` line that
-//! Modinfo Completion adds, written the way ModBuddy and upstream's `generate_modinfo.py` write
-//! it - uppercase hex of the file's bytes.
+//! MD5 (RFC 1321), for the one thing the Core needs it for: the `md5="…"` of a `.modinfo`'s
+//! `<File>` lines, written or compared the way ModBuddy and upstream's `generate_modinfo.py`
+//! write it - uppercase hex of the file's bytes as a Windows checkout holds them
+//! ([`modinfo_md5`]).
 //!
 //! Not a security measure, and the game does not check it on load (ADR-0014). Here, rather than
 //! behind a boundary, because the Core has no dependencies and this is a hundred lines.
 
-/// The MD5 of `bytes` as ModBuddy writes it into a `.modinfo`: 32 uppercase hex digits.
+/// The md5 a `.modinfo` lists for a file holding `bytes`, wherever it was checked out: the md5
+/// of the file as a Windows checkout holds it ([`as_on_windows`]), in 32 uppercase hex digits.
+///
+/// Upstream's modinfos are written on Windows, by ModBuddy or `generate_modinfo.py`, from the
+/// bytes git checks out there. A Linux checkout of the same commit holds some of the same text
+/// files with `\n` line ends, so hashing its bytes as they are would disagree with every Release
+/// over nothing. One rule instead, for every md5 the installer writes or compares.
+pub(crate) fn modinfo_md5(bytes: &[u8]) -> String {
+    md5_hex_upper(&as_on_windows(bytes))
+}
+
+/// `bytes` as git on Windows (`core.autocrlf = true`, what Git for Windows installs with)
+/// writes the file: a text file with every bare `\n` made `\r\n`; a binary file - one with a
+/// NUL in its first 8000 bytes, git's own test - unchanged. A file that already has Windows line
+/// ends is unchanged too.
+pub(crate) fn as_on_windows(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let binary = bytes.iter().take(8000).any(|&byte| byte == 0);
+    let bare_line_feed = bytes
+        .iter()
+        .enumerate()
+        .any(|(at, &byte)| byte == b'\n' && (at == 0 || bytes[at - 1] != b'\r'));
+    if binary || !bare_line_feed {
+        return std::borrow::Cow::Borrowed(bytes);
+    }
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 32);
+    let mut previous = 0u8;
+    for &byte in bytes {
+        if byte == b'\n' && previous != b'\r' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+        previous = byte;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// The MD5 of `bytes` exactly: 32 uppercase hex digits.
 pub(crate) fn md5_hex_upper(bytes: &[u8]) -> String {
     digest(bytes)
         .iter()
@@ -143,7 +180,18 @@ fn compress(state: &mut [u32; 4], block: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::md5_hex_upper;
+    use super::{as_on_windows, md5_hex_upper, modinfo_md5};
+
+    /// A text file is hashed as Windows holds it; a binary one, and one already in Windows
+    /// line ends, as it is.
+    #[test]
+    fn a_file_is_hashed_as_a_windows_checkout_holds_it() {
+        assert_eq!(&*as_on_windows(b"a\nb\n"), b"a\r\nb\r\n");
+        assert_eq!(&*as_on_windows(b"a\r\nb\n"), b"a\r\nb\r\n");
+        assert_eq!(&*as_on_windows(b"a\r\nb\r\n"), b"a\r\nb\r\n");
+        assert_eq!(&*as_on_windows(b"DDS \0a\nb\n"), b"DDS \0a\nb\n");
+        assert_eq!(modinfo_md5(b"a\nb\n"), md5_hex_upper(b"a\r\nb\r\n"));
+    }
 
     /// The test suite of RFC 1321, appendix A.5.
     #[test]

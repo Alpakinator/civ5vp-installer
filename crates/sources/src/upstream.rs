@@ -51,6 +51,10 @@ const CACHE_MARKER_CONTENTS: &str = "This folder is the Civ 5 VP Installer's Ups
 /// never shows up in the tree the Core walks.
 const MATERIALIZED_MARKER: &str = "civ5vp-materialized";
 
+/// After the commit in the marker: how its text files were written. A tree unpacked before
+/// they were written with Windows line ends records the commit alone, so it is unpacked again.
+const LINE_ENDS: &str = "windows-line-ends";
+
 /// One commit per Version and nothing behind it - the whole point of the strategy.
 const SHALLOW_DEPTH: NonZeroU32 = NonZeroU32::MIN;
 
@@ -613,7 +617,8 @@ impl UpstreamCache {
         progress: &ProgressReporter,
     ) -> Result<(), SourceError> {
         let marker = repo.git_dir().join(MATERIALIZED_MARKER);
-        if fs::read_to_string(&marker).is_ok_and(|recorded| recorded.trim() == commit.to_string()) {
+        let unpacked = format!("{commit} {LINE_ENDS}");
+        if fs::read_to_string(&marker).is_ok_and(|recorded| recorded.trim() == unpacked) {
             progress.report(Stage::Fetch, format!("{label} is already unpacked."));
             return Ok(());
         }
@@ -645,13 +650,7 @@ impl UpstreamCache {
             .into_arc()
             .map_err(|err| failed(chain(&err)))?;
 
-        let options = gix::worktree::state::checkout::Options {
-            // True because `empty_working_tree` just made it so.
-            destination_is_initially_empty: true,
-            // No filters and no attribute sources: blobs are written exactly as stored, and
-            // no `.gitattributes` in the repository may cause an external filter program to run.
-            ..Default::default()
-        };
+        let options = windows_checkout_options(&self.root).map_err(failed)?;
         gix::worktree::state::checkout(
             &mut index,
             &self.root,
@@ -666,7 +665,7 @@ impl UpstreamCache {
             .write(gix::index::write::Options::default())
             .map_err(|err| failed(chain(&err)))?;
 
-        fs::write(&marker, commit.to_string()).map_err(|err| failed(err.to_string()))?;
+        fs::write(&marker, unpacked).map_err(|err| failed(err.to_string()))?;
         progress.report(Stage::Fetch, format!("{label} is ready."));
         Ok(())
     }
@@ -821,6 +820,46 @@ fn parse_compare(
         .and_then(|total| total.as_u64())
         .unwrap_or(versions.len() as u64);
     Ok((versions, total))
+}
+
+
+/// Checkout options that write each file as `git` on Windows writes it, whatever this machine
+/// is: the commit's own `.gitattributes` applied, and every other text file with `\r\n` line
+/// ends, as `core.autocrlf = true` - the setting Git for Windows installs with - does.
+/// Binary files are written as stored.
+///
+/// Those are the bytes upstream's Release is built from: ModBuddy and `generate_modinfo.py`
+/// hash them into each `.modinfo`, and the official installer ships them. Written as stored,
+/// about 1,700 of a Version's files would differ from the official installer's by their line
+/// ends, which the game keeps in multi-line text values, and no md5 would match.
+///
+/// Read from the cache repository alone, never from this machine's own git configuration, and
+/// with no filter drivers: nothing in the repository can make a program run.
+fn windows_checkout_options(
+    root: &std::path::Path,
+) -> Result<gix::worktree::state::checkout::Options, String> {
+    use gix::filter::plumbing::{eol, pipeline};
+    let isolated = gix::open_opts(root, gix::open::Options::isolated())
+        .map_err(|err| chain(&err))?;
+    let mut options = isolated
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
+        .map_err(|err| chain(&err))?;
+    options.filters = gix::filter::plumbing::Pipeline::new(
+        gix::command::Context::default(),
+        pipeline::Options {
+            drivers: Vec::new(),
+            eol_config: eol::Configuration {
+                auto_crlf: eol::AutoCrlf::Enabled,
+                eol: None,
+            },
+            crlf_roundtrip_check: pipeline::CrlfRoundTripCheck::Skip,
+            encodings_with_roundtrip_check: Vec::new(),
+            object_hash: isolated.object_hash(),
+        },
+    );
+    // True because `empty_working_tree` just made it so.
+    options.destination_is_initially_empty = true;
+    Ok(options)
 }
 
 #[cfg(test)]
