@@ -353,6 +353,30 @@ fn clicking_install_deploys_the_community_patch() {
     );
 }
 
+/// Check reads the checkout and says what is wrong in the window (ticket 24), and puts
+/// nothing into the game: the miniature `(1)` modinfo lists files its `.civ5proj` does not.
+#[test]
+fn checking_the_checkout_reports_and_installs_nothing() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    harness.get_by_label("Check this checkout").click();
+    wait_for_label(&mut harness, "Checked. Here is what to fix:");
+
+    assert!(
+        harness
+            .query_all_by_label_contains("a ModBuddy rebuild deletes")
+            .next()
+            .is_some(),
+        "{:?}",
+        visible_labels(&mut harness)
+    );
+    assert!(!game.mods_folder().join("(1) Community Patch").exists());
+    // And Install is live again.
+    assert!(harness.query_by_label("Install").is_some());
+}
+
 /// Picking a Flavor in the UI reaches the Core and changes what lands on disk.
 ///
 /// The matrix is the Core's, and `matrix.rs` asserts it exhaustively. What this proves is the

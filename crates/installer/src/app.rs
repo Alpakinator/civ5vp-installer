@@ -62,6 +62,10 @@ enum Status {
     Failed {
         message: String,
     },
+    /// A Local Repo being checked (ticket 24).
+    Checking,
+    /// What Check found.
+    Checked(civ5vp_core::RepoCheck),
 }
 
 /// The screens `--screenshot` renders.
@@ -74,6 +78,9 @@ pub enum Screen {
     /// Installed from a Local Repo whose data the game's own check would fault: the finding
     /// in red under the result (ADR-0017).
     InstalledWithProblems,
+    /// Dev mode after Check: upstream d88c1c80f's typo pointed back into its sources, and
+    /// a `.modinfo` behind its `.civ5proj`.
+    CheckedLocalRepo,
     Failed,
     /// The Ready page with the file browser open over it - what a `Browse` click looks like.
     Browsing,
@@ -88,12 +95,13 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
         Self::Installed,
         Self::InstalledWithProblems,
+        Self::CheckedLocalRepo,
         Self::Failed,
         Self::Browsing,
         Self::CommunityPatchOnly,
@@ -109,6 +117,7 @@ impl Screen {
             Self::Installing => "installing",
             Self::Installed => "installed",
             Self::InstalledWithProblems => "installed-with-problems",
+            Self::CheckedLocalRepo => "checked-local-repo",
             Self::Failed => "failed",
             Self::Browsing => "browsing",
             Self::CommunityPatchOnly => "ready-community-patch",
@@ -130,9 +139,14 @@ struct RunningInstall {
 
 /// What a finished run hands back: the sentence for the status line, and what the game's
 /// own database check found, shown beside it.
-struct Finished {
-    summary: String,
-    validation: Vec<String>,
+enum Finished {
+    /// An install or uninstall: the sentence, and what the game's check would find.
+    Run {
+        summary: String,
+        validation: Vec<String>,
+    },
+    /// A Check of the Local Repo.
+    Check(civ5vp_core::RepoCheck),
 }
 
 /// Which kind of Installation Source the player is using. Presentation state - the Core
@@ -254,6 +268,9 @@ pub struct InstallerApp {
     /// Open the "What to install" list on the next frame: a preview's way of showing it open,
     /// since which popup is open lives in egui's memory rather than here.
     open_flavor_list: bool,
+    /// Scroll the result into view on the next frame: a Check is started from the top of the
+    /// page, and its report lands below the fold.
+    reveal_result: bool,
     /// The Version label the Build Fingerprint sidecar says is installed, and the Install Mode
     /// it was read for. Cached rather than read per frame - it is a file on disk, and the
     /// answer only moves when the folders, the mode, or an install does.
@@ -503,6 +520,7 @@ impl InstallerApp {
             locations: locations.clone(),
             browsing: None,
             open_flavor_list: false,
+            reveal_result: false,
         };
         // Detected folders are worth remembering too: the next launch then starts from them
         // without searching.
@@ -579,6 +597,7 @@ impl InstallerApp {
             locations: SearchLocations::default(),
             browsing: None,
             open_flavor_list: false,
+            reveal_result: false,
         };
         match screen {
             Screen::Ready => {}
@@ -651,6 +670,15 @@ impl InstallerApp {
                     format!("Installing into the game: {summary}"),
                 ];
             }
+            Screen::CheckedLocalRepo => {
+                app.source_choice = SourceChoice::OwnCheckout;
+                app.status = Status::Checked(preview_check());
+                app.activity = vec![
+                    "Checking the game data: Checking this install's data the way the game \
+                     does: merging 418 database updates."
+                        .to_owned(),
+                ];
+            }
             // The Ready page with a browser over it. The folder tree it walks is a fixed
             // fake one (see `placeholder::preview_file_system`), so this picture is of the
             // browser rather than of whoever's machine rendered it.
@@ -681,6 +709,14 @@ impl InstallerApp {
             Status::Installing => "Installing…".to_owned(),
             Status::Installed { summary, .. } => summary.clone(),
             Status::Failed { message } => message.clone(),
+            Status::Checking => "Checking…".to_owned(),
+            Status::Checked(report) => {
+                if report.is_clean() {
+                    "Checked: nothing the game or ModBuddy would object to.".to_owned()
+                } else {
+                    "Checked. Here is what to fix:".to_owned()
+                }
+            }
         }
     }
 
@@ -1079,7 +1115,7 @@ impl InstallerApp {
             });
             ui.add_space(4.0);
         }
-        let busy = self.status == Status::Installing;
+        let busy = self.busy();
         let (install_clicked, uninstall_clicked) = ui
             .vertical_centered(|ui| {
                 ui.horizontal(|ui| {
@@ -1108,7 +1144,7 @@ impl InstallerApp {
             Status::Ready => {
                 deco::page_label(ui, egui::RichText::new(line).color(theme::PARCHMENT_DIM));
             }
-            Status::Installing => {
+            Status::Installing | Status::Checking => {
                 deco::progress(ui, None);
                 ui.add_space(2.0);
                 // The time the run has taken so far. Linking the DLL is minutes with nothing
@@ -1138,6 +1174,21 @@ impl InstallerApp {
                     ui.add_space(4.0);
                     validation_notice(ui, validation);
                 }
+            }
+            Status::Checked(report) => {
+                deco::progress(ui, Some(1.0));
+                ui.add_space(2.0);
+                let colour = if report.is_clean() {
+                    theme::LAUREL
+                } else {
+                    theme::GOLD_BRIGHT
+                };
+                let shown = deco::page_label(ui, egui::RichText::new(line).color(colour));
+                if std::mem::take(&mut self.reveal_result) {
+                    shown.scroll_to_me(Some(egui::Align::TOP));
+                }
+                ui.add_space(4.0);
+                check_report(ui, report);
             }
             Status::Failed { .. } => {
                 deco::notice(ui, theme::EMBER, |ui| {
@@ -1392,6 +1443,7 @@ impl InstallerApp {
     fn source_section(&mut self, ui: &mut egui::Ui) {
         let mut chosen = false;
         let mut browse = false;
+        let mut check = false;
         deco::panel(ui, Some("Install from"), |ui| {
             chosen |= deco::radio_value(
                 ui,
@@ -1418,6 +1470,23 @@ impl InstallerApp {
                         crate::reveal::folder(Path::new(self.source_folder.trim()));
                     }
                     self.checkout_ref_line(ui);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let enabled = !self.busy() && !self.source_folder.trim().is_empty();
+                        if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
+                            .clicked()
+                        {
+                            check = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "The game's database check, and each .modinfo against its \
+                                 .civ5proj. Changes nothing.",
+                            )
+                            .small()
+                            .color(theme::PARCHMENT_DIM),
+                        );
+                    });
                 }
             }
             self.save_compatibility_banner(ui);
@@ -1427,6 +1496,9 @@ impl InstallerApp {
         }
         if browse {
             self.open_browser(BrowseField::DevCheckout);
+        }
+        if check {
+            self.start_check();
         }
     }
 
@@ -1818,7 +1890,7 @@ impl InstallerApp {
 
     /// Whether the Install button means what the screen says it means.
     fn can_install(&self) -> bool {
-        if self.status == Status::Installing {
+        if self.busy() {
             return false;
         }
         // "Latest release" must not quietly install something else while the lookup is
@@ -1852,7 +1924,7 @@ impl InstallerApp {
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let busy = self.status == Status::Installing;
+                    let busy = self.busy();
                     if deco::button(ui, !busy, egui::Button::new("Clear stored data")).clicked() {
                         match self.store.clear() {
                             Ok(()) => {
@@ -2027,7 +2099,7 @@ impl InstallerApp {
                     .iter()
                     .map(|folder| folder.label())
                     .collect();
-                Finished {
+                Finished::Run {
                     summary: format!("Installed {}.", names.join(", ")),
                     validation: outcome.validation,
                 }
@@ -2037,6 +2109,53 @@ impl InstallerApp {
 
         self.activity.clear();
         self.status = Status::Installing;
+        self.running = Some(RunningInstall {
+            progress,
+            result,
+            started: std::time::Instant::now(),
+        });
+    }
+
+    /// Whether a worker is running: nothing else may start meanwhile.
+    fn busy(&self) -> bool {
+        matches!(self.status, Status::Installing | Status::Checking)
+    }
+
+    /// Check the Local Repo (ticket 24): the same worker shape as an install, and nothing is
+    /// written into the checkout or the game.
+    fn start_check(&mut self) {
+        let folders = match &self.resolved {
+            Ok(folders) => folders.clone(),
+            Err(explanation) => {
+                self.status = Status::Failed {
+                    message: explanation.clone(),
+                };
+                return;
+            }
+        };
+        let plan = match self.core.plan(&self.configuration(), &folders) {
+            Ok(plan) => plan,
+            Err(error) => {
+                crate::log_detail(&error.log_detail());
+                self.status = Status::Failed {
+                    message: error.user_message(),
+                };
+                return;
+            }
+        };
+        let (progress_sender, progress) = channel();
+        let (result_sender, result) = channel();
+        let core = Arc::clone(&self.core);
+        std::thread::spawn(move || {
+            let reporter = ProgressReporter::to_channel(progress_sender);
+            let finished = core
+                .check_local_repo(&plan, &reporter)
+                .map(Finished::Check);
+            let _ = result_sender.send(finished);
+        });
+
+        self.activity.clear();
+        self.status = Status::Checking;
         self.running = Some(RunningInstall {
             progress,
             result,
@@ -2077,7 +2196,7 @@ impl InstallerApp {
                         names.join(", ")
                     )
                 };
-                Finished {
+                Finished::Run {
                     summary,
                     validation: Vec::new(),
                 }
@@ -2151,7 +2270,12 @@ impl InstallerApp {
         }
 
         let finished = match run.result.try_recv() {
-            Ok(Ok(Finished {
+            Ok(Ok(Finished::Check(report))) => {
+                self.status = Status::Checked(report);
+                self.reveal_result = true;
+                true
+            }
+            Ok(Ok(Finished::Run {
                 summary,
                 validation,
             })) => {
@@ -2505,6 +2629,185 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
             );
         }
     });
+}
+
+/// Most entries named per `.modinfo` difference; the log has every one.
+const ENTRIES_SHOWN: usize = 6;
+
+/// What Check found (ticket 24), under its status line. Each finding of the game's check is in
+/// red like an install's, with where it is written and the names a letter or two from it - the
+/// typo's other half, usually. Then the `.modinfo` files that are not what ModBuddy would build.
+fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
+    use civ5vp_core::DataCheck;
+    let spot = |spot: &civ5vp_core::SourceSpot| format!("{}:{}", spot.file, spot.line);
+    match &report.data {
+        DataCheck::Checked(findings) if !findings.is_empty() => {
+            deco::notice(ui, theme::NEGATIVE, |ui| {
+                let count = findings.len();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "The game's database check finds {count} problem{}. The game loads the \
+                         data anyway, but what is listed will be missing or broken in the game:",
+                        if count == 1 { "" } else { "s" },
+                    ))
+                    .color(theme::NEGATIVE),
+                );
+                for finding in findings.iter().take(FINDINGS_SHOWN) {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(finding.line.as_str())
+                            .small()
+                            .color(theme::NEGATIVE),
+                    );
+                    for at in &finding.written_at {
+                        ui.label(
+                            egui::RichText::new(format!("    asked for at {}", spot(at)))
+                                .small()
+                                .color(theme::PARCHMENT_DIM),
+                        );
+                    }
+                    for near in &finding.near_misses {
+                        let places: Vec<String> = near.at.iter().map(spot).collect();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "    a near name, {}, is at {}",
+                                near.name,
+                                places.join(", ")
+                            ))
+                            .small()
+                            .color(theme::GOLD_BRIGHT),
+                        );
+                    }
+                }
+                if count > FINDINGS_SHOWN {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "...and {} more - the installer's log file lists every one.",
+                            count - FINDINGS_SHOWN
+                        ))
+                        .small()
+                        .color(theme::NEGATIVE),
+                    );
+                }
+            });
+        }
+        DataCheck::Checked(_) => {
+            deco::page_label(
+                ui,
+                egui::RichText::new("The game's database check finds nothing the mods broke.")
+                    .small()
+                    .color(theme::LAUREL),
+            );
+        }
+        DataCheck::Skipped(why) => {
+            deco::notice(ui, theme::EMBER, |ui| {
+                ui.label(egui::RichText::new(why.as_str()).small());
+            });
+        }
+    }
+
+    let listed = |entries: &[String]| {
+        let mut text = entries
+            .iter()
+            .take(ENTRIES_SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", the ");
+        if entries.len() > ENTRIES_SHOWN {
+            text.push_str(&format!(" and {} more", entries.len() - ENTRIES_SHOWN));
+        }
+        text
+    };
+    let drifted: Vec<&civ5vp_core::ModinfoDrift> = report
+        .modinfos
+        .iter()
+        .filter(|drift| !drift.missing.is_empty() || !drift.only_in_modinfo.is_empty())
+        .collect();
+    if !drifted.is_empty() {
+        ui.add_space(4.0);
+        deco::notice(ui, theme::GOLD, |ui| {
+            ui.label(
+                egui::RichText::new("Not what ModBuddy would build from the .civ5proj:")
+                    .color(theme::GOLD_BRIGHT),
+            );
+            for drift in drifted {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(drift.folder.as_str()).color(theme::PARCHMENT_BRIGHT));
+                if !drift.missing.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "The .civ5proj lists {} the .modinfo lacks (an install adds them): \
+                             the {}.",
+                            drift.missing.len(),
+                            listed(&drift.missing)
+                        ))
+                        .small(),
+                    );
+                }
+                if !drift.only_in_modinfo.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "The .modinfo lists {} the .civ5proj lacks, which a ModBuddy \
+                             rebuild deletes: the {}.",
+                            drift.only_in_modinfo.len(),
+                            listed(&drift.only_in_modinfo)
+                        ))
+                        .small(),
+                    );
+                }
+            }
+        });
+    }
+    let stale: usize = report.modinfos.iter().map(|drift| drift.stale_md5s).sum();
+    if stale > 0 {
+        ui.add_space(4.0);
+        deco::page_label(
+            ui,
+            egui::RichText::new(format!(
+                "{stale} md5{} in the .modinfo files no longer match their files. The game \
+                 never reads them; a Release rewrites them.",
+                if stale == 1 { "" } else { "s" }
+            ))
+            .small()
+            .color(theme::PARCHMENT_DIM),
+        );
+    }
+}
+
+/// The preview's Check: upstream `d88c1c80f`, where it really points.
+fn preview_check() -> civ5vp_core::RepoCheck {
+    use civ5vp_core::{DataCheck, DataFinding, ModinfoDrift, NearMiss, RepoCheck, SourceSpot};
+    let at = |file: &str, line| SourceSpot {
+        file: file.to_owned(),
+        line,
+    };
+    RepoCheck {
+        data: DataCheck::Checked(vec![DataFinding {
+            line: PREVIEW_FINDING.to_owned(),
+            written_at: vec![
+                at("(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml", 191),
+                at("(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml", 1577),
+            ],
+            near_misses: vec![NearMiss {
+                name: "TXT_KEY_BUILDING_MASTER_SHIPWRIGHTE".to_owned(),
+                at: vec![at(
+                    "(2) Vox Populi/Database Changes/Text/en_US/City/NewBuildingText.xml",
+                    343,
+                )],
+            }],
+        }]),
+        modinfos: vec![ModinfoDrift {
+            folder: "(1) Community Patch".to_owned(),
+            missing: vec![
+                "file Gamecore/GamecoreInit.lua".to_owned(),
+                "file Gamecore/GamecorePostProcess.lua".to_owned(),
+                "file Assets/Yields/YieldAtlas_128_Culture.dds".to_owned(),
+                "file Assets/Yields/YieldAtlas_128_Faith.dds".to_owned(),
+            ],
+            only_in_modinfo: Vec::new(),
+            stale_md5s: 493,
+        }],
+    }
 }
 
 #[cfg(test)]

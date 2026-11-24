@@ -1265,42 +1265,67 @@ pub(crate) fn check_mods_deployment(
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
 ) -> Vec<String> {
+    match check_data(plan, source.resolved, source.modinfos, work_dir, assembler, progress) {
+        Ok(checked) => checked.lines,
+        Err(skipped) => {
+            progress.heads_up(Stage::Check, skipped);
+            Vec::new()
+        }
+    }
+}
+
+/// What the data check merged and what the game's own check found in it.
+pub(crate) struct DataChecked {
+    /// The findings, in the game's words: what the mods brought.
+    pub(crate) lines: Vec<String>,
+    /// Every file the merge read, in the order it read them.
+    pub(crate) updates: Vec<PathBuf>,
+}
+
+/// Merge what a Mods Deployment of `resolved` puts in MODS onto the game's own data, run the
+/// game's check on it, report the findings, and throw the merge away. `Err` is the sentence
+/// saying why the check did not run.
+pub(crate) fn check_data(
+    plan: &Plan,
+    resolved: &crate::plan::Resolved,
+    modinfos: &[ManagedModinfo],
+    work_dir: &Path,
+    assembler: &dyn ModpackAssembler,
+    progress: &ProgressReporter,
+) -> Result<DataChecked, String> {
     let scratch = work_dir.join("data-check");
-    let checked = run_data_check(plan, source, &scratch, work_dir, assembler, progress);
+    let checked = run_data_check(plan, resolved, modinfos, &scratch, work_dir, assembler, progress);
     // Hundreds of megabytes of working copies, of no use once read. A failure to remove them
     // is no reason to fail the install: the next check replaces them.
     let _ = tree::remove_if_present(&scratch);
     match checked {
-        Ok(lines) => {
-            report_validation(Stage::Check, &lines, progress);
-            return lines;
+        Ok(checked) => {
+            report_validation(Stage::Check, &checked.lines, progress);
+            Ok(checked)
         }
-        Err(InstallError::ModpackBaseUnavailable { .. }) => progress.heads_up(
-            Stage::Check,
+        Err(InstallError::ModpackBaseUnavailable { .. }) => Err(
             "Skipped the game's database check: it needs a copy of the game's own data, \
              which is saved the first time the game's cache holds an unmodded one. Start \
-             Civilization V with no mods active, quit at the main menu, and install again.",
+             Civilization V with no mods active, quit at the main menu, and try again."
+                .to_owned(),
         ),
-        Err(error) => progress.heads_up(
-            Stage::Check,
-            format!(
-                "Skipped the game's database check: {} ({})",
-                error.user_message(),
-                error.log_detail()
-            ),
-        ),
+        Err(error) => Err(format!(
+            "Skipped the game's database check: {} ({})",
+            error.user_message(),
+            error.log_detail()
+        )),
     }
-    Vec::new()
 }
 
 fn run_data_check(
     plan: &Plan,
-    source: &PackSource<'_>,
+    resolved: &crate::plan::Resolved,
+    modinfos: &[ManagedModinfo],
     scratch: &Path,
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
-) -> Result<Vec<String>, InstallError> {
+) -> Result<DataChecked, InstallError> {
     // A Modpack in the game also means no base can be taken. Its wording is about building
     // one; for the check, it is one more case of the base being unavailable.
     let (gameplay_base, text_base) =
@@ -1314,15 +1339,13 @@ fn run_data_check(
         )?;
     // The Text Folder's files first, as the game loads them before any mod - and as
     // `assemble` does.
-    let mut updates: Vec<PathBuf> = source
-        .resolved
+    let mut updates: Vec<PathBuf> = resolved
         .files
         .iter()
         .map(|(_, from)| from.clone())
         .collect();
-    for crate::plan::ResolvedFolder { deployment, from } in &source.resolved.folders {
-        let Some(modinfo) = source
-            .modinfos
+    for crate::plan::ResolvedFolder { deployment, from } in &resolved.folders {
+        let Some(modinfo) = modinfos
             .iter()
             .find(|modinfo| modinfo.claimed == deployment.claimed)
         else {
@@ -1359,7 +1382,7 @@ fn run_data_check(
     let job = ModpackDatabaseJob {
         gameplay_base,
         text_base,
-        updates,
+        updates: updates.clone(),
         gameplay_dump: scratch.join(GAMEPLAY_DUMP_FILE_NAME),
         text_dump: scratch.join(TEXT_DUMP_FILE_NAME),
         scratch_dir: scratch.join("databases"),
@@ -1370,7 +1393,10 @@ fn run_data_check(
     let merged = assembler
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
-    Ok(merged.validation)
+    Ok(DataChecked {
+        lines: merged.validation,
+        updates,
+    })
 }
 
 /// Say what the Database Validation found, as heads-ups so the log keeps them. Not a

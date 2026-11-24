@@ -439,7 +439,7 @@ pub(crate) fn write_completed(
 
 /// The mod's ModBuddy project, at the top of its folder. Sorted, so the same one every time;
 /// upstream has exactly one per mod.
-fn find_project(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn find_project(folder: &Path) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
         .ok()?
         .flatten()
@@ -454,6 +454,112 @@ fn find_project(folder: &Path) -> Option<PathBuf> {
         .collect();
     found.sort_unstable();
     found.into_iter().next()
+}
+
+/// What a committed `.modinfo` lists that `project` does not: the lines regenerating it from the
+/// project, as ModBuddy's Build does, would delete. Each is a short phrase, as
+/// [`Completion::added`] has them.
+pub(crate) fn not_in_project(modinfo: &str, project: &Project) -> Vec<String> {
+    let xml = xml_scan::mask_comments(modinfo);
+    let Some(root) = xml_scan::first(&xml, 0..xml.len(), "Mod").filter(|root| !root.self_closing)
+    else {
+        return Vec::new();
+    };
+    let mut lost = Vec::new();
+
+    let files: BTreeSet<String> = project.files.iter().map(|file| path_key(&file.path)).collect();
+    if let Some(section) = xml_scan::first(&xml, root.inner.clone(), "Files")
+        .filter(|section| !section.self_closing)
+    {
+        for file in xml_scan::elements(&xml, section.inner.clone(), "File") {
+            let path = xml_scan::text(&xml, &file);
+            if !files.contains(&path_key(path)) {
+                lost.push(format!(
+                    "file {}",
+                    forward_slashes(&crate::modinfo::unescape_xml(path.trim()))
+                ));
+            }
+        }
+    }
+
+    let actions: BTreeSet<(String, String, String)> = project
+        .actions
+        .iter()
+        .map(|action| {
+            (
+                action.set.to_ascii_lowercase(),
+                action.kind.to_ascii_lowercase(),
+                path_key(&action.file),
+            )
+        })
+        .collect();
+    if let Some(section) = xml_scan::first(&xml, root.inner.clone(), "Actions")
+        .filter(|section| !section.self_closing)
+    {
+        for (set, element) in xml_scan::children(&xml, section.inner.clone()) {
+            if element.self_closing {
+                continue;
+            }
+            for (kind, action) in xml_scan::children(&xml, element.inner.clone()) {
+                let path = xml_scan::text(&xml, &action);
+                let key = (
+                    set.to_ascii_lowercase(),
+                    kind.to_ascii_lowercase(),
+                    path_key(path),
+                );
+                if !actions.contains(&key) {
+                    lost.push(format!(
+                        "action {}",
+                        forward_slashes(&crate::modinfo::unescape_xml(path.trim()))
+                    ));
+                }
+            }
+        }
+    }
+
+    let points: BTreeSet<(String, String)> = project
+        .entry_points
+        .iter()
+        .map(|point| (point.kind.to_ascii_lowercase(), path_key(&point.file)))
+        .collect();
+    if let Some(section) = xml_scan::first(&xml, root.inner.clone(), "EntryPoints")
+        .filter(|section| !section.self_closing)
+    {
+        for point in xml_scan::elements(&xml, section.inner.clone(), "EntryPoint") {
+            let kind = xml_scan::raw_attribute(&xml, &point, "type").unwrap_or_default();
+            let file = xml_scan::raw_attribute(&xml, &point, "file").unwrap_or_default();
+            if !points.contains(&(kind.to_ascii_lowercase(), path_key(file))) {
+                lost.push(format!(
+                    "entry point {}",
+                    forward_slashes(&crate::modinfo::unescape_xml(file))
+                ));
+            }
+        }
+    }
+    lost
+}
+
+/// How many of a committed `.modinfo`'s `<File>` md5s no longer match the file in `folder`.
+/// The game does not check them (ADR-0013); a Release rewrites them all.
+pub(crate) fn stale_md5s(modinfo: &str, folder: &Path) -> usize {
+    let xml = xml_scan::mask_comments(modinfo);
+    let Some(section) = xml_scan::first(&xml, 0..xml.len(), "Files")
+        .filter(|section| !section.self_closing)
+    else {
+        return 0;
+    };
+    xml_scan::elements(&xml, section.inner.clone(), "File")
+        .into_iter()
+        .filter(|file| {
+            let Some(listed) = xml_scan::raw_attribute(&xml, file, "md5") else {
+                return false;
+            };
+            let path = crate::modinfo::unescape_xml(xml_scan::text(&xml, file).trim());
+            crate::modinfo::resolve_case_insensitive(folder, &path)
+                .and_then(|on_disk| std::fs::read(on_disk).ok())
+                .is_some_and(|bytes| !md5_hex_upper(&bytes).eq_ignore_ascii_case(listed))
+        })
+        .count()
 }
 
 /// What completing one modinfo did: the bytes to deploy, and a short phrase per added line.

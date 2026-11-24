@@ -59,6 +59,7 @@ A single-file executable - **Civ 5 VP Installer** - for Windows and Linux, style
 37. As a player or developer installing a commit between Releases, I want each mod's `.modinfo` completed from its `.civ5proj` the way ModBuddy's Build would write it, so that I get what the commit's developers tested, without ModBuddy (ticket 17, ADR-0014).
 38. As a player with other mods, I want a mod that lists a file it no longer has to be baked into my Modpack as the game would run it, so that a mod I play is not refused for a leftover line (ticket 18, ADR-0013).
 39. As a mod developer installing my checkout, or a player baking a Modpack, I want to hear what the game's own database validation would find that the mods brought - a text reference nothing defines, a malformed tag, a unit without its 2D script - so that a typo is caught before a player sees a raw `TXT_KEY_` in the game (ticket 23, ADR-0017).
+40. As a mod developer, I want to check my checkout without installing it - what the game's database validation would find, each finding pointed back into my files with the near name I probably meant, and each `.modinfo` against its `.civ5proj` - so that I can fix it before I push or release (ticket 24).
 
 ## Implementation Decisions
 

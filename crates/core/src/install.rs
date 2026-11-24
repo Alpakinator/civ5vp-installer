@@ -1128,6 +1128,44 @@ impl Core {
         Ok(EngineOutcome::Replaced)
     }
 
+    /// Check a Local Repo without installing it (ticket 24): the game's database check on what
+    /// a Mods Deployment of `plan` would put in MODS, and every mod's `.modinfo` against its
+    /// `.civ5proj`. Nothing is written into the checkout or the game; the merge is thrown away.
+    pub fn check_local_repo(
+        &self,
+        plan: &Plan,
+        progress: &ProgressReporter,
+    ) -> Result<crate::RepoCheck, InstallError> {
+        let crate::InstallationSource::LocalRepo { .. } = &plan.configuration.source else {
+            return Err(InstallError::UnsupportedConfiguration {
+                message: "Only your own checkout can be checked - pick it in Dev mode.".to_owned(),
+                detail: "check_local_repo: not a Local Repo".to_owned(),
+            });
+        };
+        let (source, modinfos) = self.fetch(plan, progress)?;
+        let resolved = self.resolve_sources(plan, &source.root)?;
+        let data = match crate::modpack::check_data(
+            plan,
+            &resolved,
+            &modinfos,
+            &self.work_dir,
+            self.modpack_assembler.as_ref(),
+            progress,
+        ) {
+            Ok(checked) => crate::DataCheck::Checked(crate::repo_check::locate(
+                checked.lines,
+                &checked.updates,
+                &source.root,
+            )),
+            Err(skipped) => {
+                progress.heads_up(Stage::Check, skipped.clone());
+                crate::DataCheck::Skipped(skipped)
+            }
+        };
+        let modinfos = crate::repo_check::modinfo_drift(&source.root, progress)?;
+        Ok(crate::RepoCheck { data, modinfos })
+    }
+
     /// Remove every Claimed Folder, restoring an unmodded game.
     ///
     /// Uninstall does not need an Installation Source, a Version, or a build - it is Sync's
