@@ -819,6 +819,9 @@ impl InstallerApp {
                     |ui| {
                         ui.set_width(left);
                         self.where_sections(ui);
+                        // Install and what follows stay under the folders: a longer list on
+                        // the right never pushes them down.
+                        self.action_sections(ui);
                     },
                 );
                 ui.allocate_ui_with_layout(
@@ -834,9 +837,19 @@ impl InstallerApp {
             self.where_sections(ui);
             ui.add_space(6.0);
             self.what_section(ui);
+            self.action_sections(ui);
         }
 
 
+        if self.running.is_some() {
+            // Keyed on a real running install, not on the status, so a preview of the
+            // installing screen still settles into a still frame for the renderer.
+            ui.ctx().request_repaint_after(RUNNING_POLL);
+        }
+    }
+
+    /// Install and Uninstall, what the last run said, Storage and the activity log.
+    fn action_sections(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         // The Core's up-front cost warning: the 1.1 GB first-run bootstrap
         // must be known before the click, and the sentence disappears the moment the
@@ -951,12 +964,6 @@ impl InstallerApp {
 
         if !self.activity.is_empty() {
             self.activity_panel(ui);
-        }
-
-        if self.running.is_some() {
-            // Keyed on a real running install, not on the status, so a preview of the
-            // installing screen still settles into a still frame for the renderer.
-            ui.ctx().request_repaint_after(RUNNING_POLL);
         }
     }
 
