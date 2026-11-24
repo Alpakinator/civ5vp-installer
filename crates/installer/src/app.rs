@@ -806,7 +806,7 @@ impl InstallerApp {
         // picked again.
         // Side by side when there is room for both: where from and where to on the left,
         // what to install on the right. egui lays out in points, so a small screen and a large
-        // OS scale both read as a narrow window and get the one column (ADR-0018).
+        // OS scale both read as a narrow window and get the one column.
         if ui.available_width() >= TWO_COLUMNS_FROM {
             let gap = 8.0;
             let right = WHAT_COLUMN_WIDTH;
