@@ -1473,7 +1473,14 @@ impl InstallerApp {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         let enabled = !self.busy() && !self.source_folder.trim().is_empty();
+                        // Greyed out while anything runs, which may be below the fold: say why.
+                        let why = match self.status {
+                            Status::Installing => "Wait for the install to finish.",
+                            Status::Checking => "Already checking.",
+                            _ => "Pick your checkout's folder first.",
+                        };
                         if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
+                            .on_disabled_hover_text(why)
                             .clicked()
                         {
                             check = true;
