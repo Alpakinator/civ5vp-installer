@@ -316,7 +316,100 @@ pub struct MergeReport {
     pub validation: Vec<String>,
 }
 
-/// Boundary three: the Modpack's database merge.
+/// One mod the game's Mods menu is to show ticked: its ID, lowercase, and the version the
+/// MODS folder holds - the game keys a mod by the pair.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModTick {
+    pub id: String,
+    pub version: u32,
+}
+
+/// Everything the game's own scan writes into its mods database for one mod, worked out from
+/// the mod's `.modinfo` the way the game reads it (ticket 19's answer).
+///
+/// The game keeps a tick only on a mod it does not scan again, and it scans a mod again
+/// whenever its `ScannedFiles` row does not name the `.modinfo` at that path with that file
+/// time - so after every Deployment. A tick that is to survive the next start needs the whole
+/// registration, `ScannedFiles` included; the game then trusts the rows as its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModRegistration {
+    /// The ID as the `.modinfo` writes it, case and all.
+    pub id: String,
+    pub version: u32,
+    /// The MODS folder as the game spells it, without a trailing `\`:
+    /// `C:\users\steamuser\Documents\My Games\Sid Meier's Civilization 5\MODS` under Proton.
+    pub mods_root: String,
+    /// The mod's folder below MODS, `\`-separated.
+    pub folder: String,
+    /// The `.modinfo`'s file name.
+    pub modinfo: String,
+    /// Its last-write time as Windows reports it: 100-nanosecond ticks since 1601.
+    pub modinfo_time: u64,
+    /// `ModProperties`: each child of `<Properties>`, name and text.
+    pub properties: Vec<(String, String)>,
+    /// `ModFiles`, the `.modinfo` itself last, as the game lists it.
+    pub files: Vec<RegisteredFile>,
+    /// `ModActions`: the lifecycle element (`OnModActivated`), the action, its parameter.
+    pub actions: Vec<(String, String, String)>,
+    pub entry_points: Vec<RegisteredEntryPoint>,
+    /// `ModRelationships`: `<Mod>` lines under `<Dependencies>`, `<References>`, `<Blocks>`.
+    pub relationships: Vec<RegisteredRelationship>,
+    /// `DlcRelationships`: the `<Dlc>` lines there.
+    pub dlc_relationships: Vec<RegisteredRelationship>,
+    /// `GameVersionRelationships`: the `<Game>` lines there - type, minimum and maximum.
+    pub game_versions: Vec<(i64, String, String)>,
+}
+
+impl ModRegistration {
+    pub fn tick(&self) -> ModTick {
+        ModTick {
+            id: self.id.to_ascii_lowercase(),
+            version: self.version,
+        }
+    }
+}
+
+/// One `ModFiles` row: the path as the `.modinfo` writes it (its `/` kept), the md5 it states,
+/// and whether the game imports it into its virtual file system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredFile {
+    pub path: String,
+    pub md5: Option<String>,
+    pub import: i64,
+}
+
+/// One `ModEntryPoints` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredEntryPoint {
+    pub name: String,
+    pub description: String,
+    pub kind: String,
+    pub file: Option<String>,
+}
+
+/// One `ModRelationships` or `DlcRelationships` row. `kind` is the game's: 2 for a
+/// dependency, 1 for a reference, -1 for a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredRelationship {
+    pub kind: i64,
+    pub id: String,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub title: Option<String>,
+}
+
+/// What writing the Launch ticks into the game's mods database did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicksWritten {
+    /// Every tick the database now holds, sorted.
+    pub ticked: Vec<ModTick>,
+    /// The ticks whose mod the game would have scanned again - new to it, or changed since -
+    /// and that were written whole. Sorted.
+    pub registered: Vec<ModTick>,
+}
+
+/// Boundary three: the Modpack's database merge, and the other SQLite work - the Launch
+/// ticks in the game's mods database (ticket 25).
 ///
 /// A separate boundary for the same reason the toolchain is one: the work needs machinery -
 /// a SQLite engine - that must stay out of the dependency-free Core, and tests need to
@@ -332,4 +425,21 @@ pub trait ModpackAssembler: Send + Sync {
         job: &ModpackDatabaseJob,
         progress: &ProgressReporter,
     ) -> Result<MergeReport, BoundaryError>;
+
+    /// The mods `mods_database` (the game's `cache/Civ5ModsDatabase.db`) has ticked in the Mods
+    /// menu, sorted; `None` when there is no such file. Read-only.
+    fn read_mod_ticks(
+        &self,
+        mods_database: &std::path::Path,
+    ) -> Result<Option<Vec<ModTick>>, BoundaryError>;
+
+    /// Make `ticked` exactly what the Mods menu shows ticked: tick these, untick the rest. On a
+    /// mod whose scan the game would keep - its row there, its `ScannedFiles` row naming this
+    /// `.modinfo` with this time - only the tick changes; any other is written whole, as the
+    /// game's scan would write it (ticket 19). Never called while the game runs.
+    fn write_mod_ticks(
+        &self,
+        mods_database: &std::path::Path,
+        ticked: &[ModRegistration],
+    ) -> Result<TicksWritten, BoundaryError>;
 }

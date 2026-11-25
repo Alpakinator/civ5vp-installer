@@ -1,0 +1,560 @@
+//! Launch: start the game with the player's Launch Picks ticked in its Mods menu (ticket 25).
+//!
+//! The game keeps the ticks of its Mods menu in one place, `Mods.Enabled` in
+//! `cache/Civ5ModsDatabase.db`, and every cleared cache loses them. The installer keeps the
+//! picks itself and writes them into that database just before it starts the game, so the
+//! player opens Mods and presses Next. A Modpack needs no Mods menu; the mods it has baked in
+//! are left out of the list, since ticking them as well loads them twice.
+//!
+//! The rules are the Mods menu's own: a mod is ticked with everything in its
+//! `<Dependencies>`, unticked with everything that depends on it, and two mods where either
+//! names the other under `<Blocks>` are never ticked together.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::boundaries::{
+    BoundaryError, ModRegistration, ModTick, ModpackAssembler, RegisteredEntryPoint,
+    RegisteredFile, RegisteredRelationship, TicksWritten,
+};
+use crate::claimed::{ClaimedFolder, GameFolders};
+use crate::modinfo;
+
+/// The game's mods database, inside its `cache` folder.
+pub const MODS_DATABASE_FILE_NAME: &str = "Civ5ModsDatabase.db";
+
+/// One mod in the MODS folder, as the Launch list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchMod {
+    /// Lowercase, as the Launch Picks hold it.
+    pub id: String,
+    pub version: u32,
+    /// What the Mods menu calls it.
+    pub name: String,
+    /// Where it is, relative to the MODS folder, with `/`.
+    pub folder: String,
+    /// Its `.modinfo`.
+    modinfo: PathBuf,
+    /// What it cannot run without, as ID and name.
+    needs: Vec<(String, String)>,
+    /// What it cannot run beside, as ID and name.
+    blocks: Vec<(String, String)>,
+}
+
+/// The mods a Launch can tick, read from the MODS folder and the deployed Modpack.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchList {
+    /// Sorted by name, as the Mods menu sorts them.
+    mods: Vec<LaunchMod>,
+    /// The names of mods in MODS left out because the deployed Modpack has them baked in.
+    in_modpack: Vec<String>,
+    /// The IDs the deployed Modpack has baked in.
+    baked: BTreeSet<String>,
+}
+
+/// What a Launch ticks for a set of picks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchTicks {
+    /// Sorted.
+    pub ticks: Vec<ModTick>,
+    /// Picks left unticked, each as "Name: why", for the log and the player.
+    pub dropped: Vec<String>,
+}
+
+/// What a Launch's write did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOutcome {
+    pub ticks: LaunchTicks,
+    pub written: TicksWritten,
+}
+
+impl LaunchList {
+    /// Read the MODS folder and the deployed Modpack. Cheap enough to run on a timer: one
+    /// `.modinfo` per mod.
+    pub fn of(folders: &GameFolders) -> Self {
+        let baked: BTreeSet<String> = read_mods(&ClaimedFolder::Modpack.path_in(folders).join("Mods"))
+            .into_iter()
+            .map(|found| found.id)
+            .collect();
+        let mut mods = Vec::new();
+        let mut in_modpack = Vec::new();
+        for found in read_mods(&folders.mods) {
+            if baked.contains(&found.id) {
+                in_modpack.push(found.name);
+            } else {
+                mods.push(found);
+            }
+        }
+        mods.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.folder.cmp(&b.folder))
+        });
+        in_modpack.sort_by_key(|name| name.to_lowercase());
+        in_modpack.dedup();
+        Self {
+            mods,
+            in_modpack,
+            baked,
+        }
+    }
+
+    /// Every mod that can be ticked, sorted by name.
+    pub fn mods(&self) -> &[LaunchMod] {
+        &self.mods
+    }
+
+    /// Mods in MODS left out of the list because the deployed Modpack has them baked in.
+    pub fn in_modpack(&self) -> &[String] {
+        &self.in_modpack
+    }
+
+    /// Whether a Modpack is deployed - it loads without the Mods menu.
+    pub fn modpack_deployed(&self) -> bool {
+        !self.baked.is_empty()
+    }
+
+    fn find(&self, id: &str) -> Option<&LaunchMod> {
+        self.mods.iter().find(|listed| listed.id == id)
+    }
+
+    /// `id` and everything it needs, transitively: the mods ticking it ticks. `Err` names a
+    /// need the list does not hold.
+    fn with_needs(&self, id: &str) -> Result<Vec<&LaunchMod>, String> {
+        let mut found: Vec<&LaunchMod> = Vec::new();
+        let mut queue = vec![id.to_owned()];
+        while let Some(next) = queue.pop() {
+            if found.iter().any(|listed| listed.id == next) {
+                continue;
+            }
+            let Some(listed) = self.find(&next) else {
+                return Err(next);
+            };
+            queue.extend(listed.needs.iter().map(|(need, _)| need.clone()));
+            found.push(listed);
+        }
+        Ok(found)
+    }
+
+    /// Why `id` cannot be ticked beside `picks`, as a clause for after its name; `None` when
+    /// it can, or already is.
+    pub fn why_not(&self, picks: &[String], id: &str) -> Option<String> {
+        if picks.iter().any(|pick| pick == id) {
+            return None;
+        }
+        let wanted = match self.with_needs(id) {
+            Ok(wanted) => wanted,
+            Err(missing) => return Some(self.missing_need(id, &missing)),
+        };
+        let ticked: Vec<&LaunchMod> = picks
+            .iter()
+            .filter_map(|pick| self.find(pick))
+            .collect();
+        for new in &wanted {
+            for old in &ticked {
+                if clash(new, old) {
+                    return Some(if new.id == id {
+                        format!("cannot run beside {}, which is ticked", old.name)
+                    } else {
+                        format!(
+                            "needs {}, which cannot run beside {}",
+                            new.name, old.name
+                        )
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn missing_need(&self, id: &str, missing: &str) -> String {
+        let title = self
+            .mods
+            .iter()
+            .flat_map(|listed| &listed.needs)
+            .find(|(need, _)| need == missing)
+            .map_or_else(|| missing.to_owned(), |(_, title)| title.clone());
+        if self.baked.contains(missing) {
+            format!(
+                "needs {title}, which only the Modpack has; bake {} into the Modpack instead",
+                self.find(id).map_or("it", |listed| listed.name.as_str())
+            )
+        } else {
+            format!("needs {title}, which is not in your MODS folder")
+        }
+    }
+
+    /// The picks with `id` ticked, and everything it needs. Unchanged when
+    /// [`Self::why_not`] has a reason.
+    pub fn tick(&self, picks: &[String], id: &str) -> Vec<String> {
+        if self.why_not(picks, id).is_some() {
+            return picks.to_vec();
+        }
+        let mut ticked: BTreeSet<String> = picks.iter().cloned().collect();
+        if let Ok(wanted) = self.with_needs(id) {
+            ticked.extend(wanted.into_iter().map(|listed| listed.id.clone()));
+        }
+        ticked.into_iter().collect()
+    }
+
+    /// The picks with `id` unticked, and every ticked mod that needs it, transitively.
+    pub fn untick(&self, picks: &[String], id: &str) -> Vec<String> {
+        let mut gone = vec![id.to_owned()];
+        let mut kept: Vec<String> = picks.iter().filter(|pick| *pick != id).cloned().collect();
+        while let Some(next) = gone.pop() {
+            let (dropped, rest): (Vec<String>, Vec<String>) = kept.into_iter().partition(|pick| {
+                self.find(pick)
+                    .is_some_and(|listed| listed.needs.iter().any(|(need, _)| *need == next))
+            });
+            kept = rest;
+            gone.extend(dropped);
+        }
+        kept
+    }
+
+    /// What a Launch ticks: every pick the list holds whose needs are ticked too and that
+    /// clashes with no earlier one. Picks can go stale between runs - a mod removed, or
+    /// replaced by a version that needs something new - so they are checked again here.
+    pub fn ticks(&self, picks: &[String]) -> LaunchTicks {
+        let picked: BTreeSet<&str> = picks.iter().map(String::as_str).collect();
+        let mut kept: Vec<&LaunchMod> = Vec::new();
+        let mut dropped = Vec::new();
+        for listed in self.mods.iter().filter(|listed| picked.contains(listed.id.as_str())) {
+            if let Some(old) = kept.iter().find(|old| clash(listed, old)) {
+                dropped.push(format!("{}: cannot run beside {}", listed.name, old.name));
+            } else {
+                kept.push(listed);
+            }
+        }
+        // A mod whose need went is dropped, and that can take another's need with it.
+        loop {
+            let ids: BTreeSet<&str> = kept.iter().map(|listed| listed.id.as_str()).collect();
+            let Some(at) = kept
+                .iter()
+                .position(|listed| listed.needs.iter().any(|(need, _)| !ids.contains(need.as_str())))
+            else {
+                break;
+            };
+            let listed = kept.remove(at);
+            let (_, title) = listed
+                .needs
+                .iter()
+                .find(|(need, _)| !ids.contains(need.as_str()))
+                .cloned()
+                .unwrap_or_default();
+            dropped.push(format!("{}: needs {title}, which is not ticked", listed.name));
+        }
+        let mut ticks: Vec<ModTick> = kept
+            .iter()
+            .map(|listed| ModTick {
+                id: listed.id.clone(),
+                version: listed.version,
+            })
+            .collect();
+        ticks.sort();
+        LaunchTicks { ticks, dropped }
+    }
+}
+
+/// Whether either names the other under `<Blocks>`.
+fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
+    a.blocks.iter().any(|(id, _)| *id == b.id) || b.blocks.iter().any(|(id, _)| *id == a.id)
+}
+
+/// Every mod under `folder`, at any depth, as the game finds them: each `.modinfo` is one.
+/// Where one ID is there in several versions, the newest, which is the one the Mods menu
+/// ticks. Unreadable and malformed modinfos are skipped: the game skips them too.
+fn read_mods(folder: &Path) -> Vec<LaunchMod> {
+    let mut found: Vec<LaunchMod> = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort_unstable();
+        for path in paths {
+            let Ok(kind) = std::fs::symlink_metadata(&path).map(|meta| meta.file_type()) else {
+                continue;
+            };
+            if kind.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let is_modinfo = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("modinfo"));
+            if !is_modinfo {
+                continue;
+            }
+            let Some(listed) = read_mod(folder, &path) else {
+                continue;
+            };
+            match found.iter_mut().find(|known| known.id == listed.id) {
+                Some(known) if known.version < listed.version => *known = listed,
+                Some(_) => {}
+                None => found.push(listed),
+            }
+        }
+    }
+    found
+}
+
+fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let id = modinfo::mod_id(text)?.trim().to_ascii_lowercase();
+    let version = modinfo::mod_version(text)?;
+    let relative = path
+        .parent()
+        .and_then(|parent| parent.strip_prefix(folder).ok())
+        .map(|relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default();
+    let name = modinfo::mod_name(text).unwrap_or_else(|| relative.clone());
+    let named = |list: Vec<modinfo::NamedMod>| {
+        list.into_iter()
+            .map(|named| (named.id, named.title))
+            .collect::<Vec<_>>()
+    };
+    Some(LaunchMod {
+        id,
+        version,
+        name,
+        folder: relative,
+        modinfo: path.to_path_buf(),
+        needs: named(modinfo::dependencies(text)),
+        blocks: named(modinfo::blocks(text)),
+    })
+}
+
+/// The game's mods database for `folders`, when they say where the `cache` folder is.
+pub(crate) fn mods_database(folders: &GameFolders) -> Option<PathBuf> {
+    folders.cache().map(|cache| cache.join(MODS_DATABASE_FILE_NAME))
+}
+
+/// The IDs the game's mods database has ticked now, sorted; `None` when there is no database
+/// or it cannot be read.
+pub(crate) fn game_ticks(
+    folders: &GameFolders,
+    assembler: &dyn ModpackAssembler,
+) -> Option<Vec<String>> {
+    let database = mods_database(folders)?;
+    let ticks = assembler.read_mod_ticks(&database).ok()??;
+    let mut ids: Vec<String> = ticks.into_iter().map(|tick| tick.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids)
+}
+
+/// Write what a Launch ticks for `picks` into the game's mods database.
+pub(crate) fn write_ticks(
+    folders: &GameFolders,
+    list: &LaunchList,
+    picks: &[String],
+    assembler: &dyn ModpackAssembler,
+) -> Result<LaunchOutcome, BoundaryError> {
+    let Some(database) = mods_database(folders) else {
+        return Err(BoundaryError::new(
+            "The MODS and Text folders are not in the same Civilization 5 folder, so the \
+             installer cannot tell where the game keeps its mod ticks.",
+            format!(
+                "launch: no cache folder for MODS {} and Text {}",
+                folders.mods.display(),
+                folders.text.display()
+            ),
+        ));
+    };
+    let ticks = list.ticks(picks);
+    let mods_root = crate::detect::as_the_game_spells(&folders.mods).ok_or_else(|| {
+        BoundaryError::new(
+            "The installer cannot tell how the game names your MODS folder, so it cannot tick \
+             mods for it. Tick them in the game's Mods menu instead.",
+            format!("launch: no game spelling for {}", folders.mods.display()),
+        )
+    })?;
+    let mut registrations = Vec::new();
+    for tick in &ticks.ticks {
+        let Some(listed) = list.find(&tick.id) else {
+            continue;
+        };
+        registrations.push(registration(listed, &mods_root).ok_or_else(|| {
+            BoundaryError::new(
+                format!(
+                    "Could not read {}'s .modinfo, so it cannot be ticked. Tick it in the \
+                     game's Mods menu instead.",
+                    listed.name
+                ),
+                format!("launch: unreadable {}", listed.modinfo.display()),
+            )
+        })?);
+    }
+    let written = assembler.write_mod_ticks(&database, &registrations)?;
+    Ok(LaunchOutcome { ticks, written })
+}
+
+/// `path` as Wine shows it to a Windows program: the part inside a prefix's `drive_c` under
+/// `C:\`, `\`-separated, its case kept. `None` outside any `drive_c`.
+pub(crate) fn wine_spelling(path: &Path) -> Option<String> {
+    let parts: Vec<String> = path
+        .components()
+        .map(|part| part.as_os_str().to_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    let drive = parts.iter().rposition(|part| part == "drive_c")?;
+    Some(format!("C:\\{}", parts[drive + 1..].join("\\")))
+}
+
+/// A file's last-write time as Windows - and Wine - report it: 100-nanosecond ticks since 1601.
+fn filetime(path: &Path) -> Option<u64> {
+    const SINCE_1601: u64 = 116_444_736_000_000_000;
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since_1970 = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let ticks = since_1970.as_secs() * 10_000_000 + u64::from(since_1970.subsec_nanos()) / 100;
+    Some(ticks + SINCE_1601)
+}
+
+/// What the game's scan writes for `listed`, read from its `.modinfo` (ticket 19).
+fn registration(listed: &LaunchMod, mods_root: &str) -> Option<ModRegistration> {
+    use crate::xml_scan;
+    let bytes = std::fs::read(&listed.modinfo).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let masked = xml_scan::mask_comments(text);
+    let xml = masked.as_str();
+    let root = xml_scan::first(xml, 0..xml.len(), "Mod")?;
+    let id = modinfo::unescape_xml(xml_scan::raw_attribute(xml, &root, "id")?);
+    let version = xml_scan::raw_attribute(xml, &root, "version")?.trim().parse().ok()?;
+    let inner = root.inner.clone();
+    let value = |element: &xml_scan::Element| modinfo::unescape_xml(xml_scan::text(xml, element));
+    let attribute = |element: &xml_scan::Element, name: &str| {
+        xml_scan::raw_attribute(xml, element, name).map(modinfo::unescape_xml)
+    };
+
+    let properties = xml_scan::first(xml, inner.clone(), "Properties")
+        .map(|properties| {
+            xml_scan::children(xml, properties.inner.clone())
+                .into_iter()
+                .map(|(name, element)| (name, value(&element)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut files: Vec<RegisteredFile> = xml_scan::first(xml, inner.clone(), "Files")
+        .map(|files| {
+            xml_scan::elements(xml, files.inner.clone(), "File")
+                .iter()
+                .map(|file| RegisteredFile {
+                    path: value(file),
+                    md5: attribute(file, "md5"),
+                    import: attribute(file, "import")
+                        .and_then(|import| import.trim().parse().ok())
+                        .unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let modinfo_name = listed.modinfo.file_name()?.to_str()?.to_owned();
+    files.push(RegisteredFile {
+        path: modinfo_name.clone(),
+        md5: None,
+        import: 0,
+    });
+
+    let actions = xml_scan::first(xml, inner.clone(), "Actions")
+        .map(|actions| {
+            xml_scan::children(xml, actions.inner.clone())
+                .into_iter()
+                .flat_map(|(location, element)| {
+                    xml_scan::children(xml, element.inner.clone())
+                        .into_iter()
+                        .map(move |(action, element)| (location.clone(), action, element))
+                })
+                .map(|(location, action, element)| (location, action, value(&element)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let entry_points = xml_scan::first(xml, inner.clone(), "EntryPoints")
+        .map(|entry_points| {
+            xml_scan::elements(xml, entry_points.inner.clone(), "EntryPoint")
+                .iter()
+                .map(|entry_point| RegisteredEntryPoint {
+                    name: modinfo::unescape_xml(xml_scan::child_text(xml, entry_point, "Name")),
+                    description: modinfo::unescape_xml(xml_scan::child_text(
+                        xml,
+                        entry_point,
+                        "Description",
+                    )),
+                    kind: attribute(entry_point, "type").unwrap_or_default(),
+                    file: attribute(entry_point, "file"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut relationships = Vec::new();
+    let mut dlc_relationships = Vec::new();
+    let mut game_versions = Vec::new();
+    for (section, kind) in [("Dependencies", 2), ("References", 1), ("Blocks", -1)] {
+        for listing in xml_scan::elements(xml, inner.clone(), section) {
+            for (name, element) in xml_scan::children(xml, listing.inner.clone()) {
+                let related = |id: Option<String>| RegisteredRelationship {
+                    kind,
+                    id: id.unwrap_or_default(),
+                    min_version: attribute(&element, "minversion"),
+                    max_version: attribute(&element, "maxversion"),
+                    title: attribute(&element, "title"),
+                };
+                match name.as_str() {
+                    "Mod" => relationships.push(related(attribute(&element, "id"))),
+                    "Dlc" => dlc_relationships.push(related(attribute(&element, "id"))),
+                    "Game" => game_versions.push((
+                        kind,
+                        attribute(&element, "minversion").unwrap_or_default(),
+                        attribute(&element, "maxversion").unwrap_or_default(),
+                    )),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Some(ModRegistration {
+        id,
+        version,
+        mods_root: mods_root.trim_end_matches('\\').to_owned(),
+        folder: listed.folder.replace('/', "\\"),
+        modinfo: modinfo_name,
+        modinfo_time: filetime(&listed.modinfo)?,
+        properties,
+        files,
+        actions,
+        entry_points,
+        relationships,
+        dlc_relationships,
+        game_versions,
+    })
+}
+
+/// The registrations a Launch would write for every mod in the list, ticked or not - for
+/// holding the reading of `.modinfo`s against a database the game built.
+pub fn registrations_for_every_mod(
+    folders: &GameFolders,
+    list: &LaunchList,
+) -> Vec<ModRegistration> {
+    let Some(mods_root) = crate::detect::as_the_game_spells(&folders.mods) else {
+        return Vec::new();
+    };
+    list.mods
+        .iter()
+        .filter_map(|listed| registration(listed, &mods_root))
+        .collect()
+}

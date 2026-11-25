@@ -56,6 +56,19 @@ pub(crate) fn app_data_root() -> Option<PathBuf> {
     Some(variable("LOCALAPPDATA")?.join(APP_DATA_FOLDER_NAME))
 }
 
+/// How the game, a Windows program, spells `path` (ticket 25): as it is, on Windows; under
+/// Proton, the part inside the prefix's `drive_c` as `C:\…` - see
+/// [`crate::launch::wine_spelling`]. `None` for a path the game cannot see that way.
+#[cfg(windows)]
+pub(crate) fn as_the_game_spells(path: &std::path::Path) -> Option<String> {
+    Some(path.to_str()?.replace('/', "\\"))
+}
+
+#[cfg(unix)]
+pub(crate) fn as_the_game_spells(path: &std::path::Path) -> Option<String> {
+    crate::launch::wine_spelling(path)
+}
+
 /// The user's home directory - the last rung of the `Browse` start-directory ladder, and
 /// the only thing that ladder needs from the platform.
 ///

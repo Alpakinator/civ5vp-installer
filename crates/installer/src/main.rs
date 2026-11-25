@@ -81,7 +81,9 @@ fn run_app() -> Result<(), String> {
         native_options,
         Box::new(move |_cc| {
             Ok(Box::new(
-                InstallerApp::launch(core, store, &locations).with_update_check(newer_receiver),
+                InstallerApp::launch(core, store, &locations)
+                    .with_update_check(newer_receiver)
+                    .with_game_launcher(civ5vp_installer::app::GameLauncher::real()),
             ))
         }),
     )

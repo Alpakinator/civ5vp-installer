@@ -217,4 +217,22 @@ impl civ5vp_core::ModpackAssembler for UnusedModpackAssembler {
             "UnusedModpackAssembler::merge_and_dump called",
         ))
     }
+
+    fn read_mod_ticks(
+        &self,
+        _mods_database: &std::path::Path,
+    ) -> Result<Option<Vec<civ5vp_core::ModTick>>, civ5vp_core::BoundaryError> {
+        Ok(None)
+    }
+
+    fn write_mod_ticks(
+        &self,
+        _mods_database: &std::path::Path,
+        _ticked: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::TicksWritten, civ5vp_core::BoundaryError> {
+        Err(civ5vp_core::BoundaryError::new(
+            "No mods database in this test.",
+            "UnusedModpackAssembler::write_mod_ticks called",
+        ))
+    }
 }

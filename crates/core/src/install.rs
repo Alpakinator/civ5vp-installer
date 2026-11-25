@@ -72,6 +72,24 @@ pub struct InstallOutcome {
     pub validation: Vec<String>,
 }
 
+impl InstallOutcome {
+    /// The IDs of the mods this Deployment put in the MODS folder, sorted: what a Mods
+    /// Deployment adds to the Launch Picks, since a player who installs Vox Populi means to
+    /// play it (ticket 25, which took over ticket 20). None for a Modpack Deployment, whose
+    /// mods load without the Mods menu.
+    pub fn mods_to_tick(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .deployed
+            .iter()
+            .filter(|claimed| claimed.target() == crate::DeploymentTarget::ModsFolder)
+            .filter_map(|claimed| claimed.mod_id())
+            .map(str::to_owned)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+}
+
 /// What an Uninstall removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UninstallOutcome {
@@ -123,6 +141,25 @@ impl Core {
     ) -> crate::ExtraModScan {
         crate::ExtraModScan::of(mods_folder)
             .with_managed_files(self.source_provider.on_disk(source).as_deref())
+    }
+
+    /// The mods the game's Mods menu has ticked now, by ID, sorted - where a player who never
+    /// launched from the installer starts their Launch Picks. `None` when the game has no
+    /// mods database, as after a cleared cache, or it cannot be read.
+    pub fn game_ticks(&self, folders: &GameFolders) -> Option<Vec<String>> {
+        crate::launch::game_ticks(folders, self.modpack_assembler.as_ref())
+    }
+
+    /// Tick what a Launch ticks for `picks` in the game's Mods menu, and untick the rest
+    /// (ticket 25). The caller starts the game afterwards, and never calls this while the
+    /// game runs: the running game holds the database and writes it back.
+    pub fn write_launch_ticks(
+        &self,
+        folders: &GameFolders,
+        list: &crate::LaunchList,
+        picks: &[String],
+    ) -> Result<crate::LaunchOutcome, crate::BoundaryError> {
+        crate::launch::write_ticks(folders, list, picks, self.modpack_assembler.as_ref())
     }
 
     /// What the Version picker lists, straight from the source-provider boundary.

@@ -52,6 +52,39 @@ pub fn folder(folder: &Path) -> bool {
     }
 }
 
+/// Civilization V's Steam app ID.
+const CIVILIZATION_V_APP_ID: u32 = 8930;
+
+/// Ask Steam to start Civilization V, through the desktop's handler for `steam://` links -
+/// the way a desktop shortcut to the game does. Steam then shows its own launch choices
+/// (DirectX 9 or 10/11) as a Play from the library would. Returns whether the command
+/// could be started; whether Steam took it is not something anything here can know.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's second exception: the desktop's own opener, off the install path"
+)]
+pub fn start_game() -> bool {
+    let url = format!("steam://rungameid/{CIVILIZATION_V_APP_ID}");
+    let (program, args) = opener();
+    match Command::new(program)
+        .args(args)
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => {
+            crate::log_detail(&format!("launch: asked Steam to start the game ({url})"));
+            true
+        }
+        Err(error) => {
+            crate::log_detail(&format!("launch: could not open {url} with {program}: {error}"));
+            false
+        }
+    }
+}
+
 /// The command this platform opens a folder with.
 ///
 /// Windows' `explorer` returns a non-zero exit code even when it succeeds, which is one more

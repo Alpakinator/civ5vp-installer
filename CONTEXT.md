@@ -54,11 +54,15 @@ A folder that upstream has renamed is Claimed under **every** name it has gone b
 
 **Replaced File** - a file belonging to the *game* that the installer overwrites, having first copied the original into the App Data Store; Uninstall puts that copy back. There are three: `lua51_Win32.dll`, the game's Lua engine, in the Game Installation root; `OpeningMenu_Exp2.wav`, Brave New World's main menu theme, replaced with silence; and `Civ5XP2_Opening_Movie_en_US.wmv`, Brave New World's opening movie, replaced with the Vox Populi intro, downloaded when wanted (ADR-0015; a WebM under the same name in the Linux build, which Proton plays where it shows colour bars for an edited WMV - ADR-0009). Each is always opt-in, never the default, and the backup is taken once so that a second Deployment cannot save the replacement over the original (ADR-0006).
 
-Together the Claimed Folders and Claimed Files are everything the installer may write, move, or delete, with two exceptions: the game's `cache` folder, which is cleared after every Deployment, and the Replaced File.
+Together the Claimed Folders and Claimed Files are everything the installer may write, move, or delete, with three exceptions: the game's `cache` folder, which is cleared after every Deployment; the game's mods database inside it, `cache/Civ5ModsDatabase.db`, where Launch writes the Mods menu's ticks (ADR-0019); and the Replaced File.
 
 **Sync** - how Deployment treats Claimed Folders: their contents are made to match the Install Configuration exactly (stale files deleted), and Claimed Folders not in the configuration are removed. After every Deployment the game's `cache` folder is cleared; `ModUserData` is preserved.
 
 **Uninstall** - removing all Claimed Folders (and clearing `cache`), restoring an unmodded game.
+
+**Launch** - starting the game from the installer's Play panel (ticket 25): the Launch Picks are written into the game's Mods menu as its ticks, every other mod unticked, and Steam is asked to start Civilization V. The player opens Mods and presses Next; a Modpack loads without that. A mod the game's scan is current for gets only its tick; any other is written whole, as the game's own scan writes it, because the game unticks every mod it scans (ADR-0019). Never while the game runs.
+
+**Launch Picks** - the mods a Launch ticks, by mod ID, remembered in the settings so a cleared cache costs nothing. Ticking one ticks everything in its `<Dependencies>`, unticking one unticks what depends on it, and two mods where either names the other under `<Blocks>` are never ticked together. A player who never had any starts from what the game itself has ticked. A Mods Deployment adds the mods it installed, and writes the ticks at once. Mods a deployed Modpack has baked in are left out of the list: ticked as well, they would load twice.
 
 **Game Installation** - the Steam install of the *Windows* version of Civilization V. On Linux this means the game running under Proton (MODS Folder lives inside the Proton prefix). The native Aspyr Linux port cannot load the Built DLL and is detected only to be refused with an explanation.
 

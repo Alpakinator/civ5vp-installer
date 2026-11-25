@@ -294,6 +294,83 @@ impl ModpackAssembler for PlaceholderModpackAssembler {
         write(&job.text_dump)?;
         Ok(civ5vp_core::MergeReport::default())
     }
+
+    fn read_mod_ticks(
+        &self,
+        mods_database: &Path,
+    ) -> Result<Option<Vec<civ5vp_core::ModTick>>, BoundaryError> {
+        // The fake database is text, one row per line: `<id> <version> <enabled 0|1>`.
+        let Ok(text) = fs::read_to_string(mods_database) else {
+            return Ok(None);
+        };
+        let mut ticks: Vec<civ5vp_core::ModTick> = fake_rows(&text)
+            .into_iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
+            .collect();
+        ticks.sort();
+        Ok(Some(ticks))
+    }
+
+    fn write_mod_ticks(
+        &self,
+        mods_database: &Path,
+        ticked: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::TicksWritten, BoundaryError> {
+        let ticks: Vec<civ5vp_core::ModTick> = ticked.iter().map(|mod_| mod_.tick()).collect();
+        let mut rows = fake_rows(&fs::read_to_string(mods_database).unwrap_or_default());
+        let mut registered = Vec::new();
+        for row in &mut rows {
+            row.2 = false;
+        }
+        for tick in &ticks {
+            match rows
+                .iter_mut()
+                .find(|(id, version, _)| *id == tick.id && *version == tick.version)
+            {
+                Some(row) => row.2 = true,
+                None => {
+                    rows.push((tick.id.clone(), tick.version, true));
+                    registered.push(tick.clone());
+                }
+            }
+        }
+        let text: String = rows
+            .iter()
+            .map(|(id, version, enabled)| format!("{id} {version} {}\n", u8::from(*enabled)))
+            .collect();
+        if let Some(cache) = mods_database.parent() {
+            let _ = fs::create_dir_all(cache);
+        }
+        fs::write(mods_database, text).map_err(|err| {
+            BoundaryError::new(
+                "Could not change the ticks in the game's Mods menu.",
+                format!("placeholder assembler: {err}"),
+            )
+        })?;
+        let mut ticked: Vec<civ5vp_core::ModTick> = rows
+            .into_iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
+            .collect();
+        ticked.sort();
+        registered.sort();
+        Ok(civ5vp_core::TicksWritten { ticked, registered })
+    }
+}
+
+/// The rows of a fake mods database: `<id> <version> <enabled 0|1>` per line.
+fn fake_rows(text: &str) -> Vec<(String, u32, bool)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((
+                fields.next()?.to_owned(),
+                fields.next()?.parse().ok()?,
+                fields.next()? == "1",
+            ))
+        })
+        .collect()
 }
 
 /// The player's own mods a preview's extra-mod list shows, as `(folder, files)`: a plain
@@ -400,6 +477,132 @@ pub fn preview_extra_mods() -> civ5vp_core::ExtraModScan {
     };
     let _ = std::fs::remove_dir_all(&scratch);
     scan
+}
+
+/// The mods a preview's Play panel lists, as `(folder, id, version, name, needs, blocks)`:
+/// Vox Populi as an install leaves it, and three of the player's own, one of which cannot run
+/// beside Vox Populi.
+/// `(folder, id, version, name, needs, blocks)`.
+type PreviewLaunchMod = (
+    &'static str,
+    &'static str,
+    u32,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+const PREVIEW_LAUNCH_MODS: [PreviewLaunchMod; 7] = [
+    (
+        "(1) Community Patch",
+        "d1b6328c-ff44-4b0d-aad7-c657f83610cd",
+        152,
+        "(1) Community Patch",
+        &[],
+        &[],
+    ),
+    (
+        "(2) Vox Populi",
+        "8411a7a8-dad3-4622-a18e-fcc18324c799",
+        17,
+        "(2) Vox Populi",
+        &["d1b6328c-ff44-4b0d-aad7-c657f83610cd"],
+        &[],
+    ),
+    (
+        "(3a) VP - EUI Compatibility Files",
+        "24923240-e4fb-4bf6-8f0e-6e5b6cf4d3c2",
+        1,
+        "(3a) VP - EUI Compatibility Files",
+        &["8411a7a8-dad3-4622-a18e-fcc18324c799"],
+        &[],
+    ),
+    (
+        "(4a) Squads for VP",
+        "3645dbca-bdfb-4d86-bdc5-46cb5a426cc2",
+        1,
+        "(4a) Squads for VP",
+        &["8411a7a8-dad3-4622-a18e-fcc18324c799"],
+        &[],
+    ),
+    (
+        "Quest Log (v 2.9)",
+        "bf32ad27-a978-4551-9f48-65d32d741b70",
+        29,
+        "Quest Log",
+        &[],
+        &[],
+    ),
+    (
+        "UI - Small Resource Icons (v 4)",
+        "dab4ce8a-73a5-4beb-81c1-808e4baf45a8",
+        4,
+        "UI - Small Resource Icons",
+        &[],
+        &[],
+    ),
+    (
+        "Old Balance Overhaul (v 3)",
+        "0c1b4e1d-5e7a-4f0a-9d63-3a2f1b7e9c44",
+        3,
+        "Old Balance Overhaul",
+        &[],
+        &["8411a7a8-dad3-4622-a18e-fcc18324c799"],
+    ),
+];
+
+/// What a preview has ticked: Vox Populi, as after an install, and one of the player's own.
+pub const PREVIEW_LAUNCH_PICKS: [&str; 5] = [
+    "24923240-e4fb-4bf6-8f0e-6e5b6cf4d3c2",
+    "3645dbca-bdfb-4d86-bdc5-46cb5a426cc2",
+    "8411a7a8-dad3-4622-a18e-fcc18324c799",
+    "bf32ad27-a978-4551-9f48-65d32d741b70",
+    "d1b6328c-ff44-4b0d-aad7-c657f83610cd",
+];
+
+/// The Play panel's list for a preview, read by the Core from a scratch MODS folder written
+/// for the purpose and gone again before this returns, as [`preview_extra_mods`] does.
+pub fn preview_launch_list() -> civ5vp_core::LaunchList {
+    let scratch = std::env::temp_dir().join(format!(
+        "civ5vp-installer-preview-launch-{}",
+        std::process::id()
+    ));
+    let written = PREVIEW_LAUNCH_MODS
+        .iter()
+        .all(|(folder, id, version, name, needs, blocks)| {
+            let mods = |section: &str, ids: &[&str]| {
+                if ids.is_empty() {
+                    return String::new();
+                }
+                let lines: String = ids
+                    .iter()
+                    .map(|id| format!("    <Mod id=\"{id}\" minversion=\"0\" maxversion=\"999\" />\n"))
+                    .collect();
+                format!("  <{section}>\n{lines}  </{section}>\n")
+            };
+            let modinfo = format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Mod id=\"{id}\" version=\"{version}\">\n  \
+                 <Properties>\n    <Name>{name}</Name>\n  </Properties>\n{}{}</Mod>\n",
+                mods("Dependencies", needs),
+                mods("Blocks", blocks),
+            );
+            let path = scratch.join("MODS").join(folder).join(format!("{folder}.modinfo"));
+            path.parent()
+                .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+                && std::fs::write(&path, modinfo).is_ok()
+        });
+    let list = if written {
+        civ5vp_core::LaunchList::of(&civ5vp_core::GameFolders {
+            mods: scratch.join("MODS"),
+            dlc: scratch.join("DLC"),
+            text: scratch.join("Text"),
+            game_root: scratch.join("game"),
+        })
+    } else {
+        civ5vp_core::LaunchList::default()
+    };
+    let _ = std::fs::remove_dir_all(&scratch);
+    list
 }
 
 /// The Proton prefix a preview's file browser is opened in, as the Core's ladder would have

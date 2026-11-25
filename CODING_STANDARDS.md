@@ -13,7 +13,7 @@ The Core is its own library crate with no dependencies, and only the egui shell 
 _Spec: "a headless Core is the single primary seam… the egui layer is a thin shell over the Core."_
 
 **2. The Core has exactly three injected boundaries: the source provider, the toolchain runner, and the modpack assembler.**
-These are traits, injected at construction. Everything else - detection, extraction, fingerprinting, Sync - is concrete behind the Core. A fourth public trait in the Core fails `crates/standards/tests/sources.rs`.
+These are traits, injected at construction. Everything else - detection, extraction, fingerprinting, Sync - is concrete behind the Core. A fourth public trait in the Core fails `crates/standards/tests/sources.rs`. The modpack assembler is the Core's SQLite boundary, so it also reads and writes the Launch ticks in the game's mods database (ticket 25); that is a second job for the same machinery, not a fourth boundary.
 _Spec: "Inside the Core exactly two injected boundaries exist." Amended by ticket 11: the Modpack's database merge needs a SQLite engine, which rule 1's zero-dependency Core cannot hold, and which tests must be able to fake - the same reasons the toolchain runner is a boundary. The seam is deliberately narrow: the Core stages every Modpack file itself; only "apply these update files to copies of these two databases and dump them" crosses._
 
 **3. The egui shell contains no logic beyond calling the Core and rendering what it returns.**
@@ -25,7 +25,7 @@ _Spec + ticket 01: "the egui shell contains no logic beyond calling the Core."_
 _Spec: "development and routine verification happen on EndeavourOS (Arch) only… Windows-specific code paths must stay behind the tested Core seam with platform adapters as thin as possible."_
 
 **5. No external process except what the installer itself brings.**
-Assume the user's machine has **nothing**: no git, no Python, no Docker, no wine, no 7-Zip, no msitools, no compiler, no Rust. The executable is a lone file that works on a fresh machine with no admin rights (user story 34). ISO/MSI/CAB extraction and build orchestration happen in-process. `Command::new` is a clippy error (`clippy.toml`) except at the two permitted exceptions, which carry an `#[expect]`: invoking the bootstrapped clang/lld from the Toolchain Cache (through the toolchain-runner boundary), and the desktop's own file opener (`explorer`/`open`/`xdg-open`) behind the "Open log" button - best-effort, present on any machine with a desktop, and never on the install path (user story 20 asks for the button; a failure to open costs nothing but the click).
+Assume the user's machine has **nothing**: no git, no Python, no Docker, no wine, no 7-Zip, no msitools, no compiler, no Rust. The executable is a lone file that works on a fresh machine with no admin rights (user story 34). ISO/MSI/CAB extraction and build orchestration happen in-process. `Command::new` is a clippy error (`clippy.toml`) except at the two permitted exceptions, which carry an `#[expect]`: invoking the bootstrapped clang/lld from the Toolchain Cache (through the toolchain-runner boundary), and the desktop's own file opener (`explorer`/`open`/`xdg-open`) behind the "Open log" and "Open" buttons and Launch's `steam://` link - best-effort, present on any machine with a desktop, and never on the install path (user story 20 asks for the button; a failure to open costs nothing but the click).
 _ADR-0001; spec: "no Visual Studio, no Docker, no Python on the user's machine… UDF + MSI + CAB parsing inside the installer."_
 
 Git is the one open question the spec leaves deliberately open: the preference is an embedded library doing a blobless partial clone, but the spec names "shipping a static git" as an accepted fallback if library support proves unreliable. If that fallback is taken, the binary the installer executes must be one it ships or bootstraps itself - never the user's `git` - and the decision needs an ADR.
@@ -34,7 +34,7 @@ _Spec, Further Notes: "blobless partial clone support in embeddable git librarie
 ## Safety of the user's game
 
 **6. Nothing outside the Claimed Folders and Claimed Files is ever written, moved, or deleted.**
-Every path the installer writes to must be derived from a Claimed Folder root or be a Claimed File. Code that constructs a destination path any other way is a defect regardless of what it does. The game's `cache` folder is the one additional path the installer may clear; `ModUserData` is never touched.
+Every path the installer writes to must be derived from a Claimed Folder root or be a Claimed File. Code that constructs a destination path any other way is a defect regardless of what it does. The game's `cache` folder is the one additional path the installer may clear, and the mods database inside it, `cache/Civ5ModsDatabase.db`, the one file outside them it may write: Launch's ticks, never while the game runs (ADR-0019). `ModUserData` is never touched.
 
 Both sets are closed and both live in `CONTEXT.md`; `crates/standards/tests/claimed.rs` fails when the code claims a name `CONTEXT.md` does not list. Claimed Files exist because the Text Folder belongs to the game - the installer deploys one file into it and cannot replace the folder wholesale the way it does its own.
 

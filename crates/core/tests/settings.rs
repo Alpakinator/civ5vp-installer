@@ -252,6 +252,7 @@ fn the_remembered_state_survives_the_round_trip() {
             documents_folder: Some(PathBuf::from("/prefix/My Games/Sid Meier's Civilization 5")),
             configuration: Some(configuration),
             dev_checkout: None,
+            launch_picks: None,
         };
         store.save(&settings).expect("the store is writable");
         assert_eq!(store.load().expect("just written"), settings);
@@ -331,6 +332,7 @@ fn remembered_folders_pre_fill_the_next_launch() {
             documents_folder: Some(documents.clone()),
             configuration: Some(configuration.clone()),
             dev_checkout: None,
+            launch_picks: None,
         })
         .unwrap();
 
@@ -385,6 +387,7 @@ fn remembered_folders_that_are_gone_give_way_to_detection() {
             documents_folder: Some(temp.path().join("an-old-drive/Sid Meier's Civilization 5")),
             configuration: None,
             dev_checkout: None,
+            launch_picks: None,
         })
         .unwrap();
 
@@ -485,6 +488,7 @@ fn a_configuration_with_no_installation_source_still_remembers_its_flavor() {
                 dll_source: DllSource::ShippedWhenCurrent,
             }),
             dev_checkout: None,
+            launch_picks: None,
         })
         .unwrap();
 
@@ -524,6 +528,7 @@ fn a_remembered_upstream_version_survives_a_round_trip() {
                 dll_source: DllSource::ShippedWhenCurrent,
             }),
             dev_checkout: None,
+            launch_picks: None,
         })
         .unwrap();
 
@@ -559,6 +564,7 @@ fn the_dev_checkout_outlives_a_switch_back_to_github() {
                 dll_source: DllSource::ShippedWhenCurrent,
             }),
             dev_checkout: Some(PathBuf::from("/home/player/src/Community-Patch-DLL")),
+            launch_picks: None,
         })
         .unwrap();
 
@@ -651,4 +657,31 @@ fn a_known_key_left_out_this_time_is_not_resurrected() {
         !written.contains("Release-4.0"),
         "a known key this build chose not to write must stay gone, got:\n{written}"
     );
+}
+
+/// The Launch Picks are remembered as given, and "none ticked" is remembered as a choice: only
+/// a player who never had any starts from the game's own ticks.
+#[test]
+fn the_launch_picks_are_remembered_and_none_is_a_choice() {
+    let store = AppDataStore::at(tempfile::tempdir().unwrap().path().join("app-data"));
+    let save = |picks: Option<Vec<String>>| {
+        store
+            .save(&Settings {
+                game_installation: None,
+                documents_folder: None,
+                configuration: None,
+                dev_checkout: None,
+                launch_picks: picks,
+            })
+            .unwrap();
+        store.load().unwrap().launch_picks
+    };
+
+    let picks = vec![
+        "8411a7a8-dad3-4622-a18e-fcc18324c799".to_owned(),
+        "d1b6328c-ff44-4b0d-aad7-c657f83610cd".to_owned(),
+    ];
+    assert_eq!(save(Some(picks.clone())), Some(picks));
+    assert_eq!(save(Some(Vec::new())), Some(Vec::new()));
+    assert_eq!(save(None), None);
 }

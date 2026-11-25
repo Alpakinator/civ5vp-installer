@@ -1,0 +1,305 @@
+//! The Launch ticks in the game's mods database (ticket 25).
+//!
+//! `cache/Civ5ModsDatabase.db` is the game's: it scans the MODS folder into it at every
+//! start, and `Mods.Enabled` is the tick its Mods menu shows (ADR-0011). The installer
+//! changes that one column on the rows the game wrote, and nothing else of them.
+
+use std::path::Path;
+
+use civ5vp_core::{BoundaryError, ModRegistration, ModTick, TicksWritten};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+
+fn database_error(database: &Path, what: &str, error: &rusqlite::Error) -> BoundaryError {
+    BoundaryError::new(
+        "Could not change the ticks in the game's Mods menu. Start the game and tick the mods \
+         in its Mods menu instead.",
+        format!("mods database {}: {what}: {error}", database.display()),
+    )
+}
+
+/// The ticked mods, sorted; `None` when there is no database.
+pub(crate) fn read(database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryError> {
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| database_error(database, "open", &error))?;
+    ticks_in(&connection)
+        .map(Some)
+        .map_err(|error| database_error(database, "read Mods", &error))
+}
+
+fn ticks_in(connection: &Connection) -> Result<Vec<ModTick>, rusqlite::Error> {
+    let mut statement = connection.prepare(
+        "SELECT lower(ModID), CAST(Version AS INTEGER) FROM Mods WHERE Enabled = 1",
+    )?;
+    let mut ticks = statement
+        .query_map([], |row| {
+            Ok(ModTick {
+                id: row.get(0)?,
+                version: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    ticks.sort();
+    ticks.dedup();
+    Ok(ticks)
+}
+
+/// Tick exactly `ticked`, untick every other row. A mod whose scan the game keeps gets only
+/// its tick; any other is written whole, as the game's scan writes it.
+pub(crate) fn write(
+    database: &Path,
+    ticked: &[ModRegistration],
+) -> Result<TicksWritten, BoundaryError> {
+    let created = !database.is_file();
+    if created && let Some(cache) = database.parent() {
+        std::fs::create_dir_all(cache).map_err(|error| {
+            BoundaryError::new(
+                "Could not change the ticks in the game's Mods menu. Start the game and tick the \
+                 mods in its Mods menu instead.",
+                format!("mods database: create {}: {error}", cache.display()),
+            )
+        })?;
+    }
+    let mut connection =
+        Connection::open(database).map_err(|error| database_error(database, "open", &error))?;
+    // The game's schema declares foreign keys onto `Mods(ModID, Version)`, which has no unique
+    // key to refer to, so SQLite refuses every write with them on. The game runs with them
+    // off, SQLite's own default; this build of SQLite turns them on.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(|error| database_error(database, "turn off foreign keys", &error))?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| database_error(database, "begin", &error))?;
+    if created {
+        transaction
+            .execute_batch(GAME_SCHEMA)
+            .map_err(|error| database_error(database, "create the game's tables", &error))?;
+    }
+    // Without its version row the game takes the file for a new database and unticks every
+    // mod in it (ticket 19, G1). It is the game's own row: written only when missing.
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO ModSystemSettings (Name, Value) VALUES ('Version', '14')",
+            [],
+        )
+        .map_err(|error| database_error(database, "write ModSystemSettings", &error))?;
+    transaction
+        .execute("UPDATE Mods SET Enabled = 0 WHERE Enabled != 0", [])
+        .map_err(|error| database_error(database, "untick", &error))?;
+    // The game's own spelling of the MODS folder, where it has written one: on Windows the
+    // case of a path can differ from the installer's, and the game compares it exactly.
+    let mods_root = game_mods_root(&transaction)
+        .map_err(|error| database_error(database, "read ScannedFiles", &error))?;
+    let mut registered = Vec::new();
+    for mod_ in ticked {
+        let root = mods_root.as_deref().unwrap_or(&mod_.mods_root);
+        let kept = scan_is_kept(&transaction, mod_, root)
+            .map_err(|error| database_error(database, "read the game's scan", &error))?;
+        if kept {
+            transaction
+                .execute(
+                    "UPDATE Mods SET Enabled = 1 \
+                     WHERE lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",
+                    params![mod_.id, mod_.version],
+                )
+                .map_err(|error| database_error(database, "tick", &error))?;
+        } else {
+            register(&transaction, mod_, root)
+                .map_err(|error| database_error(database, "register a mod", &error))?;
+            registered.push(mod_.tick());
+        }
+    }
+    let ticked =
+        ticks_in(&transaction).map_err(|error| database_error(database, "read back", &error))?;
+    transaction
+        .commit()
+        .map_err(|error| database_error(database, "commit", &error))?;
+    registered.sort();
+    Ok(TicksWritten { ticked, registered })
+}
+
+/// The MODS folder as the game spells it in `ScannedFiles`, without the trailing `\`.
+fn game_mods_root(connection: &Connection) -> Result<Option<String>, rusqlite::Error> {
+    let mut statement = connection.prepare("SELECT FileName FROM ScannedFiles")?;
+    let names = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for name in names {
+        let name = name?;
+        if let Some(at) = name.to_ascii_lowercase().find("\\mods\\") {
+            return Ok(Some(name[..at + "\\mods".len()].to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn scanned_file(mod_: &ModRegistration, root: &str) -> String {
+    format!("{root}\\{}\\{}", mod_.folder, mod_.modinfo)
+}
+
+/// The two halves the game stores a file time in: the high 32 bits, and the low 32 bits read
+/// as a signed number.
+fn halves(filetime: u64) -> (i64, i64) {
+    let high = i64::try_from(filetime >> 32).unwrap_or(0);
+    #[expect(clippy::cast_possible_truncation, reason = "the low half, as the game stores it")]
+    let low = i64::from(filetime as u32 as i32);
+    (high, low)
+}
+
+/// Whether the game would keep its scan of `mod_` at its next start: a row for it, and a
+/// `ScannedFiles` row naming its `.modinfo` with its current time (ticket 19).
+fn scan_is_kept(
+    connection: &Connection,
+    mod_: &ModRegistration,
+    root: &str,
+) -> Result<bool, rusqlite::Error> {
+    let row: Option<i64> = connection
+        .query_row(
+            "SELECT RowID FROM Mods WHERE lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",
+            params![mod_.id, mod_.version],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if row.is_none() {
+        return Ok(false);
+    }
+    let (high, low) = halves(mod_.modinfo_time);
+    let scanned: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM ScannedFiles WHERE FileName = ?1 AND HighDateTime = ?2 AND LowDateTime = ?3",
+            params![scanned_file(mod_, root), high, low],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(scanned.is_some())
+}
+
+/// Write `mod_` as the game's scan writes it, ticked: its rows replaced, its `.modinfo`'s
+/// `ScannedFiles` row set to its current time.
+fn register(
+    connection: &Connection,
+    mod_: &ModRegistration,
+    root: &str,
+) -> Result<(), rusqlite::Error> {
+    // The game's own trigger takes the child rows along.
+    connection.execute(
+        "DELETE FROM Mods WHERE lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",
+        params![mod_.id, mod_.version],
+    )?;
+    let version = mod_.version.to_string();
+    connection.execute(
+        "INSERT INTO Mods (ModID, Version, Type, Installed, Enabled, Activated) \
+         VALUES (?1, ?2, 1, 1, 1, 0)",
+        params![mod_.id, version],
+    )?;
+    for (name, value) in &mod_.properties {
+        connection.execute(
+            "INSERT OR REPLACE INTO ModProperties (ModID, Version, Name, Value) VALUES (?1, ?2, ?3, ?4)",
+            params![mod_.id, mod_.version, name, value],
+        )?;
+    }
+    let folder = format!("{root}\\{}", mod_.folder);
+    for file in &mod_.files {
+        connection.execute(
+            "INSERT OR REPLACE INTO ModFiles (ModID, Version, Path, md5, EvaluatedPath, Import) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                mod_.id,
+                mod_.version,
+                file.path,
+                file.md5,
+                format!("{folder}\\{}", file.path),
+                file.import
+            ],
+        )?;
+    }
+    for (location, action, param) in &mod_.actions {
+        connection.execute(
+            "INSERT INTO ModActions (ModID, Version, Location, Action, Param1) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![mod_.id, mod_.version, location, action, param],
+        )?;
+    }
+    for entry_point in &mod_.entry_points {
+        connection.execute(
+            "INSERT INTO ModEntryPoints (ModID, Version, Name, Description, Type, File) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                mod_.id,
+                mod_.version,
+                entry_point.name,
+                entry_point.description,
+                entry_point.kind,
+                entry_point.file
+            ],
+        )?;
+    }
+    for related in &mod_.relationships {
+        connection.execute(
+            "INSERT INTO ModRelationships (ModID, Version, Type, RelModId, MinVersion, MaxVersion, RelModTitle) \
+             VALUES (?1, ?2, ?3, ?4, coalesce(?5, 0), coalesce(?6, 2147483647), ?7)",
+            params![
+                mod_.id,
+                mod_.version,
+                related.kind,
+                related.id,
+                related.min_version,
+                related.max_version,
+                related.title
+            ],
+        )?;
+    }
+    for related in &mod_.dlc_relationships {
+        connection.execute(
+            "INSERT INTO DlcRelationships (ModID, Version, Type, PackageId, MinVersion, MaxVersion) \
+             VALUES (?1, ?2, ?3, ?4, coalesce(?5, 0), coalesce(?6, 1))",
+            params![
+                mod_.id,
+                mod_.version,
+                related.kind,
+                related.id,
+                related.min_version,
+                related.max_version
+            ],
+        )?;
+    }
+    for (kind, min, max) in &mod_.game_versions {
+        connection.execute(
+            "INSERT INTO GameVersionRelationships (ModID, Version, Type, MinVersion, MaxVersion) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![mod_.id, mod_.version, kind, min, max],
+        )?;
+    }
+    let (high, low) = halves(mod_.modinfo_time);
+    connection.execute(
+        "INSERT OR REPLACE INTO ScannedFiles (FileName, HighDateTime, LowDateTime) VALUES (?1, ?2, ?3)",
+        params![scanned_file(mod_, root), high, low],
+    )?;
+    Ok(())
+}
+
+/// The game's own schema for `Civ5ModsDatabase.db`, as it creates the file (Civilization V
+/// build 26577625, read from a game-written database) - used only when there is no file yet.
+const GAME_SCHEMA: &str = "\
+CREATE TABLE SteamWorkshopSubscribedFiles('PublishedFileId' INTEGER PRIMARY KEY, 'FileName' TEXT, 'Title' TEXT, 'State' TEXT, 'LastUpdated' INTEGER);
+CREATE TABLE SteamWorkshopMods('PublishedFileId' INTEGER NOT NULL, 'ModId' TEXT NOT NULL, 'Version' INTEGER NOT NULL);
+CREATE TABLE Mods('RowID' INTEGER PRIMARY KEY  AUTOINCREMENT  NOT NULL , 'ModID' TEXT NOT NULL , 'Version' TEXT, 'Type' INTEGER DEFAULT 1, 'Installed' BOOL DEFAULT 0, 'Enabled' BOOL DEFAULT 0, 'Activated' BOOL DEFAULT 0, 'LastRetrieved' DATETIME);
+CREATE TABLE ModActions('ModID' TEXT NOT NULL , 'Version' INTEGER NOT NULL, 'Location' TEXT NOT NULL , 'Action' TEXT NOT NULL , 'Param1' TEXT, FOREIGN KEY (ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE ModRelationships('ModID' TEXT NOT NULL, 'Version' INTEGER NOT NULL, 'Type' INTEGER NOT NULL, 'RelModId' TEXT NOT NULL, MinVersion INTEGER DEFAULT 0, MaxVersion INTEGER DEFAULT 2147483647, RelModTitle TEXT, FOREIGN KEY(ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE DlcRelationships('ModID' TEXT NOT NULL, 'Version' INTEGER NOT NULL, 'Type' INTEGER NOT NULL, 'PackageId' TEXT NOT NULL, MinVersion INTEGER DEFAULT 0, MaxVersion INTEGER DEFAULT 1, FOREIGN KEY(ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE GameVersionRelationships('ModID' TEXT NOT NULL, 'Version' INTEGER NOT NULL, 'Type' INTEGER NOT NULL, MinVersion DEFAULT '1.0.0.0', MaxVersion NOT NULL, FOREIGN KEY(ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE ModEntryPoints('ModID' TEXT NOT NULL , 'Version' INTEGER NOT NULL, 'Name' TEXT NOT NULL , 'Description' TEXT NOT NULL, 'Type' TEXT NOT NULL, 'File' TEXT, FOREIGN KEY (ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE ModRatings('RecordID');
+CREATE TABLE ModFiles('ModID' TEXT NOT NULL , 'Version' INTEGER NOT NULL, 'Path' TEXT NOT NULL , 'md5' TEXT, 'EvaluatedPath' TEXT, Import INTEGER DEFAULT 0, PRIMARY KEY ('ModID', 'Version', 'Path'), FOREIGN KEY (ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE ModProperties('ModID' TEXT NOT NULL , 'Version' INTEGER NOT NULL, 'Name' TEXT NOT NULL , 'Value' TEXT, PRIMARY KEY ('ModID', 'Version', 'Name'), FOREIGN KEY (ModID, Version) REFERENCES Mods(ModID, Version));
+CREATE TABLE ModSystemSettings('Name' TEXT PRIMARY KEY NOT NULL, 'Value' TEXT);
+CREATE TABLE ScannedFiles('FileName' TEXT PRIMARY KEY NOT NULL, 'HighDateTime' INTEGER NOT NULL, 'LowDateTime' INTEGER NOT NULL);
+CREATE INDEX ModsEnabledIndex On Mods('Enabled');
+CREATE INDEX ModActionsIndex On ModActions('ModID', 'Version', 'Location');
+CREATE INDEX ModRelationshipsIndex ON ModRelationships('ModID', 'Version', 'Type');
+CREATE INDEX DlcRelationshipsIndex ON DlcRelationships('ModID', 'Version', 'Type');
+CREATE INDEX GameVersionRelationshipsIndex ON GameVersionRelationships('ModID', 'Version', 'Type');
+CREATE TRIGGER OnDeleteMod AFTER DELETE ON Mods BEGIN DELETE from ModProperties where ModID = old.ModID and Version = old.Version; DELETE from ModFiles where ModID = old.ModID and Version = old.Version; DELETE from ModActions where ModID = old.ModID and Version = old.Version; DELETE from ModEntryPoints where ModID = old.ModID and Version = old.Version; DELETE from ModRelationships where ModID = old.ModID and Version = old.Version; DELETE from DlcRelationships where ModID = old.ModID and Version = old.Version; DELETE from GameVersionRelationships where ModID = old.ModID and Version = old.Version; DELETE from SteamWorkshopMods where ModId = old.ModID and Version = old.Version;END;
+CREATE TRIGGER OnDeleteScannedFile AFTER DELETE ON ScannedFiles BEGIN DELETE FROM Mods WHERE EXISTS (SELECT 1 FROM ModFiles WHERE EvaluatedPath = old.FileName AND ModID = Mods.ModID AND Version = Mods.Version);END;
+CREATE TRIGGER OnDeleteSteamWorkshopMod AFTER DELETE On SteamWorkshopMods BEGIN Update SteamWorkshopSubscribedFiles SET State = 'Invalid' WHERE PublishedFileId = old.PublishedFileId; END;
+";

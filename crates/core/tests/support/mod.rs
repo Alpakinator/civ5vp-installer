@@ -337,6 +337,83 @@ impl ModpackAssembler for FixtureModpackAssembler {
             validation: self.validation.clone(),
         })
     }
+
+    fn read_mod_ticks(
+        &self,
+        mods_database: &Path,
+    ) -> Result<Option<Vec<civ5vp_core::ModTick>>, BoundaryError> {
+        // The fake database is text, one row per line: `<id> <version> <enabled 0|1>`.
+        let Ok(text) = fs::read_to_string(mods_database) else {
+            return Ok(None);
+        };
+        let mut ticks: Vec<civ5vp_core::ModTick> = fake_rows(&text)
+            .into_iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
+            .collect();
+        ticks.sort();
+        Ok(Some(ticks))
+    }
+
+    fn write_mod_ticks(
+        &self,
+        mods_database: &Path,
+        ticked: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::TicksWritten, BoundaryError> {
+        let ticks: Vec<civ5vp_core::ModTick> = ticked.iter().map(|mod_| mod_.tick()).collect();
+        let mut rows = fake_rows(&fs::read_to_string(mods_database).unwrap_or_default());
+        let mut registered = Vec::new();
+        for row in &mut rows {
+            row.2 = false;
+        }
+        for tick in &ticks {
+            match rows
+                .iter_mut()
+                .find(|(id, version, _)| *id == tick.id && *version == tick.version)
+            {
+                Some(row) => row.2 = true,
+                None => {
+                    rows.push((tick.id.clone(), tick.version, true));
+                    registered.push(tick.clone());
+                }
+            }
+        }
+        let text: String = rows
+            .iter()
+            .map(|(id, version, enabled)| format!("{id} {version} {}\n", u8::from(*enabled)))
+            .collect();
+        if let Some(cache) = mods_database.parent() {
+            let _ = fs::create_dir_all(cache);
+        }
+        fs::write(mods_database, text).map_err(|err| {
+            BoundaryError::new(
+                "Could not change the ticks in the game's Mods menu.",
+                format!("fake assembler: {err}"),
+            )
+        })?;
+        let mut ticked: Vec<civ5vp_core::ModTick> = rows
+            .into_iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
+            .collect();
+        ticked.sort();
+        registered.sort();
+        Ok(civ5vp_core::TicksWritten { ticked, registered })
+    }
+}
+
+/// The rows of a fake mods database: `<id> <version> <enabled 0|1>` per line.
+fn fake_rows(text: &str) -> Vec<(String, u32, bool)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((
+                fields.next()?.to_owned(),
+                fields.next()?.parse().ok()?,
+                fields.next()? == "1",
+            ))
+        })
+        .collect()
 }
 
 /// What [`MarkerToolchainRunner`] writes instead of a real DLL.
@@ -539,12 +616,25 @@ impl ToolchainRunner for FailingToolchainRunner {
 /// work directory for the Core.
 pub struct GameFixture {
     temp: tempfile::TempDir,
+    /// Inside the temporary directory: `game`, or a Proton prefix's `drive_c` path to it.
+    root: PathBuf,
 }
 
 impl GameFixture {
     pub fn new() -> Self {
+        Self::at("game")
+    }
+
+    /// The game's folders inside a Proton prefix, where the game - a Windows program - sees
+    /// them under `C:\`. What Launch needs to spell paths the game's way.
+    pub fn in_a_proton_prefix() -> Self {
+        Self::at("compatdata/8930/pfx/drive_c/users/steamuser/game")
+    }
+
+    fn at(relative: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let fixture = Self { temp };
+        let root = temp.path().join(relative);
+        let fixture = Self { temp, root };
         for folder in [
             fixture.game_root().join("MODS"),
             fixture.game_root().join("DLC"),
@@ -564,7 +654,7 @@ impl GameFixture {
     /// Everything the installer may see. The three game folders live under here so a single
     /// listing can prove that nothing outside the Claimed Folders moved.
     pub fn game_root(&self) -> PathBuf {
-        self.temp.path().join("game")
+        self.root.clone()
     }
 
     /// Scratch space the Core owns - stands in for the App Data Store.

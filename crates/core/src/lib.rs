@@ -39,6 +39,7 @@ mod detect;
 mod error;
 mod fingerprint;
 mod install;
+mod launch;
 mod layout;
 mod md5;
 mod modinfo;
@@ -54,7 +55,8 @@ mod xml_scan;
 
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, LocalizedText, LuaJitBuildRequest, MaterializedSource,
-    MergeReport, ModpackAssembler, ModpackDatabaseJob, SourceProvider, ToolchainRunner,
+    MergeReport, ModRegistration, ModTick, ModpackAssembler, ModpackDatabaseJob, RegisteredEntryPoint,
+    RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
@@ -73,6 +75,10 @@ pub use fingerprint::{
     DLL_SOURCE_INPUT_ROOTS, DllProvenance, dll_source_identity, label_in_sidecar,
 };
 pub use install::{Core, InstallOutcome, UninstallOutcome};
+pub use launch::{
+    LaunchList, LaunchMod, LaunchOutcome, LaunchTicks, MODS_DATABASE_FILE_NAME,
+    registrations_for_every_mod,
+};
 pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};
 pub use plan::Plan;
 pub use progress::{ProgressEvent, ProgressReporter, Stage};

@@ -64,6 +64,39 @@ pub(crate) fn mod_id(modinfo: &str) -> Option<String> {
     attribute_value(&rest[..end], "id")
 }
 
+/// The `version="…"` of the root `<Mod>` element, which the game keys a mod by beside its ID.
+pub(crate) fn mod_version(modinfo: &str) -> Option<u32> {
+    let modinfo = without_comments(modinfo);
+    let start = modinfo.find("<Mod")?;
+    let rest = &modinfo[start + "<Mod".len()..];
+    let end = rest.find('>')?;
+    attribute_value(&rest[..end], "version")?.trim().parse().ok()
+}
+
+/// The mod's name as the Mods menu shows it: `<Properties><Name>`, without the game's
+/// `[COLOR_…]`/`[ENDCOLOR]`/`[ICON_…]` markup.
+pub(crate) fn mod_name(modinfo: &str) -> Option<String> {
+    let modinfo = without_comments(modinfo);
+    let properties = element_payloads_raw(&modinfo, "Properties").into_iter().next()?;
+    let name = element_payloads_raw(properties, "Name").into_iter().next()?;
+    let mut shown = String::new();
+    let mut rest = unescape_xml(name);
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find(']') else {
+            break;
+        };
+        let tag = &rest[open + 1..open + close];
+        shown.push_str(&rest[..open]);
+        if !tag.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            shown.push_str(&rest[open..=open + close]);
+        }
+        rest = rest[open + close + 1..].to_owned();
+    }
+    shown.push_str(&rest);
+    let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!shown.is_empty()).then_some(shown)
+}
+
 /// An `<EntryPoint>` of a modinfo: its addin type and the file it names.
 pub(crate) struct EntryPoint {
     pub(crate) addin_type: String,

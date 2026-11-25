@@ -43,6 +43,10 @@ jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 # off: they are `serde` and `default_fonts`, and nothing about a pick is persisted.
 # 0.15 is the release paired with egui 0.36.
 egui-file-dialog = { version = "0.15.0", default-features = false }
+# Launch is refused while the game runs (ticket 25): the running game holds its mods database
+# and writes it back. Already in the tree through egui-file-dialog (`disk`); `system` adds the
+# process list, the same way on Windows and Linux, so no platform adapter of our own.
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 
 # Only the Windows resource compiler needs this, and only on a Windows host - see `build.rs`.
 [target.'cfg(windows)'.build-dependencies]

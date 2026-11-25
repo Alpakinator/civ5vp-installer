@@ -36,14 +36,15 @@ mod apply;
 mod cache;
 mod dump;
 mod gamedata;
+mod ticks;
 mod validate;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use civ5vp_core::{
-    BoundaryError, CacheState, LocalizedText, MergeReport, ModpackAssembler, ModpackDatabaseJob,
-    ProgressReporter,
+    BoundaryError, CacheState, LocalizedText, MergeReport, ModRegistration, ModTick, ModpackAssembler,
+    ModpackDatabaseJob, ProgressReporter, TicksWritten,
 };
 use rusqlite::Connection;
 
@@ -116,6 +117,18 @@ impl ModpackAssembler for SqliteModpackAssembler {
             added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,
             validation: validate::added(&base_problems, merged_problems),
         })
+    }
+
+    fn read_mod_ticks(&self, mods_database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryError> {
+        ticks::read(mods_database)
+    }
+
+    fn write_mod_ticks(
+        &self,
+        mods_database: &Path,
+        ticked: &[ModRegistration],
+    ) -> Result<TicksWritten, BoundaryError> {
+        ticks::write(mods_database, ticked)
     }
 }
 

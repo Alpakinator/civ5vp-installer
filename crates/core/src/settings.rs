@@ -232,6 +232,10 @@ pub struct Settings {
     /// the active choice - the configuration stores only the active source, and switching
     /// back to Dev mode must not cost the player their path.
     pub dev_checkout: Option<PathBuf>,
+    /// The Launch Picks: the mod IDs a Launch ticks in the game's Mods menu (ticket 25).
+    /// `None` until the player has had any, which is different from having unticked them all:
+    /// only then does the installer start from what the game itself has ticked.
+    pub launch_picks: Option<Vec<String>>,
 }
 
 impl Settings {
@@ -248,6 +252,10 @@ impl Settings {
             self.documents_folder.as_ref(),
         );
         write_path(&mut text, "dev-checkout", self.dev_checkout.as_ref());
+        if let Some(picks) = &self.launch_picks {
+            // Mod IDs are GUIDs: no `|`, no line break.
+            write_line(&mut text, "launch-picks", &picks.join("|"));
+        }
 
         let Some(configuration) = &self.configuration else {
             return text;
@@ -320,6 +328,12 @@ impl Settings {
             documents_folder: values.path("documents-folder"),
             configuration: read_configuration(&values),
             dev_checkout: values.path("dev-checkout"),
+            launch_picks: values.get("launch-picks").map(|line| {
+                line.split('|')
+                    .map(|id| id.trim().to_ascii_lowercase())
+                    .filter(|id| !id.is_empty())
+                    .collect()
+            }),
         }
     }
 }
@@ -340,6 +354,8 @@ pub struct Startup {
     pub log: Vec<String>,
     /// The remembered Dev-mode checkout, whatever the active source is.
     pub dev_checkout: Option<PathBuf>,
+    /// The remembered Launch Picks - see [`Settings::launch_picks`].
+    pub launch_picks: Option<Vec<String>>,
 }
 
 impl Startup {
@@ -372,6 +388,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     };
 
     let dev_checkout = settings.dev_checkout.clone();
+    let launch_picks = settings.launch_picks.clone();
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -389,6 +406,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     note: None,
                     log,
                     dev_checkout: dev_checkout.clone(),
+                    launch_picks: launch_picks.clone(),
                 };
             }
             Err(rejected) => {
@@ -409,6 +427,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             note: None,
             log,
             dev_checkout: dev_checkout.clone(),
+            launch_picks: launch_picks.clone(),
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -420,6 +439,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             note: detection.user_message(),
             log,
             dev_checkout: dev_checkout.clone(),
+            launch_picks: launch_picks.clone(),
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -434,6 +454,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                 .or_else(|| detection.user_message()),
             log,
             dev_checkout: dev_checkout.clone(),
+            launch_picks: launch_picks.clone(),
         },
     }
 }
@@ -645,6 +666,7 @@ const KNOWN_KEYS: &[&str] = &[
     "opening-movie-vp",
     "dll-source",
     "extra-mods",
+    "launch-picks",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be

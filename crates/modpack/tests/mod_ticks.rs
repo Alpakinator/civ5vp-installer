@@ -1,0 +1,206 @@
+//! The Launch ticks in the game's `Civ5ModsDatabase.db` (ticket 25), against real SQLite.
+//!
+//! The game keeps a tick only on a mod it does not scan again, and scans again any mod whose
+//! `ScannedFiles` row does not name its `.modinfo` with its current time (ticket 19). So a mod
+//! whose scan the game keeps gets only its tick, and any other is written whole, as the scan
+//! writes it. `real_mods_registration.rs` holds the rows against a database the game built.
+
+use std::path::Path;
+
+use civ5vp_core::{
+    ModRegistration, ModTick, ModpackAssembler, RegisteredEntryPoint, RegisteredFile,
+    RegisteredRelationship,
+};
+use civ5vp_modpack::SqliteModpackAssembler;
+use rusqlite::Connection;
+
+const CP: &str = "d1b6328c-ff44-4b0d-aad7-c657f83610cd";
+const VP: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
+const ROOT: &str = "C:\\users\\steamuser\\Documents\\My Games\\Sid Meier's Civilization 5\\MODS";
+/// A file time, as the game stores it: high and signed low halves of 133 … ticks.
+const TIME: u64 = 0x01DD_8A23_CF5A_1B2C;
+
+fn tick(id: &str, version: u32) -> ModTick {
+    ModTick {
+        id: id.to_owned(),
+        version,
+    }
+}
+
+fn registration(id: &str, version: u32, folder: &str) -> ModRegistration {
+    ModRegistration {
+        id: id.to_owned(),
+        version,
+        mods_root: ROOT.to_owned(),
+        folder: folder.to_owned(),
+        modinfo: format!("{folder} (v {version}).modinfo"),
+        modinfo_time: TIME,
+        properties: vec![("Name".to_owned(), folder.to_owned())],
+        files: vec![
+            RegisteredFile {
+                path: "Core Files/Core.lua".to_owned(),
+                md5: Some("ABC".to_owned()),
+                import: 1,
+            },
+            RegisteredFile {
+                path: format!("{folder} (v {version}).modinfo"),
+                md5: None,
+                import: 0,
+            },
+        ],
+        actions: vec![(
+            "OnModActivated".to_owned(),
+            "UpdateDatabase".to_owned(),
+            "Core Files/Core.sql".to_owned(),
+        )],
+        entry_points: vec![RegisteredEntryPoint {
+            name: "Panel".to_owned(),
+            description: "A panel".to_owned(),
+            kind: "InGameUIAddin".to_owned(),
+            file: Some("UI/Panel.xml".to_owned()),
+        }],
+        relationships: vec![RegisteredRelationship {
+            kind: -1,
+            id: "59c70c09-d8ec-4856-b012-33b43b4f98fc".to_owned(),
+            min_version: Some("0".to_owned()),
+            max_version: Some("999".to_owned()),
+            title: Some("Old".to_owned()),
+        }],
+        dlc_relationships: Vec::new(),
+        game_versions: Vec::new(),
+    }
+}
+
+fn query<T: rusqlite::types::FromSql>(database: &Path, sql: &str) -> Vec<T> {
+    let connection = Connection::open(database).unwrap();
+    let mut statement = connection.prepare(sql).unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// From no database - a cleared cache - the game's tables are made and each ticked mod is
+/// written whole, as the game's scan would: the version as text, the files under the game's
+/// spelling of the folder, the `.modinfo`'s time in `ScannedFiles`.
+#[test]
+fn from_nothing_each_ticked_mod_is_written_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("cache/Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    assert_eq!(assembler.read_mod_ticks(&database).unwrap(), None);
+
+    let written = assembler
+        .write_mod_ticks(&database, &[registration(CP, 152, "(1) Community Patch")])
+        .unwrap();
+
+    assert_eq!(written.ticked, [tick(CP, 152)]);
+    assert_eq!(written.registered, [tick(CP, 152)]);
+    assert_eq!(
+        query::<String>(&database, "SELECT Version || ' ' || typeof(Version) FROM Mods"),
+        ["152 text"]
+    );
+    assert_eq!(
+        query::<String>(&database, "SELECT EvaluatedPath FROM ModFiles ORDER BY Path"),
+        [
+            format!("{ROOT}\\(1) Community Patch\\(1) Community Patch (v 152).modinfo"),
+            format!("{ROOT}\\(1) Community Patch\\Core Files/Core.lua"),
+        ]
+    );
+    assert_eq!(
+        query::<String>(
+            &database,
+            "SELECT FileName || ' ' || HighDateTime || ' ' || LowDateTime FROM ScannedFiles"
+        ),
+        [format!(
+            "{ROOT}\\(1) Community Patch\\(1) Community Patch (v 152).modinfo {} {}",
+            TIME >> 32,
+            i64::from(TIME as u32 as i32)
+        )]
+    );
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModActions"), [1]);
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModEntryPoints"), [1]);
+    // Without it the game takes the file for a new one and unticks everything (ticket 19, G1).
+    assert_eq!(
+        query::<String>(&database, "SELECT Name || '=' || Value FROM ModSystemSettings"),
+        ["Version=14"]
+    );
+    assert_eq!(query::<i64>(&database, "SELECT Type FROM ModRelationships"), [-1]);
+}
+
+/// A mod whose scan the game keeps gets only its tick: its rows stay the game's, byte for
+/// byte. Every other tick goes.
+#[test]
+fn a_kept_scan_gets_only_its_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let cp = registration(CP, 152, "(1) Community Patch");
+    let vp = registration(VP, 17, "(2) Vox Populi");
+    assembler.write_mod_ticks(&database, &[cp.clone(), vp]).unwrap();
+    // The game's own row, worded its way - which the tick must not rewrite.
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute("UPDATE ModProperties SET Value = 'as the game wrote it'", [])
+        .unwrap();
+    drop(connection);
+
+    let written = assembler.write_mod_ticks(&database, &[cp]).unwrap();
+
+    assert!(written.registered.is_empty());
+    assert_eq!(written.ticked, [tick(CP, 152)]);
+    assert_eq!(
+        query::<String>(&database, "SELECT DISTINCT Value FROM ModProperties"),
+        ["as the game wrote it"]
+    );
+}
+
+/// A `.modinfo` newer than the game's scan of it - every Deployment rewrites them - is written
+/// whole again, and only once: no row twice.
+#[test]
+fn a_changed_modinfo_is_written_whole_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    assembler
+        .write_mod_ticks(&database, &[registration(CP, 152, "(1) Community Patch")])
+        .unwrap();
+    let mut deployed = registration(CP, 152, "(1) Community Patch");
+    deployed.modinfo_time += 10_000_000;
+
+    let written = assembler.write_mod_ticks(&database, &[deployed]).unwrap();
+
+    assert_eq!(written.registered, [tick(CP, 152)]);
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM Mods"), [1]);
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModFiles"), [2]);
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModActions"), [1]);
+    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ScannedFiles"), [1]);
+}
+
+/// The game compares paths exactly, and on Windows its spelling of the MODS folder can differ
+/// in case from the installer's. Where the game has written one, its spelling is used.
+#[test]
+fn the_games_own_spelling_of_the_mods_folder_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let mut as_the_game_spells = registration(VP, 17, "(2) Vox Populi");
+    as_the_game_spells.mods_root = ROOT.replace("users", "Users");
+    assembler
+        .write_mod_ticks(&database, &[as_the_game_spells])
+        .unwrap();
+
+    let written = assembler
+        .write_mod_ticks(&database, &[registration(VP, 17, "(2) Vox Populi")])
+        .unwrap();
+
+    assert!(written.registered.is_empty(), "the game's scan is kept");
+    assert_eq!(
+        query::<String>(&database, "SELECT FileName FROM ScannedFiles"),
+        [format!(
+            "{}\\(2) Vox Populi\\(2) Vox Populi (v 17).modinfo",
+            ROOT.replace("users", "Users")
+        )]
+    );
+}

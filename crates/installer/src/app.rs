@@ -47,6 +47,13 @@ const EXTRA_MODS_POLL: Duration = Duration::from_secs(3);
 /// compile beside it is using.
 const RUNNING_POLL: Duration = Duration::from_millis(100);
 
+/// How often the Play panel looks for a running game. Launch is refused while it runs, and
+/// the button has to come back on its own once the player quits.
+const GAME_POLL: Duration = Duration::from_secs(2);
+
+/// The narrowest a column of the Play panel's mod list gets before it takes one fewer.
+const LAUNCH_COLUMN_WIDTH: f32 = 300.0;
+
 const MIN_ACTIVITY_LINES: f32 = 5.0;
 
 /// The right column's width when the page is wide enough for two: the Flavor dropdown and the
@@ -152,6 +159,8 @@ enum Finished {
     Run {
         summary: String,
         validation: Vec<String>,
+        /// The mods it put in the MODS folder, by ID, for the Launch Picks.
+        mods_to_tick: Vec<String>,
     },
     /// A Check of the Local Repo.
     Check(civ5vp_core::RepoCheck),
@@ -198,6 +207,38 @@ enum UnofficialState {
     Fetching(Receiver<Result<Vec<civ5vp_core::UnofficialVersion>, String>>),
     Ready(Vec<civ5vp_core::UnofficialVersion>),
     Failed(String),
+}
+
+/// How Launch reaches the machine: whether the game is running, and asking Steam to start it.
+///
+/// Wired only by the real binary ([`GameLauncher::real`]), as the update ping is: a test or a
+/// preview that pressed Launch must never start the player's game.
+#[derive(Clone)]
+pub struct GameLauncher {
+    pub is_running: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Returns whether the request could be made.
+    pub start: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl GameLauncher {
+    /// The process list and the desktop's `steam://` handler.
+    pub fn real() -> Self {
+        Self {
+            is_running: Arc::new(crate::game_process::game_is_running),
+            start: Arc::new(crate::reveal::start_game),
+        }
+    }
+
+    /// Sees no game and starts none.
+    pub fn inert() -> Self {
+        Self {
+            is_running: Arc::new(|| false),
+            start: Arc::new(|| {
+                crate::log_detail("launch: no game launcher wired in, nothing started");
+                false
+            }),
+        }
+    }
 }
 
 /// The whole installer UI.
@@ -293,6 +334,20 @@ pub struct InstallerApp {
     checkout_ref: Option<CheckoutRef>,
     checkout_ref_for: String,
     checkout_ref_read: Option<Instant>,
+    /// The mods a Launch can tick (ticket 25), as the Core read them from the MODS folder
+    /// and the deployed Modpack, and when. Re-read on a timer, like the extra mods.
+    launch_list: civ5vp_core::LaunchList,
+    launch_listed: Option<Instant>,
+    /// Whether the list above is stated rather than read: a preview's.
+    launch_stated: bool,
+    /// The Launch Picks, by mod ID. `None` until the player has had any.
+    launch_picks: Option<Vec<String>>,
+    /// Whether the game was running when last looked, and when that was.
+    game_running: bool,
+    game_checked: Option<Instant>,
+    /// What the last Launch said: the sentence, and whether it went wrong.
+    launch_note: Option<(String, bool)>,
+    launcher: GameLauncher,
 }
 
 /// The game's pictures for the skin (`game_art`): which game they were last read from, and
@@ -484,6 +539,13 @@ impl InstallerApp {
             .map_err(|rejected| startup.explanation(&rejected));
 
         let first_run_note = core.first_run_expectation();
+        // A player who never launched from here starts from what the game itself has ticked.
+        let launch_picks = startup.launch_picks.clone().or_else(|| {
+            resolved
+                .as_ref()
+                .ok()
+                .and_then(|folders| core.game_ticks(folders))
+        });
         let mut app = Self {
             core,
             store,
@@ -529,6 +591,14 @@ impl InstallerApp {
             browsing: None,
             open_flavor_list: false,
             reveal_result: false,
+            launch_list: civ5vp_core::LaunchList::default(),
+            launch_listed: None,
+            launch_stated: false,
+            launch_picks,
+            game_running: false,
+            game_checked: None,
+            launch_note: None,
+            launcher: GameLauncher::inert(),
         };
         // Detected folders are worth remembering too: the next launch then starts from them
         // without searching.
@@ -536,6 +606,7 @@ impl InstallerApp {
             app.remember();
         }
         app.refresh_extra_mods();
+        app.refresh_launch_list();
         app
     }
 
@@ -606,6 +677,17 @@ impl InstallerApp {
             browsing: None,
             open_flavor_list: false,
             reveal_result: false,
+            // The Play panel's list is stated like the extra mods are: the MODS path above is
+            // illustrative. Vox Populi ticked, as after an install.
+            launch_list: placeholder::preview_launch_list(),
+            launch_listed: None,
+            launch_stated: true,
+            launch_picks: Some(placeholder::PREVIEW_LAUNCH_PICKS.iter().map(|id| (*id).to_owned()).collect()),
+            // A picture never looks at the machine's processes.
+            game_running: false,
+            game_checked: Some(Instant::now()),
+            launch_note: None,
+            launcher: GameLauncher::inert(),
         };
         match screen {
             Screen::Ready => {}
@@ -778,6 +860,10 @@ impl InstallerApp {
     }
 
     fn contents(&mut self, ui: &mut egui::Ui) {
+        // Play first, across the whole page: once the mods are in, starting the game is what
+        // a player comes back for. The page's note below is about installing.
+        self.play_section(ui);
+        ui.add_space(6.0);
         deco::page_note(
             ui,
             egui::RichText::new(
@@ -800,6 +886,7 @@ impl InstallerApp {
         // No added space here: the strap line under the rule belongs to the header, and the
         // panel's own margin is gap enough. The 6-point step between the panels below is
         // what separates sections from each other, not the header from the page.
+
 
         // Greyed out, not hidden, while the Flavor takes nothing from a source: nothing moves,
         // and what was chosen here is still chosen when a Flavor with the Community Patch is
@@ -1397,9 +1484,228 @@ impl InstallerApp {
         self.resolved =
             resolve(&self.game_folder, &self.documents_folder).map_err(|r| r.user_message());
         self.refresh_extra_mods();
+        self.refresh_launch_list();
         self.installed_version_for = None;
         if self.resolved.is_ok() {
             self.remember();
+        }
+    }
+
+    /// Play: the mods in the MODS folder with the Launch Picks ticked, and Launch (ticket 25).
+    fn play_section(&mut self, ui: &mut egui::Ui) {
+        self.poll_launch(ui);
+        deco::panel(ui, Some("Play"), |ui| {
+            if self.resolved.is_err() {
+                ui.label(
+                    egui::RichText::new("Choose the game folders below first.")
+                        .color(theme::PARCHMENT_DIM),
+                );
+                return;
+            }
+            let picks = self.launch_picks.clone().unwrap_or_default();
+            let modpack = self.launch_list.modpack_deployed();
+            let mods = self.launch_list.mods().to_vec();
+            let explanation = match (mods.is_empty(), modpack) {
+                (true, true) => "The Modpack loads by itself. There are no other mods in your \
+                                 MODS folder to tick."
+                    .to_owned(),
+                (true, false) => "There are no mods in your MODS folder: Launch starts the \
+                                  game without any."
+                    .to_owned(),
+                (false, true) => "The Modpack loads by itself. Mods ticked here are ticked in \
+                                  the game's Mods menu as well: open Mods, then press Next."
+                    .to_owned(),
+                (false, false) => "Mods ticked here are ticked in the game's Mods menu when \
+                                   you launch: open Mods, then press Next."
+                    .to_owned(),
+            };
+            ui.label(
+                egui::RichText::new(explanation)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+            if !mods.is_empty() {
+                ui.add_space(4.0);
+                let mut changed = None;
+                let columns = ((ui.available_width() / LAUNCH_COLUMN_WIDTH).floor() as usize)
+                    .clamp(1, 4)
+                    .min(mods.len());
+                let per_column = mods.len().div_ceil(columns);
+                ui.columns(columns, |cells| {
+                    for (at, listed) in mods.iter().enumerate() {
+                        let ui = &mut cells[at / per_column];
+                        let mut ticked = picks.contains(&listed.id);
+                        let why = self.launch_list.why_not(&picks, &listed.id);
+                        let response = ui
+                            .add_enabled_ui(why.is_none(), |ui| {
+                                deco::checkbox(ui, &mut ticked, &listed.name)
+                            })
+                            .inner
+                            .on_hover_text(format!("{} (version {})", listed.folder, listed.version));
+                        // The same name can be in the Modpack's list below; a screen reader
+                        // hears which list this tick is in.
+                        let spoken = format!("Launch with {}", listed.name);
+                        ui.ctx().accesskit_node_builder(response.id, |node| {
+                            node.set_label(spoken.clone());
+                        });
+                        if let Some(why) = &why {
+                            response.on_disabled_hover_text(sentence_case(why));
+                        } else if response.changed() {
+                            changed = Some(if ticked {
+                                self.launch_list.tick(&picks, &listed.id)
+                            } else {
+                                self.launch_list.untick(&picks, &listed.id)
+                            });
+                        }
+                    }
+                });
+                if let Some(picks) = changed {
+                    self.launch_picks = Some(picks);
+                    self.launch_note = None;
+                    self.remember();
+                    // A tick can tick or untick others, or grey them out; redraw now.
+                    ui.ctx().request_discard("the Launch ticks follow each other");
+                }
+            }
+            if !self.launch_list.in_modpack().is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Not listed, because the Modpack has them baked in: {}.",
+                        self.launch_list.in_modpack().join(", ")
+                    ))
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                );
+            }
+            ui.add_space(6.0);
+            let busy = self.busy();
+            let clicked = ui
+                .horizontal(|ui| {
+                    let launch = deco::primary_button(ui, !self.game_running && !busy, "Launch");
+                    let launch = if self.game_running {
+                        launch.on_disabled_hover_text("The game is already running.")
+                    } else {
+                        launch.on_disabled_hover_text("Wait for the install to finish.")
+                    };
+                    ui.add_space(8.0);
+                    if self.game_running {
+                        ui.label(
+                            egui::RichText::new("The game is running.")
+                                .color(theme::PARCHMENT_DIM),
+                        );
+                    } else if let Some((note, failed)) = &self.launch_note {
+                        let colour = if *failed { theme::EMBER } else { theme::LAUREL };
+                        ui.label(egui::RichText::new(note.as_str()).color(colour));
+                    }
+                    launch.clicked()
+                })
+                .inner;
+            if clicked {
+                self.start_launch();
+            }
+        });
+    }
+
+    /// Re-read the Launch list on the extra mods' timer, and look for a running game on its
+    /// own, shorter one.
+    fn poll_launch(&mut self, ui: &mut egui::Ui) {
+        if self
+            .launch_listed
+            .is_none_or(|listed| listed.elapsed() >= EXTRA_MODS_POLL)
+        {
+            self.refresh_launch_list();
+        }
+        if self
+            .game_checked
+            .is_none_or(|checked| checked.elapsed() >= GAME_POLL)
+        {
+            self.game_running = (self.launcher.is_running)();
+            self.game_checked = Some(Instant::now());
+        }
+        if ui.ctx().input(|input| input.focused) {
+            ui.ctx().request_repaint_after(GAME_POLL);
+        }
+    }
+
+    fn refresh_launch_list(&mut self) {
+        self.launch_listed = Some(Instant::now());
+        if self.launch_stated {
+            return;
+        }
+        self.launch_list = match &self.resolved {
+            Ok(folders) => civ5vp_core::LaunchList::of(folders),
+            Err(_) => civ5vp_core::LaunchList::default(),
+        };
+    }
+
+    /// Write the Launch ticks into the game's Mods menu, then ask Steam to start the game.
+    fn start_launch(&mut self) {
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        // Looked at again now, not two seconds ago: ticks written under a running game are
+        // lost when it writes its database back.
+        self.game_running = (self.launcher.is_running)();
+        self.game_checked = Some(Instant::now());
+        if self.game_running {
+            return;
+        }
+        self.refresh_launch_list();
+        let picks = self.launch_picks.clone().unwrap_or_default();
+        match self
+            .core
+            .write_launch_ticks(&folders, &self.launch_list, &picks)
+        {
+            Ok(outcome) => {
+                log_launch(&outcome);
+                if (self.launcher.start)() {
+                    let ticked = outcome.ticks.ticks.len();
+                    let note = match (ticked, self.launch_list.modpack_deployed()) {
+                        (0, true) => "Starting the game with the Modpack.".to_owned(),
+                        (0, false) => "Starting the game without mods.".to_owned(),
+                        (1, _) => "Starting the game: 1 mod is ticked in Mods.".to_owned(),
+                        (n, _) => format!("Starting the game: {n} mods are ticked in Mods."),
+                    };
+                    self.launch_note = Some((note, false));
+                } else {
+                    self.launch_note = Some((
+                        "Steam could not be asked to start the game. Start it from Steam: the \
+                         mods are ticked."
+                            .to_owned(),
+                        true,
+                    ));
+                }
+            }
+            Err(error) => {
+                crate::log_detail(error.detail());
+                self.launch_note = Some((error.message().to_owned(), true));
+            }
+        }
+    }
+
+    /// After a Mods Deployment: tick what it put in the MODS folder, and write the ticks now
+    /// too, so the game shows them ticked even when started from Steam rather than from here.
+    fn tick_deployed_mods(&mut self, mods_to_tick: &[String]) {
+        let mut picks = self.launch_picks.clone().unwrap_or_default();
+        picks.extend(mods_to_tick.iter().cloned());
+        picks.sort_unstable();
+        picks.dedup();
+        self.launch_picks = Some(picks.clone());
+        self.refresh_launch_list();
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        if (self.launcher.is_running)() {
+            crate::log_detail("launch: the game is running, so the ticks wait for Launch");
+            return;
+        }
+        match self
+            .core
+            .write_launch_ticks(&folders, &self.launch_list, &picks)
+        {
+            Ok(outcome) => log_launch(&outcome),
+            Err(error) => crate::log_detail(error.detail()),
         }
     }
 
@@ -1478,6 +1784,7 @@ impl InstallerApp {
                 "" => None,
                 path => Some(PathBuf::from(path)),
             },
+            launch_picks: self.launch_picks.clone(),
         };
         if let Err(problem) = self.store.save(&settings) {
             // Not being able to remember is not worth interrupting anything over: it goes in
@@ -1490,6 +1797,14 @@ impl InstallerApp {
     /// this; everything else never pings anything.
     pub fn with_update_check(mut self, receiver: Receiver<String>) -> Self {
         self.update_check = Some(receiver);
+        self
+    }
+
+    /// Attach what Launch uses to look for the game and start it. Only the real binary
+    /// passes [`GameLauncher::real`].
+    pub fn with_game_launcher(mut self, launcher: GameLauncher) -> Self {
+        self.launcher = launcher;
+        self.game_checked = None;
         self
     }
 
@@ -2164,6 +2479,7 @@ impl InstallerApp {
                     .collect();
                 Finished::Run {
                     summary: format!("Installed {}.", names.join(", ")),
+                    mods_to_tick: outcome.mods_to_tick(),
                     validation: outcome.validation,
                 }
             });
@@ -2262,6 +2578,7 @@ impl InstallerApp {
                 Finished::Run {
                     summary,
                     validation: Vec::new(),
+                    mods_to_tick: Vec::new(),
                 }
             });
             let _ = result_sender.send(finished);
@@ -2341,11 +2658,15 @@ impl InstallerApp {
             Ok(Ok(Finished::Run {
                 summary,
                 validation,
+                mods_to_tick,
             })) => {
                 self.status = Status::Installed {
                     summary,
                     validation,
                 };
+                if !mods_to_tick.is_empty() {
+                    self.tick_deployed_mods(&mods_to_tick);
+                }
                 // A finished Deployment is the moment the first-run warning can stop
                 // being true - ask again rather than guess.
                 self.first_run_note = self.core.first_run_expectation();
@@ -2395,6 +2716,26 @@ impl InstallerApp {
         if !finished {
             self.running = Some(run);
         }
+    }
+}
+
+/// What a Launch's write did, for the log file.
+fn log_launch(outcome: &civ5vp_core::LaunchOutcome) {
+    let ticks: Vec<String> = outcome
+        .ticks
+        .ticks
+        .iter()
+        .map(|tick| format!("{} v{}", tick.id, tick.version))
+        .collect();
+    crate::log_detail(&format!("launch: ticked {}", ticks.join(", ")));
+    for dropped in &outcome.ticks.dropped {
+        crate::log_detail(&format!("launch: left unticked - {dropped}"));
+    }
+    for tick in &outcome.written.registered {
+        crate::log_detail(&format!(
+            "launch: {} v{} was not registered in the game's mods database yet; added its row",
+            tick.id, tick.version
+        ));
     }
 }
 

@@ -1,0 +1,88 @@
+# Launch writes the game's own scan of each ticked mod
+
+Ticket 25 makes the installer a launcher: the player ticks mods in its Play panel, presses
+Launch, and the game starts with them ticked in its Mods menu. The ticks live in one place,
+`Mods.Enabled` in the game's `cache/Civ5ModsDatabase.db`, which the installer did not write
+until now. Every Deployment clears that folder, and with it the ticks.
+
+## What the game does (ticket 19)
+
+Measured on the test copy of the game under Proton:
+
+- The game keeps a tick only on a mod it does not scan again. It scans a mod again exactly when
+  the mod's `.modinfo` has no `ScannedFiles` row with the same path and file time, and every
+  scan writes the mod's row unticked.
+- So a row planted with only the tick (ID, version, `Enabled = 1`) is scanned and unticked.
+  Keeping the mods database across a Deployment does not help either, because a Deployment
+  rewrites the `.modinfo` files.
+- With a matching `ScannedFiles` row the game trusts the mod's rows without reading the
+  `.modinfo` at all. That is what makes a tick written by anyone else stick, and also the risk:
+  a wrong row would be trusted the same way.
+
+## The decision
+
+Launch writes, for each ticked mod:
+
+- **only the tick**, when the game's scan of it is current - a row for its ID and version, and
+  a `ScannedFiles` row naming its `.modinfo` at its current time;
+- **otherwise the whole registration**, as the game's scan writes it: `Mods`, `ModProperties`,
+  `ModFiles` (the `.modinfo` itself included), `ModActions`, `ModEntryPoints`, the three
+  relationship tables, and `ScannedFiles`, the time as Windows reports it (100-ns ticks since
+  1601, the low half stored signed).
+
+Every other mod is unticked. Mods that are not ticked are never registered: the game's own scan
+writes those.
+
+Paths are spelled as the game spells them: the native path on Windows, `C:\…` from the
+prefix's `drive_c` under Proton. Where the database already holds the game's spelling of the
+MODS folder, that wins, because the game compares paths exactly and Windows paths can differ
+in case.
+
+A Mods Deployment adds the mods it installed to the Launch Picks and writes the ticks at once,
+so a game started from Steam rather than from the installer shows them ticked too. That is what
+ticket 20 asked for.
+
+## The evidence that the rows are the game's
+
+`crates/modpack/tests/real_mods_registration.rs` reads the test copy's MODS folder the way
+Launch does, writes every mod, and compares the result with
+`tests/fixtures/mods-database/Civ5ModsDatabase.db`. That fixture is the game's own scan of the
+same folder, made from no database. All 15 mods match row for row in all nine tables, the file
+times included: 15 `Mods`, 211 `ModProperties`, 2,432 `ModFiles`, 471 `ModActions`, 52
+`ModEntryPoints`, 56 `ModRelationships`, 11 `DlcRelationships`, 1 `GameVersionRelationships`
+and 15 `ScannedFiles` rows.
+
+The game keeps what was written (ticket 19's runs G1-G3, on the test copy):
+
+- **After a cleared cache**, the four Vox Populi mods written whole show ticked, activate on
+  Next, and the Community Patch loads. The game changed nothing written but `Activated`. The
+  first try failed: without `ModSystemSettings ('Version', '14')` the game takes the file for a
+  new database and unticks every mod, so the writer adds that row whenever it is missing.
+- **After a Deployment**, with the `.modinfo` files rewritten and one mod's file changed, the
+  changed mods are written whole and the rest only ticked. All four hold, and nothing is
+  scanned again.
+- **Unticking** leaves exactly the remaining picks active.
+- A bare `Mods` row is unticked again even beside that settings row: the whole registration
+  is required.
+
+## Alternatives not taken
+
+- **Start the game with `-Automation` and tick in Lua** (`Modding.EnableMod`), the way the
+  autotest harness does. That needs `EnableLuaDebugLibrary = 1` in the player's `config.ini`
+  and a script in the game folder, both outside what the installer owns. Starting through Steam
+  with arguments also shows a warning dialog.
+- **Ask the player to tick once after each Deployment.** That is today's behaviour, and the
+  reason for ticket 20.
+
+## Consequences
+
+- Writing `Civ5ModsDatabase.db` is a second write outside the Claimed Folders, beside clearing
+  `cache` (`CODING_STANDARDS.md` rule 6, `CONTEXT.md`).
+- It is never written while the game runs: the running game holds the file and writes it back.
+  The shell looks for the game's process first, and greys Launch out while it runs.
+- The mods database is then newer than the gameplay database, which ADR-0011 rule 3 reads as a
+  modded cache. That is true until the game next starts and rewrites the gameplay database,
+  which it does before anyone can take a Modpack snapshot from it.
+- A wrong spelling of a path is the safe failure: the game scans that mod again, which unticks
+  it, as if Launch had not run. Windows' spelling is unverified, because there is no Windows
+  machine; the game's own spelling, once in the database, is used from then on.
