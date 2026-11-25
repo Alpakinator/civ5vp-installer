@@ -1,0 +1,116 @@
+//! What is installed, held against what is chosen: the page's one button - Install, Update,
+//! Apply changes or Play - asks the Core this.
+
+mod support;
+
+use civ5vp_core::{
+    BuildConfiguration, Core, DeploymentState, DllSource, Flavor, FortyThreeCivs,
+    InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine, ProgressReporter,
+};
+use support::{
+    FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
+    miniature_repo,
+};
+
+fn community_patch() -> InstallConfiguration {
+    InstallConfiguration {
+        source: InstallationSource::LocalRepo {
+            path: miniature_repo(),
+        },
+        flavor: Flavor::CommunityPatch,
+        forty_three_civs: FortyThreeCivs::Disabled,
+        build_configuration: BuildConfiguration::Release,
+        install_mode: InstallMode::Mods,
+        extra_mods: Vec::new(),
+        luajit: LuaJitEngine::Stock,
+        menu_theme: civ5vp_core::MenuTheme::Stock,
+        opening_movie: civ5vp_core::OpeningMovie::Stock,
+        dll_source: DllSource::ShippedWhenCurrent,
+    }
+}
+
+fn core_over(game: &GameFixture) -> Core {
+    Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    )
+}
+
+fn install(core: &Core, game: &GameFixture, configuration: &InstallConfiguration) {
+    let plan = core.plan(configuration, &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+}
+
+#[test]
+fn nothing_installed_then_installed_then_uninstalled() {
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    let chosen = community_patch();
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::NotInstalled
+    );
+
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+
+    core.uninstall(&game.folders(), &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::NotInstalled
+    );
+}
+
+/// Another choice is "apply changes"; another source is another Version; the player's own
+/// mods, ticked at Play in a Mods Deployment, change nothing installed.
+#[test]
+fn what_differs_is_named() {
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    install(&core, &game, &community_patch());
+
+    let mut more_civs = community_patch();
+    more_civs.forty_three_civs = FortyThreeCivs::Enabled;
+    assert_eq!(
+        core.deployment_state(&more_civs, &game.folders()),
+        DeploymentState::OtherChoices
+    );
+
+    let mut elsewhere = community_patch();
+    elsewhere.source = InstallationSource::LocalRepo {
+        path: game.work_dir().join("another-checkout"),
+    };
+    assert_eq!(
+        core.deployment_state(&elsewhere, &game.folders()),
+        DeploymentState::OtherVersion {
+            installed: "Local".to_owned()
+        }
+    );
+
+    let mut with_own_mods = community_patch();
+    with_own_mods.extra_mods = vec!["My Mod".to_owned()];
+    assert_eq!(
+        core.deployment_state(&with_own_mods, &game.folders()),
+        DeploymentState::Current
+    );
+}
+
+/// Mods removed by hand are not installed, whatever the record says.
+#[test]
+fn removed_by_hand_is_not_installed() {
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    install(&core, &game, &community_patch());
+    std::fs::remove_dir_all(game.game_root().join("MODS/(1) Community Patch")).unwrap();
+
+    assert_eq!(
+        core.deployment_state(&community_patch(), &game.folders()),
+        DeploymentState::NotInstalled
+    );
+}

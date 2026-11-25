@@ -863,6 +863,21 @@ pub fn progress(ui: &mut egui::Ui, fraction: Option<f32>) {
 /// The primary action: minimum 150 × 30 px, its label a size up. A plain egui button
 /// underneath, so AccessKit still sees a button with a label.
 pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
+    sized_primary_button(ui, enabled, label, vec2(150.0, 30.0))
+}
+
+/// The page's one big button - Install, Update or Play - sized to be the obvious thing to
+/// press, the way an app store's is.
+pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
+    sized_primary_button(ui, enabled, label, vec2(260.0, 44.0))
+}
+
+fn sized_primary_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: &str,
+    size: egui::Vec2,
+) -> egui::Response {
     button(
         ui,
         enabled,
@@ -875,7 +890,7 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Re
                     theme::PARCHMENT_DIM
                 }),
         )
-        .min_size(vec2(150.0, 30.0)),
+        .min_size(size),
     )
 }
 

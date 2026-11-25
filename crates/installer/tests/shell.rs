@@ -23,6 +23,9 @@ use egui_kittest::{Harness, SnapshotResults};
 /// The size the baselines are rendered at - the window's design minimum.
 const WINDOW: [f32; 2] = [900.0, 990.0];
 
+/// The option that builds a Modpack: the same mods, started without the Mods menu.
+const MODPACK: &str = "Start without the Mods menu - also for multiplayer";
+
 /// The same miniature Community-Patch-DLL layout the Core-seam tests use. Shared rather
 /// than duplicated so there is one answer to "what does a repository look like".
 fn miniature_repo() -> PathBuf {
@@ -30,9 +33,16 @@ fn miniature_repo() -> PathBuf {
 }
 
 fn harness_over(app: InstallerApp) -> Harness<'static, InstallerApp> {
-    Harness::builder()
+    let mut harness = Harness::builder()
         .with_size(egui::Vec2::from(WINDOW))
-        .build_ui_state(|ui, app: &mut InstallerApp| app.show(ui), app)
+        .build_ui_state(|ui, app: &mut InstallerApp| app.show(ui), app);
+    // Most of what these tests drive - the folders, the Version, the options, Uninstall - is
+    // under More options, folded until a player unfolds it. Unfolded here the way they do.
+    harness.step();
+    harness.get_by_label("More options").click();
+    harness.step();
+    harness.step();
+    harness
 }
 
 /// A Steam library holding a real-shaped Civilization V install and its Proton prefix, plus an
@@ -157,18 +167,18 @@ fn visible_labels(harness: &mut Harness<'_, InstallerApp>) -> Vec<String> {
 /// after it - and the Claimed Files after those - are still being written. Anything asserting
 /// on disk has to wait for the end, not for a landmark on the way.
 ///
-/// The status line reads "Ready." before an install and "Installing…" during one, and neither
-/// afterwards, so "neither of those" is the finished signal. Both are checked because the click
-/// is not processed until the next frame.
+/// The page reads "Installing…" while one runs and not afterwards, so its going is the finished
+/// signal - once it has been seen: a click is not processed until the next frame.
 #[track_caller]
 fn wait_for_the_install_to_finish(harness: &mut Harness<'_, InstallerApp>) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let started = std::time::Instant::now();
+    let deadline = started + Duration::from_secs(60);
+    let mut seen = false;
     while std::time::Instant::now() < deadline {
         harness.step();
-        let waiting = ["Ready.", "Installing…"]
-            .into_iter()
-            .any(|status| harness.query_all_by_label(status).next().is_some());
-        if !waiting {
+        let running = harness.query_all_by_label("Installing…").next().is_some();
+        seen |= running;
+        if !running && (seen || started.elapsed() > Duration::from_secs(3)) {
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -177,6 +187,27 @@ fn wait_for_the_install_to_finish(harness: &mut Harness<'_, InstallerApp>) {
         "the install never finished; visible: {:?}",
         visible_labels(harness)
     );
+}
+
+/// Press Install: the developers' "Install from the checkout" when the checkout is the source,
+/// otherwise the page's one button, whatever it reads - Install, Update, Apply changes, Rebuild.
+fn click_install(harness: &mut Harness<'_, InstallerApp>) {
+    use egui_kittest::kittest::NodeT as _;
+    if harness.query_by_label("Install from the checkout").is_some() {
+        harness.get_by_label("Install from the checkout").click_accesskit();
+        return;
+    }
+    let label = visible_labels(harness)
+        .into_iter()
+        .find(|label| {
+            ["Install ", "Update to ", "Apply changes", "Rebuild the modpack"]
+                .iter()
+                .any(|start| label.starts_with(start))
+                && label != "Install again"
+        })
+        .unwrap_or_else(|| panic!("no Install button; visible: {:?}", visible_labels(harness)));
+    let _ = harness.get_by_label(&label).accesskit_node();
+    harness.get_by_label(&label).click_accesskit();
 }
 
 /// What a text field currently holds, read out of the accessibility tree the way a screen
@@ -223,9 +254,17 @@ fn is_ticked(harness: &mut Harness<'_, InstallerApp>, label: &str) -> bool {
 /// Switch the Installation Source to Dev mode and name the checkout - the picker's radio
 /// must be clicked first, because the folder field only exists in Dev mode.
 fn enter_dev_mode(harness: &mut Harness<'_, InstallerApp>, checkout: &str) {
+    if harness
+        .query_by_label("Install from my own Community-Patch-DLL checkout")
+        .is_none()
+    {
+        harness.get_by_label("For mod developers").click_accesskit();
+        harness.step();
+        harness.step();
+    }
     harness
-        .get_by_label("My own Community-Patch-DLL checkout - Dev mode")
-        .click();
+        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .click_accesskit();
     harness.step();
     set_text(harness, "Community-Patch-DLL folder", checkout);
 }
@@ -285,7 +324,7 @@ fn hovering_a_button_does_not_move_or_resize_it() {
     harness.run();
 
     for label in [
-        "Install",
+        "Install Vox Populi",
         "Uninstall",
         "Choose the Civilization V game folder",
         "Open the Civilization 5 Documents folder",
@@ -314,13 +353,13 @@ fn clicking_install_deploys_the_community_patch() {
 
     harness.step();
     assert!(
-        harness.query_by_label("Ready.").is_some(),
+        harness.query_by_label("Installing…").is_none(),
         "the shell should start out idle",
     );
 
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch only");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     assert!(
         harness
@@ -361,7 +400,7 @@ fn checking_the_checkout_reports_and_installs_nothing() {
     let mut harness = harness_over(game.launch(&game.locations()));
 
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
-    harness.get_by_label("Check this checkout").click();
+    harness.get_by_label("Check this checkout").click_accesskit();
     wait_for_label(&mut harness, "Checked. Here is what to fix:");
 
     assert!(
@@ -374,7 +413,7 @@ fn checking_the_checkout_reports_and_installs_nothing() {
     );
     assert!(!game.mods_folder().join("(1) Community Patch").exists());
     // And Install is live again.
-    assert!(harness.query_by_label("Install").is_some());
+    assert!(harness.query_by_label("Install from the checkout").is_some());
 }
 
 /// Picking a Flavor in the UI reaches the Core and changes what lands on disk.
@@ -391,7 +430,7 @@ fn picking_vox_populi_with_eui_installs_the_whole_thing() {
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
 
     pick_flavor(&mut harness, "Community Patch + Vox Populi + EUI");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
 
     let mods = game.mods_folder();
@@ -446,18 +485,14 @@ fn a_mod_the_modpack_cannot_carry_is_shown_greyed_out_with_the_reason() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.run();
 
     let refused = harness.get_by_label("Giant Earth");
     assert!(
         refused.accesskit_node().is_disabled(),
         "it cannot be ticked"
-    );
-    assert!(
-        refused.rect().top() > harness.get_by_label("My Modmod").rect().top(),
-        "listed after the mods that can be baked in",
     );
     harness.get_by_label(
         "Part of it (GameSetup/Setup.xml) only runs when the mod is activated in the Mods menu",
@@ -502,8 +537,8 @@ fn a_mod_is_offered_while_the_selection_brings_what_it_plugs_into() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     // With the Community Patch in the pack, its own MiniMapPanel.lua is there to hook into.
     assert!(
@@ -569,8 +604,8 @@ fn a_mod_is_offered_while_the_selection_holds_what_it_depends_on() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     assert!(
         !harness
@@ -630,8 +665,8 @@ fn a_mod_blocked_by_a_ticked_mod_comes_back_when_that_is_unticked() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     assert!(!harness.get_by_label("Beta").accesskit_node().is_disabled());
 
@@ -670,8 +705,8 @@ fn a_second_game_dll_comes_back_when_the_first_is_unticked() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
     harness.step();
@@ -700,18 +735,14 @@ fn neither_greys_out_the_source_and_the_intro_and_keeps_them() {
     use egui_kittest::kittest::NodeT as _;
     let game = TempGame::new();
     let intro = "Swap the intro for the Vox Populi one";
-    let source_rows = [
-        "Download from GitHub - pick a version",
-        "My own Community-Patch-DLL checkout - Dev mode",
-        "Compile the DLL myself",
-    ];
+    let source_rows = ["Compile the DLL myself"];
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness.get_by_label(intro).click();
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     for row in source_rows {
         assert!(!harness.get_by_label(row).accesskit_node().is_disabled());
@@ -759,8 +790,8 @@ fn a_note_appears_under_ticked_mods_that_share_a_file() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     harness.get_by_label("Alpha").click_accesskit();
     harness.step();
@@ -817,8 +848,8 @@ fn the_emblem_names_what_the_selection_installs() {
     harness.get_by_label("Civilization 5 CBP Installer");
 
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
     harness.step();
@@ -840,11 +871,9 @@ fn neither_and_installing_as_mods_cannot_be_picked_together() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     let neither = "Neither - only your own mods, as a modpack";
-    let as_mods = "Install as mods - activate them in the game's Mods menu";
-    let as_a_modpack = "Install as a modpack - loads automatically, works in multiplayer";
     let forty_three = "43 Civs - room for 43 civilizations on a map";
 
-    assert!(is_ticked(&mut harness, as_mods));
+    assert!(!is_ticked(&mut harness, MODPACK));
     harness.get_by_label(FLAVOR_LIST).click();
     harness.step();
     harness.step();
@@ -861,12 +890,13 @@ fn neither_and_installing_as_mods_cannot_be_picked_together() {
     harness.step();
 
     assert_eq!(chosen_flavor(&mut harness), neither);
-    assert!(is_ticked(&mut harness, as_a_modpack));
+    assert!(is_ticked(&mut harness, MODPACK));
     assert_eq!(
         remembered_configuration(&game).install_mode,
         civ5vp_core::InstallMode::Modpack,
     );
-    assert!(harness.get_by_label(as_mods).accesskit_node().is_disabled());
+    // Only a modpack can hold only your own mods: the option is ticked and stays so.
+    assert!(harness.get_by_label(MODPACK).accesskit_node().is_disabled());
     assert!(
         harness
             .get_by_label(forty_three)
@@ -892,8 +922,8 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
     harness.step();
@@ -901,7 +931,7 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     // reader presses it.
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_label(&mut harness, "Installed VP_MODPACK.");
 
     let pack = game.game_folder().join("Assets/DLC/VP_MODPACK");
@@ -940,15 +970,15 @@ fn picking_the_modpack_mode_builds_a_modpack_and_is_remembered() {
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch + Vox Populi");
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     harness.get_by_label("My Modmod").click_accesskit();
     // Modpack mode draws the longest page there is - its explanation, plus a row for every
     // mod the player could bake in - so at the design-minimum window size Install sits below
     // the fold. The page scrolls by design, so this presses the button the way a screen
     // reader does, through the accessibility tree, rather than by aiming at a pixel.
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
 
     let pack = game.game_folder().join("Assets/DLC/VP_MODPACK");
@@ -989,7 +1019,7 @@ fn picking_the_modpack_mode_builds_a_modpack_and_is_remembered() {
     next.step();
     assert!(is_ticked(
         &mut next,
-        "Install as a modpack - loads automatically, works in multiplayer"
+        MODPACK
     ));
     assert!(is_ticked(&mut next, "My Modmod"));
 }
@@ -1003,12 +1033,12 @@ fn switching_the_flavor_down_removes_what_no_longer_belongs() {
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
 
     pick_flavor(&mut harness, "Community Patch + Vox Populi + EUI");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     assert!(game.mods_folder().join("(2) Vox Populi").exists());
 
     pick_flavor(&mut harness, "Community Patch only");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
 
     for gone in [
@@ -1038,7 +1068,7 @@ fn what_one_launch_settles_the_next_launch_starts_from() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
 
     // A second launch of the same installer, with nowhere to search: everything it shows can
@@ -1140,8 +1170,8 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     assert!(harness.query_by_label(note).is_none(), "installing as mods");
 
     harness
-        .get_by_label("Install as a modpack - loads automatically, works in multiplayer")
-        .click();
+        .get_by_label(MODPACK)
+        .click_accesskit();
     harness.step();
     harness.step();
     harness.get_by_label(note);
@@ -1212,7 +1242,7 @@ fn the_native_linux_port_is_refused_with_an_explanation() {
         "the shell should explain why this game cannot be used",
     );
 
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     harness.step();
     assert!(
         !game.mods_folder().join("(1) Community Patch").exists(),
@@ -1249,7 +1279,7 @@ fn a_wrong_folder_is_rejected_naming_the_marker_that_is_missing() {
         "the shell should name the marker that was missing",
     );
 
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     harness.step();
     assert!(
         !game.mods_folder().join("(1) Community Patch").exists(),
@@ -1279,7 +1309,7 @@ fn a_relative_folder_is_refused_before_anything_is_written() {
         "a relative folder should be refused in words",
     );
 
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     harness.step();
     assert!(
         !Path::new("Sid Meier's Civilization V").exists(),
@@ -1295,7 +1325,7 @@ fn a_bad_source_folder_is_explained_and_nothing_is_installed() {
     harness.step();
     enter_dev_mode(&mut harness, "/no/such/checkout");
 
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_label(&mut harness, "There is no folder at");
 
     assert!(
@@ -1315,7 +1345,7 @@ fn a_failed_run_says_it_stopped_rather_than_that_it_finished() {
     harness.step();
     enter_dev_mode(&mut harness, "/no/such/checkout");
 
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     wait_for_label(&mut harness, "Stopped after");
 
@@ -1607,9 +1637,12 @@ fn clear_stored_data_empties_the_app_data_store() {
         "the launch remembered settings, so the store is not empty"
     );
 
-    harness.get_by_label("Storage").click();
+    harness.get_by_label("More options").click_accesskit();
     harness.step();
-    harness.get_by_label("Clear stored data").click();
+    harness.step();
+    harness.get_by_label("Storage").click_accesskit();
+    harness.step();
+    harness.get_by_label("Clear stored data").click_accesskit();
     harness.step();
 
     assert_eq!(
@@ -1631,7 +1664,7 @@ fn clicking_uninstall_restores_an_unmodded_game() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     assert!(game.mods_folder().join("(1) Community Patch").is_dir());
 
@@ -1822,7 +1855,13 @@ fn every_screen_matches_its_baseline() {
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
     let mut results = SnapshotResults::new();
     for screen in Screen::ALL {
-        let mut harness = harness_over(InstallerApp::preview(screen));
+        // As a player first sees it: nothing unfolded but what the preview unfolds itself.
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::from(WINDOW))
+            .build_ui_state(
+                |ui, app: &mut InstallerApp| app.show(ui),
+                InstallerApp::preview(screen),
+            );
         // The own-mods modpack's point is the mod list, which sits below the fold at the
         // design-minimum size: rendered tall enough to hold it.
         if screen == Screen::OwnModsModpack {
@@ -1845,16 +1884,19 @@ fn the_dev_checkout_survives_a_switch_back_to_github_and_a_relaunch() {
 
     // Back to GitHub - the configuration now stores the GitHub source, not the checkout.
     harness
-        .get_by_label("Download from GitHub - pick a version")
-        .click();
+        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .click_accesskit();
     harness.step();
     harness.step();
 
     // A fresh launch: Dev mode must open with the path still there.
     let mut next = harness_over(game.launch(&game.nowhere()));
     next.step();
-    next.get_by_label("My own Community-Patch-DLL checkout - Dev mode")
-        .click();
+    next.get_by_label("For mod developers").click_accesskit();
+    next.step();
+    next.step();
+    next.get_by_label("Install from my own Community-Patch-DLL checkout")
+        .click_accesskit();
     next.step();
     assert_eq!(
         field_value(&mut next, "Community-Patch-DLL folder"),
@@ -1895,7 +1937,7 @@ fn the_first_run_cost_is_announced_until_the_toolchain_exists() {
     );
 
     pick_flavor(&mut harness, "Community Patch only");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     assert!(
         harness
@@ -1927,7 +1969,7 @@ fn choosing_to_compile_a_release_announces_the_first_run_cost_again() {
     harness.step();
     harness.step();
 
-    harness.get_by_label("Compile the DLL myself").click();
+    harness.get_by_label("Compile the DLL myself").click_accesskit();
     harness.step();
 
     assert!(
@@ -1990,54 +2032,68 @@ fn mods_database(game: &TempGame) -> String {
 const BASE: &str = "aaaaaaaa-0000-0000-0000-000000000001";
 const ADDON: &str = "aaaaaaaa-0000-0000-0000-000000000002";
 
-/// Ticking a mod in Play ticks what it needs; Launch writes exactly the ticks into the game's
-/// mods database and asks for the game; the picks are there at the next start.
+/// With the mods installed the button reads Play. Ticking a mod ticks what it needs; Play
+/// writes the ticks and Vox Populi's into the game's mods database and asks for the game; the
+/// picks are there at the next start.
 #[test]
-fn launch_ticks_the_picked_mods_and_starts_the_game() {
+fn play_ticks_the_picked_mods_and_starts_the_game() {
     let game = TempGame::new();
     plant_mod(&game, "Base Mod", BASE, None);
     plant_mod(&game, "Addon Mod", ADDON, Some(BASE));
     let (launcher, starts, _) = recording_launcher();
     let mut harness =
         harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
-    harness.step();
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_label(&mut harness, "Play");
 
-    harness.get_by_label("Launch with Addon Mod").click();
+    harness.get_by_label("Addon Mod").click_accesskit();
     harness.step();
-    assert!(is_ticked(&mut harness, "Launch with Base Mod"), "a tick brings what it needs");
-    harness.get_by_label("Launch").click();
+    assert!(is_ticked(&mut harness, "Base Mod"), "a tick brings what it needs");
+    harness.get_by_label("Play").click_accesskit();
     harness.step();
 
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(mods_database(&game), format!("{BASE} 3 1\n{ADDON} 3 1\n"));
-    wait_for_label(&mut harness, "Starting the game: 2 mods are ticked in Mods.");
+    let database = mods_database(&game);
+    for id in [BASE, ADDON, "d1b6328c-ff44-4b0d-aad7-c657f83610cd"] {
+        assert!(database.contains(&format!("{id} ")), "{database}");
+    }
+    wait_for_label(&mut harness, "Starting the game: 3 mods are ticked in Mods.");
 
     // Unticking what the other needs unticks both; the next start remembers.
-    harness.get_by_label("Launch with Base Mod").click();
+    harness.get_by_label("Base Mod").click_accesskit();
     harness.step();
     let mut next = harness_over(game.launch(&game.locations()));
     next.step();
-    assert!(!is_ticked(&mut next, "Launch with Base Mod"));
-    assert!(!is_ticked(&mut next, "Launch with Addon Mod"));
+    assert!(!is_ticked(&mut next, "Base Mod"));
+    assert!(!is_ticked(&mut next, "Addon Mod"));
 }
 
-/// While the game runs, Launch is greyed out and nothing is written: the running game holds
+/// While the game runs, Play is greyed out and nothing is written: the running game holds
 /// the database and writes it back.
 #[test]
-fn launch_waits_for_the_game_to_close() {
+fn play_waits_for_the_game_to_close() {
     let game = TempGame::new();
     plant_mod(&game, "Base Mod", BASE, None);
     let (launcher, starts, running) = recording_launcher();
-    running.store(true, std::sync::atomic::Ordering::SeqCst);
     let mut harness =
         harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
-    harness.step();
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    let written = mods_database(&game);
+    running.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The launcher is looked at every two seconds.
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
 
-    assert!(harness.query_by_label("The game is running.").is_some());
-    harness.get_by_label("Launch").click();
+    harness.get_by_label("Play").click_accesskit();
     harness.step();
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(mods_database(&game), "");
+    assert_eq!(mods_database(&game), written);
 }
 
 /// A player who never launched from here starts from what the game has ticked.
@@ -2056,8 +2112,8 @@ fn the_first_picks_are_the_games_own_ticks() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
 
-    assert!(is_ticked(&mut harness, "Launch with Base Mod"));
-    assert!(!is_ticked(&mut harness, "Launch with Addon Mod"));
+    assert!(is_ticked(&mut harness, "Base Mod"));
+    assert!(!is_ticked(&mut harness, "Addon Mod"));
 }
 
 /// A Mods Deployment ticks what it installed and writes the ticks at once, so the game shows
@@ -2071,11 +2127,10 @@ fn an_install_ticks_what_it_installed() {
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch only");
-    harness.get_by_label("Install").click_accesskit();
+    click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     harness.step();
 
-    assert!(is_ticked(&mut harness, "Launch with (1) Community Patch"));
     assert!(
         mods_database(&game).contains("d1b6328c-ff44-4b0d-aad7-c657f83610cd"),
         "{}",

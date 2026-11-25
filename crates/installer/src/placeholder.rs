@@ -459,7 +459,7 @@ const PREVIEW_MODS: [(&str, &[(&str, &str)]); 7] = [
 /// scan keeps folder names and reasons, never paths, so the picture is the same wherever the
 /// scratch folder was. Empty if the scratch folder cannot be written - a preview without its
 /// list is still a preview.
-pub fn preview_extra_mods() -> civ5vp_core::ExtraModScan {
+pub fn preview_extra_mods() -> (civ5vp_core::ExtraModScan, civ5vp_core::LaunchList) {
     let scratch =
         std::env::temp_dir().join(format!("civ5vp-installer-preview-{}", std::process::id()));
     let written = PREVIEW_MODS.iter().all(|(folder, files)| {
@@ -470,13 +470,21 @@ pub fn preview_extra_mods() -> civ5vp_core::ExtraModScan {
                 && std::fs::write(&path, contents).is_ok()
         })
     });
-    let scan = if written {
-        civ5vp_core::ExtraModScan::of(&scratch)
+    let (scan, list) = if written {
+        (
+            civ5vp_core::ExtraModScan::of(&scratch),
+            civ5vp_core::LaunchList::of(&civ5vp_core::GameFolders {
+                mods: scratch.clone(),
+                dlc: scratch.join("no-dlc"),
+                text: scratch.join("no-text"),
+                game_root: scratch.join("no-game"),
+            }),
+        )
     } else {
-        civ5vp_core::ExtraModScan::default()
+        Default::default()
     };
     let _ = std::fs::remove_dir_all(&scratch);
-    scan
+    (scan, list)
 }
 
 /// The mods a preview's Play panel lists, as `(folder, id, version, name, needs, blocks)`:

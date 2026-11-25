@@ -1,0 +1,158 @@
+//! What is installed, held against what the player has chosen: the one question the main
+//! button of the page answers - Install, Update, Apply changes, or Play.
+//!
+//! A Deployment records its Install Configuration in the Core's work directory, beside the
+//! game folders it went into; Uninstall forgets it. An install made before the record existed
+//! is recognised by the Build Fingerprint sidecar the DLL carries, which says the Version.
+
+use std::path::{Path, PathBuf};
+
+use crate::claimed::{ClaimedFolder, GameFolders};
+use crate::configuration::{InstallConfiguration, InstallMode, InstallationSource, Version};
+
+const RECORD_FILE_NAME: &str = "deployed.txt";
+
+/// How what is installed stands to what the player has chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeploymentState {
+    /// Nothing of the installer's is in the game.
+    NotInstalled,
+    /// The game has what the choice would install: play it.
+    Current,
+    /// The game has another Version, named as its label (`Release-5.4.8`).
+    OtherVersion { installed: String },
+    /// The same Version with other choices: EUI, 43 Civs, LuaJIT, the Modpack's mods, how it
+    /// reaches the game...
+    OtherChoices,
+}
+
+fn record_path(work_dir: &Path) -> PathBuf {
+    work_dir.join(RECORD_FILE_NAME)
+}
+
+/// Note what a finished Deployment installed, and where. A failure to write it costs only the
+/// main button's certainty, never the install, so it is not an error.
+pub(crate) fn record(work_dir: &Path, configuration: &InstallConfiguration, folders: &GameFolders) {
+    let mut text = crate::settings::configuration_text(configuration);
+    if let Some(mods) = folders.mods.to_str() {
+        text.push_str(&format!("mods-folder = {mods}\n"));
+    }
+    let _ = std::fs::create_dir_all(work_dir);
+    let _ = std::fs::write(record_path(work_dir), text);
+}
+
+/// Forget it: after an Uninstall nothing is installed.
+pub(crate) fn forget(work_dir: &Path) {
+    let _ = std::fs::remove_file(record_path(work_dir));
+}
+
+/// The recorded configuration, when it was installed into these folders.
+fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
+    let text = std::fs::read_to_string(record_path(work_dir)).ok()?;
+    let mods = text
+        .lines()
+        .find_map(|line| line.strip_prefix("mods-folder = "))?;
+    if Path::new(mods.trim()) != folders.mods {
+        return None;
+    }
+    crate::settings::configuration_from_text(&text)
+}
+
+/// Whether what `configuration` puts in the game is there: its mods in MODS, or its pack.
+fn present(configuration: &InstallConfiguration, folders: &GameFolders) -> bool {
+    match configuration.install_mode {
+        InstallMode::Modpack => ClaimedFolder::Modpack.path_in(folders).is_dir(),
+        InstallMode::Mods => {
+            !configuration.flavor.includes_community_patch()
+                || ClaimedFolder::CommunityPatch.path_in(folders).is_dir()
+        }
+    }
+}
+
+/// `chosen` before the Version lookup has said which Release "the newest" is: a Release with
+/// no name. Held against an install, that matches any Version rather than none.
+fn version_unknown(chosen: &InstallConfiguration) -> bool {
+    matches!(
+        &chosen.source,
+        InstallationSource::UpstreamCache {
+            version: Version::Release(tag),
+        } if tag.is_empty()
+    )
+}
+
+/// Whether the two install the same thing, the Version aside.
+fn same_choices(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> bool {
+    let mut a = installed.clone();
+    let mut b = chosen.clone();
+    a.source = InstallationSource::unchosen();
+    b.source = InstallationSource::unchosen();
+    // A Mods Deployment's own mods are ticked at Launch, not installed: only a pack bakes them.
+    if a.install_mode == InstallMode::Mods {
+        a.extra_mods.clear();
+    }
+    if b.install_mode == InstallMode::Mods {
+        b.extra_mods.clear();
+    }
+    a == b
+}
+
+fn same_source(installed: &InstallationSource, chosen: &InstallationSource) -> bool {
+    match (installed, chosen) {
+        (
+            InstallationSource::UpstreamCache { version: a },
+            InstallationSource::UpstreamCache { version: b },
+        ) => a == b,
+        (InstallationSource::LocalRepo { path: a }, InstallationSource::LocalRepo { path: b }) => {
+            a == b
+        }
+        _ => false,
+    }
+}
+
+/// How what is installed in `folders` stands to `chosen`. `sidecar_label` is the Version label
+/// the deployed DLL's Build Fingerprint names, for an install older than the record, along
+/// with the Install Mode it was read for.
+pub(crate) fn state(
+    work_dir: &Path,
+    chosen: &InstallConfiguration,
+    folders: &GameFolders,
+    sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
+) -> DeploymentState {
+    if let Some(installed) = recorded(work_dir, folders) {
+        if !present(&installed, folders) {
+            return DeploymentState::NotInstalled;
+        }
+        if !version_unknown(chosen)
+            && chosen.flavor.includes_community_patch()
+            && !same_source(&installed.source, &chosen.source)
+        {
+            return DeploymentState::OtherVersion {
+                installed: installed.source.version_label(),
+            };
+        }
+        return if same_choices(&installed, chosen) {
+            DeploymentState::Current
+        } else {
+            DeploymentState::OtherChoices
+        };
+    }
+    // Installed before the record existed: the DLL's sidecar says which Version, and nothing
+    // says which choices, so the choices are taken to be the ones made.
+    match sidecar_label(chosen.install_mode) {
+        Some(label) if version_unknown(chosen) || label == chosen.source.version_label() => {
+            DeploymentState::Current
+        }
+        Some(label) => DeploymentState::OtherVersion { installed: label },
+        None => {
+            let other = match chosen.install_mode {
+                InstallMode::Mods => InstallMode::Modpack,
+                InstallMode::Modpack => InstallMode::Mods,
+            };
+            if sidecar_label(other).is_some() {
+                DeploymentState::OtherChoices
+            } else {
+                DeploymentState::NotInstalled
+            }
+        }
+    }
+}

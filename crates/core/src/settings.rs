@@ -338,6 +338,21 @@ impl Settings {
     }
 }
 
+/// An Install Configuration in the settings file's own lines, for the record of what was
+/// deployed (`deployed.rs`).
+pub(crate) fn configuration_text(configuration: &InstallConfiguration) -> String {
+    Settings {
+        configuration: Some(configuration.clone()),
+        ..Settings::default()
+    }
+    .to_text()
+}
+
+/// The Install Configuration such lines hold.
+pub(crate) fn configuration_from_text(text: &str) -> Option<InstallConfiguration> {
+    Settings::parse(text).configuration
+}
+
 /// Everything the installer knows at launch: what it remembered, reconciled with what it can
 /// find.
 #[derive(Debug, Clone, PartialEq, Eq)]

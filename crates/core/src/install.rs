@@ -341,7 +341,20 @@ impl Core {
             progress,
         )?;
         outcome.validation = validation;
+        crate::deployed::record(&self.work_dir, &plan.configuration, &plan.folders);
         Ok(outcome)
+    }
+
+    /// How what is installed in `folders` stands to `chosen`: what the page's main button
+    /// offers - Install, Update, Apply changes, or Play.
+    pub fn deployment_state(
+        &self,
+        chosen: &InstallConfiguration,
+        folders: &GameFolders,
+    ) -> crate::DeploymentState {
+        crate::deployed::state(&self.work_dir, chosen, folders, &|mode| {
+            self.installed_version_label(folders, mode)
+        })
     }
 
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one
@@ -1215,6 +1228,7 @@ impl Core {
     ) -> Result<UninstallOutcome, InstallError> {
         folders.check()?;
         progress.report(Stage::Sync, "Removing Vox Populi from the game.");
+        crate::deployed::forget(&self.work_dir);
 
         let mut removed = Vec::new();
         for folder in ClaimedFolder::ALL {

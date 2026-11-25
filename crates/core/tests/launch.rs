@@ -20,6 +20,9 @@ const VP: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
 const EUI: &str = "24923240-e4fb-4bf6-8f0e-6e5b6cf4d3c2";
 const QUEST_LOG: &str = "bf32ad27-a978-4551-9f48-65d32d741b70";
 const OLD_OVERHAUL: &str = "0c1b4e1d-5e7a-4f0a-9d63-3a2f1b7e9c44";
+const BASE: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+const ADDON: &str = "aaaaaaaa-0000-0000-0000-000000000002";
+const BASE_RIVAL: &str = "aaaaaaaa-0000-0000-0000-000000000003";
 
 /// A `.modinfo` with what Launch reads of one.
 fn modinfo(id: &str, version: u32, name: &str, needs: &[&str], blocks: &[&str]) -> String {
@@ -72,6 +75,9 @@ fn game_with_mods() -> GameFixture {
             &[][..],
             &[VP][..],
         ),
+        ("Base Mod", BASE, 1, "Base Mod", &[][..], &[][..]),
+        ("Addon Mod", ADDON, 1, "Addon Mod", &[BASE][..], &[][..]),
+        ("Base Rival", BASE_RIVAL, 1, "Base Rival", &[][..], &[BASE][..]),
     ] {
         game.plant(
             &format!("MODS/{folder}/{folder}.modinfo"),
@@ -127,9 +133,25 @@ fn the_list_is_the_mods_menus() {
             "(1) Community Patch",
             "(2) Vox Populi",
             "(3a) VP - EUI Compatibility Files",
+            "Addon Mod",
+            "Base Mod",
+            "Base Rival",
             "Old Balance Overhaul",
             "Quest Log",
             "Trade Scanner",
+        ]
+    );
+    // The player's own: Vox Populi's folders are the installer's, not a tick of theirs.
+    let own: Vec<&str> = list.own_mods().map(|listed| listed.name.as_str()).collect();
+    assert_eq!(
+        own,
+        [
+            "Addon Mod",
+            "Base Mod",
+            "Base Rival",
+            "Old Balance Overhaul",
+            "Quest Log",
+            "Trade Scanner"
         ]
     );
     let quest_log = list.mods().iter().find(|listed| listed.id == QUEST_LOG).unwrap();
@@ -138,40 +160,42 @@ fn the_list_is_the_mods_menus() {
     assert!(!list.modpack_deployed());
 }
 
-/// Ticking a mod ticks what it needs; unticking one unticks what needs it.
+/// Ticking a mod ticks what it needs; unticking one unticks what needs it. The installer's
+/// own mods are never picks: they are ticked while installed.
 #[test]
 fn a_tick_brings_its_dependencies_and_an_untick_takes_its_dependents() {
     let game = game_with_mods();
     let list = LaunchList::of(&game.folders());
 
-    let picks = list.tick(&[], EUI);
-    assert_eq!(picks, ids(&[CP, VP, EUI]));
-
+    let picks = list.tick(&[], ADDON);
+    assert_eq!(picks, ids(&[BASE, ADDON]));
     let picks = list.tick(&picks, QUEST_LOG);
-    assert_eq!(list.untick(&picks, CP), ids(&[QUEST_LOG]));
-    assert_eq!(list.untick(&picks, EUI), ids(&[CP, VP, QUEST_LOG]));
+    assert_eq!(list.untick(&picks, BASE), ids(&[QUEST_LOG]));
+    assert_eq!(list.untick(&picks, ADDON), ids(&[BASE, QUEST_LOG]));
 }
 
 /// Two mods where either blocks the other are never ticked together, and the one that cannot
-/// be ticked says why.
+/// be ticked says why. Vox Populi, installed, counts as ticked.
 #[test]
 fn a_blocked_mod_cannot_be_ticked_and_says_why() {
     let game = game_with_mods();
     let list = LaunchList::of(&game.folders());
-    let picks = list.tick(&[], VP);
 
     assert_eq!(
-        list.why_not(&picks, OLD_OVERHAUL).as_deref(),
-        Some("cannot run beside (2) Vox Populi, which is ticked")
+        list.why_not(&[], OLD_OVERHAUL).as_deref(),
+        Some("cannot run beside (2) Vox Populi")
     );
-    assert_eq!(list.tick(&picks, OLD_OVERHAUL), picks);
-    // Blocking works both ways: the overhaul ticked first keeps Vox Populi out, along with
-    // everything that would bring it.
-    let picks = list.tick(&[], OLD_OVERHAUL);
-    assert!(list.why_not(&picks, VP).is_some());
+    let picks = list.tick(&[], BASE);
     assert_eq!(
-        list.why_not(&picks, EUI).as_deref(),
-        Some("needs (2) Vox Populi, which cannot run beside Old Balance Overhaul")
+        list.why_not(&picks, BASE_RIVAL).as_deref(),
+        Some("cannot run beside Base Mod, which is ticked")
+    );
+    assert_eq!(list.tick(&picks, BASE_RIVAL), picks);
+    // Blocking works both ways, and through what a mod needs.
+    let picks = list.tick(&[], BASE_RIVAL);
+    assert_eq!(
+        list.why_not(&picks, ADDON).as_deref(),
+        Some("needs Base Mod, which cannot run beside Base Rival")
     );
 }
 
@@ -200,10 +224,10 @@ fn a_mod_whose_dependency_is_missing_cannot_be_ticked() {
     );
 }
 
-/// A deployed Modpack loads its mods without the Mods menu, so the copies still in MODS are
-/// left out of the list - ticked as well, they would load twice - and named.
+/// A deployed Modpack loads its mods without the Mods menu, so with one installed a Launch
+/// ticks nothing there: ticked as well, they would load twice.
 #[test]
-fn mods_the_modpack_has_baked_in_are_left_out() {
+fn with_a_modpack_launch_ticks_nothing() {
     let game = game_with_mods();
     for (folder, id, version) in [("(1) Community Patch", CP, 152), ("(2) Vox Populi", VP, 17)] {
         game.plant(
@@ -214,21 +238,12 @@ fn mods_the_modpack_has_baked_in_are_left_out() {
     let list = LaunchList::of(&game.folders());
 
     assert!(list.modpack_deployed());
-    assert_eq!(list.in_modpack(), ["(1) Community Patch", "(2) Vox Populi"]);
-    assert!(list.mods().iter().all(|listed| listed.id != CP && listed.id != VP));
-    // What needed them cannot be ticked through the Mods menu: the pack has no Mods-menu row.
-    assert_eq!(
-        list.why_not(&[], EUI).as_deref(),
-        Some(
-            "needs title of 8411a7a8-dad3-4622-a18e-fcc18324c799, which only the Modpack has; \
-             bake (3a) VP - EUI Compatibility Files into the Modpack instead"
-        )
-    );
+    assert!(list.ticks(&ids(&[QUEST_LOG])).ticks.is_empty());
 }
 
-/// Launch writes exactly the picks, with the versions in MODS, into the game's mods database:
-/// ticked rows the game wrote keep their row, a mod it has not registered gets one, and every
-/// other tick goes.
+/// Launch writes exactly the picks and the installed Vox Populi, with the versions in MODS,
+/// into the game's mods database: ticked rows the game wrote keep their row, a mod it has not
+/// registered gets one, and every other tick goes.
 #[test]
 fn launch_ticks_exactly_the_picks() {
     let game = game_with_mods();
@@ -238,7 +253,7 @@ fn launch_ticks_exactly_the_picks() {
     );
     let core = core_over(&game);
     let list = LaunchList::of(&game.folders());
-    let picks = list.tick(&list.tick(&[], VP), QUEST_LOG);
+    let picks = list.tick(&[], QUEST_LOG);
 
     let outcome = core
         .write_launch_ticks(&game.folders(), &list, &picks)
@@ -250,19 +265,25 @@ fn launch_ticks_exactly_the_picks() {
     };
     assert_eq!(
         outcome.written.ticked,
-        [tick(VP, 17), tick(QUEST_LOG, 29), tick(CP, 152)]
+        [tick(VP, 17), tick(QUEST_LOG, 29), tick(CP, 152), tick(EUI, 1)]
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>()
     );
-    // Vox Populi's new version is not registered yet; the old version's row is unticked.
-    assert_eq!(outcome.written.registered, [tick(VP, 17)]);
+    // Vox Populi's new version and the EUI files are not registered yet; the old version's
+    // row is unticked.
+    assert_eq!(outcome.written.registered, [tick(EUI, 1), tick(VP, 17)]);
     assert_eq!(
         game.read("cache/Civ5ModsDatabase.db"),
-        format!("{CP} 152 1\n{VP} 16 0\n{QUEST_LOG} 29 1\n{OLD_OVERHAUL} 3 0\n{VP} 17 1\n")
+        format!(
+            "{CP} 152 1\n{VP} 16 0\n{QUEST_LOG} 29 1\n{OLD_OVERHAUL} 3 0\n{EUI} 1 1\n{VP} 17 1\n"
+        )
     );
-    assert_eq!(core.game_ticks(&game.folders()), Some(ids(&[CP, VP, QUEST_LOG])));
+    assert_eq!(
+        core.game_ticks(&game.folders()),
+        Some(ids(&[CP, VP, EUI, QUEST_LOG]))
+    );
 }
 
 /// Picks go stale between runs: a ticked mod deleted, or one whose need went. Launch ticks
@@ -271,21 +292,16 @@ fn launch_ticks_exactly_the_picks() {
 fn stale_picks_are_left_out_and_named() {
     let game = game_with_mods();
     let list = LaunchList::of(&game.folders());
-    let picks = list.tick(&[], EUI);
-    std::fs::remove_dir_all(game.game_root().join("MODS/(1) Community Patch")).unwrap();
+    let picks = list.tick(&[], ADDON);
+    std::fs::remove_dir_all(game.game_root().join("MODS/Base Mod")).unwrap();
     let list = LaunchList::of(&game.folders());
 
     let ticks = list.ticks(&picks);
 
-    assert!(ticks.ticks.is_empty(), "{ticks:#?}");
+    assert!(ticks.ticks.iter().all(|tick| tick.id != ADDON), "{ticks:#?}");
     assert_eq!(
         ticks.dropped,
-        [
-            "(2) Vox Populi: needs title of d1b6328c-ff44-4b0d-aad7-c657f83610cd, which is not \
-             ticked",
-            "(3a) VP - EUI Compatibility Files: needs title of \
-             8411a7a8-dad3-4622-a18e-fcc18324c799, which is not ticked",
-        ]
+        ["Addon Mod: needs title of aaaaaaaa-0000-0000-0000-000000000001, which is not ticked"]
     );
 }
 

@@ -3,8 +3,9 @@
 //! The game keeps the ticks of its Mods menu in one place, `Mods.Enabled` in
 //! `cache/Civ5ModsDatabase.db`, and every cleared cache loses them. The installer keeps the
 //! picks itself and writes them into that database just before it starts the game, so the
-//! player opens Mods and presses Next. A Modpack needs no Mods menu; the mods it has baked in
-//! are left out of the list, since ticking them as well loads them twice.
+//! player opens Mods and presses Next. The installer's own mods - Vox Populi's folders - are
+//! not picks: whatever of them is installed is ticked. A Modpack needs no Mods menu, and a
+//! Launch with one installed ticks nothing, since ticking its mods as well loads them twice.
 //!
 //! The rules are the Mods menu's own: a mod is ticked with everything in its
 //! `<Dependencies>`, unticked with everything that depends on it, and two mods where either
@@ -46,10 +47,15 @@ pub struct LaunchMod {
 pub struct LaunchList {
     /// Sorted by name, as the Mods menu sorts them.
     mods: Vec<LaunchMod>,
-    /// The names of mods in MODS left out because the deployed Modpack has them baked in.
-    in_modpack: Vec<String>,
     /// The IDs the deployed Modpack has baked in.
     baked: BTreeSet<String>,
+}
+
+/// Whether `id` is one of the installer's own mods - a Claimed Folder's.
+fn is_managed(id: &str) -> bool {
+    ClaimedFolder::ALL
+        .iter()
+        .any(|claimed| claimed.mod_id() == Some(id))
 }
 
 /// What a Launch ticks for a set of picks.
@@ -76,38 +82,43 @@ impl LaunchList {
             .into_iter()
             .map(|found| found.id)
             .collect();
-        let mut mods = Vec::new();
-        let mut in_modpack = Vec::new();
-        for found in read_mods(&folders.mods) {
-            if baked.contains(&found.id) {
-                in_modpack.push(found.name);
-            } else {
-                mods.push(found);
-            }
-        }
+        let mut mods = read_mods(&folders.mods);
         mods.sort_by(|a, b| {
             a.name
                 .to_lowercase()
                 .cmp(&b.name.to_lowercase())
                 .then_with(|| a.folder.cmp(&b.folder))
         });
-        in_modpack.sort_by_key(|name| name.to_lowercase());
-        in_modpack.dedup();
-        Self {
-            mods,
-            in_modpack,
-            baked,
-        }
+        Self { mods, baked }
     }
 
-    /// Every mod that can be ticked, sorted by name.
+    /// Every mod in the MODS folder, sorted by name.
     pub fn mods(&self) -> &[LaunchMod] {
         &self.mods
     }
 
-    /// Mods in MODS left out of the list because the deployed Modpack has them baked in.
-    pub fn in_modpack(&self) -> &[String] {
-        &self.in_modpack
+    /// The player's own mods: every mod but the installer's. What the page lists to tick.
+    pub fn own_mods(&self) -> impl Iterator<Item = &LaunchMod> {
+        self.mods.iter().filter(|listed| !is_managed(&listed.id))
+    }
+
+    /// The top-level MODS folder `id` is in, as a Modpack bakes it in.
+    pub fn top_folder(&self, id: &str) -> Option<&str> {
+        let listed = self.find(id)?;
+        listed.folder.split('/').next()
+    }
+
+    /// The picks as a Launch sees them: the player's, and every installed mod of the
+    /// installer's own, which are always ticked.
+    fn with_managed(&self, picks: &[String]) -> Vec<String> {
+        let mut all: BTreeSet<String> = picks.iter().cloned().collect();
+        all.extend(
+            self.mods
+                .iter()
+                .filter(|listed| is_managed(&listed.id))
+                .map(|listed| listed.id.clone()),
+        );
+        all.into_iter().collect()
     }
 
     /// Whether a Modpack is deployed - it loads without the Mods menu.
@@ -147,6 +158,7 @@ impl LaunchList {
             Ok(wanted) => wanted,
             Err(missing) => return Some(self.missing_need(id, &missing)),
         };
+        let picks = self.with_managed(picks);
         let ticked: Vec<&LaunchMod> = picks
             .iter()
             .filter_map(|pick| self.find(pick))
@@ -154,7 +166,9 @@ impl LaunchList {
         for new in &wanted {
             for old in &ticked {
                 if clash(new, old) {
-                    return Some(if new.id == id {
+                    return Some(if new.id == id && is_managed(&old.id) {
+                        format!("cannot run beside {}", old.name)
+                    } else if new.id == id {
                         format!("cannot run beside {}, which is ticked", old.name)
                     } else {
                         format!(
@@ -193,7 +207,30 @@ impl LaunchList {
         }
         let mut ticked: BTreeSet<String> = picks.iter().cloned().collect();
         if let Ok(wanted) = self.with_needs(id) {
-            ticked.extend(wanted.into_iter().map(|listed| listed.id.clone()));
+            // The installer's own mods are not picks: they are ticked while installed.
+            ticked.extend(
+                wanted
+                    .into_iter()
+                    .filter(|listed| !is_managed(&listed.id))
+                    .map(|listed| listed.id.clone()),
+            );
+        }
+        ticked.into_iter().collect()
+    }
+
+    /// The picks with `id` ticked, and what it needs that the list has, whatever the Mods
+    /// menu's rules say: for a Modpack, whose own rules decide what goes in.
+    pub fn tick_regardless(&self, picks: &[String], id: &str) -> Vec<String> {
+        let mut ticked: BTreeSet<String> = picks.iter().cloned().collect();
+        let mut queue = vec![id.to_owned()];
+        while let Some(next) = queue.pop() {
+            let Some(listed) = self.find(&next) else {
+                continue;
+            };
+            if is_managed(&listed.id) || !ticked.insert(listed.id.clone()) && next != id {
+                continue;
+            }
+            queue.extend(listed.needs.iter().map(|(need, _)| need.clone()));
         }
         ticked.into_iter().collect()
     }
@@ -217,6 +254,11 @@ impl LaunchList {
     /// clashes with no earlier one. Picks can go stale between runs - a mod removed, or
     /// replaced by a version that needs something new - so they are checked again here.
     pub fn ticks(&self, picks: &[String]) -> LaunchTicks {
+        if self.modpack_deployed() {
+            // The pack loads its mods by itself; the Mods menu stays empty.
+            return LaunchTicks::default();
+        }
+        let picks = self.with_managed(picks);
         let picked: BTreeSet<&str> = picks.iter().map(String::as_str).collect();
         let mut kept: Vec<&LaunchMod> = Vec::new();
         let mut dropped = Vec::new();

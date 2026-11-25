@@ -51,18 +51,12 @@ const RUNNING_POLL: Duration = Duration::from_millis(100);
 /// the button has to come back on its own once the player quits.
 const GAME_POLL: Duration = Duration::from_secs(2);
 
-/// The narrowest a column of the Play panel's mod list gets before it takes one fewer.
-const LAUNCH_COLUMN_WIDTH: f32 = 300.0;
+/// The widest the page's one column gets: wider, a short list stretches across the screen.
+const PAGE_WIDTH: f32 = 860.0;
 
 const MIN_ACTIVITY_LINES: f32 = 5.0;
 
-/// The right column's width when the page is wide enough for two: the Flavor dropdown and the
-/// longest option line, with room to spare.
-const WHAT_COLUMN_WIDTH: f32 = 520.0;
 
-/// From this page width (points) the sections stand in two columns: the right one, and a left
-/// one wide enough for a folder field with its caption and buttons. Below it, one column.
-const TWO_COLUMNS_FROM: f32 = 1100.0;
 
 /// Presentation state, not domain state - deliberately not public.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,10 +101,13 @@ pub enum Screen {
     OwnModsModpack,
     /// The Ready page with the "What to install" list open: each choice's card and emblem.
     ChoosingFlavor,
+    /// Vox Populi installed and current - the button reads Play - with More options and the
+    /// developers' section unfolded.
+    MoreOptions,
 }
 
 impl Screen {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -122,6 +119,7 @@ impl Screen {
         Self::CommunityPatchOnly,
         Self::OwnModsModpack,
         Self::ChoosingFlavor,
+        Self::MoreOptions,
     ];
 
     /// Used to name the PNG this screen renders to.
@@ -138,6 +136,7 @@ impl Screen {
             Self::CommunityPatchOnly => "ready-community-patch",
             Self::OwnModsModpack => "ready-own-mods-modpack",
             Self::ChoosingFlavor => "choosing-what-to-install",
+            Self::MoreOptions => "more-options",
         }
     }
 }
@@ -348,6 +347,14 @@ pub struct InstallerApp {
     /// What the last Launch said: the sentence, and whether it went wrong.
     launch_note: Option<(String, bool)>,
     launcher: GameLauncher,
+    /// Which folded sections are open. Presentation state, kept here so a preview or a test
+    /// can open them, and a developer finds theirs open.
+    more_open: bool,
+    developer_open: bool,
+    /// The Core's word on what is installed, the configuration it was asked for, and when.
+    deployment: Option<(InstallConfiguration, civ5vp_core::DeploymentState, Instant)>,
+    /// A preview's stated answer instead: its paths are illustrative.
+    deployment_stated: Option<civ5vp_core::DeploymentState>,
 }
 
 /// The game's pictures for the skin (`game_art`): which game they were last read from, and
@@ -599,7 +606,12 @@ impl InstallerApp {
             game_checked: None,
             launch_note: None,
             launcher: GameLauncher::inert(),
+            more_open: false,
+            developer_open: false,
+            deployment: None,
+            deployment_stated: None,
         };
+        app.developer_open = app.dev_mode();
         // Detected folders are worth remembering too: the next launch then starts from them
         // without searching.
         if app.resolved.is_ok() {
@@ -688,6 +700,10 @@ impl InstallerApp {
             game_checked: Some(Instant::now()),
             launch_note: None,
             launcher: GameLauncher::inert(),
+            more_open: false,
+            developer_open: false,
+            deployment: None,
+            deployment_stated: Some(civ5vp_core::DeploymentState::NotInstalled),
         };
         match screen {
             Screen::Ready => {}
@@ -699,13 +715,15 @@ impl InstallerApp {
                 // The overlay is tickable only because the panel rework beside it is ticked;
                 // the map hook has nothing in the selection to plug into; and the rebalance's
                 // game DLL leaves no room for the overhaul's.
-                app.extra_mods_scan = placeholder::preview_extra_mods();
+                let (scan, list) = placeholder::preview_extra_mods();
+                app.extra_mods_scan = scan;
                 app.extra_mods_stated = true;
-                app.extra_mods_picked = vec![
-                    "Better Minimap Overlay".to_owned(),
-                    "Game Rules Rebalance".to_owned(),
-                    "Minimap Panel Rework".to_owned(),
-                ];
+                app.launch_list = list;
+                app.launch_picks = Some(vec![
+                    "preview-overlay".to_owned(),
+                    "preview-panel".to_owned(),
+                    "preview-rebalance".to_owned(),
+                ]);
             }
             // The native Aspyr port: the refusal a player is most likely to meet and least
             // likely to work out unaided. The wording is the Core's, quoted.
@@ -729,7 +747,13 @@ impl InstallerApp {
                 ];
                 app.preview_elapsed = Some(Duration::from_secs(131));
             }
+            Screen::MoreOptions => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
+                app.more_open = true;
+                app.developer_open = true;
+            }
             Screen::Installed => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 // The Flavor above is Vox Populi with EUI, so this says what that installs.
                 let summary = "Installed (1) Community Patch, (2) Vox Populi, \
                                (3a) VP - EUI Compatibility Files, (4a) Squads for VP, VPUI, \
@@ -746,6 +770,7 @@ impl InstallerApp {
             }
             // Upstream d88c1c80f, the commit that sent a typo to the 5.5 release preparations.
             Screen::InstalledWithProblems => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 let summary = "Installed (1) Community Patch, (2) Vox Populi, (4a) Squads for VP, \
                                VPUI.";
                 app.status = Status::Installed {
@@ -762,6 +787,8 @@ impl InstallerApp {
             }
             Screen::CheckedLocalRepo => {
                 app.source_choice = SourceChoice::OwnCheckout;
+                app.developer_open = true;
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 app.status = Status::Checked(preview_check());
                 app.activity = vec![
                     "Checking the game data: Checking this install's data the way the game \
@@ -859,19 +886,9 @@ impl InstallerApp {
         self.update_browser(ui.ctx());
     }
 
+    /// The page, top to bottom: the card - what is installed, the one button, your mods - then
+    /// More options and the developers' section, folded, then the activity log.
     fn contents(&mut self, ui: &mut egui::Ui) {
-        // Play first, across the whole page: once the mods are in, starting the game is what
-        // a player comes back for. The page's note below is about installing.
-        self.play_section(ui);
-        ui.add_space(6.0);
-        deco::page_note(
-            ui,
-            egui::RichText::new(
-                "Pick a version to download, or point the installer at your own checkout. \
-                 A release brings its own mod DLL; anything else is built here.",
-            )
-            .small(),
-        );
         if let Some(tag) = &self.newer_installer {
             // One sentence and a link, no auto-update machinery.
             ui.horizontal(|ui| {
@@ -883,50 +900,34 @@ impl InstallerApp {
                 ui.hyperlink_to("download it from GitHub", crate::update::RELEASES_PAGE_URL);
             });
         }
-        // No added space here: the strap line under the rule belongs to the header, and the
-        // panel's own margin is gap enough. The 6-point step between the panels below is
-        // what separates sections from each other, not the header from the page.
-
-
-        // Greyed out, not hidden, while the Flavor takes nothing from a source: nothing moves,
-        // and what was chosen here is still chosen when a Flavor with the Community Patch is
-        // picked again.
-        // Side by side when there is room for both: where from and where to on the left,
-        // what to install on the right. egui lays out in points, so a small screen and a large
-        // OS scale both read as a narrow window and get the one column.
-        if ui.available_width() >= TWO_COLUMNS_FROM {
-            let gap = 8.0;
-            let right = WHAT_COLUMN_WIDTH;
-            let left = ui.available_width() - right - gap;
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.allocate_ui_with_layout(
-                    egui::vec2(left, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(left);
-                        self.where_sections(ui);
-                        // Install and what follows stay under the folders: a longer list on
-                        // the right never pushes them down.
-                        self.action_sections(ui);
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    egui::vec2(right, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(right);
-                        self.what_section(ui);
-                    },
-                );
-            });
-        } else {
-            self.where_sections(ui);
-            ui.add_space(6.0);
-            self.what_section(ui);
-            self.action_sections(ui);
-        }
-
+        // One column, no wider than reads well: on a wide window the card would otherwise
+        // stretch a short list across the screen.
+        let width = ui.available_width().min(PAGE_WIDTH);
+        let side = (ui.available_width() - width) / 2.0;
+        ui.horizontal_top(|ui| {
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    // Folders the installer could not find come first: nothing else works
+                    // without them.
+                    if self.resolved.is_err() {
+                        self.game_folders_panel(ui);
+                        ui.add_space(6.0);
+                    }
+                    self.main_card(ui);
+                    ui.add_space(6.0);
+                    self.more_options(ui);
+                    ui.add_space(6.0);
+                    self.developer_section(ui);
+                    if !self.activity.is_empty() {
+                        self.activity_panel(ui);
+                    }
+                },
+            );
+        });
 
         if self.running.is_some() {
             // Keyed on a real running install, not on the status, so a preview of the
@@ -935,62 +936,226 @@ impl InstallerApp {
         }
     }
 
-    /// Install and Uninstall, what the last run said, Storage and the activity log.
-    fn action_sections(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        // The Core's up-front cost warning: the 1.1 GB first-run bootstrap
-        // must be known before the click, and the sentence disappears the moment the
-        // Toolchain Cache makes it untrue.
-        //
-        // Two conditions, both the Core's: the tools are not there yet, *and* this
-        // configuration would have to compile something. A Release install taking the
-        // Shipped DLL downloads nothing however empty the cache is, so warning about it
-        // would send players away from the fast path for a cost they were never going to pay.
-        // `needs_the_toolchain` errs towards showing it - a typed ref is not known to be a
-        // Release until it is resolved - so the note is never missing when it is due.
+    /// The card: what is installed and what to do about it - Install, Update, Apply changes or
+    /// Play, one button - what the last run said, and the player's own mods.
+    fn main_card(&mut self, ui: &mut egui::Ui) {
+        self.poll_launch(ui);
+        self.poll_extra_mods(ui);
+        // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
+        // option changes what can be baked in.
+        self.settle_extra_mods();
+        let mut chosen = false;
+        deco::panel(ui, None, |ui| {
+            // One dropdown rather than four radios: the Civilopedia search's cards, each with
+            // the selection's emblem. "Mods to install" names it to a screen reader.
+            if std::mem::take(&mut self.open_flavor_list) {
+                deco::open_emblem_dropdown(ui, "flavor");
+            }
+            let picked = deco::emblem_dropdown(
+                ui,
+                "flavor",
+                "Mods to install",
+                &mut self.flavor,
+                &flavor_choices(),
+            );
+            if picked.changed() {
+                // Only your own mods exist only as a modpack.
+                if !self.flavor.is_legal_with(self.install_mode) {
+                    self.install_mode = InstallMode::Modpack;
+                }
+                // The header above names the Flavor and has been drawn already; redraw
+                // the frame rather than show the old name until the mouse next moves.
+                ui.ctx()
+                    .request_discard("the header's emblem follows the Flavor");
+                chosen = true;
+            }
+            ui.add_space(2.0);
+            let state = self.deployment_state();
+            ui.label(
+                egui::RichText::new(self.installed_line(&state))
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+            ui.add_space(8.0);
+            self.main_button(ui, &state);
+            self.status_area(ui);
+            ui.add_space(6.0);
+            deco::hairline(ui);
+            ui.add_space(4.0);
+            // Again, after the dropdown: a Flavor picked this frame changes what a pack can
+            // carry, and the list below must say so in the same frame.
+            self.settle_extra_mods();
+            chosen |= self.own_mods_list(ui);
+            ui.add_space(6.0);
+            // How the selection reaches the game, in the player's words: a Modpack is the
+            // same mods, started without the Mods menu.
+            let mut modpack = self.install_mode == InstallMode::Modpack;
+            let forced = !self.flavor.is_legal_with(InstallMode::Mods);
+            let response = ui
+                .add_enabled_ui(!forced, |ui| {
+                    deco::checkbox(
+                        ui,
+                        &mut modpack,
+                        "Start without the Mods menu - also for multiplayer",
+                    )
+                })
+                .inner
+                .on_hover_text(
+                    "Builds a modpack: Vox Populi and the mods ticked above, baked into one \
+                     package the game loads by itself. Ticking a mod then means building the \
+                     pack again. Your MODS folder stays as it is.",
+                );
+            if response.changed() {
+                self.install_mode = if modpack {
+                    InstallMode::Modpack
+                } else {
+                    InstallMode::Mods
+                };
+                // The list above follows the option: draw it again now.
+                ui.ctx()
+                    .request_discard("the mod list follows the modpack option");
+                chosen = true;
+            }
+        });
+        if chosen && self.resolved.is_ok() {
+            self.remember();
+        }
+    }
+
+    /// One line on what is installed, under the dropdown.
+    fn installed_line(&self, state: &civ5vp_core::DeploymentState) -> String {
+        use civ5vp_core::DeploymentState;
+        let how = if self.install_mode == InstallMode::Modpack {
+            " as a modpack"
+        } else {
+            ""
+        };
+        let chosen = self.chosen_label();
+        match state {
+            _ if self.resolved.is_err() => "Choose the game's folders first.".to_owned(),
+            DeploymentState::NotInstalled => "Not installed yet.".to_owned(),
+            DeploymentState::Current => format!("{chosen} is installed{how}."),
+            DeploymentState::OtherVersion { installed } => {
+                format!("{installed} is installed; {chosen} is chosen.")
+            }
+            DeploymentState::OtherChoices => "Installed, with other choices than these.".to_owned(),
+        }
+    }
+
+    /// What is chosen, named: the Release, or "your checkout".
+    fn chosen_label(&self) -> String {
+        match self.configuration().source {
+            InstallationSource::LocalRepo { .. } => "Your checkout".to_owned(),
+            source => match source.version_label() {
+                label if label.is_empty() => "The newest release".to_owned(),
+                label => label,
+            },
+        }
+    }
+
+    /// The one button: Install, Update, Apply changes, or Play, whichever the Core says the
+    /// game needs - and, while something else is installed, a quieter way to play that.
+    fn main_button(&mut self, ui: &mut egui::Ui, state: &civ5vp_core::DeploymentState) {
+        use civ5vp_core::DeploymentState;
+        let product = match self.flavor {
+            Flavor::VoxPopuli { .. } => "Vox Populi",
+            Flavor::CommunityPatch => "the Community Patch",
+            Flavor::OwnModsOnly => "your modpack",
+        };
+        let modpack = self.install_mode == InstallMode::Modpack;
+        let play = matches!(state, DeploymentState::Current);
+        let label = match state {
+            _ if self.busy() => match self.status {
+                Status::Checking => "Checking…".to_owned(),
+                _ => "Installing…".to_owned(),
+            },
+            DeploymentState::Current => "Play".to_owned(),
+            DeploymentState::NotInstalled => format!("Install {product}"),
+            DeploymentState::OtherVersion { .. } => {
+                if self.picked_version == PickedVersion::NewestRelease
+                    && self.source_choice == SourceChoice::GitHub
+                {
+                    format!("Update to {}", self.chosen_label())
+                } else {
+                    format!("Install {}", self.chosen_label())
+                }
+            }
+            DeploymentState::OtherChoices if modpack => "Rebuild the modpack".to_owned(),
+            DeploymentState::OtherChoices => "Apply changes".to_owned(),
+        };
+        let (enabled, why) = if self.resolved.is_err() {
+            (false, "Choose the game's folders first.")
+        } else if self.busy() {
+            (false, "Wait for this to finish.")
+        } else if play && self.game_running {
+            (false, "The game is already running.")
+        } else if !play && !self.can_install() {
+            (false, "Looking up the newest release…")
+        } else {
+            (true, "")
+        };
+        let clicked = ui
+            .vertical_centered(|ui| {
+                deco::main_button(ui, enabled, &label)
+                    .on_disabled_hover_text(why)
+                    .clicked()
+            })
+            .inner;
+        if clicked {
+            if play {
+                self.start_launch();
+            } else {
+                self.start_install();
+            }
+        }
+        let something_installed = matches!(
+            state,
+            DeploymentState::OtherVersion { .. } | DeploymentState::OtherChoices
+        );
+        ui.vertical_centered(|ui| {
+            if something_installed && self.resolved.is_ok() && !self.busy() {
+                ui.add_space(2.0);
+                let quiet = deco::button(
+                    ui,
+                    !self.game_running,
+                    egui::Button::new(egui::RichText::new("Play what is installed").small()),
+                );
+                if quiet.clicked() {
+                    self.start_launch();
+                }
+            }
+            if self.game_running {
+                ui.label(egui::RichText::new("The game is running.").color(theme::PARCHMENT_DIM));
+            } else if let Some((note, failed)) = &self.launch_note {
+                let colour = if *failed { theme::EMBER } else { theme::LAUREL };
+                ui.label(egui::RichText::new(note.as_str()).color(colour));
+            }
+        });
+    }
+
+    /// What the last run said, under the button.
+    fn status_area(&mut self, ui: &mut egui::Ui) {
+        // The Core's up-front cost warning: the 1.1 GB first-run bootstrap must be known
+        // before the click, and the sentence disappears once it is untrue.
         if self.configuration().needs_the_toolchain()
+            && !matches!(self.status, Status::Installing | Status::Installed { .. })
             && let Some(note) = &self.first_run_note
         {
+            ui.add_space(4.0);
             ui.vertical_centered(|ui| {
-                deco::page_label(
-                    ui,
+                ui.label(
                     egui::RichText::new(note.as_str())
                         .small()
                         .color(theme::PARCHMENT_DIM),
                 );
             });
-            ui.add_space(4.0);
         }
-        let busy = self.busy();
-        let (install_clicked, uninstall_clicked) = ui
-            .vertical_centered(|ui| {
-                ui.horizontal(|ui| {
-                    // Centre the pair by hand: total width = primary + gap + uninstall.
-                    let free = ui.available_width();
-                    ui.add_space((free - 220.0).max(0.0) / 2.0);
-                    let install = deco::primary_button(ui, self.can_install(), "Install").clicked();
-                    let uninstall =
-                        deco::button(ui, !busy, egui::Button::new("Uninstall")).clicked();
-                    (install, uninstall)
-                })
-                .inner
-            })
-            .inner;
-        if install_clicked {
-            self.start_install();
-        }
-        if uninstall_clicked {
-            self.start_uninstall();
-        }
-
-        ui.add_space(6.0);
-        // What the states mean is the Core's business; this is only their colour.
         let line = self.status_line();
         match &self.status {
-            Status::Ready => {
-                deco::page_label(ui, egui::RichText::new(line).color(theme::PARCHMENT_DIM));
-            }
+            // Nothing has happened yet, and nothing needs saying: the button says it.
+            Status::Ready => {}
             Status::Installing | Status::Checking => {
+                ui.add_space(4.0);
                 deco::progress(ui, None);
                 ui.add_space(2.0);
                 // The time the run has taken so far. Linking the DLL is minutes with nothing
@@ -1001,7 +1166,6 @@ impl InstallerApp {
                     .as_ref()
                     .map(|run| run.started.elapsed())
                     .or(self.preview_elapsed);
-                // One plate for the line and its clock, each its own label.
                 deco::plate_row(ui, |ui| {
                     ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
                     if let Some(elapsed) = elapsed {
@@ -1013,23 +1177,23 @@ impl InstallerApp {
                 });
             }
             Status::Installed { validation, .. } => {
-                deco::progress(ui, Some(1.0));
-                ui.add_space(2.0);
-                deco::page_label(ui, egui::RichText::new(line).color(theme::LAUREL));
+                ui.add_space(4.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new(line).color(theme::LAUREL));
+                });
                 if !validation.is_empty() {
                     ui.add_space(4.0);
                     validation_notice(ui, validation);
                 }
             }
             Status::Checked(report) => {
-                deco::progress(ui, Some(1.0));
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 let colour = if report.is_clean() {
                     theme::LAUREL
                 } else {
                     theme::GOLD_BRIGHT
                 };
-                let shown = deco::page_label(ui, egui::RichText::new(line).color(colour));
+                let shown = ui.label(egui::RichText::new(line).color(colour));
                 if std::mem::take(&mut self.reveal_result) {
                     shown.scroll_to_me(Some(egui::Align::TOP));
                 }
@@ -1037,6 +1201,7 @@ impl InstallerApp {
                 check_report(ui, report);
             }
             Status::Failed { .. } => {
+                ui.add_space(4.0);
                 deco::notice(ui, theme::EMBER, |ui| {
                     ui.label(line.clone());
                     // The full detail is in the log file; these put it in
@@ -1045,25 +1210,225 @@ impl InstallerApp {
                 });
             }
         }
+    }
 
-        ui.add_space(6.0);
-        deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+    /// The player's own mods, one list whatever reaches the game: ticked here, a mod is
+    /// ticked in the Mods menu at Play - or, with the Modpack option, baked into the pack. A
+    /// mod that cannot be ticked says why under its name, since a phone has no hover.
+    /// Returns whether a tick changed something to remember.
+    fn own_mods_list(&mut self, ui: &mut egui::Ui) -> bool {
+        let modpack = self.install_mode == InstallMode::Modpack;
+        let mods: Vec<civ5vp_core::LaunchMod> = self.launch_list.own_mods().cloned().collect();
+        ui.label(egui::RichText::new("Your mods").color(theme::GOLD_BRIGHT));
+        if mods.is_empty() {
+            ui.label(
+                egui::RichText::new(
+                    "Mods you add to your MODS folder show up here, to tick for playing.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+            return false;
+        }
+        let picks = self.launch_picks.clone().unwrap_or_default();
+        let mut changed = None;
+        for listed in &mods {
+            let mut ticked = picks.contains(&listed.id);
+            let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
+            // In a pack, the pack's own rules: what it needs is what the pack holds.
+            let why = if modpack {
+                self.extra_mods
+                    .refused
+                    .iter()
+                    .find(|refused| refused.name == folder)
+                    .map(|refused| refused.reason.clone())
+            } else {
+                self.launch_list.why_not(&picks, &listed.id)
+            };
+            // A pick a pack cannot carry is kept, not lost - it is still the player's for the
+            // Mods menu, and comes back ticked when the pack can carry it again - but it is
+            // shown as what it is for this pack: not in it.
+            if modpack && why.is_some() {
+                ticked = false;
+            }
+            // A ticked mod that can no longer be ticked can still be unticked.
+            let response = ui
+                .add_enabled_ui(why.is_none() || ticked, |ui| {
+                    deco::checkbox(ui, &mut ticked, &listed.name)
+                })
+                .inner
+                .on_hover_text(format!("{} (version {})", listed.folder, listed.version));
+            if response.changed() {
+                changed = Some(match (ticked, modpack) {
+                    // In a pack, what the pack can carry is the pack's to say: the offer above.
+                    (true, true) => self.launch_list.tick_regardless(&picks, &listed.id),
+                    (true, false) => self.launch_list.tick(&picks, &listed.id),
+                    (false, _) => self.launch_list.untick(&picks, &listed.id),
+                });
+            }
+            if let Some(why) = &why {
+                note_under_mod(ui, why);
+            } else if modpack && ticked {
+                for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
+                    note_under_mod(ui, &note.note);
+                }
+            }
+        }
+        let Some(picks) = changed else {
+            return false;
+        };
+        self.launch_picks = Some(picks);
+        self.launch_note = None;
+        // A tick can tick or untick others, or change what the pack can carry; redraw now.
+        ui.ctx().request_discard("the ticks follow each other");
+        true
+    }
 
-        if !self.activity.is_empty() {
-            self.activity_panel(ui);
+    /// Everything a player rarely needs: the Version, the options, the folders, Uninstall,
+    /// the installer's storage. Folded until asked for.
+    fn more_options(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = false;
+        let header = egui::CollapsingHeader::new("More options")
+            .open(Some(self.more_open))
+            .show(ui, |ui| {
+                if self.source_choice == SourceChoice::GitHub {
+                    ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
+                        ui.label(egui::RichText::new("Which version").color(theme::GOLD_BRIGHT));
+                        chosen |= self.version_picker(ui);
+                        self.save_compatibility_banner(ui);
+                    });
+                    ui.add_space(6.0);
+                }
+                ui.label(egui::RichText::new("Options").color(theme::GOLD_BRIGHT));
+                chosen |= self.game_options(ui);
+                ui.add_space(6.0);
+                if self.resolved.is_ok() {
+                    self.game_folders_panel(ui);
+                    ui.add_space(6.0);
+                }
+                let busy = self.busy();
+                ui.horizontal(|ui| {
+                    if deco::button(ui, self.can_install(), egui::Button::new("Install again"))
+                        .on_hover_text("Installs the choices above again, as they are.")
+                        .clicked()
+                    {
+                        self.start_install();
+                    }
+                    if deco::button(ui, !busy, egui::Button::new("Uninstall"))
+                        .on_hover_text("Removes everything the installer put in the game.")
+                        .clicked()
+                    {
+                        self.start_uninstall();
+                    }
+                });
+                ui.add_space(6.0);
+                deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+            });
+        if header.header_response.clicked() {
+            self.more_open = !self.more_open;
+        }
+        if chosen {
+            // The card above says what the choice costs and what the button does: draw it
+            // again now rather than when the mouse next moves.
+            ui.ctx().request_discard("the card follows the options");
+            if self.resolved.is_ok() {
+                self.remember();
+            }
         }
     }
 
-    /// Where from and where to: the Installation Source and the game's folders.
-    fn where_sections(&mut self, ui: &mut egui::Ui) {
-        // Greyed out, not hidden, while the Flavor takes nothing from a source: nothing moves,
-        // and what was chosen here is still chosen when a Flavor with the Community Patch is
-        // picked again.
-        ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
-            self.source_section(ui);
-        });
-        ui.add_space(6.0);
+    /// The four options, each a file the game owns or a variant of the DLL. Returns whether
+    /// one changed.
+    fn game_options(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut chosen = false;
+        // 43 Civs is legal with every Flavor that has the Community Patch, with or without
+        // EUI. Without it there is no Built DLL for 43 Civs to change, so it is greyed out -
+        // keeping its tick for when a Flavor that has one comes back.
+        let mut enabled = self.forty_three_civs == FortyThreeCivs::Enabled;
+        let forty_three = ui
+            .add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
+                deco::checkbox(
+                    ui,
+                    &mut enabled,
+                    "43 Civs - room for 43 civilizations on a map",
+                )
+            })
+            .inner;
+        if forty_three.changed() {
+            self.forty_three_civs = if enabled {
+                FortyThreeCivs::Enabled
+            } else {
+                FortyThreeCivs::Disabled
+            };
+            chosen = true;
+        }
+        // The one choice that touches a file the game owns, so the hover text says what
+        // gets replaced and what happens on uninstall. It also says what LuaJIT does
+        // *not* do: ADR-0006 measured the claim, and Vox Populi's AI turn time is native
+        // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
+        // the player only finds out about after a two-hour game.
+        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine")
+            .on_hover_text(
+                "Replaces the game's Lua engine with LuaJIT. Map generation and the \
+                 interface get faster; AI turn times are decided by the mod's C++ code \
+                 and will not change. Your original file is saved, and put back if you \
+                 clear this box or uninstall. Some older Lua mods do not work with it.",
+            );
+        if engine.changed() {
+            chosen = true;
+        }
+        // Not a refusal: this combination failed in October and has not failed since, and
+        // nobody has found out why. So it says what to do, for a player who meets it.
+        if self.luajit
+            && self.install_mode == InstallMode::Modpack
+            && self.flavor.includes_community_patch()
+        {
+            ui.label(
+                egui::RichText::new(
+                    "LuaJIT caused Lua errors in some modpack games, such as the tech panel \
+                     not loading. If you see this, untick LuaJIT and install again.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+        }
+        // The second file the game owns. Same promise as the engine above - saved, and put
+        // back when the box is cleared - and the hover text names the one theme it touches,
+        // because "the main menu music" is four different files in this game and silencing
+        // the wrong one would look like the option did nothing.
+        let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
+            .on_hover_text(
+                "Replaces Brave New World's main menu theme with silence. Only that one \
+                 theme, which is the one Vox Populi reaches. Your original file is saved, \
+                 and put back if you clear this box or uninstall.",
+            );
+        if theme.changed() {
+            chosen = true;
+        }
+        // The third file the game owns, on the same promise as the two above. Greyed out
+        // without the Community Patch, which the Core treats as the box being clear; the
+        // tick stays for when a Flavor with it is picked again.
+        chosen |= ui
+            .add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
+                deco::checkbox(
+                    ui,
+                    &mut self.vp_intro,
+                    "Swap the intro for the Vox Populi one",
+                )
+                .on_hover_text(
+                    "Replaces Brave New World's opening movie with a short Vox Populi \
+                     intro ending on the Civilization V logo. Your original file is saved, \
+                     and put back if you clear this box or uninstall.",
+                )
+                .changed()
+            })
+            .inner;
+        chosen
+    }
 
+    /// The game's two folders, as detected or chosen, and the three the Core works out from
+    /// them. Out on the page when they need choosing; under More options when they do not.
+    fn game_folders_panel(&mut self, ui: &mut egui::Ui) {
         let mut edited = false;
         let mut browse = None;
         deco::panel(ui, Some("Game folders"), |ui| {
@@ -1079,31 +1444,21 @@ impl InstallerApp {
             if documents.browse {
                 browse = Some(BrowseField::Documents);
             }
-            // Straight to the file manager, with no round trip through the Core: this changes
-            // nothing the Core owns. The MODS folder a player is usually after is one step
-            // inside the Documents folder, which is the step the file manager is better at
-            // than the installer.
             if game.open {
                 crate::reveal::folder(Path::new(self.game_folder.trim()));
             }
             if documents.open {
                 crate::reveal::folder(Path::new(self.documents_folder.trim()));
             }
-
             ui.add_space(6.0);
             if let Ok(folders) = &self.resolved {
                 deco::hairline(ui);
                 for (label, path) in [
-                    // MODS and Text first - they are siblings in the Documents folder, so
-                    // the two related paths sit together and the DLC one stands apart.
                     ("MODS folder", &folders.mods),
                     ("Text folder", &folders.text),
                     ("DLC folder", &folders.dlc),
                 ] {
-                    // Shortened on screen, whole everywhere it can be read in full. A real
-                    // Proton path is long enough to wrap onto a second line, and the wrap
-                    // lands mid-path - three facts become six lines of grey that read as
-                    // damage. The middle is the part that carries nothing.
+                    // Shortened on screen, whole everywhere it can be read in full.
                     let full = format!("{label}: {}", path.display());
                     let line = ui
                         .label(
@@ -1112,249 +1467,144 @@ impl InstallerApp {
                                 .color(theme::PARCHMENT_DIM),
                         )
                         .on_hover_text(&full);
-                    // The whole path is what a screen reader announces and what the shell
-                    // tests read, so nothing is actually hidden by the shortening.
                     ui.ctx().accesskit_node_builder(line.id, |node| {
                         node.set_label(full.clone());
                     });
                 }
             }
+            if let Err(explanation) = &self.resolved {
+                let explanation = explanation.clone();
+                ui.add_space(4.0);
+                deco::notice(ui, theme::EMBER, |ui| {
+                    ui.label(&explanation);
+                    self.support_buttons(ui, &explanation);
+                });
+            }
         });
         if edited {
             self.folders_changed();
+            // What the folders say is drawn above and inside this panel: again, now.
+            ui.ctx().request_discard("the page follows the folders");
         }
         if let Some(field) = browse {
             self.open_browser(field);
         }
-
-        if let Err(explanation) = &self.resolved {
-            ui.add_space(6.0);
-            let explanation = explanation.clone();
-            deco::notice(ui, theme::EMBER, |ui| {
-                ui.label(&explanation);
-                self.support_buttons(ui, &explanation);
-            });
-        }
     }
 
-    /// What to install: the Flavor, the options, and how it reaches the game.
-    fn what_section(&mut self, ui: &mut egui::Ui) {
+    /// For mod developers: install from your own Community-Patch-DLL checkout, check it, build
+    /// a Debug DLL. Folded unless in use.
+    fn developer_section(&mut self, ui: &mut egui::Ui) {
         let mut chosen = false;
-        deco::panel(ui, Some("What to install"), |ui| {
-            // One dropdown rather than four radios: the Civilopedia search's cards, each with
-            // the selection's emblem. "Mods to install" names it to a screen reader; the
-            // panel's heading is a label of its own.
-            if std::mem::take(&mut self.open_flavor_list) {
-                deco::open_emblem_dropdown(ui, "flavor");
-            }
-            let picked = deco::emblem_dropdown(
-                ui,
-                "flavor",
-                "Mods to install",
-                &mut self.flavor,
-                &flavor_choices(),
-            );
-            if picked.changed() {
-                // Picking a Flavor the Install Mode rules out moves the mode with it: the
-                // line itself says "as a modpack", so the click means that as well.
-                if !self.flavor.is_legal_with(self.install_mode) {
-                    self.install_mode = InstallMode::Modpack;
-                }
-                // The header above names the Flavor and has been drawn already; redraw
-                // the frame rather than show the old name until the mouse next moves.
-                ui.ctx()
-                    .request_discard("the header's emblem follows the Flavor");
-                chosen = true;
-            }
-            ui.add_space(6.0);
-            // 43 Civs is legal with every Flavor that has the Community Patch, with or without
-            // EUI. Without it there is no Built DLL for 43 Civs to change, so it is greyed out -
-            // keeping its tick for when a Flavor that has one comes back.
-            let mut enabled = self.forty_three_civs == FortyThreeCivs::Enabled;
-            let forty_three = ui
-                .add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
-                    deco::checkbox(
-                        ui,
-                        &mut enabled,
-                        "43 Civs - room for 43 civilizations on a map",
-                    )
-                })
-                .inner;
-            if forty_three.changed() {
-                self.forty_three_civs = if enabled {
-                    FortyThreeCivs::Enabled
-                } else {
-                    FortyThreeCivs::Disabled
-                };
-                chosen = true;
-            }
-            // The one choice that touches a file the game owns, so the hover text says what
-            // gets replaced and what happens on uninstall. It also says what LuaJIT does
-            // *not* do: ADR-0006 measured the claim, and Vox Populi's AI turn time is native
-            // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
-            // the player only finds out about after a two-hour game.
-            let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine")
-                .on_hover_text(
-                    "Replaces the game's Lua engine with LuaJIT. Map generation and the \
-                     interface get faster; AI turn times are decided by the mod's C++ code \
-                     and will not change. Your original file is saved, and put back if you \
-                     clear this box or uninstall. Some older Lua mods do not work with it.",
-                );
-            if engine.changed() {
-                chosen = true;
-            }
-            // Not a refusal: this combination failed in October and has not failed since, and
-            // nobody has found out why. So it says what to do, for a player who meets it.
-            if self.luajit
-                && self.install_mode == InstallMode::Modpack
-                && self.flavor.includes_community_patch()
-            {
-                ui.label(
-                    egui::RichText::new(
-                        "LuaJIT caused Lua errors in some modpack games, such as the tech panel \
-                         not loading. If you see this, untick LuaJIT and install again.",
-                    )
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-                );
-            }
-            // The second file the game owns. Same promise as the engine above - saved, and put
-            // back when the box is cleared - and the hover text names the one theme it touches,
-            // because "the main menu music" is four different files in this game and silencing
-            // the wrong one would look like the option did nothing.
-            let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
-                .on_hover_text(
-                    "Replaces Brave New World's main menu theme with silence. Only that one \
-                     theme, which is the one Vox Populi reaches. Your original file is saved, \
-                     and put back if you clear this box or uninstall.",
-                );
-            if theme.changed() {
-                chosen = true;
-            }
-            // The third file the game owns, on the same promise as the two above. Greyed out
-            // without the Community Patch, which the Core treats as the box being clear; the
-            // tick stays for when a Flavor with it is picked again.
-            chosen |= ui
-                .add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
-                    deco::checkbox(
-                        ui,
-                        &mut self.vp_intro,
-                        "Swap the intro for the Vox Populi one",
-                    )
-                    .on_hover_text(
-                        "Replaces Brave New World's opening movie with a short Vox Populi \
-                         intro ending on the Civilization V logo. Your original file is saved, \
-                         and put back if you clear this box or uninstall.",
-                    )
-                    .changed()
-                })
-                .inner;
-            ui.add_space(4.0);
-            // How the selection reaches the game. Two radios, not a checkbox:
-            // "as mods" and "as a modpack" are both real things a player asks for by name.
-            // Greyed out while the Flavor above has nothing to install as mods.
-            chosen |= ui
-                .add_enabled_ui(self.flavor.is_legal_with(InstallMode::Mods), |ui| {
-                    deco::radio_value(
-                        ui,
-                        &mut self.install_mode,
-                        InstallMode::Mods,
-                        "Install as mods - activate them in the game's Mods menu",
-                    )
-                    .on_disabled_hover_text(
-                        "Your own mods are in the MODS folder already - pick Community Patch \
-                         or Vox Populi above to install them as mods.",
-                    )
-                    .changed()
-                })
-                .inner;
-            chosen |= deco::radio_value(
-                ui,
-                &mut self.install_mode,
-                InstallMode::Modpack,
-                "Install as a modpack - loads automatically, works in multiplayer",
-            )
-            .changed();
-            if self.install_mode == InstallMode::Modpack {
-                ui.label(
-                    egui::RichText::new(
-                        "The modpack is baked into the game's DLC from a fresh copy of the \
-                         game's data. Anything already in your MODS folder stays untouched.",
-                    )
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-                );
-                self.poll_extra_mods(ui);
-                // Every frame, after the choices above have been read: a Flavor or a tick
-                // changes what can be baked in.
-                self.settle_extra_mods();
-                if !self.extra_mods.offered.is_empty() || !self.extra_mods.refused.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(if self.flavor.includes_community_patch() {
-                        "Also bake in your own mods from the MODS folder:"
-                    } else {
-                        "Bake in your own mods from the MODS folder:"
-                    });
-                    for name in self.extra_mods.offered.clone() {
-                        let mut picked = self.extra_mods_picked.contains(&name);
-                        if deco::checkbox(ui, &mut picked, &name).changed() {
-                            if picked {
-                                self.extra_mods_picked.push(name.clone());
-                                self.extra_mods_picked.sort_unstable();
-                            } else {
-                                self.extra_mods_picked.retain(|kept| kept != &name);
-                            }
-                            // A tick can make another mod bakeable or not; redraw the list
-                            // now rather than when the mouse next moves.
-                            ui.ctx()
-                                .request_discard("which mods can be baked in follows the ticks");
-                            chosen = true;
-                        }
-                        for note in self.extra_mods.notes.iter().filter(|n| n.name == name) {
-                            note_under_mod(ui, &note.note);
-                        }
-                    }
-                    // The ones it cannot, after the ones it can and never mixed in with them:
-                    // greyed out, so they cannot be ticked, each with the reason under it. A
-                    // mod that is simply missing from the list reads as a bug.
-                    if !self.extra_mods.refused.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("These cannot be baked in:")
-                                .color(theme::PARCHMENT_DIM),
-                        );
-                        for refused in &self.extra_mods.refused {
-                            ui.add_enabled_ui(false, |ui| {
-                                deco::checkbox(ui, &mut false, &refused.name);
-                            });
-                            note_under_mod(ui, &refused.reason);
-                        }
-                    }
-                }
-            }
-            ui.add_space(4.0);
-            // Dev mode: pointing the installer at your own checkout is what makes you a mod
-            // developer, and the Debug choice appears only then. The Core is
-            // the one that *refuses* Debug anywhere else - this is just not drawing a
-            // checkbox that could only be refused.
-            if self.dev_mode() {
-                let mut debug = self.build_configuration == BuildConfiguration::Debug;
-                if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
+        let mut browse = false;
+        let mut check = false;
+        let header = egui::CollapsingHeader::new("For mod developers")
+            .open(Some(self.developer_open))
+            .show(ui, |ui| {
+                let mut own = self.source_choice == SourceChoice::OwnCheckout;
+                if deco::checkbox(ui, &mut own, "Install from my own Community-Patch-DLL checkout")
                     .changed()
                 {
-                    self.build_configuration = if debug {
-                        BuildConfiguration::Debug
+                    self.source_choice = if own {
+                        SourceChoice::OwnCheckout
                     } else {
-                        BuildConfiguration::Release
+                        SourceChoice::GitHub
                     };
                     chosen = true;
                 }
-            }
-        });
-        if chosen && self.resolved.is_ok() {
-            // Remembered like the folders are, so the next launch starts from the same choice.
-            self.remember();
+                if !own {
+                    return;
+                }
+                ui.add_space(4.0);
+                let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
+                chosen |= row.edited;
+                browse = row.browse;
+                if row.open {
+                    crate::reveal::folder(Path::new(self.source_folder.trim()));
+                }
+                self.checkout_ref_line(ui);
+                ui.add_space(4.0);
+                if self.dev_mode() {
+                    let mut debug = self.build_configuration == BuildConfiguration::Debug;
+                    if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
+                        .changed()
+                    {
+                        self.build_configuration = if debug {
+                            BuildConfiguration::Debug
+                        } else {
+                            BuildConfiguration::Release
+                        };
+                        chosen = true;
+                    }
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let enabled = !self.busy() && !self.source_folder.trim().is_empty();
+                    let why = match self.status {
+                        Status::Installing => "Wait for the install to finish.",
+                        Status::Checking => "Already checking.",
+                        _ => "Pick your checkout's folder first.",
+                    };
+                    if deco::button(ui, enabled && self.can_install(), egui::Button::new("Install from the checkout"))
+                        .on_disabled_hover_text(why)
+                        .clicked()
+                    {
+                        self.start_install();
+                    }
+                    if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
+                        .on_disabled_hover_text(why)
+                        .clicked()
+                    {
+                        check = true;
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Check runs the game's database check, and holds each .modinfo against \
+                         its .civ5proj. It changes nothing.",
+                    )
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                );
+            });
+        if header.header_response.clicked() {
+            self.developer_open = !self.developer_open;
         }
+        if chosen {
+            ui.ctx().request_discard("the card follows the source");
+            if self.resolved.is_ok() {
+                self.remember();
+            }
+        }
+        if browse {
+            self.open_browser(BrowseField::DevCheckout);
+        }
+        if check {
+            self.start_check();
+        }
+    }
+
+    /// The Core's word on what is installed against what is chosen, asked again when the
+    /// choice changes and every few seconds - a player can remove files by hand.
+    fn deployment_state(&mut self) -> civ5vp_core::DeploymentState {
+        if let Some(stated) = &self.deployment_stated {
+            return stated.clone();
+        }
+        let configuration = self.configuration();
+        let fresh = self.deployment.as_ref().is_some_and(|(asked, _, when)| {
+            *asked == configuration && when.elapsed() < GAME_POLL
+        });
+        if !fresh {
+            let state = match &self.resolved {
+                Ok(folders) => self.core.deployment_state(&configuration, folders),
+                Err(_) => civ5vp_core::DeploymentState::NotInstalled,
+            };
+            self.deployment = Some((configuration, state, Instant::now()));
+        }
+        self.deployment
+            .as_ref()
+            .map_or(civ5vp_core::DeploymentState::NotInstalled, |(_, state, _)| {
+                state.clone()
+            })
     }
 
     /// Show a [`egui::ScrollArea`] whose wheel events stop at its own edge.
@@ -1491,122 +1741,6 @@ impl InstallerApp {
         }
     }
 
-    /// Play: the mods in the MODS folder with the Launch Picks ticked, and Launch (ticket 25).
-    fn play_section(&mut self, ui: &mut egui::Ui) {
-        self.poll_launch(ui);
-        deco::panel(ui, Some("Play"), |ui| {
-            if self.resolved.is_err() {
-                ui.label(
-                    egui::RichText::new("Choose the game folders below first.")
-                        .color(theme::PARCHMENT_DIM),
-                );
-                return;
-            }
-            let picks = self.launch_picks.clone().unwrap_or_default();
-            let modpack = self.launch_list.modpack_deployed();
-            let mods = self.launch_list.mods().to_vec();
-            let explanation = match (mods.is_empty(), modpack) {
-                (true, true) => "The Modpack loads by itself. There are no other mods in your \
-                                 MODS folder to tick."
-                    .to_owned(),
-                (true, false) => "There are no mods in your MODS folder: Launch starts the \
-                                  game without any."
-                    .to_owned(),
-                (false, true) => "The Modpack loads by itself. Mods ticked here are ticked in \
-                                  the game's Mods menu as well: open Mods, then press Next."
-                    .to_owned(),
-                (false, false) => "Mods ticked here are ticked in the game's Mods menu when \
-                                   you launch: open Mods, then press Next."
-                    .to_owned(),
-            };
-            ui.label(
-                egui::RichText::new(explanation)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
-            if !mods.is_empty() {
-                ui.add_space(4.0);
-                let mut changed = None;
-                let columns = ((ui.available_width() / LAUNCH_COLUMN_WIDTH).floor() as usize)
-                    .clamp(1, 4)
-                    .min(mods.len());
-                let per_column = mods.len().div_ceil(columns);
-                ui.columns(columns, |cells| {
-                    for (at, listed) in mods.iter().enumerate() {
-                        let ui = &mut cells[at / per_column];
-                        let mut ticked = picks.contains(&listed.id);
-                        let why = self.launch_list.why_not(&picks, &listed.id);
-                        let response = ui
-                            .add_enabled_ui(why.is_none(), |ui| {
-                                deco::checkbox(ui, &mut ticked, &listed.name)
-                            })
-                            .inner
-                            .on_hover_text(format!("{} (version {})", listed.folder, listed.version));
-                        // The same name can be in the Modpack's list below; a screen reader
-                        // hears which list this tick is in.
-                        let spoken = format!("Launch with {}", listed.name);
-                        ui.ctx().accesskit_node_builder(response.id, |node| {
-                            node.set_label(spoken.clone());
-                        });
-                        if let Some(why) = &why {
-                            response.on_disabled_hover_text(sentence_case(why));
-                        } else if response.changed() {
-                            changed = Some(if ticked {
-                                self.launch_list.tick(&picks, &listed.id)
-                            } else {
-                                self.launch_list.untick(&picks, &listed.id)
-                            });
-                        }
-                    }
-                });
-                if let Some(picks) = changed {
-                    self.launch_picks = Some(picks);
-                    self.launch_note = None;
-                    self.remember();
-                    // A tick can tick or untick others, or grey them out; redraw now.
-                    ui.ctx().request_discard("the Launch ticks follow each other");
-                }
-            }
-            if !self.launch_list.in_modpack().is_empty() {
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Not listed, because the Modpack has them baked in: {}.",
-                        self.launch_list.in_modpack().join(", ")
-                    ))
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-                );
-            }
-            ui.add_space(6.0);
-            let busy = self.busy();
-            let clicked = ui
-                .horizontal(|ui| {
-                    let launch = deco::primary_button(ui, !self.game_running && !busy, "Launch");
-                    let launch = if self.game_running {
-                        launch.on_disabled_hover_text("The game is already running.")
-                    } else {
-                        launch.on_disabled_hover_text("Wait for the install to finish.")
-                    };
-                    ui.add_space(8.0);
-                    if self.game_running {
-                        ui.label(
-                            egui::RichText::new("The game is running.")
-                                .color(theme::PARCHMENT_DIM),
-                        );
-                    } else if let Some((note, failed)) = &self.launch_note {
-                        let colour = if *failed { theme::EMBER } else { theme::LAUREL };
-                        ui.label(egui::RichText::new(note.as_str()).color(colour));
-                    }
-                    launch.clicked()
-                })
-                .inner;
-            if clicked {
-                self.start_launch();
-            }
-        });
-    }
-
     /// Re-read the Launch list on the extra mods' timer, and look for a running game on its
     /// own, shorter one.
     fn poll_launch(&mut self, ui: &mut egui::Ui) {
@@ -1687,11 +1821,10 @@ impl InstallerApp {
     /// After a Mods Deployment: tick what it put in the MODS folder, and write the ticks now
     /// too, so the game shows them ticked even when started from Steam rather than from here.
     fn tick_deployed_mods(&mut self, mods_to_tick: &[String]) {
-        let mut picks = self.launch_picks.clone().unwrap_or_default();
-        picks.extend(mods_to_tick.iter().cloned());
-        picks.sort_unstable();
-        picks.dedup();
-        self.launch_picks = Some(picks.clone());
+        // Its mods are ticked at every Launch while installed; the player's picks start
+        // from none rather than from nothing remembered.
+        let _ = mods_to_tick;
+        let picks = self.launch_picks.get_or_insert_with(Vec::new).clone();
         self.refresh_launch_list();
         let Ok(folders) = self.resolved.clone() else {
             return;
@@ -1752,6 +1885,18 @@ impl InstallerApp {
     /// what it leant on is unticked. The Core lists those as refused, with the reason, so
     /// the player sees why the tick went rather than finding a mod missing from the pack.
     fn settle_extra_mods(&mut self) {
+        // One list of ticks: what the pack would bake in is the top-level MODS folder of each
+        // of the player's ticked mods that the pack can carry.
+        let mut candidates: Vec<String> = self
+            .launch_picks
+            .iter()
+            .flatten()
+            .filter_map(|id| self.launch_list.top_folder(id))
+            .map(str::to_owned)
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        self.extra_mods_picked = candidates;
         self.extra_mods = self.extra_mods_scan.offer(&self.configuration());
         self.extra_mods_picked
             .retain(|name| self.extra_mods.offered.contains(name));
@@ -1806,78 +1951,6 @@ impl InstallerApp {
         self.launcher = launcher;
         self.game_checked = None;
         self
-    }
-
-    /// The Installation Source: the Version picker for the GitHub path, or the checkout
-    /// field for Dev mode. Which combinations are legal, and what a Version means, stay the
-    /// Core's business - this draws choices and reports the pick.
-    fn source_section(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = false;
-        let mut browse = false;
-        let mut check = false;
-        deco::panel(ui, Some("Install from"), |ui| {
-            chosen |= deco::radio_value(
-                ui,
-                &mut self.source_choice,
-                SourceChoice::GitHub,
-                "Download from GitHub - pick a version",
-            )
-            .changed();
-            chosen |= deco::radio_value(
-                ui,
-                &mut self.source_choice,
-                SourceChoice::OwnCheckout,
-                "My own Community-Patch-DLL checkout - Dev mode",
-            )
-            .changed();
-            ui.add_space(4.0);
-            match self.source_choice {
-                SourceChoice::GitHub => chosen |= self.version_picker(ui),
-                SourceChoice::OwnCheckout => {
-                    let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
-                    chosen |= row.edited;
-                    browse = row.browse;
-                    if row.open {
-                        crate::reveal::folder(Path::new(self.source_folder.trim()));
-                    }
-                    self.checkout_ref_line(ui);
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let enabled = !self.busy() && !self.source_folder.trim().is_empty();
-                        // Greyed out while anything runs, which may be below the fold: say why.
-                        let why = match self.status {
-                            Status::Installing => "Wait for the install to finish.",
-                            Status::Checking => "Already checking.",
-                            _ => "Pick your checkout's folder first.",
-                        };
-                        if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
-                            .on_disabled_hover_text(why)
-                            .clicked()
-                        {
-                            check = true;
-                        }
-                        ui.label(
-                            egui::RichText::new(
-                                "The game's database check, and each .modinfo against its \
-                                 .civ5proj. Changes nothing.",
-                            )
-                            .small()
-                            .color(theme::PARCHMENT_DIM),
-                        );
-                    });
-                }
-            }
-            self.save_compatibility_banner(ui);
-        });
-        if chosen && self.resolved.is_ok() {
-            self.remember();
-        }
-        if browse {
-            self.open_browser(BrowseField::DevCheckout);
-        }
-        if check {
-            self.start_check();
-        }
     }
 
     /// Which branch the Dev-mode checkout is on, under the folder field.
@@ -2408,7 +2481,12 @@ impl InstallerApp {
             flavor: self.flavor.clone(),
             forty_three_civs: self.forty_three_civs,
             install_mode: self.install_mode,
-            extra_mods: self.extra_mods_picked.clone(),
+            // Baked in only by a pack: as mods, the player's own are ticked at Play instead.
+            extra_mods: if self.install_mode == InstallMode::Modpack {
+                self.extra_mods_picked.clone()
+            } else {
+                Vec::new()
+            },
             // The checkbox, translated. Untouched it asks for the engine the game shipped
             // with - what a Replaced File costs is the Core's business, but whether one is
             // wanted at all is the player's, and silence means no.

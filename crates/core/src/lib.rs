@@ -35,6 +35,7 @@ mod civ5proj;
 mod claimed;
 mod completion;
 mod configuration;
+mod deployed;
 mod detect;
 mod error;
 mod fingerprint;
@@ -64,6 +65,7 @@ pub use configuration::{
     BuildConfiguration, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
     InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Version,
 };
+pub use deployed::DeploymentState;
 pub use detect::{
     BrowseField, BrowseRequest, BrowseStart, DetectedGame, Detection, DocumentsFolder, FolderKind,
     FolderRejected, GameInstallation, RejectionReason, SearchLocations, browse_start, detect_game,
