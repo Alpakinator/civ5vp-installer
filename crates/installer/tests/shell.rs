@@ -24,7 +24,7 @@ use egui_kittest::{Harness, SnapshotResults};
 const WINDOW: [f32; 2] = [900.0, 990.0];
 
 /// The option that builds a Modpack: the same mods, started without the Mods menu.
-const MODPACK: &str = "Start without the Mods menu - also for multiplayer";
+const MODPACK: &str = "As a modpack";
 
 /// The same miniature Community-Patch-DLL layout the Core-seam tests use. Shared rather
 /// than duplicated so there is one answer to "what does a repository look like".
@@ -200,7 +200,7 @@ fn click_install(harness: &mut Harness<'_, InstallerApp>) {
     let label = visible_labels(harness)
         .into_iter()
         .find(|label| {
-            ["Install ", "Update to ", "Apply changes", "Rebuild the modpack"]
+            ["Install ", "Update to ", "Apply changes", "Build the modpack", "Rebuild the modpack"]
                 .iter()
                 .any(|start| label.starts_with(start))
                 && label != "Install again"
@@ -224,10 +224,13 @@ const FLAVOR_LIST: &str = "Mods to install";
 /// Pick what to install the way a player does: open the list, click the line.
 #[track_caller]
 fn pick_flavor(harness: &mut Harness<'_, InstallerApp>, label: &str) {
-    harness.get_by_label(FLAVOR_LIST).click();
+    // Opened as a screen reader opens it: an opened section below may have scrolled the
+    // card's top under the header, where a pointer click lands on nothing.
+    harness.get_by_label(FLAVOR_LIST).click_accesskit();
     // Two frames: egui lays a new popup out once unseen, and it takes clicks from the next.
     harness.step();
     harness.step();
+    // Picked with the pointer, which closes the list as a player's click does.
     harness.get_by_label(label).click();
     harness.step();
 }
@@ -941,6 +944,9 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     );
     let packed: Vec<_> = fs::read_dir(pack.join("Mods")).unwrap().collect();
     assert_eq!(packed.len(), 1, "the pick and nothing else");
+    // The pack maker's next step, a click from the card: its folder.
+    harness.step();
+    harness.get_by_label("Open the modpack folder");
 }
 
 /// The Modpack mode radio drives a Modpack Deployment - the pack lands in the

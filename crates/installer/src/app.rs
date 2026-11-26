@@ -969,7 +969,9 @@ impl InstallerApp {
                     .request_discard("the header's emblem follows the Flavor");
                 chosen = true;
             }
-            ui.add_space(2.0);
+            ui.add_space(6.0);
+            chosen |= self.how_it_reaches_the_game(ui);
+            ui.add_space(6.0);
             let state = self.deployment_state();
             ui.label(
                 egui::RichText::new(self.installed_line(&state))
@@ -986,40 +988,47 @@ impl InstallerApp {
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
             chosen |= self.own_mods_list(ui);
-            ui.add_space(6.0);
-            // How the selection reaches the game, in the player's words: a Modpack is the
-            // same mods, started without the Mods menu.
-            let mut modpack = self.install_mode == InstallMode::Modpack;
-            let forced = !self.flavor.is_legal_with(InstallMode::Mods);
-            let response = ui
-                .add_enabled_ui(!forced, |ui| {
-                    deco::checkbox(
-                        ui,
-                        &mut modpack,
-                        "Start without the Mods menu - also for multiplayer",
-                    )
-                })
-                .inner
-                .on_hover_text(
-                    "Builds a modpack: Vox Populi and the mods ticked above, baked into one \
-                     package the game loads by itself. Ticking a mod then means building the \
-                     pack again. Your MODS folder stays as it is.",
-                );
-            if response.changed() {
-                self.install_mode = if modpack {
-                    InstallMode::Modpack
-                } else {
-                    InstallMode::Mods
-                };
-                // The list above follows the option: draw it again now.
-                ui.ctx()
-                    .request_discard("the mod list follows the modpack option");
-                chosen = true;
-            }
         });
         if chosen && self.resolved.is_ok() {
             self.remember();
         }
+    }
+
+    /// How the selection reaches the game: through the Mods menu, or as a Modpack - two tiles
+    /// side by side, each said in a line under them, so a modpack maker finds the word and a
+    /// player knows what either means without hovering.
+    fn how_it_reaches_the_game(&mut self, ui: &mut egui::Ui) -> bool {
+        let before = self.install_mode;
+        let forced = !self.flavor.is_legal_with(InstallMode::Mods);
+        ui.add_enabled_ui(!forced, |ui| {
+            ui.horizontal(|ui| {
+                deco::radio_value(ui, &mut self.install_mode, InstallMode::Mods, MODS_MENU_CHOICE);
+                ui.add_space(24.0);
+                deco::radio_value(ui, &mut self.install_mode, InstallMode::Modpack, MODPACK_CHOICE);
+            });
+        });
+        let says = match self.install_mode {
+            InstallMode::Mods => {
+                "Each mod stays its own: the game starts with them ticked in its Mods menu - \
+                 open Mods and press Next."
+            }
+            InstallMode::Modpack if forced => {
+                "Your own mods, built into one package the game loads by itself - only a \
+                 modpack can hold them without Vox Populi."
+            }
+            InstallMode::Modpack => {
+                "Built into one package the game loads by itself: no Mods menu, works in \
+                 multiplayer, ready to share. Your MODS folder stays as it is."
+            }
+        };
+        ui.label(egui::RichText::new(says).small().color(theme::PARCHMENT_DIM));
+        let changed = self.install_mode != before;
+        if changed {
+            // The button and the list below follow the choice: draw them again now.
+            ui.ctx()
+                .request_discard("the page follows the modpack choice");
+        }
+        changed
     }
 
     /// One line on what is installed, under the dropdown.
@@ -1070,6 +1079,7 @@ impl InstallerApp {
                 _ => "Installing…".to_owned(),
             },
             DeploymentState::Current => "Play".to_owned(),
+            DeploymentState::NotInstalled if modpack => "Build the modpack".to_owned(),
             DeploymentState::NotInstalled => format!("Install {product}"),
             DeploymentState::OtherVersion { .. } => {
                 if self.picked_version == PickedVersion::NewestRelease
@@ -1112,7 +1122,27 @@ impl InstallerApp {
             state,
             DeploymentState::OtherVersion { .. } | DeploymentState::OtherChoices
         );
+        // A pack maker's next step is the pack itself - to zip it, to look in it - so its
+        // folder is a click from the card, not under More options.
+        let pack = self
+            .resolved
+            .as_ref()
+            .ok()
+            .map(|folders| civ5vp_core::ClaimedFolder::Modpack.path_in(folders))
+            .filter(|pack| modpack && pack.is_dir() && !self.busy());
         ui.vertical_centered(|ui| {
+            if let Some(pack) = &pack {
+                ui.add_space(2.0);
+                let open = deco::button(
+                    ui,
+                    true,
+                    egui::Button::new(egui::RichText::new(OPEN_THE_MODPACK).small()),
+                )
+                .on_hover_text(pack.display().to_string());
+                if open.clicked() {
+                    crate::reveal::folder(pack);
+                }
+            }
             if something_installed && self.resolved.is_ok() && !self.busy() {
                 ui.add_space(2.0);
                 let quiet = deco::button(
@@ -1219,7 +1249,12 @@ impl InstallerApp {
     fn own_mods_list(&mut self, ui: &mut egui::Ui) -> bool {
         let modpack = self.install_mode == InstallMode::Modpack;
         let mods: Vec<civ5vp_core::LaunchMod> = self.launch_list.own_mods().cloned().collect();
-        ui.label(egui::RichText::new("Your mods").color(theme::GOLD_BRIGHT));
+        let heading = if modpack {
+            "Your mods to build in"
+        } else {
+            "Your mods"
+        };
+        ui.label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT));
         if mods.is_empty() {
             ui.label(
                 egui::RichText::new(
@@ -2986,6 +3021,10 @@ fn folder_field(ui: &mut egui::Ui, caption: &str, value: &mut String) -> FolderR
 /// What the second button says on screen. Like `Browse`, its accessible name adds the folder,
 /// because three `Open`s stacked read as a column rather than as three separate offers.
 const OPEN_LABEL: &str = "Open";
+/// The two ways the selection reaches the game, as the card names them.
+pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
+pub const MODPACK_CHOICE: &str = "As a modpack";
+const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 
 /// What the button says on screen. The accessible name adds the folder - see [`folder_field`].
 ///
