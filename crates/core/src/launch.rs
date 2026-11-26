@@ -78,10 +78,11 @@ impl LaunchList {
     /// Read the MODS folder and the deployed Modpack. Cheap enough to run on a timer: one
     /// `.modinfo` per mod.
     pub fn of(folders: &GameFolders) -> Self {
-        let baked: BTreeSet<String> = read_mods(&ClaimedFolder::Modpack.path_in(folders).join("Mods"))
-            .into_iter()
-            .map(|found| found.id)
-            .collect();
+        let baked: BTreeSet<String> =
+            read_mods(&ClaimedFolder::Modpack.path_in(folders).join("Mods"))
+                .into_iter()
+                .map(|found| found.id)
+                .collect();
         let mut mods = read_mods(&folders.mods);
         mods.sort_by(|a, b| {
             a.name
@@ -159,10 +160,7 @@ impl LaunchList {
             Err(missing) => return Some(self.missing_need(id, &missing)),
         };
         let picks = self.with_managed(picks);
-        let ticked: Vec<&LaunchMod> = picks
-            .iter()
-            .filter_map(|pick| self.find(pick))
-            .collect();
+        let ticked: Vec<&LaunchMod> = picks.iter().filter_map(|pick| self.find(pick)).collect();
         for new in &wanted {
             for old in &ticked {
                 if clash(new, old) {
@@ -171,10 +169,7 @@ impl LaunchList {
                     } else if new.id == id {
                         format!("cannot run beside {}, which is ticked", old.name)
                     } else {
-                        format!(
-                            "needs {}, which cannot run beside {}",
-                            new.name, old.name
-                        )
+                        format!("needs {}, which cannot run beside {}", new.name, old.name)
                     });
                 }
             }
@@ -262,7 +257,11 @@ impl LaunchList {
         let picked: BTreeSet<&str> = picks.iter().map(String::as_str).collect();
         let mut kept: Vec<&LaunchMod> = Vec::new();
         let mut dropped = Vec::new();
-        for listed in self.mods.iter().filter(|listed| picked.contains(listed.id.as_str())) {
+        for listed in self
+            .mods
+            .iter()
+            .filter(|listed| picked.contains(listed.id.as_str()))
+        {
             if let Some(old) = kept.iter().find(|old| clash(listed, old)) {
                 dropped.push(format!("{}: cannot run beside {}", listed.name, old.name));
             } else {
@@ -272,10 +271,12 @@ impl LaunchList {
         // A mod whose need went is dropped, and that can take another's need with it.
         loop {
             let ids: BTreeSet<&str> = kept.iter().map(|listed| listed.id.as_str()).collect();
-            let Some(at) = kept
-                .iter()
-                .position(|listed| listed.needs.iter().any(|(need, _)| !ids.contains(need.as_str())))
-            else {
+            let Some(at) = kept.iter().position(|listed| {
+                listed
+                    .needs
+                    .iter()
+                    .any(|(need, _)| !ids.contains(need.as_str()))
+            }) else {
                 break;
             };
             let listed = kept.remove(at);
@@ -285,7 +286,10 @@ impl LaunchList {
                 .find(|(need, _)| !ids.contains(need.as_str()))
                 .cloned()
                 .unwrap_or_default();
-            dropped.push(format!("{}: needs {title}, which is not ticked", listed.name));
+            dropped.push(format!(
+                "{}: needs {title}, which is not ticked",
+                listed.name
+            ));
         }
         let mut ticks: Vec<ModTick> = kept
             .iter()
@@ -380,7 +384,9 @@ fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
 
 /// The game's mods database for `folders`, when they say where the `cache` folder is.
 pub(crate) fn mods_database(folders: &GameFolders) -> Option<PathBuf> {
-    folders.cache().map(|cache| cache.join(MODS_DATABASE_FILE_NAME))
+    folders
+        .cache()
+        .map(|cache| cache.join(MODS_DATABASE_FILE_NAME))
 }
 
 /// The IDs the game's mods database has ticked now, sorted; `None` when there is no database
@@ -473,7 +479,10 @@ fn registration(listed: &LaunchMod, mods_root: &str) -> Option<ModRegistration> 
     let xml = masked.as_str();
     let root = xml_scan::first(xml, 0..xml.len(), "Mod")?;
     let id = modinfo::unescape_xml(xml_scan::raw_attribute(xml, &root, "id")?);
-    let version = xml_scan::raw_attribute(xml, &root, "version")?.trim().parse().ok()?;
+    let version = xml_scan::raw_attribute(xml, &root, "version")?
+        .trim()
+        .parse()
+        .ok()?;
     let inner = root.inner.clone();
     let value = |element: &xml_scan::Element| modinfo::unescape_xml(xml_scan::text(xml, element));
     let attribute = |element: &xml_scan::Element, name: &str| {

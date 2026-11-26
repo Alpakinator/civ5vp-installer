@@ -47,7 +47,7 @@ pub const PARCHMENT: Color32 = Color32::from_rgb(0xD6, 0xC9, 0xA4);
 /// Button labels, the wordmark, what is lit under the pointer.
 pub const PARCHMENT_BRIGHT: Color32 = Color32::from_rgb(0xE3, 0xDA, 0xBE);
 /// Secondary text: quiet status lines, activity-log detail.
-pub const PARCHMENT_DIM: Color32 = Color32::from_rgb(0xAC, 0x9F, 0x7C);
+pub const PARCHMENT_DIM: Color32 = Color32::from_rgb(0xC4, 0xBA, 0xA1);
 
 // ── Gold trim ────────────────────────────────────────────────────────────────
 

@@ -822,7 +822,6 @@ fn parse_compare(
     Ok((versions, total))
 }
 
-
 /// Checkout options that write each file as `git` on Windows writes it, whatever this machine
 /// is: the commit's own `.gitattributes` applied, and every other text file with `\r\n` line
 /// ends, as `core.autocrlf = true` - the setting Git for Windows installs with - does.
@@ -839,8 +838,8 @@ fn windows_checkout_options(
     root: &std::path::Path,
 ) -> Result<gix::worktree::state::checkout::Options, String> {
     use gix::filter::plumbing::{eol, pipeline};
-    let isolated = gix::open_opts(root, gix::open::Options::isolated())
-        .map_err(|err| chain(&err))?;
+    let isolated =
+        gix::open_opts(root, gix::open::Options::isolated()).map_err(|err| chain(&err))?;
     let mut options = isolated
         .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
         .map_err(|err| chain(&err))?;

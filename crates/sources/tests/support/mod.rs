@@ -81,8 +81,14 @@ impl UpstreamFixture {
             &repo,
             "files with every line-end rule",
             &[
-                (".gitattributes", "*.lua eol=crlf\n*.sh eol=lf\n*.ico -text\n"),
-                ("(1) Community Patch/(1) Community Patch.modinfo", "<Mod>\n</Mod>\n"),
+                (
+                    ".gitattributes",
+                    "*.lua eol=crlf\n*.sh eol=lf\n*.ico -text\n",
+                ),
+                (
+                    "(1) Community Patch/(1) Community Patch.modinfo",
+                    "<Mod>\n</Mod>\n",
+                ),
                 ("(1) Community Patch/Named.lua", "a\nb\n"),
                 ("(2) Vox Populi/Unnamed.fxsxml", "a\nb\n"),
                 ("(2) Vox Populi/AlreadyWindows.fxsxml", "a\r\nb\r\n"),

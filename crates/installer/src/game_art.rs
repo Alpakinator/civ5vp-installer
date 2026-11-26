@@ -34,6 +34,9 @@ pub struct GameArt {
     /// `45x45BaseFrame`: the main menu's round button with nothing on it, a glass disc in a
     /// gold frame. Its glass is the ground the emblems are engraved on.
     pub bare_disc: Option<egui::ColorImage>,
+    /// The Mods menu's round check (`InstalledPanel.xml`), each state cut to its circle:
+    /// unticked at rest, hovered, pressed and disabled, then the same ticked.
+    pub round_check: Option<[egui::ColorImage; 8]>,
 }
 
 /// The interface archives, latest layer first: Brave New World's, which Vox Populi requires,
@@ -87,8 +90,55 @@ impl GameArt {
             fans,
             icon_frame: sized("IconFrame64.dds", 64),
             bare_disc: sized("45x45BaseFrame.dds", 45),
+            round_check: LAYERS
+                .iter()
+                .find_map(|archive| round_check(&dx9.join(archive))),
         }
     }
+}
+
+/// The round check from one archive, as the Civilopedia cuts it (`civ5_theme_art.py`): each
+/// state at rest from the game's 64 px copy, the others from the rows of its 32 px sheet -
+/// normal, highlighted, pressed, disabled - every one cut to its circle.
+fn round_check(archive: &Path) -> Option<[egui::ColorImage; 8]> {
+    let mut states = Vec::with_capacity(8);
+    for (large, sheet) in [
+        ("IconFrame64CheckOff.dds", "IconFrame32CheckOff.dds"),
+        ("IconFrame64Check.dds", "IconFrame32Check.dds"),
+    ] {
+        let large = picture(archive, large).ok()?;
+        let sheet = picture(archive, sheet).ok()?;
+        if large.size != [64, 64] || sheet.size != [32, 128] {
+            return None;
+        }
+        states.push(circle(&large, [0, 0, 64, 64])?);
+        for row in 1..4 {
+            states.push(circle(&sheet, [0, row * 32, 32, 32])?);
+        }
+    }
+    states.try_into().ok()
+}
+
+/// The part of `image` inside `[x, y, width, height]` that is not clear, which must be round:
+/// a square.
+fn circle(image: &egui::ColorImage, [x, y, width, height]: [usize; 4]) -> Option<egui::ColorImage> {
+    let at = |px: usize, py: usize| image.pixels[py * image.size[0] + px];
+    let seen: Vec<(usize, usize)> = (y..y + height)
+        .flat_map(|py| (x..x + width).map(move |px| (px, py)))
+        .filter(|&(px, py)| at(px, py).a() > 0)
+        .collect();
+    let left = seen.iter().map(|p| p.0).min()?;
+    let right = seen.iter().map(|p| p.0).max()? + 1;
+    let top = seen.iter().map(|p| p.1).min()?;
+    let bottom = seen.iter().map(|p| p.1).max()? + 1;
+    if right - left != bottom - top {
+        return None;
+    }
+    let pixels = (top..bottom)
+        .flat_map(|py| (left..right).map(move |px| (px, py)))
+        .map(|(px, py)| at(px, py))
+        .collect();
+    Some(egui::ColorImage::new([right - left, bottom - top], pixels))
 }
 
 /// One interface texture, decoded, with its index if it has one.

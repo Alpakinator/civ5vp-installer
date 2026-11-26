@@ -6,10 +6,9 @@ use civ5vp_core::{ClaimedFile, ClaimedFolder};
 
 #[test]
 fn every_claimed_folder_and_file_is_named_in_context_md() {
-    let context = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTEXT.md"),
-    )
-    .unwrap();
+    let context =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTEXT.md"))
+            .unwrap();
     // From the Claimed Folders entry to the next term, Sync: the two entries and their notes.
     let start = context
         .find("**Claimed Folders**")

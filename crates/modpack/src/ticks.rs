@@ -30,9 +30,8 @@ pub(crate) fn read(database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryErro
 }
 
 fn ticks_in(connection: &Connection) -> Result<Vec<ModTick>, rusqlite::Error> {
-    let mut statement = connection.prepare(
-        "SELECT lower(ModID), CAST(Version AS INTEGER) FROM Mods WHERE Enabled = 1",
-    )?;
+    let mut statement = connection
+        .prepare("SELECT lower(ModID), CAST(Version AS INTEGER) FROM Mods WHERE Enabled = 1")?;
     let mut ticks = statement
         .query_map([], |row| {
             Ok(ModTick {
@@ -142,7 +141,10 @@ fn scanned_file(mod_: &ModRegistration, root: &str) -> String {
 /// as a signed number.
 fn halves(filetime: u64) -> (i64, i64) {
     let high = i64::try_from(filetime >> 32).unwrap_or(0);
-    #[expect(clippy::cast_possible_truncation, reason = "the low half, as the game stores it")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the low half, as the game stores it"
+    )]
     let low = i64::from(filetime as u32 as i32);
     (high, low)
 }

@@ -50,11 +50,13 @@ fn differences(before: &Snapshot, after: &Snapshot) -> Vec<String> {
         .keys()
         .filter(|path| !after.contains_key(*path))
         .map(|path| format!("- {path}"));
-    let came_or_changed = after.iter().filter_map(|(path, bytes)| match before.get(path) {
-        None => Some(format!("+ {path}")),
-        Some(old) if old != bytes => Some(format!("~ {path}")),
-        Some(_) => None,
-    });
+    let came_or_changed = after
+        .iter()
+        .filter_map(|(path, bytes)| match before.get(path) {
+            None => Some(format!("+ {path}")),
+            Some(old) if old != bytes => Some(format!("~ {path}")),
+            Some(_) => None,
+        });
     went.chain(came_or_changed).collect()
 }
 
@@ -268,8 +270,8 @@ fn configuration() -> impl Strategy<Value = InstallConfiguration> {
         any::<bool>(),
         any::<bool>(),
     )
-        .prop_map(|(flavor, civs, modpack, luajit, silent, intro)| {
-            InstallConfiguration {
+        .prop_map(
+            |(flavor, civs, modpack, luajit, silent, intro)| InstallConfiguration {
                 source: InstallationSource::LocalRepo {
                     path: miniature_repo(),
                 },
@@ -302,8 +304,8 @@ fn configuration() -> impl Strategy<Value = InstallConfiguration> {
                     OpeningMovie::Stock
                 },
                 dll_source: DllSource::ShippedWhenCurrent,
-            }
-        })
+            },
+        )
 }
 
 /// What a real game has before any of the player's files: the three files the installer may

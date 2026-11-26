@@ -43,8 +43,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use civ5vp_core::{
-    BoundaryError, CacheState, LocalizedText, MergeReport, ModRegistration, ModTick, ModpackAssembler,
-    ModpackDatabaseJob, ProgressReporter, TicksWritten,
+    BoundaryError, CacheState, LocalizedText, MergeReport, ModRegistration, ModTick,
+    ModpackAssembler, ModpackDatabaseJob, ProgressReporter, TicksWritten,
 };
 use rusqlite::Connection;
 

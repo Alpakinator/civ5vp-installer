@@ -1265,7 +1265,14 @@ pub(crate) fn check_mods_deployment(
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
 ) -> Vec<String> {
-    match check_data(plan, source.resolved, source.modinfos, work_dir, assembler, progress) {
+    match check_data(
+        plan,
+        source.resolved,
+        source.modinfos,
+        work_dir,
+        assembler,
+        progress,
+    ) {
         Ok(checked) => checked.lines,
         Err(skipped) => {
             progress.heads_up(Stage::Check, skipped);
@@ -1294,7 +1301,9 @@ pub(crate) fn check_data(
     progress: &ProgressReporter,
 ) -> Result<DataChecked, String> {
     let scratch = work_dir.join("data-check");
-    let checked = run_data_check(plan, resolved, modinfos, &scratch, work_dir, assembler, progress);
+    let checked = run_data_check(
+        plan, resolved, modinfos, &scratch, work_dir, assembler, progress,
+    );
     // Hundreds of megabytes of working copies, of no use once read. A failure to remove them
     // is no reason to fail the install: the next check replaces them.
     let _ = tree::remove_if_present(&scratch);

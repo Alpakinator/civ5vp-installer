@@ -55,15 +55,15 @@ fn a_worktree_whose_git_is_a_file_is_followed() {
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().join("real-git-dir");
     fs::create_dir_all(&real).unwrap();
-    fs::write(real.join("HEAD"), "ref: refs/heads/fix-sprintf-s-inlining\n").unwrap();
+    fs::write(
+        real.join("HEAD"),
+        "ref: refs/heads/fix-sprintf-s-inlining\n",
+    )
+    .unwrap();
 
     let tree = dir.path().join("worktree");
     fs::create_dir_all(&tree).unwrap();
-    fs::write(
-        tree.join(".git"),
-        format!("gitdir: {}\n", real.display()),
-    )
-    .unwrap();
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", real.display())).unwrap();
 
     assert_eq!(
         current_ref(&tree),

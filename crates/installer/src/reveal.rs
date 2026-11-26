@@ -79,7 +79,9 @@ pub fn start_game() -> bool {
             true
         }
         Err(error) => {
-            crate::log_detail(&format!("launch: could not open {url} with {program}: {error}"));
+            crate::log_detail(&format!(
+                "launch: could not open {url} with {program}: {error}"
+            ));
             false
         }
     }

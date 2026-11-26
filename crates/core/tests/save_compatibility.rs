@@ -24,9 +24,11 @@ fn a_patch_release_keeps_saves_and_a_minor_release_does_not() {
 /// boundary, not the direction.
 #[test]
 fn downgrading_across_the_line_says_the_same_thing() {
-    assert!(SaveCompatibility::between("Release-5.5.0", "Release-5.4.5")
-        .message()
-        .is_some());
+    assert!(
+        SaveCompatibility::between("Release-5.5.0", "Release-5.4.5")
+            .message()
+            .is_some()
+    );
 }
 
 /// `Release-5.2` is a real tag and has no third component at all. A rule that assumed three
@@ -37,9 +39,11 @@ fn a_two_component_release_tag_still_compares() {
         SaveCompatibility::between("Release-5.2", "Release-5.2.7"),
         SaveCompatibility::Unaffected
     );
-    assert!(SaveCompatibility::between("Release-5.2", "Release-5.3.0")
-        .message()
-        .is_some());
+    assert!(
+        SaveCompatibility::between("Release-5.2", "Release-5.3.0")
+            .message()
+            .is_some()
+    );
 }
 
 /// Unofficial builds are labelled with four components, and their first two still say which
@@ -50,9 +54,11 @@ fn an_unofficial_build_compares_on_its_first_two_numbers() {
         SaveCompatibility::between("Release-5.4.3", "5.4.3.07"),
         SaveCompatibility::Unaffected
     );
-    assert!(SaveCompatibility::between("5.4.3.07", "Release-5.5.0")
-        .message()
-        .is_some());
+    assert!(
+        SaveCompatibility::between("5.4.3.07", "Release-5.5.0")
+            .message()
+            .is_some()
+    );
 }
 
 /// `master`, an arbitrary ref and a Local Repo carry no version. Staying silent there would

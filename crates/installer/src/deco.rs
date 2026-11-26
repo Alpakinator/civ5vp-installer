@@ -29,8 +29,6 @@ pub const RIM_PASS: f32 = 10.0;
 pub const FAN: f32 = 24.0;
 /// The corner radius of every box: panels, buttons, fields.
 const RADIUS: f32 = 6.0;
-/// A checkbox's corner radius: its box is a third the height of a button's.
-const CHECKBOX_RADIUS: f32 = 3.0;
 /// The top bar's height, its rule included.
 pub const TOP_BAR: f32 = 46.0;
 /// The gap between the top bar and the first thing on the page.
@@ -45,6 +43,8 @@ struct Art {
     fans: Option<[egui::TextureHandle; 2]>,
     /// The ring and the glass a card's emblem is drawn with, only ever together.
     emblem: Option<[egui::TextureHandle; 2]>,
+    /// The Mods menu's round check, its eight states (`ROUND_CHECK_ROWS`).
+    check: Option<[egui::TextureHandle; 8]>,
 }
 
 fn art_id() -> egui::Id {
@@ -74,6 +74,13 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
             ctx.load_texture("bare-disc", glass, small),
         ]
     });
+    let check = art.round_check.map(|states| {
+        let mut k = 0;
+        states.map(|state| {
+            k += 1;
+            ctx.load_texture(format!("round-check-{k}"), state, small)
+        })
+    });
     ctx.data_mut(|data| {
         data.insert_temp(
             art_id(),
@@ -81,6 +88,7 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
                 backdrop,
                 fans,
                 emblem,
+                check,
             },
         );
     });
@@ -470,6 +478,18 @@ fn pixel_of(ui: &egui::Ui) -> f32 {
     1.0 / ui.ctx().pixels_per_point()
 }
 
+/// A raised box - a button - as [`rimmed_box`], with the game's shading over its fill, as the
+/// Civilopedia's buttons and drop-downs wear it (2026-11-26): panels, wells and fields stay flat.
+fn shaded_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tones) -> Shape {
+    let ppp = ui.ctx().pixels_per_point();
+    let rect = rect.round_to_pixels(ppp);
+    let outline = rounded(rect, radius, ppp);
+    Shape::Vec(vec![
+        shaded_fill(rect, [radius; 4], fill, true, ppp),
+        rim(&outline, tones, pixel_of(ui)),
+    ])
+}
+
 /// A box: `fill` inside a rim of `tones`, corners rounded to `radius`.
 fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tones) -> Shape {
     let rect = rect.round_to_pixels(ui.ctx().pixels_per_point());
@@ -618,6 +638,36 @@ fn fan(panel: Rect, texture: egui::TextureId, right: bool, ppp: f32) -> Shape {
 /// A section's heading: its name in warm gold over a dark drop a pixel down, with no glow, and a
 /// rule running on from it to the panel's edge, standing on the name's baseline.
 fn section_heading(ui: &mut egui::Ui, caption: &str) {
+    heading_row(ui, caption, None);
+}
+
+/// A panel that folds: closed, only its heading, a ▸ before the name; open, ▾ and what it holds,
+/// as the Civilopedia's folding sections (its home page's categories). The whole heading row
+/// opens and closes it, and brightens under the pointer, as everything clickable there does.
+pub fn fold<R>(
+    ui: &mut egui::Ui,
+    caption: &str,
+    open: &mut bool,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    framed(ui, theme::panel_glass(), Tones::PANEL, true, None, |ui| {
+        if heading_row(ui, caption, Some(*open)).clicked() {
+            *open = !*open;
+            // What follows the heading changes height: lay the page out again now.
+            ui.ctx().request_discard("a section folded or unfolded");
+        }
+        if *open {
+            ui.add_space(4.0);
+            Some(contents(ui))
+        } else {
+            None
+        }
+    })
+}
+
+/// The heading row: [`section_heading`]'s, and with `fold` a marker before the name - pointing
+/// right while folded, down while open - the row a button that says which.
+fn heading_row(ui: &mut egui::Ui, caption: &str, fold: Option<bool>) -> egui::Response {
     let galley = egui::WidgetText::from(
         egui::RichText::new(caption)
             .size(theme::CAPTION_SIZE)
@@ -630,20 +680,75 @@ fn section_heading(ui: &mut egui::Ui, caption: &str) {
         egui::TextStyle::Body,
     );
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(width, galley.size().y), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, caption));
+    let sense = if fold.is_some() {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y), sense);
+    response.widget_info(|| match fold {
+        Some(open) => {
+            egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, open, caption)
+        }
+        None => egui::WidgetInfo::labeled(egui::WidgetType::Label, true, caption),
+    });
     ui.add_space(2.0);
     if !ui.is_rect_visible(rect) {
-        return;
+        return response;
     }
     let painter = ui.painter();
+    // Brightened under the pointer: a quarter more light, as the Civilopedia's clickables.
+    let lit = |colour: Color32| {
+        if fold.is_some() && response.hovered() {
+            let up = |c: u8| (f32::from(c) * 1.25).min(255.0) as u8;
+            Color32::from_rgb(up(colour.r()), up(colour.g()), up(colour.b()))
+        } else {
+            colour
+        }
+    };
+    let marker = if fold.is_some() {
+        0.8 * theme::CAPTION_SIZE
+    } else {
+        0.0
+    };
+    if let Some(open) = fold {
+        // The ▸, turned a quarter down when open: a triangle in the heading's ink.
+        let middle = pos2(
+            rect.left() + 0.3 * theme::CAPTION_SIZE,
+            rect.center().y + 1.0,
+        );
+        let r = 0.24 * theme::CAPTION_SIZE;
+        let points = if open {
+            vec![
+                middle + vec2(-r, -0.6 * r),
+                middle + vec2(r, -0.6 * r),
+                middle + vec2(0.0, 0.9 * r),
+            ]
+        } else {
+            vec![
+                middle + vec2(-0.6 * r, -r),
+                middle + vec2(0.9 * r, 0.0),
+                middle + vec2(-0.6 * r, r),
+            ]
+        };
+        painter.add(Shape::convex_polygon(
+            points.iter().map(|p| *p + vec2(0.0, 1.0)).collect(),
+            Color32::from_black_alpha(160),
+            Stroke::NONE,
+        ));
+        painter.add(Shape::convex_polygon(
+            points,
+            lit(theme::HEADING),
+            Stroke::NONE,
+        ));
+    }
+    let text_at = rect.min + vec2(marker, 0.0);
     painter.galley_with_override_text_color(
-        rect.min + vec2(0.0, 1.0),
+        text_at + vec2(0.0, 1.0),
         galley.clone(),
         Color32::from_black_alpha(160),
     );
-    painter.galley(rect.min, galley.clone(), theme::HEADING);
+    painter.galley_with_override_text_color(text_at, galley.clone(), lit(theme::HEADING));
 
     // The rule: a rim's top tone over its side tone, raised off the baseline by about the
     // height of a lowercase letter's middle.
@@ -654,15 +759,35 @@ fn section_heading(ui: &mut egui::Ui, caption: &str) {
         .and_then(|row| row.row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
         .unwrap_or(galley.size().y * 0.8);
     let y = (rect.top() + baseline - 0.3 * theme::CAPTION_SIZE).round_to_pixels(ppp);
-    let from = rect.left() + galley.size().x + 0.6 * theme::CAPTION_SIZE;
+    let from = rect.left() + marker + galley.size().x + 0.6 * theme::CAPTION_SIZE;
     if from < rect.right() {
         rule(painter, from..=rect.right(), y, 1.0, pixel_of(ui));
     }
+    response
 }
 
 /// The two-row rule a heading runs on with, the hairline divides by, and the top bar stands
 /// on: a rim's top tone over its side tone, `top` its upper edge. `fade` from 1 (solid to
 /// the end) towards 0 is how much of it holds before it fades out towards the right.
+/// A rule of two rows in `rows`' tones, top first, whole across `span`.
+fn rule_rows(
+    painter: &egui::Painter,
+    span: std::ops::RangeInclusive<f32>,
+    top: f32,
+    rows: [Color32; 2],
+    pixel: f32,
+) {
+    let row = 1.0_f32.max(pixel);
+    for (k, colour) in rows.into_iter().enumerate() {
+        let y = top + row * k as f32;
+        painter.rect_filled(
+            Rect::from_min_max(pos2(*span.start(), y), pos2(*span.end(), y + row)),
+            0.0,
+            colour,
+        );
+    }
+}
+
 fn rule(
     painter: &egui::Painter,
     span: std::ops::RangeInclusive<f32>,
@@ -715,7 +840,7 @@ pub fn hairline(ui: &mut egui::Ui) {
 // ── The top bar ──────────────────────────────────────────────────────────────
 
 /// The top bar, the Civilopedia's masthead: page navy see-through to the painting, across the
-/// window's top edge, standing on a rule that fades out towards the right. On it, at the left,
+/// window's top edge, between two whole rules. On it, at the left,
 /// the wordmark - `before`, `emblem` engraved on a hex tile of glass, `after`, as the
 /// Civilopedia's sets its VP - and `corner` at the right.
 pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Option<&str>) {
@@ -726,11 +851,20 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
     let ppp = ui.ctx().pixels_per_point();
     let painter = ui.painter();
     painter.rect_filled(bar, 0.0, theme::chrome_glass());
+    // Equal rules at the top and the foot, whole across the window, the top one turned over
+    // so each has its bright row toward the bar (the Civilopedia's masthead, 2026-11-24/25).
+    rule_rows(
+        painter,
+        bar.left()..=bar.right(),
+        bar.top(),
+        [theme::RIM_SIDE, theme::RIM_TOP],
+        pixel_of(ui),
+    );
     rule(
         painter,
         bar.left()..=bar.right(),
         bar.bottom() - RIM,
-        0.62,
+        1.0,
         pixel_of(ui),
     );
 
@@ -750,7 +884,7 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
     // The words as a nameplate sets them, spaced capitals.
     let before = set(before.to_uppercase(), WORD_SIZE, WORD_TRACKING);
     let after = set(after.to_uppercase(), WORD_SIZE, WORD_TRACKING);
-    let middle = (bar.top() + (bar.height() - RIM) / 2.0).round_to_pixels(ppp);
+    let middle = bar.center().y.round_to_pixels(ppp);
     let tile_radius = TILE_RADIUS;
     let tile_half_width = (tile_radius * HEX_WIDTH_RATIO).round();
 
@@ -922,7 +1056,7 @@ impl Plate {
             theme::RAISED_HOVER
         };
         ui.painter()
-            .set(self.0, rimmed_box(ui, response.rect, RADIUS, fill, tones));
+            .set(self.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
     }
 
     /// The box for a field: sunk into a well, lifted to the panel's tone while it is being
@@ -1008,12 +1142,14 @@ pub fn radio_value<T: PartialEq>(
     label: &str,
 ) -> egui::Response {
     let selected = *current == chosen;
+    let mark_size = ui.spacing().icon_width;
     let mut response = choice(
         ui,
         egui::WidgetType::RadioButton,
         selected,
         label,
-        |painter, mark, tones, ppp| {
+        mark_size,
+        |painter, mark, tones, ppp, _| {
             // A point a pixel above and below the mark, so the tile, narrower than a square
             // of its height, carries the same weight as the checkboxes beside it.
             let outline = hexagon(mark.center(), mark.height() / 2.0 + 1.0);
@@ -1044,27 +1180,47 @@ pub fn radio_value<T: PartialEq>(
 /// The chosen radio's inner tile, centre to point, as a fraction of the mark's height.
 const MARK_RADIUS: f32 = 0.24;
 
-/// A checkbox: a small well in the quiet rim, the panel's rim under the pointer; ticked, a gold
-/// tick.
+/// A checkbox: the game's round check from its Mods menu, as the Civilopedia draws every
+/// checkbox (2026-11-26) - dark glass with a faint tick, bright green with a white one ticked,
+/// lit under the pointer, darker pressed and when it cannot be used - [`CHECK_DIAMETER`] across.
 pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Response {
     let ticked = *checked;
+    let check = art(ui.ctx()).and_then(|art| art.check);
     let mut response = choice(
         ui,
         egui::WidgetType::Checkbox,
         ticked,
         label,
-        |painter, mark, tones, ppp| {
-            let outline = rounded(mark, CHECKBOX_RADIUS, ppp);
-            painter.add(filled(&outline, theme::WELL_NAVY));
-            painter.add(rim(&outline, tones, 1.0 / ppp));
-            if ticked {
-                // The Civilopedia's tick, drawn in a 10-unit box at the mark's centre.
-                let unit = (mark.width() - 2.0 * RIM) / 11.0;
-                let at = |x: f32, y: f32| mark.center() + unit * vec2(x - 5.0, y - 5.0);
-                painter.add(Shape::line(
-                    vec![at(1.5, 5.2), at(4.0, 7.6), at(8.6, 2.4)],
-                    Stroke::new(2.0, theme::GOLD_BRIGHT),
-                ));
+        CHECK_DIAMETER,
+        |painter, mark, tones, ppp, response| {
+            let state = if !response.enabled() {
+                3
+            } else if response.is_pointer_button_down_on() {
+                2
+            } else if response.hovered() {
+                1
+            } else {
+                0
+            } + if ticked { 4 } else { 0 };
+            match &check {
+                Some(states) => {
+                    painter.image(
+                        states[state].id(),
+                        mark,
+                        Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                None => {
+                    painter.add(drawn_check(mark, state, 1.0 / ppp));
+                }
+            }
+            if tones == Tones::FOCUS {
+                painter.circle_stroke(
+                    mark.center(),
+                    mark.width() / 2.0 + 2.0,
+                    Stroke::new(2.0, Tones::FOCUS.top),
+                );
             }
         },
     );
@@ -1075,6 +1231,78 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Res
     response
 }
 
+/// A checkbox's circle across: the Civilopedia's, an entry chip's ring.
+pub const CHECK_DIAMETER: f32 = 30.0;
+
+/// The round check's glass, top to foot, at these heights as shares of its radius from the
+/// centre, in each of its eight states (unticked at rest, lit, pressed, disabled; then ticked):
+/// sampled from the game's art, for drawing it without.
+const CHECK_GLASS_HEIGHTS: [f32; 5] = [-0.79, -0.48, -0.16, 0.48, 0.79];
+const CHECK_GLASS: [[u32; 5]; 4] = [
+    [0x748E71, 0x476544, 0x274425, 0x12312A, 0x092D4A],
+    [0x8CC981, 0x519D49, 0x2D8020, 0x176023, 0x1B5721],
+    [0x8DA487, 0x4B6A48, 0x244520, 0x092C27, 0x112821],
+    [0xBFFF92, 0x72F554, 0x45E61A, 0x43CC1D, 0x3FCC26],
+];
+const CHECK_GLASS_TICKED: [u32; 5] = [0xBAFFAB, 0x78FF69, 0x5CED43, 0x5FD74E, 0x2B9B4E];
+/// The ring's hole, as a share of its outer radius.
+const CHECK_HOLE: f32 = 0.84;
+
+/// The round check drawn in code, in `state` (as [`checkbox`] numbers them), filling `mark`:
+/// the gold ring the emblem's drawn ring is, round glass of the state's tones, and its tick.
+fn drawn_check(mark: Rect, state: usize, pixel: f32) -> Shape {
+    let rgb = |hex: u32| Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    // The game's states share their art: pressed ticked is lit unticked, disabled is disabled.
+    let (glass, tick) = match state {
+        0 => (CHECK_GLASS[0], 0x303737),
+        1 | 2 | 6 => (CHECK_GLASS[1], 0x798266),
+        3 | 7 => (CHECK_GLASS[2], 0x313738),
+        4 => (CHECK_GLASS_TICKED, 0xF5FFC7),
+        _ => (CHECK_GLASS[3], 0xF7FDBE),
+    };
+    let centre = mark.center();
+    let outer = mark.width() / 2.0;
+    let hole = outer * CHECK_HOLE;
+    let tone = |at: Pos2, _: f32| {
+        let down = (at.y - centre.y) / hole;
+        let stops: Vec<(f32, Color32)> = CHECK_GLASS_HEIGHTS
+            .iter()
+            .zip(glass)
+            .map(|(height, hex)| (*height, rgb(hex)))
+            .collect();
+        stops
+            .windows(2)
+            .find(|pair| down <= pair[1].0)
+            .map_or(stops[4].1, |pair| {
+                lerp(
+                    pair[0].1,
+                    pair[1].1,
+                    ((down - pair[0].0) / (pair[1].0 - pair[0].0)).clamp(0.0, 1.0),
+                )
+            })
+    };
+    let mut mesh = egui::Mesh::default();
+    let rings = 10;
+    for ring in 0..rings {
+        ring_band(
+            &mut mesh,
+            centre,
+            hole * ring as f32 / rings as f32,
+            hole * (ring + 1) as f32 / rings as f32,
+            &tone,
+        );
+    }
+    let at = |x: f32, y: f32| centre + outer * vec2(x, y);
+    Shape::Vec(vec![
+        Shape::mesh(mesh),
+        drawn_ring(centre, outer, hole, Color32::WHITE, pixel),
+        Shape::line(
+            vec![at(-0.45, 0.02), at(-0.13, 0.33), at(0.47, -0.36)],
+            Stroke::new(outer * 0.2, rgb(tick)),
+        ),
+    ])
+}
+
 /// A choice mark with its label: lays the two out as egui lays out its own, reports itself to
 /// AccessKit as `kind`, and leaves the mark to `paint`, given a square on whole pixels and
 /// the rim its state calls for.
@@ -1083,9 +1311,9 @@ fn choice(
     kind: egui::WidgetType,
     selected: bool,
     label: &str,
-    paint: impl FnOnce(&egui::Painter, Rect, Tones, f32),
+    mark_size: f32,
+    paint: impl FnOnce(&egui::Painter, Rect, Tones, f32, &egui::Response),
 ) -> egui::Response {
-    let mark_size = ui.spacing().icon_width;
     let gap = ui.spacing().icon_spacing;
     let galley = egui::WidgetText::from(label).into_galley(
         ui,
@@ -1117,7 +1345,7 @@ fn choice(
             tones if tones == Tones::LIT => Tones::PANEL,
             tones => tones,
         };
-        paint(ui.painter(), mark, tones, ppp);
+        paint(ui.painter(), mark, tones, ppp, &response);
         ui.painter().galley(
             pos2(
                 rect.left() + mark_size + gap,
@@ -1225,7 +1453,7 @@ pub fn emblem_dropdown<T: PartialEq + Clone>(
         } else {
             theme::PARCHMENT_DIM
         };
-        let ring = card(ui, rect, fill, tones, false);
+        let ring = card(ui, rect, fill, tones, true);
         if let (Some(choice), Some((label, note))) = (choices.get(chosen), texts.get(chosen)) {
             emblem(ui, ring, 1.0, choice.emblem);
             card_words(ui, ring, label, note.as_ref(), ink);

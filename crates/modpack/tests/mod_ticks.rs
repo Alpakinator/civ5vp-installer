@@ -98,11 +98,17 @@ fn from_nothing_each_ticked_mod_is_written_whole() {
     assert_eq!(written.ticked, [tick(CP, 152)]);
     assert_eq!(written.registered, [tick(CP, 152)]);
     assert_eq!(
-        query::<String>(&database, "SELECT Version || ' ' || typeof(Version) FROM Mods"),
+        query::<String>(
+            &database,
+            "SELECT Version || ' ' || typeof(Version) FROM Mods"
+        ),
         ["152 text"]
     );
     assert_eq!(
-        query::<String>(&database, "SELECT EvaluatedPath FROM ModFiles ORDER BY Path"),
+        query::<String>(
+            &database,
+            "SELECT EvaluatedPath FROM ModFiles ORDER BY Path"
+        ),
         [
             format!("{ROOT}\\(1) Community Patch\\(1) Community Patch (v 152).modinfo"),
             format!("{ROOT}\\(1) Community Patch\\Core Files/Core.lua"),
@@ -119,14 +125,26 @@ fn from_nothing_each_ticked_mod_is_written_whole() {
             i64::from(TIME as u32 as i32)
         )]
     );
-    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModActions"), [1]);
-    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModEntryPoints"), [1]);
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ModActions"),
+        [1]
+    );
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ModEntryPoints"),
+        [1]
+    );
     // Without it the game takes the file for a new one and unticks everything (ticket 19, G1).
     assert_eq!(
-        query::<String>(&database, "SELECT Name || '=' || Value FROM ModSystemSettings"),
+        query::<String>(
+            &database,
+            "SELECT Name || '=' || Value FROM ModSystemSettings"
+        ),
         ["Version=14"]
     );
-    assert_eq!(query::<i64>(&database, "SELECT Type FROM ModRelationships"), [-1]);
+    assert_eq!(
+        query::<i64>(&database, "SELECT Type FROM ModRelationships"),
+        [-1]
+    );
 }
 
 /// A mod whose scan the game keeps gets only its tick: its rows stay the game's, byte for
@@ -138,11 +156,16 @@ fn a_kept_scan_gets_only_its_tick() {
     let assembler = SqliteModpackAssembler::new();
     let cp = registration(CP, 152, "(1) Community Patch");
     let vp = registration(VP, 17, "(2) Vox Populi");
-    assembler.write_mod_ticks(&database, &[cp.clone(), vp]).unwrap();
+    assembler
+        .write_mod_ticks(&database, &[cp.clone(), vp])
+        .unwrap();
     // The game's own row, worded its way - which the tick must not rewrite.
     let connection = Connection::open(&database).unwrap();
     connection
-        .execute("UPDATE ModProperties SET Value = 'as the game wrote it'", [])
+        .execute(
+            "UPDATE ModProperties SET Value = 'as the game wrote it'",
+            [],
+        )
         .unwrap();
     drop(connection);
 
@@ -173,9 +196,18 @@ fn a_changed_modinfo_is_written_whole_again() {
 
     assert_eq!(written.registered, [tick(CP, 152)]);
     assert_eq!(query::<i64>(&database, "SELECT count(*) FROM Mods"), [1]);
-    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModFiles"), [2]);
-    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ModActions"), [1]);
-    assert_eq!(query::<i64>(&database, "SELECT count(*) FROM ScannedFiles"), [1]);
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ModFiles"),
+        [2]
+    );
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ModActions"),
+        [1]
+    );
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ScannedFiles"),
+        [1]
+    );
 }
 
 /// The game compares paths exactly, and on Windows its spelling of the MODS folder can differ

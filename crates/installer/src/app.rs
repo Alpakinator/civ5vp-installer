@@ -56,8 +56,6 @@ const PAGE_WIDTH: f32 = 860.0;
 
 const MIN_ACTIVITY_LINES: f32 = 5.0;
 
-
-
 /// Presentation state, not domain state - deliberately not public.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Status {
@@ -694,7 +692,12 @@ impl InstallerApp {
             launch_list: placeholder::preview_launch_list(),
             launch_listed: None,
             launch_stated: true,
-            launch_picks: Some(placeholder::PREVIEW_LAUNCH_PICKS.iter().map(|id| (*id).to_owned()).collect()),
+            launch_picks: Some(
+                placeholder::PREVIEW_LAUNCH_PICKS
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .collect(),
+            ),
             // A picture never looks at the machine's processes.
             game_running: false,
             game_checked: Some(Instant::now()),
@@ -759,7 +762,7 @@ impl InstallerApp {
                                (3a) VP - EUI Compatibility Files, (4a) Squads for VP, VPUI, \
                                UI_bc1.";
                 app.status = Status::Installed {
-                    summary: summary.to_owned(),
+                    summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: Vec::new(),
                 };
                 app.activity = vec![
@@ -774,7 +777,7 @@ impl InstallerApp {
                 let summary = "Installed (1) Community Patch, (2) Vox Populi, (4a) Squads for VP, \
                                VPUI.";
                 app.status = Status::Installed {
-                    summary: summary.to_owned(),
+                    summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: vec![PREVIEW_FINDING.to_owned()],
                 };
                 app.activity = vec![
@@ -1002,9 +1005,19 @@ impl InstallerApp {
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
         ui.add_enabled_ui(!forced, |ui| {
             ui.horizontal(|ui| {
-                deco::radio_value(ui, &mut self.install_mode, InstallMode::Mods, MODS_MENU_CHOICE);
+                deco::radio_value(
+                    ui,
+                    &mut self.install_mode,
+                    InstallMode::Mods,
+                    MODS_MENU_CHOICE,
+                );
                 ui.add_space(24.0);
-                deco::radio_value(ui, &mut self.install_mode, InstallMode::Modpack, MODPACK_CHOICE);
+                deco::radio_value(
+                    ui,
+                    &mut self.install_mode,
+                    InstallMode::Modpack,
+                    MODPACK_CHOICE,
+                );
             });
         });
         let says = match self.install_mode {
@@ -1021,7 +1034,11 @@ impl InstallerApp {
                  multiplayer, ready to share. Your MODS folder stays as it is."
             }
         };
-        ui.label(egui::RichText::new(says).small().color(theme::PARCHMENT_DIM));
+        ui.label(
+            egui::RichText::new(says)
+                .small()
+                .color(theme::PARCHMENT_DIM),
+        );
         let changed = self.install_mode != before;
         if changed {
             // The button and the list below follow the choice: draw them again now.
@@ -1216,20 +1233,9 @@ impl InstallerApp {
                     validation_notice(ui, validation);
                 }
             }
-            Status::Checked(report) => {
-                ui.add_space(4.0);
-                let colour = if report.is_clean() {
-                    theme::LAUREL
-                } else {
-                    theme::GOLD_BRIGHT
-                };
-                let shown = ui.label(egui::RichText::new(line).color(colour));
-                if std::mem::take(&mut self.reveal_result) {
-                    shown.scroll_to_me(Some(egui::Align::TOP));
-                }
-                ui.add_space(4.0);
-                check_report(ui, report);
-            }
+            // A developer's report, with the developer's controls (`developer_section`): the
+            // card stays the player's.
+            Status::Checked(_) => {}
             Status::Failed { .. } => {
                 ui.add_space(4.0);
                 deco::notice(ui, theme::EMBER, |ui| {
@@ -1250,7 +1256,7 @@ impl InstallerApp {
         let modpack = self.install_mode == InstallMode::Modpack;
         let mods: Vec<civ5vp_core::LaunchMod> = self.launch_list.own_mods().cloned().collect();
         let heading = if modpack {
-            "Your mods to build in"
+            "In the modpack"
         } else {
             "Your mods"
         };
@@ -1323,45 +1329,42 @@ impl InstallerApp {
     /// the installer's storage. Folded until asked for.
     fn more_options(&mut self, ui: &mut egui::Ui) {
         let mut chosen = false;
-        let header = egui::CollapsingHeader::new("More options")
-            .open(Some(self.more_open))
-            .show(ui, |ui| {
-                if self.source_choice == SourceChoice::GitHub {
-                    ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
-                        ui.label(egui::RichText::new("Which version").color(theme::GOLD_BRIGHT));
-                        chosen |= self.version_picker(ui);
-                        self.save_compatibility_banner(ui);
-                    });
-                    ui.add_space(6.0);
-                }
-                ui.label(egui::RichText::new("Options").color(theme::GOLD_BRIGHT));
-                chosen |= self.game_options(ui);
-                ui.add_space(6.0);
-                if self.resolved.is_ok() {
-                    self.game_folders_panel(ui);
-                    ui.add_space(6.0);
-                }
-                let busy = self.busy();
-                ui.horizontal(|ui| {
-                    if deco::button(ui, self.can_install(), egui::Button::new("Install again"))
-                        .on_hover_text("Installs the choices above again, as they are.")
-                        .clicked()
-                    {
-                        self.start_install();
-                    }
-                    if deco::button(ui, !busy, egui::Button::new("Uninstall"))
-                        .on_hover_text("Removes everything the installer put in the game.")
-                        .clicked()
-                    {
-                        self.start_uninstall();
-                    }
+        let mut open = self.more_open;
+        deco::fold(ui, "More options", &mut open, |ui| {
+            if self.source_choice == SourceChoice::GitHub {
+                ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
+                    ui.label(egui::RichText::new("Which version").color(theme::GOLD_BRIGHT));
+                    chosen |= self.version_picker(ui);
+                    self.save_compatibility_banner(ui);
                 });
                 ui.add_space(6.0);
-                deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+            }
+            ui.label(egui::RichText::new("Options").color(theme::GOLD_BRIGHT));
+            chosen |= self.game_options(ui);
+            ui.add_space(6.0);
+            if self.resolved.is_ok() {
+                self.game_folders_panel(ui);
+                ui.add_space(6.0);
+            }
+            let busy = self.busy();
+            ui.horizontal(|ui| {
+                if deco::button(ui, self.can_install(), egui::Button::new("Install again"))
+                    .on_hover_text("Installs the choices above again, as they are.")
+                    .clicked()
+                {
+                    self.start_install();
+                }
+                if deco::button(ui, !busy, egui::Button::new("Uninstall"))
+                    .on_hover_text("Removes everything the installer put in the game.")
+                    .clicked()
+                {
+                    self.start_uninstall();
+                }
             });
-        if header.header_response.clicked() {
-            self.more_open = !self.more_open;
-        }
+            ui.add_space(6.0);
+            deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+        });
+        self.more_open = open;
         if chosen {
             // The card above says what the choice costs and what the button does: draw it
             // again now rather than when the mouse next moves.
@@ -1402,13 +1405,12 @@ impl InstallerApp {
         // *not* do: ADR-0006 measured the claim, and Vox Populi's AI turn time is native
         // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
         // the player only finds out about after a two-hour game.
-        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine")
-            .on_hover_text(
-                "Replaces the game's Lua engine with LuaJIT. Map generation and the \
+        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine").on_hover_text(
+            "Replaces the game's Lua engine with LuaJIT. Map generation and the \
                  interface get faster; AI turn times are decided by the mod's C++ code \
                  and will not change. Your original file is saved, and put back if you \
                  clear this box or uninstall. Some older Lua mods do not work with it.",
-            );
+        );
         if engine.changed() {
             chosen = true;
         }
@@ -1532,78 +1534,97 @@ impl InstallerApp {
         let mut chosen = false;
         let mut browse = false;
         let mut check = false;
-        let header = egui::CollapsingHeader::new("For mod developers")
-            .open(Some(self.developer_open))
-            .show(ui, |ui| {
-                let mut own = self.source_choice == SourceChoice::OwnCheckout;
-                if deco::checkbox(ui, &mut own, "Install from my own Community-Patch-DLL checkout")
+        let mut open = self.developer_open;
+        deco::fold(ui, "For mod developers", &mut open, |ui| {
+            let mut own = self.source_choice == SourceChoice::OwnCheckout;
+            if deco::checkbox(
+                ui,
+                &mut own,
+                "Install from my own Community-Patch-DLL checkout",
+            )
+            .changed()
+            {
+                self.source_choice = if own {
+                    SourceChoice::OwnCheckout
+                } else {
+                    SourceChoice::GitHub
+                };
+                chosen = true;
+            }
+            if !own {
+                return;
+            }
+            ui.add_space(4.0);
+            let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
+            chosen |= row.edited;
+            browse = row.browse;
+            if row.open {
+                crate::reveal::folder(Path::new(self.source_folder.trim()));
+            }
+            self.checkout_ref_line(ui);
+            ui.add_space(4.0);
+            if self.dev_mode() {
+                let mut debug = self.build_configuration == BuildConfiguration::Debug;
+                if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
                     .changed()
                 {
-                    self.source_choice = if own {
-                        SourceChoice::OwnCheckout
+                    self.build_configuration = if debug {
+                        BuildConfiguration::Debug
                     } else {
-                        SourceChoice::GitHub
+                        BuildConfiguration::Release
                     };
                     chosen = true;
                 }
-                if !own {
-                    return;
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let enabled = !self.busy() && !self.source_folder.trim().is_empty();
+                let why = match self.status {
+                    Status::Installing => "Wait for the install to finish.",
+                    Status::Checking => "Already checking.",
+                    _ => "Pick your checkout's folder first.",
+                };
+                if deco::button(
+                    ui,
+                    enabled && self.can_install(),
+                    egui::Button::new("Install from the checkout"),
+                )
+                .on_disabled_hover_text(why)
+                .clicked()
+                {
+                    self.start_install();
                 }
-                ui.add_space(4.0);
-                let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
-                chosen |= row.edited;
-                browse = row.browse;
-                if row.open {
-                    crate::reveal::folder(Path::new(self.source_folder.trim()));
+                if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
+                    .on_disabled_hover_text(why)
+                    .clicked()
+                {
+                    check = true;
                 }
-                self.checkout_ref_line(ui);
-                ui.add_space(4.0);
-                if self.dev_mode() {
-                    let mut debug = self.build_configuration == BuildConfiguration::Debug;
-                    if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
-                        .changed()
-                    {
-                        self.build_configuration = if debug {
-                            BuildConfiguration::Debug
-                        } else {
-                            BuildConfiguration::Release
-                        };
-                        chosen = true;
-                    }
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let enabled = !self.busy() && !self.source_folder.trim().is_empty();
-                    let why = match self.status {
-                        Status::Installing => "Wait for the install to finish.",
-                        Status::Checking => "Already checking.",
-                        _ => "Pick your checkout's folder first.",
-                    };
-                    if deco::button(ui, enabled && self.can_install(), egui::Button::new("Install from the checkout"))
-                        .on_disabled_hover_text(why)
-                        .clicked()
-                    {
-                        self.start_install();
-                    }
-                    if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
-                        .on_disabled_hover_text(why)
-                        .clicked()
-                    {
-                        check = true;
-                    }
-                });
-                ui.label(
-                    egui::RichText::new(
-                        "Check runs the game's database check, and holds each .modinfo against \
-                         its .civ5proj. It changes nothing.",
-                    )
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-                );
             });
-        if header.header_response.clicked() {
-            self.developer_open = !self.developer_open;
-        }
+            ui.label(
+                egui::RichText::new(
+                    "Check runs the game's database check, and holds each .modinfo against \
+                         its .civ5proj. It changes nothing.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+            if let Status::Checked(report) = &self.status {
+                ui.add_space(6.0);
+                let colour = if report.is_clean() {
+                    theme::LAUREL
+                } else {
+                    theme::GOLD_BRIGHT
+                };
+                let shown = ui.label(egui::RichText::new(self.status_line()).color(colour));
+                if std::mem::take(&mut self.reveal_result) {
+                    shown.scroll_to_me(Some(egui::Align::TOP));
+                }
+                ui.add_space(4.0);
+                check_report(ui, report);
+            }
+        });
+        self.developer_open = open;
         if chosen {
             ui.ctx().request_discard("the card follows the source");
             if self.resolved.is_ok() {
@@ -1625,9 +1646,10 @@ impl InstallerApp {
             return stated.clone();
         }
         let configuration = self.configuration();
-        let fresh = self.deployment.as_ref().is_some_and(|(asked, _, when)| {
-            *asked == configuration && when.elapsed() < GAME_POLL
-        });
+        let fresh = self
+            .deployment
+            .as_ref()
+            .is_some_and(|(asked, _, when)| *asked == configuration && when.elapsed() < GAME_POLL);
         if !fresh {
             let state = match &self.resolved {
                 Ok(folders) => self.core.deployment_state(&configuration, folders),
@@ -1635,11 +1657,10 @@ impl InstallerApp {
             };
             self.deployment = Some((configuration, state, Instant::now()));
         }
-        self.deployment
-            .as_ref()
-            .map_or(civ5vp_core::DeploymentState::NotInstalled, |(_, state, _)| {
-                state.clone()
-            })
+        self.deployment.as_ref().map_or(
+            civ5vp_core::DeploymentState::NotInstalled,
+            |(_, state, _)| state.clone(),
+        )
     }
 
     /// Show a [`egui::ScrollArea`] whose wheel events stop at its own edge.
@@ -2579,6 +2600,14 @@ impl InstallerApp {
             }
         };
 
+        // Said as a player would: what is now in the game, not its folders - those the
+        // Activity log lists, as the install reports them.
+        let headline = match (configuration.install_mode, configuration.flavor) {
+            (InstallMode::Modpack, _) => "Done: the modpack is built.",
+            (_, Flavor::VoxPopuli { .. }) => "Done: Vox Populi is installed.",
+            (_, Flavor::CommunityPatch) => "Done: the Community Patch is installed.",
+            (_, Flavor::OwnModsOnly) => "Done: the modpack is built.",
+        };
         let (progress_sender, progress) = channel();
         let (result_sender, result) = channel();
         let core = Arc::clone(&self.core);
@@ -2590,8 +2619,9 @@ impl InstallerApp {
                     .iter()
                     .map(|folder| folder.label())
                     .collect();
+                crate::log_detail(&format!("Installed {}.", names.join(", ")));
                 Finished::Run {
-                    summary: format!("Installed {}.", names.join(", ")),
+                    summary: headline.to_owned(),
                     mods_to_tick: outcome.mods_to_tick(),
                     validation: outcome.validation,
                 }
@@ -2640,9 +2670,7 @@ impl InstallerApp {
         let core = Arc::clone(&self.core);
         std::thread::spawn(move || {
             let reporter = ProgressReporter::to_channel(progress_sender);
-            let finished = core
-                .check_local_repo(&plan, &reporter)
-                .map(Finished::Check);
+            let finished = core.check_local_repo(&plan, &reporter).map(Finished::Check);
             let _ = result_sender.send(finished);
         });
 
@@ -3306,8 +3334,14 @@ fn preview_check() -> civ5vp_core::RepoCheck {
         data: DataCheck::Checked(vec![DataFinding {
             line: PREVIEW_FINDING.to_owned(),
             written_at: vec![
-                at("(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml", 191),
-                at("(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml", 1577),
+                at(
+                    "(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml",
+                    191,
+                ),
+                at(
+                    "(2) Vox Populi/Database Changes/City/Buildings/NewBuildings.xml",
+                    1577,
+                ),
             ],
             near_misses: vec![NearMiss {
                 name: "TXT_KEY_BUILDING_MASTER_SHIPWRIGHTE".to_owned(),

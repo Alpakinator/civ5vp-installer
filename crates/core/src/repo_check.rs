@@ -157,7 +157,9 @@ pub(crate) fn modinfo_drift(
         let text = String::from_utf8_lossy(&committed);
         let exists = |relative: &str| crate::modinfo::resolve_case_insensitive(&folder, relative);
         let missing = match crate::completion::complete(&committed, &project, &exists) {
-            Ok(completion) => completion.map(|completion| completion.added).unwrap_or_default(),
+            Ok(completion) => completion
+                .map(|completion| completion.added)
+                .unwrap_or_default(),
             Err(why) => {
                 progress.heads_up(
                     Stage::Check,

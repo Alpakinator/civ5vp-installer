@@ -18,7 +18,7 @@ gold is a line colour, not a fill.
 
 ## Game art
 
-Four pieces of the skin are the game's, read at runtime from the player's own installation and
+Five pieces of the skin are the game's, read at runtime from the player's own installation and
 never shipped (`game_art.rs`, ADR-0012):
 
 - **The backdrop**: the base game's main-menu painting, `CivilzationVAtlas.dds` in
@@ -32,12 +32,18 @@ never shipped (`game_art.rs`, ADR-0012):
   Civilopedia's cards draw their icons in (its `frame-64.png`).
 - **The glass**: `45x45BaseFrame.dds`, the main menu's round button with nothing on it, whose
   glass disc the Civilopedia's link buttons engrave their logos on.
+- **The round check**: the Mods menu's enable toggle (`InstalledPanel.xml`),
+  `IconFrame32CheckOff.dds` and `IconFrame32Check.dds`, each four 32 px rows - normal,
+  highlighted, pressed, disabled - with the normal ones from the 64 px copies
+  (`IconFrame64CheckOff.dds`, `IconFrame64Check.dds`). Every state is cut to its circle, as the
+  Civilopedia's `check.png` is.
 
-The ring and the glass come from the latest layer that has them (Brave New World's, then Gods &
+The ring, the glass and the round check come from the latest layer that has them (Brave New World's, then Gods &
 Kings', then the base game's), and only at their own size: their geometry is measured once, below.
 
 Without a readable game (no game folder yet, a damaged archive), the page is plain Page navy,
-panels have no fans, and the emblem's ring and glass are drawn in code to the same measure.
+panels have no fans, and the emblem's ring and glass and the round check are drawn in code to
+the same measure.
 Everything else is unchanged, so the skin never depends on the art.
 
 ## Palette
@@ -50,7 +56,7 @@ Everything else is unchanged, so the skin never depends on the art.
 | Panel navy   | `#152638` | Panels, at 92%: see-through to the painting. Opaque for what floats over the page - dropdown lists, the file browser. |
 | Raised navy  | `#1C3350` | Buttons at rest. |
 | Raised hover | `#234068` | A button hovered, pressed or open. |
-| Well navy    | `#0A1420` | Sunken: text fields, checkboxes, radio buttons, the progress trough. |
+| Well navy    | `#0A1420` | Sunken: text fields, radio buttons, the progress trough. |
 
 The 92% is the Civilopedia owner's, chosen from 80 to 95 in steps of one.
 
@@ -60,7 +66,7 @@ The 92% is the Civilopedia owner's, chosen from 80 to 95 in steps of one.
 | ---------------- | --------- | ---- |
 | Parchment        | `#D6C9A4` | Body text. |
 | Parchment bright | `#E3DABE` | Button labels, the wordmark. |
-| Parchment dim    | `#AC9F7C` | Secondary text, the version, fine print. |
+| Parchment dim    | `#C4BAA1` | Secondary text, the version, fine print. The Civilopedia's, lightened from `#AC9F7C` (2026-11-25) to be easier on the eyes at small sizes. |
 | Heading          | `#F8E7B0` | Section headings. Its glow tone, `#E7B450`, is kept for the faint glow round a chosen radio's pearl. |
 
 Parchment and Parchment bright are the Civilopedia's `#E6D8B0` and `#F4EACC` at 93% (owner,
@@ -71,7 +77,7 @@ brightest text on the page and stands apart from what it heads.
 
 | Name        | Hex       | Role |
 | ----------- | --------- | ---- |
-| Gold bright | `#E7C565` | A radio's pearl, a checkbox's tick, the progress fill's top, the chosen dropdown line. |
+| Gold bright | `#E7C565` | A radio's pearl, the progress fill's top, the chosen dropdown line. |
 | Gold        | `#C3963C` | The hatched stripes. |
 | Gold dark   | `#7E6226` | The progress fill's foot; text selection. |
 
@@ -84,9 +90,9 @@ straight above. A box under 20 px tall passes over half its height instead.
 | Strength | Top       | Side      | Bottom    | Used for |
 | -------- | --------- | --------- | --------- | -------- |
 | Panel    | `#C2A66B` | `#8A6F42` | `#5A4422` | Panels, buttons and fields at rest, the hex tile, the progress trough. |
-| Quiet    | `#857350` | `#64553A` | `#463A28` | Checkboxes and radio buttons at rest; anything disabled. |
-| Lit      | `#D9BF84` | as Panel  | as Panel  | Hovered, pressed or open. A checkbox or radio takes the Panel rim instead. |
-| Focus    | `#EAD29A` | `#B4955A` | as Panel  | Keyboard focus, in place of an outline. |
+| Quiet    | `#857350` | `#64553A` | `#463A28` | Radio buttons at rest; anything disabled. |
+| Lit      | `#D9BF84` | as Panel  | as Panel  | Hovered, pressed or open. A radio takes the Panel rim instead. |
+| Focus    | `#EAD29A` | `#B4955A` | as Panel  | Keyboard focus, in place of an outline; round a checkbox, a 2 px ring 2 px out in its top tone. |
 
 Two strengths, so the eye lands on the content and on what is active rather than on a grid of
 equal outlines.
@@ -130,7 +136,7 @@ behind it; on plain navy it needs none.
 ## Shapes
 
 - **Corners**: every box is rounded to 6 px - panels, buttons, fields, the progress trough, and
-  the boxes egui draws itself (dropdown rows, the file browser). A checkbox is rounded to 3 px.
+  the boxes egui draws itself (dropdown rows, the file browser). A checkbox is round.
 - **Rim**: 2 px, lying just inside the shape's outline, with a one-physical-pixel feather either
   side. Each point is the tone its height gives it, so the rim is the same at any size.
 - **Fill**: inside the rim and no further, so a see-through fill never darkens the rim.
@@ -140,8 +146,10 @@ behind it; on plain navy it needs none.
 ## Components
 
 **Top bar.** The Civilopedia's masthead: 46 px across the window's top edge, Page navy at 92%,
-staying put while the page scrolls under it. It stands on a rule (below) that holds solid for
-62% of the width and then fades out to the right. On the window's centre, the wordmark:
+staying put while the page scrolls under it. A rule (below) runs whole across it at the top and
+at the foot, the top one turned over so each has its bright row toward the bar, and its
+contents sit centred between them (the Civilopedia, 2026-11-24 and 25: the rule no longer fades
+out, and the bar has a rule at its top too). On the window's centre, the wordmark:
 "CIVILIZATION 5", the hex tile with the emblem, "INSTALLER", 7 px between word and tile - set
 the way the Civilopedia's logo sets its VP inside the word. The tile is the dropdown's emblem cut
 to the map tile's shape (owner, 2026-11-19): in the Panel rim, the glass of the emblem (The
@@ -157,20 +165,42 @@ the rim lies over its outer edge. An optional section heading at the top.
 **Section heading.** The name in Heading style, then a rule running on from it, 0.6 em after the
 name, to the panel's inner edge, its top 0.3 em above the name's baseline.
 
+**Folding panel.** A panel whose section heading opens and closes it, as the Civilopedia's
+folding sections (its home page's categories): a triangle 0.8 em wide before the name, pointing
+right while folded and down while open, in the heading's ink over the same dark drop. Folded,
+the panel is only its heading. The whole heading row is the button, and under the pointer the
+heading brightens by a quarter, as everything clickable in the Civilopedia brightens (the warm
+glow belongs to titles). To a screen reader it is a collapsing header, expanded or not.
+
 **Rule.** Two 1 px rows: the Panel rim's top tone over its side tone. The heading's rule, the
 divider inside a panel, and the top bar's foot.
 
 **Button.** Raised navy in the Panel rim, Button-style label. Hovered or pressed: Raised hover in
 the Lit rim. Keyboard focus: the Focus rim. Disabled: Panel navy in the Quiet rim, label
-Parchment dim.
+Parchment dim. In every state it wears the game's box shading (the emblem dropdown's
+*Shading*, below), as every raised box in the Civilopedia does since 2026-11-26: buttons and
+dropdowns are raised; panels, wells and fields stay flat.
 
 **Text field.** Well navy in the Panel rim. While typed in, the fill lifts to Panel navy.
 
-**Checkbox.** A Well navy box rounded to 3 px in the Quiet rim; Panel rim under the pointer.
-Ticked: the Civilopedia's tick, 2 px Gold bright.
+**Checkbox.** The game's round check from its Mods menu (Game art), 30 px across - an entry
+chip's ring in the Civilopedia (2026-11-26). Unticked, dark glass with a faint grey tick;
+ticked, bright green glass with a cream-white tick; each lighter under the pointer, darker
+pressed, and darkest when it cannot be used, in the game's own art for each. The label follows
+it as any choice's does.
+
+- *Drawn in code*, without the game's art: the emblem's drawn ring, its hole 0.84 of its
+  radius, round glass shaded top to foot in the art's own tones at -0.79, -0.48, -0.16, 0.48
+  and 0.79 radii from the centre - unticked `#748E71` `#476544` `#274425` `#12312A` `#092D4A`;
+  lit or pressed `#8CC981` `#519D49` `#2D8020` `#176023` `#1B5721`; disabled `#8DA487`
+  `#4B6A48` `#244520` `#092C27` `#112821`; ticked `#BAFFAB` `#78FF69` `#5CED43` `#5FD74E`
+  `#2B9B4E`, lit `#BFFF92` `#72F554` `#45E61A` `#43CC1D` `#3FCC26` - and a tick a fifth of the
+  radius thick, `#303737` unticked, `#798266` lit, `#F5FFC7` ticked, `#F7FDBE` ticked and lit.
+  The game's own art shares states: pressed ticked is lit unticked, and disabled is the same
+  ticked or not.
 
 **Radio button.** A Well navy hex tile in the Quiet rim, its points a pixel above and below the
-mark's square so it carries the checkboxes' weight; Panel rim under the pointer. Chosen: a
+mark's square; Panel rim under the pointer. Chosen: a
 smaller Gold bright tile inside, centre to point a quarter of the mark's height, in a faint glow.
 
 **Emblem dropdown.** The "What to install" choice, after the Civilopedia's dropdown and its search
@@ -181,7 +211,7 @@ ring; its right end is rounded to 9 px. The name, in Body, starts 7 px after the
 the card's height; an optional note in Small, Parchment dim, follows 7 px after it on its
 baseline, spelling out an abbreviation; 10 px of box after the last of them.
 
-- *Closed*: the chosen line's card, Raised navy in the Panel rim (Raised hover in the Lit rim
+- *Closed*: the chosen line's card, shaded as a button is, Raised navy in the Panel rim (Raised hover in the Lit rim
   while hovered or open, the Focus rim under keyboard focus, Panel navy in the Quiet rim while
   it cannot be used), its name in Parchment bright, its ring at full brightness, and a 9 × 6 px
   down arrow in Parchment bright ending 7 px from its right edge.
@@ -245,7 +275,6 @@ toward the accent. The text stays parchment - the rim carries the tone.
 
 ## Screen composition
 
-Every screen is the top bar, then panels, over the painting. Outside a panel there are only the
-strap line, the primary buttons, the status line (Parchment dim at rest, Gold bright while
-working, Laurel on success), the progress bar and the storage toggle. No surface is left in an
-unthemed colour.
+Every screen is the top bar, then panels, over the painting: the card, the two folding panels
+(More options, For mod developers) and Activity (ADR-0020). Outside a panel there is only the
+newer-installer notice, on its plate. No surface is left in an unthemed colour.

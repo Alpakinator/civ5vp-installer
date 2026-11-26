@@ -1,7 +1,8 @@
 # Launch writes the game's own scan of each ticked mod
 
 Ticket 25 makes the installer a launcher: the player ticks mods in its Play panel, presses
-Launch, and the game starts with them ticked in its Mods menu. The ticks live in one place,
+Launch, and the game starts with them ticked in its Mods menu. (Since ADR-0020 the panel is the
+page's card: the player's own mods are ticked there and the one button reads Play.) The ticks live in one place,
 `Mods.Enabled` in the game's `cache/Civ5ModsDatabase.db`, which the installer did not write
 until now. Every Deployment clears that folder, and with it the ticks.
 
@@ -79,7 +80,7 @@ The game keeps what was written (ticket 19's runs G1-G3, on the test copy):
 - Writing `Civ5ModsDatabase.db` is a second write outside the Claimed Folders, beside clearing
   `cache` (`CODING_STANDARDS.md` rule 6, `CONTEXT.md`).
 - It is never written while the game runs: the running game holds the file and writes it back.
-  The shell looks for the game's process first, and greys Launch out while it runs.
+  The shell looks for the game's process first, and greys Play out while it runs.
 - The mods database is then newer than the gameplay database, which ADR-0011 rule 3 reads as a
   modded cache. That is true until the game next starts and rewrites the gameplay database,
   which it does before anyone can take a Modpack snapshot from it.

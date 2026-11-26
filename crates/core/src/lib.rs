@@ -56,8 +56,9 @@ mod xml_scan;
 
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, LocalizedText, LuaJitBuildRequest, MaterializedSource,
-    MergeReport, ModRegistration, ModTick, ModpackAssembler, ModpackDatabaseJob, RegisteredEntryPoint,
-    RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
+    MergeReport, ModRegistration, ModTick, ModpackAssembler, ModpackDatabaseJob,
+    RegisteredEntryPoint, RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten,
+    ToolchainRunner,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
@@ -84,8 +85,8 @@ pub use launch::{
 pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};
 pub use plan::Plan;
 pub use progress::{ProgressEvent, ProgressReporter, Stage};
-pub use repo_check::{DataCheck, DataFinding, ModinfoDrift, NearMiss, RepoCheck, SourceSpot};
 pub use replaced::{BackupStore, EngineOutcome, ReplacedFile, Restored};
+pub use repo_check::{DataCheck, DataFinding, ModinfoDrift, NearMiss, RepoCheck, SourceSpot};
 pub use settings::{AppDataStore, Settings, SettingsError, Startup, start_up};
 pub use versions::{SaveCompatibility, UnofficialVersion, VersionCatalog};
 

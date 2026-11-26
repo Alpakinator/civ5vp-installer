@@ -163,7 +163,10 @@ fn every_real_test_is_ignored() {
                 continue;
             }
             // The attributes and doc comments around `#[test]`, up to the `fn` they belong to.
-            let above = lines[..index].iter().rev().take_while(|line| decorates(line));
+            let above = lines[..index]
+                .iter()
+                .rev()
+                .take_while(|line| decorates(line));
             let below = lines[index + 1..].iter().take_while(|line| decorates(line));
             let ignored = above
                 .chain(below)

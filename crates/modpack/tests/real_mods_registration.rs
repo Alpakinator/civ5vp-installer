@@ -20,23 +20,43 @@ use civ5vp_modpack::SqliteModpackAssembler;
 use rusqlite::Connection;
 
 const TABLES: [(&str, &str); 9] = [
-    ("Mods", "ModID, Version, typeof(Version), Type, Installed, Activated, LastRetrieved"),
+    (
+        "Mods",
+        "ModID, Version, typeof(Version), Type, Installed, Activated, LastRetrieved",
+    ),
     ("ModProperties", "ModID, Version, Name, Value"),
-    ("ModFiles", "ModID, Version, Path, md5, EvaluatedPath, Import"),
+    (
+        "ModFiles",
+        "ModID, Version, Path, md5, EvaluatedPath, Import",
+    ),
     ("ModActions", "ModID, Version, Location, Action, Param1"),
-    ("ModEntryPoints", "ModID, Version, Name, Description, Type, File"),
+    (
+        "ModEntryPoints",
+        "ModID, Version, Name, Description, Type, File",
+    ),
     (
         "ModRelationships",
         "ModID, Version, Type, RelModId, MinVersion, MaxVersion, RelModTitle",
     ),
-    ("DlcRelationships", "ModID, Version, Type, PackageId, MinVersion, MaxVersion"),
-    ("GameVersionRelationships", "ModID, Version, Type, MinVersion, MaxVersion"),
+    (
+        "DlcRelationships",
+        "ModID, Version, Type, PackageId, MinVersion, MaxVersion",
+    ),
+    (
+        "GameVersionRelationships",
+        "ModID, Version, Type, MinVersion, MaxVersion",
+    ),
     ("ScannedFiles", "FileName, HighDateTime, LowDateTime"),
 ];
 
 /// Every row of `table` for the mods in `ids` (all rows of `ScannedFiles` under MODS), each
 /// value with its SQLite type, as a multiset in a fixed order.
-fn rows(connection: &Connection, table: &str, columns: &str, ids: &BTreeSet<String>) -> Vec<String> {
+fn rows(
+    connection: &Connection,
+    table: &str,
+    columns: &str,
+    ids: &BTreeSet<String>,
+) -> Vec<String> {
     let mut statement = connection
         .prepare(&format!("SELECT {columns} FROM {table}"))
         .unwrap();
@@ -65,7 +85,8 @@ fn rows(connection: &Connection, table: &str, columns: &str, ids: &BTreeSet<Stri
 #[test]
 #[ignore = "needs the MODS folder the game-built fixture was scanned from; see the header"]
 fn the_registration_is_the_games_own_scan() {
-    let mods = PathBuf::from(std::env::var("CIV5VP_FIXTURE_MODS").expect("set CIV5VP_FIXTURE_MODS"));
+    let mods =
+        PathBuf::from(std::env::var("CIV5VP_FIXTURE_MODS").expect("set CIV5VP_FIXTURE_MODS"));
     let documents = mods.parent().unwrap();
     let folders = GameFolders {
         mods: mods.clone(),
@@ -112,7 +133,10 @@ fn the_registration_is_the_games_own_scan() {
         }
         differences += only_ours.len() + only_games.len() + ours.len().abs_diff(games.len());
     }
-    assert_eq!(differences, 0, "the registration differs from the game's scan");
+    assert_eq!(
+        differences, 0,
+        "the registration differs from the game's scan"
+    );
 }
 
 /// Write Launch ticks into a real mods database, for trying them in the game: every mod of

@@ -7,8 +7,8 @@
 mod support;
 
 use civ5vp_core::{
-    BuildConfiguration, Core, DllSource, Flavor, FortyThreeCivs, InstallConfiguration,
-    InstallMode, InstallationSource, LaunchList, LuaJitEngine, ModTick, ProgressReporter,
+    BuildConfiguration, Core, DllSource, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
+    InstallationSource, LaunchList, LuaJitEngine, ModTick, ProgressReporter,
 };
 use support::{
     FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
@@ -49,8 +49,22 @@ fn modinfo(id: &str, version: u32, name: &str, needs: &[&str], blocks: &[&str]) 
 fn game_with_mods() -> GameFixture {
     let game = GameFixture::in_a_proton_prefix();
     for (folder, id, version, name, needs, blocks) in [
-        ("(1) Community Patch", CP, 152, "(1) Community Patch", &[][..], &[][..]),
-        ("(2) Vox Populi", VP, 17, "(2) Vox Populi", &[CP][..], &[][..]),
+        (
+            "(1) Community Patch",
+            CP,
+            152,
+            "(1) Community Patch",
+            &[][..],
+            &[][..],
+        ),
+        (
+            "(2) Vox Populi",
+            VP,
+            17,
+            "(2) Vox Populi",
+            &[CP][..],
+            &[][..],
+        ),
         (
             "(3a) VP - EUI Compatibility Files",
             EUI,
@@ -77,7 +91,14 @@ fn game_with_mods() -> GameFixture {
         ),
         ("Base Mod", BASE, 1, "Base Mod", &[][..], &[][..]),
         ("Addon Mod", ADDON, 1, "Addon Mod", &[BASE][..], &[][..]),
-        ("Base Rival", BASE_RIVAL, 1, "Base Rival", &[][..], &[BASE][..]),
+        (
+            "Base Rival",
+            BASE_RIVAL,
+            1,
+            "Base Rival",
+            &[][..],
+            &[BASE][..],
+        ),
     ] {
         game.plant(
             &format!("MODS/{folder}/{folder}.modinfo"),
@@ -126,7 +147,11 @@ fn the_list_is_the_mods_menus() {
 
     let list = LaunchList::of(&game.folders());
 
-    let names: Vec<&str> = list.mods().iter().map(|listed| listed.name.as_str()).collect();
+    let names: Vec<&str> = list
+        .mods()
+        .iter()
+        .map(|listed| listed.name.as_str())
+        .collect();
     assert_eq!(
         names,
         [
@@ -154,7 +179,11 @@ fn the_list_is_the_mods_menus() {
             "Trade Scanner"
         ]
     );
-    let quest_log = list.mods().iter().find(|listed| listed.id == QUEST_LOG).unwrap();
+    let quest_log = list
+        .mods()
+        .iter()
+        .find(|listed| listed.id == QUEST_LOG)
+        .unwrap();
     assert_eq!(quest_log.version, 29);
     assert_eq!(quest_log.folder, "Quest Log (v 2.9)");
     assert!(!list.modpack_deployed());
@@ -265,11 +294,16 @@ fn launch_ticks_exactly_the_picks() {
     };
     assert_eq!(
         outcome.written.ticked,
-        [tick(VP, 17), tick(QUEST_LOG, 29), tick(CP, 152), tick(EUI, 1)]
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
+        [
+            tick(VP, 17),
+            tick(QUEST_LOG, 29),
+            tick(CP, 152),
+            tick(EUI, 1)
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
     );
     // Vox Populi's new version and the EUI files are not registered yet; the old version's
     // row is unticked.
@@ -298,7 +332,10 @@ fn stale_picks_are_left_out_and_named() {
 
     let ticks = list.ticks(&picks);
 
-    assert!(ticks.ticks.iter().all(|tick| tick.id != ADDON), "{ticks:#?}");
+    assert!(
+        ticks.ticks.iter().all(|tick| tick.id != ADDON),
+        "{ticks:#?}"
+    );
     assert_eq!(
         ticks.dropped,
         ["Addon Mod: needs title of aaaaaaaa-0000-0000-0000-000000000001, which is not ticked"]

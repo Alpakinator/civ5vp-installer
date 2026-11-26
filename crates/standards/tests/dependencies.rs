@@ -115,7 +115,11 @@ fn only_the_shell_reaches_a_ui_crate() {
         .collect();
 
     let mut offences = Vec::new();
-    for member in metadata["workspace_members"].as_array().into_iter().flatten() {
+    for member in metadata["workspace_members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         let member = text(member);
         if names.get(member) == Some(&SHELL) {
             continue;

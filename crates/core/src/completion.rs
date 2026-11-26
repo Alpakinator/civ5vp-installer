@@ -467,9 +467,13 @@ pub(crate) fn not_in_project(modinfo: &str, project: &Project) -> Vec<String> {
     };
     let mut lost = Vec::new();
 
-    let files: BTreeSet<String> = project.files.iter().map(|file| path_key(&file.path)).collect();
-    if let Some(section) = xml_scan::first(&xml, root.inner.clone(), "Files")
-        .filter(|section| !section.self_closing)
+    let files: BTreeSet<String> = project
+        .files
+        .iter()
+        .map(|file| path_key(&file.path))
+        .collect();
+    if let Some(section) =
+        xml_scan::first(&xml, root.inner.clone(), "Files").filter(|section| !section.self_closing)
     {
         for file in xml_scan::elements(&xml, section.inner.clone(), "File") {
             let path = xml_scan::text(&xml, &file);
@@ -493,8 +497,8 @@ pub(crate) fn not_in_project(modinfo: &str, project: &Project) -> Vec<String> {
             )
         })
         .collect();
-    if let Some(section) = xml_scan::first(&xml, root.inner.clone(), "Actions")
-        .filter(|section| !section.self_closing)
+    if let Some(section) =
+        xml_scan::first(&xml, root.inner.clone(), "Actions").filter(|section| !section.self_closing)
     {
         for (set, element) in xml_scan::children(&xml, section.inner.clone()) {
             if element.self_closing {
@@ -544,8 +548,8 @@ pub(crate) fn not_in_project(modinfo: &str, project: &Project) -> Vec<String> {
 /// rewrites them all.
 pub(crate) fn stale_md5s(modinfo: &str, folder: &Path) -> usize {
     let xml = xml_scan::mask_comments(modinfo);
-    let Some(section) = xml_scan::first(&xml, 0..xml.len(), "Files")
-        .filter(|section| !section.self_closing)
+    let Some(section) =
+        xml_scan::first(&xml, 0..xml.len(), "Files").filter(|section| !section.self_closing)
     else {
         return 0;
     };
@@ -562,7 +566,6 @@ pub(crate) fn stale_md5s(modinfo: &str, folder: &Path) -> usize {
         })
         .count()
 }
-
 
 /// What completing one modinfo did: the bytes to deploy, and a short phrase per added line.
 #[derive(Debug, Clone, PartialEq, Eq)]
