@@ -93,7 +93,7 @@ pub const NEGATIVE: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x4D);
 
 /// The type scale, as named in the visual language. `Display` is egui's `Heading`; `Caption`,
 /// a section heading, is drawn by `deco`, so it has no `TextStyle` of its own.
-pub const CAPTION_SIZE: f32 = 21.0;
+pub const CAPTION_SIZE: f32 = 19.0;
 /// The primary button's label.
 pub const BUTTON_LARGE_SIZE: f32 = 17.0;
 

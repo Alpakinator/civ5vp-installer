@@ -113,16 +113,21 @@ One face, **Jost** (embedded, ADR-0003, OFL). No italics, no synthetic bold.
 
 | Style    | Size  | Colour           | Use |
 | -------- | ----- | ---------------- | --- |
-| Heading  | 21 px | Heading          | Section headings ("What to install"). |
+| Heading  | 19 px | Heading          | Section headings ("More options", "Activity"). |
 | Wordmark | 17 px, 2.5 px tracking, capitals | Parchment bright | The top bar's words. |
 | Emblem   | as fits | Engraved       | The letters on the hex tile and on the dropdown's emblems (The emblem, below). |
 | Body     | 16 px | Parchment        | Everything conversational. |
 | Button   | 17 px | Parchment bright | Button labels; the primary action's too. |
 | Small    | 13 px | Parchment dim    | Fine print, the activity log, the version. |
 
-**No glow.** A heading has no glow round it, unlike the Civilopedia's text-shadow (owner,
-2026-11-19: the shine is gone, and the heading is a little larger instead, 21 px rather than
-19): only a black copy 1 px down at 63%, then the name.
+**The title glow.** A section heading glows warm gold, as the Civilopedia's section headings
+and the game's titles do: the Civilopedia's text-shadow, top first - a 6 px blur of `#E7B450`
+at 75%, a 14 px blur of `#E7AA3C` at 35%, and a 2 px blur of black 1 px down. A blur radius
+is twice the Gaussian's sigma, as a browser reads one. The heading's glyphs are copied out of
+egui's font atlas at the screen's density, blurred so, and kept as a texture per heading.
+(Taken out on 2026-11-19 for a larger 21 px heading; back on 2026-11-27, owner: "it was a bad
+idea", and the heading back at the Civilopedia's 19 px.) Only titles glow: what can be clicked
+brightens instead.
 
 **Page note.** The strap line under the top bar is Small in Parchment bright on a plate of black
 at 59% (alpha 150), shrink-wrapped to the text with 8 × 3 px of air and 4 px corners, so it
@@ -151,11 +156,24 @@ at the foot, the top one turned over so each has its bright row toward the bar, 
 contents sit centred between them (the Civilopedia, 2026-11-24 and 25: the rule no longer fades
 out, and the bar has a rule at its top too). On the window's centre, the wordmark:
 "CIVILIZATION 5", the hex tile with the emblem, "INSTALLER", 7 px between word and tile - set
-the way the Civilopedia's logo sets its VP inside the word. The tile is the dropdown's emblem cut
-to the map tile's shape (owner, 2026-11-19): in the Panel rim, the glass of the emblem (The
-emblem, below) runs to the rim and no further, as if a disc of it reached just past the hexagon's
-points, and the letters are the emblem's, sized to the circle the hexagon's flat sides touch so
-a three-letter one clears the rim. They name what is being installed (VP, CBP, MOD). The version sits at the right,
+the way the Civilopedia's logo sets its VP inside the word. The tile is the Civilopedia logo's
+badge (`civpedia-logo.svg`, owner, 2026-11-27), flat as it is, scaled from its 52.464 units
+centre to point:
+
+- *Frame*: two bands round the hexagon, each 2.4 units across the flat sides, every side's two
+  facets flat colours - a triangular bevel lit from the upper left. From the top point
+  clockwise, outer then inner: `#C9AC76` `#9B7E49`, `#70511B` `#E3CFA3`, `#624310` `#ECD7AB`,
+  `#9B7E49` `#C9AC76`, `#E3CFA3` `#70511B`, `#ECD7AB` `#624310`; along each ridge between them
+  a line of `#ECD7AB` at 55%, 0.18 units wide.
+- *Enamel*: inside the frame, a gradient corner to corner of the badge's box, `#000000`,
+  `#000720` at 40%, `#001043` at 75%, `#001964`; over it a reflection, a radial light from 26,
+  13 of the box (10.565, -0.464 to 101.435, 104.464), radius 85, turned 35° anticlockwise and
+  squashed to 0.78 across: `#A8A8A8` at 52%, `#868686` at 51% by 0.18, `#565656` at 44% by
+  0.42, `#2A2D33` at 32% by 0.64, `#121622` at 5.5% by 0.87, clear at the edge.
+
+The letters are the emblem's (The emblem, below), sized to the circle the enamel's flat sides
+touch so a three-letter one clears the frame. They name what is being installed (VP, CBP,
+MOD). The version sits at the right,
 20 px in, in Small.
 
 **Panel.** Panel navy at 92% in the Panel rim, 10 px padding, full content width. A fan in each

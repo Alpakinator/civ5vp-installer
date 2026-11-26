@@ -743,11 +743,8 @@ fn heading_row(ui: &mut egui::Ui, caption: &str, fold: Option<bool>) -> egui::Re
         ));
     }
     let text_at = rect.min + vec2(marker, 0.0);
-    painter.galley_with_override_text_color(
-        text_at + vec2(0.0, 1.0),
-        galley.clone(),
-        Color32::from_black_alpha(160),
-    );
+    // The Civilopedia's title glow, and its black drop, under the name.
+    heading_glow(ui, &galley, text_at);
     painter.galley_with_override_text_color(text_at, galley.clone(), lit(theme::HEADING));
 
     // The rule: a rim's top tone over its side tone, raised off the baseline by about the
@@ -764,6 +761,154 @@ fn heading_row(ui: &mut egui::Ui, caption: &str, fold: Option<bool>) -> egui::Re
         rule(painter, from..=rect.right(), y, 1.0, pixel_of(ui));
     }
     response
+}
+
+// ── The title glow ───────────────────────────────────────────────────────────
+
+/// The Civilopedia's title glow (`civ5.css`, its section headings), as CSS text-shadows, top
+/// first: each a blur radius in points - twice the Gaussian's sigma, as a browser reads one -
+/// a drop down, the colour and its opacity.
+const TITLE_SHADOWS: [(f32, f32, Color32, f32); 3] = [
+    (6.0, 0.0, Color32::from_rgb(0xE7, 0xB4, 0x50), 0.75),
+    (14.0, 0.0, Color32::from_rgb(0xE7, 0xAA, 0x3C), 0.35),
+    (2.0, 1.0, Color32::BLACK, 1.0),
+];
+
+/// Paint the title glow for `galley`, set at `at`: its glyphs, copied out of egui's font atlas
+/// at the screen's density, blurred as a browser blurs a text-shadow, each shadow tinted and laid
+/// under the one before. Made once per heading and density, then kept as a texture.
+fn heading_glow(ui: &egui::Ui, galley: &Arc<egui::Galley>, at: Pos2) {
+    let ppp = ui.ctx().pixels_per_point();
+    let reach = TITLE_SHADOWS
+        .iter()
+        .map(|(blur, drop, ..)| 1.5 * blur + drop)
+        .fold(0.0, f32::max);
+    let margin = (reach * ppp).ceil() as usize;
+    let key = egui::Id::new((
+        "title-glow",
+        galley.text(),
+        galley.size().x.to_bits(),
+        galley.size().y.to_bits(),
+        ppp.to_bits(),
+    ));
+    let texture = ui
+        .ctx()
+        .data(|data| data.get_temp::<egui::TextureHandle>(key));
+    let texture = texture.unwrap_or_else(|| {
+        let image = glow_image(ui.ctx(), galley, ppp, margin);
+        let texture = ui
+            .ctx()
+            .load_texture("title-glow", image, egui::TextureOptions::LINEAR);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(key, texture.clone()));
+        texture
+    });
+    let size = texture.size_vec2() / ppp;
+    let offset = margin as f32 / ppp;
+    let rect = Rect::from_min_size(at - vec2(offset, offset), size).round_to_pixels(ppp);
+    ui.painter().image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+/// The glow's picture: the glyphs' coverage, `margin` pixels of room round it, each of
+/// [`TITLE_SHADOWS`] blurred from it and laid under the one before, premultiplied.
+fn glow_image(
+    ctx: &egui::Context,
+    galley: &egui::Galley,
+    ppp: f32,
+    margin: usize,
+) -> egui::ColorImage {
+    let width = (galley.size().x * ppp).ceil() as usize + 2 * margin;
+    let height = (galley.size().y * ppp).ceil() as usize + 2 * margin;
+    let mut coverage = vec![0.0_f32; width * height];
+    let atlas = ctx.fonts(|fonts| fonts.image());
+    for placed in &galley.rows {
+        for glyph in &placed.row.glyphs {
+            let uv = glyph.uv_rect;
+            if uv.is_nothing() {
+                continue;
+            }
+            let corner = (placed.pos.to_vec2() + glyph.pos.to_vec2() + uv.offset) * ppp;
+            let (left, top) = (
+                corner.x.round() as isize + margin as isize,
+                corner.y.round() as isize + margin as isize,
+            );
+            for v in uv.min[1]..uv.max[1] {
+                for u in uv.min[0]..uv.max[0] {
+                    let x = left + (u - uv.min[0]) as isize;
+                    let y = top + (v - uv.min[1]) as isize;
+                    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+                        continue;
+                    }
+                    let a = f32::from(atlas.pixels[v as usize * atlas.size[0] + u as usize].a())
+                        / 255.0;
+                    let cell = &mut coverage[y as usize * width + x as usize];
+                    *cell = cell.max(a);
+                }
+            }
+        }
+    }
+    // Under each other, the first on top: premultiplied "over".
+    let mut out = vec![[0.0_f32; 4]; width * height];
+    for (blur, drop, colour, opacity) in TITLE_SHADOWS.iter().rev() {
+        let blurred = gaussian(&coverage, width, height, blur / 2.0 * ppp);
+        let down = (drop * ppp).round() as usize;
+        let rgb = [colour.r(), colour.g(), colour.b()].map(|c| f32::from(c) / 255.0);
+        for y in 0..height {
+            for x in 0..width {
+                let a = if y >= down {
+                    blurred[(y - down) * width + x] * opacity
+                } else {
+                    0.0
+                };
+                let pixel = &mut out[y * width + x];
+                for k in 0..3 {
+                    pixel[k] = rgb[k] * a + pixel[k] * (1.0 - a);
+                }
+                pixel[3] = a + pixel[3] * (1.0 - a);
+            }
+        }
+    }
+    let to_byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    egui::ColorImage::new(
+        [width, height],
+        out.iter()
+            .map(|[r, g, b, a]| {
+                Color32::from_rgba_premultiplied(to_byte(*r), to_byte(*g), to_byte(*b), to_byte(*a))
+            })
+            .collect(),
+    )
+}
+
+/// `image` blurred by a Gaussian of `sigma` pixels, across then down.
+fn gaussian(image: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
+    let radius = (3.0 * sigma).ceil() as isize;
+    let weights: Vec<f32> = (-radius..=radius)
+        .map(|k| (-(k * k) as f32 / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let weights: Vec<f32> = weights.iter().map(|w| w / total).collect();
+    let pass = |source: &[f32], step: (isize, isize)| {
+        let mut target = vec![0.0_f32; width * height];
+        for y in 0..height as isize {
+            for x in 0..width as isize {
+                let mut sum = 0.0;
+                for (k, weight) in (-radius..=radius).zip(&weights) {
+                    let (sx, sy) = (x + k * step.0, y + k * step.1);
+                    if sx >= 0 && sy >= 0 && (sx as usize) < width && (sy as usize) < height {
+                        sum += source[sy as usize * width + sx as usize] * weight;
+                    }
+                }
+                target[y as usize * width + x as usize] = sum;
+            }
+        }
+        target
+    };
+    pass(&pass(image, (1, 0)), (0, 1))
 }
 
 /// The two-row rule a heading runs on with, the hairline divides by, and the top bar stands
@@ -841,7 +986,7 @@ pub fn hairline(ui: &mut egui::Ui) {
 
 /// The top bar, the Civilopedia's masthead: page navy see-through to the painting, across the
 /// window's top edge, between two whole rules. On it, at the left,
-/// the wordmark - `before`, `emblem` engraved on a hex tile of glass, `after`, as the
+/// the wordmark - `before`, `emblem` engraved on the Civilopedia logo's badge, `after`, as the
 /// Civilopedia's sets its VP - and `corner` at the right.
 pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Option<&str>) {
     let label = format!("{before} {emblem} {after}");
@@ -899,19 +1044,11 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
     word(&before, x);
     x += before.size().x + TILE_GAP;
     let centre = pos2(x + tile_half_width, middle).round_to_pixels(ppp);
-    // The tile is the dropdown's emblem cut to the map tile's shape: the same glass, running
-    // to the rim and no further, and the same engraved letters.
-    let tile = hexagon(centre, tile_radius);
-    let glass = offset_path(&tile, centre, RIM - 0.5);
-    painter.add(hex_glass(ui, centre, &glass));
-    painter.add(rim(&tile, Tones::PANEL, pixel_of(ui)));
-    // The letters fit the circle the hexagon's flat sides touch, so a wide emblem clears the
-    // rim at the sides as a narrow one does.
-    let flat = glass
-        .iter()
-        .map(|corner| corner.distance(centre))
-        .fold(0.0, f32::max)
-        * HEX_WIDTH_RATIO;
+    // The tile is the Civilopedia logo's badge: flat enamel in a faceted gold frame.
+    painter.add(logo_badge(centre, tile_radius, ppp));
+    // The letters fit the circle the enamel's flat sides touch, so a wide emblem clears the
+    // frame at the sides as a narrow one does.
+    let flat = tile_radius * BADGE_RINGS[2] * HEX_WIDTH_RATIO;
     engrave(ui, centre, flat, &[emblem]);
     x = centre.x + tile_half_width + TILE_GAP;
     word(&after, x);
@@ -1919,58 +2056,141 @@ fn drawn_glass_tone(at: Pos2, centre: Pos2, radius: f32) -> Color32 {
     lerp(colour, Color32::BLACK, rim.clamp(0.0, 1.0))
 }
 
-/// The glass cut to a hexagon: `corners`, the hexagon's six points round `centre`, filled with
-/// the glass of the bare button (or the drawn glass without the game's art) as if a disc of it
-/// reached just past the points - so the glass runs to the hexagon's edge and no further, its
-/// dark rim showing only toward the points. Built as nested hexagons, each side cut in eight,
-/// so the drawn glass's tones fall where they should.
-fn hex_glass(ui: &egui::Ui, centre: Pos2, corners: &[Pos2]) -> Shape {
-    let radius = corners
+/// The Civilopedia logo's hexagonal badge (`civpedia-logo.svg`, its `badge` layer), in its own
+/// units: a pointy-top hexagon 52.464 from centre to point, its frame two bands of 2.4 measured
+/// across the flat sides - these, centre to point, as shares of the whole.
+const BADGE_RINGS: [f32; 3] = [1.0, 0.947_18, 0.894_34];
+/// Each side's two facets, outer then inner, from the top point clockwise: a triangular bevel
+/// lit from the upper left.
+const BADGE_FACETS: [(u32, u32); 6] = [
+    (0xC9AC76, 0x9B7E49),
+    (0x70511B, 0xE3CFA3),
+    (0x624310, 0xECD7AB),
+    (0x9B7E49, 0xC9AC76),
+    (0xE3CFA3, 0x70511B),
+    (0xECD7AB, 0x624310),
+];
+/// The enamel, a gradient corner to corner of the badge's box (`s1-enamel`).
+const BADGE_ENAMEL: [(f32, u32); 4] = [
+    (0.0, 0x000000),
+    (0.4, 0x000720),
+    (0.75, 0x001043),
+    (1.0, 0x001964),
+];
+/// The reflection over it (`s1-enamel-light`): a radial light from (26, 13) of the badge's box
+/// (10.565, -0.464 to 101.435, 104.464; centre 56, 52), radius 85, turned 35° anticlockwise
+/// and squashed to 0.78 across - each stop its colour and opacity.
+const BADGE_LIGHT: [(f32, u32, f32); 6] = [
+    (0.0, 0xA8A8A8, 0.5225),
+    (0.18, 0x868686, 0.5115),
+    (0.42, 0x565656, 0.44),
+    (0.64, 0x2A2D33, 0.319),
+    (0.87, 0x121622, 0.055),
+    (1.0, 0x001043, 0.0),
+];
+
+fn hex_rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// The badge's enamel and light at `at`, in the badge's own units.
+fn badge_enamel(at: egui::Vec2) -> Color32 {
+    let (left, top, width, height) = (10.565, -0.464, 90.870, 104.928);
+    let along = ((at.x - left) / width + (at.y - top) / height) / 2.0;
+    let colour = BADGE_ENAMEL
+        .windows(2)
+        .find(|pair| along <= pair[1].0)
+        .map_or(hex_rgb(BADGE_ENAMEL[3].1), |pair| {
+            lerp(
+                hex_rgb(pair[0].1),
+                hex_rgb(pair[1].1),
+                ((along - pair[0].0) / (pair[1].0 - pair[0].0)).clamp(0.0, 1.0),
+            )
+        });
+    // Into the light's own frame: undo its turn, then its squash.
+    let d = at - vec2(26.0, 13.0);
+    let (sin, cos) = 35.0_f32.to_radians().sin_cos();
+    let turned = vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos);
+    let reach = vec2(turned.x, turned.y / 0.78).length() / 85.0;
+    let (light, opacity) = BADGE_LIGHT
+        .windows(2)
+        .find(|pair| reach <= pair[1].0)
+        .map_or((hex_rgb(BADGE_LIGHT[5].1), 0.0), |pair| {
+            let t = ((reach - pair[0].0) / (pair[1].0 - pair[0].0)).clamp(0.0, 1.0);
+            (
+                lerp(hex_rgb(pair[0].1), hex_rgb(pair[1].1), t),
+                pair[0].2 + (pair[1].2 - pair[0].2) * t,
+            )
+        });
+    lerp(colour, light, opacity)
+}
+
+/// The Civilopedia logo's badge, `radius` from centre to point at `centre`: the enamel with
+/// its reflection inside, then the frame's twelve flat facets, each with the logo's fine light
+/// line along the bevel's ridge.
+fn logo_badge(centre: Pos2, radius: f32, ppp: f32) -> Shape {
+    let unit = radius / 52.464;
+    let to_badge = |at: Pos2| (at - centre) / unit + vec2(56.0, 52.0);
+    let rings: Vec<Vec<Pos2>> = BADGE_RINGS
         .iter()
-        .map(|corner| corner.distance(centre))
-        .fold(0.0, f32::max);
-    let texture = art(ui.ctx())
-        .and_then(|art| art.emblem)
-        .map(|[_, glass]| glass.id());
-    let mut mesh = texture.map_or_else(egui::Mesh::default, egui::Mesh::with_texture);
-    let (rings, cuts) = (8u32, 8u32);
-    let around = corners.len() as u32 * cuts;
-    for ring in 0..=rings {
-        let scale = ring as f32 / rings as f32;
-        for side in 0..corners.len() {
-            let (from, to) = (corners[side], corners[(side + 1) % corners.len()]);
+        .map(|share| hexagon(centre, radius * share))
+        .collect();
+    let mut shapes = Vec::new();
+
+    // The enamel: nested hexagons, each side cut in eight, every point its own tone.
+    let inner = &rings[2];
+    let mut mesh = egui::Mesh::default();
+    let (steps, cuts) = (10u32, 8u32);
+    let around = 6 * cuts;
+    for step in 0..=steps {
+        let scale = step as f32 / steps as f32;
+        for side in 0..6 {
+            let (from, to) = (inner[side], inner[(side + 1) % 6]);
             for cut in 0..cuts {
                 let along = from + (to - from) * (cut as f32 / cuts as f32);
                 let at = centre + (along - centre) * scale;
-                let vertex = match texture {
-                    // A hair inside the glass's own edge at the points, so its gold never shows.
-                    Some(_) => egui::epaint::Vertex {
-                        pos: at,
-                        uv: ((DISC_CENTRE + (at - centre) * (0.97 * DISC_RADIUS / radius))
-                            / DISC_SIZE)
-                            .to_pos2(),
-                        color: Color32::WHITE,
-                    },
-                    None => egui::epaint::Vertex {
-                        pos: at,
-                        uv: egui::epaint::WHITE_UV,
-                        color: drawn_glass_tone(at, centre, radius),
-                    },
-                };
-                mesh.vertices.push(vertex);
+                mesh.colored_vertex(at, badge_enamel(to_badge(at)));
             }
         }
     }
-    for ring in 0..rings {
-        for step in 0..around {
-            let next = (step + 1) % around;
-            let (a, b) = (ring * around + step, ring * around + next);
+    for step in 0..steps {
+        for k in 0..around {
+            let next = (k + 1) % around;
+            let (a, b) = (step * around + k, step * around + next);
             let (c, d) = (a + around, b + around);
             mesh.add_triangle(a, b, d);
             mesh.add_triangle(a, d, c);
         }
     }
-    Shape::mesh(mesh)
+    shapes.push(Shape::mesh(mesh));
+
+    // The frame: on each side an outer and an inner facet, then the ridge's light line.
+    for (side, (outer, inner_facet)) in BADGE_FACETS.iter().enumerate() {
+        let next = (side + 1) % 6;
+        for (band, colour) in [(0, *outer), (1, *inner_facet)] {
+            shapes.push(Shape::convex_polygon(
+                vec![
+                    rings[band][side],
+                    rings[band][next],
+                    rings[band + 1][next],
+                    rings[band + 1][side],
+                ],
+                hex_rgb(colour),
+                Stroke::NONE,
+            ));
+        }
+        // 0.18 of the badge's units wide: thinner than a pixel, so a pixel at that share.
+        let pixel = 1.0 / ppp;
+        let width = 0.18 * unit;
+        shapes.push(Shape::line_segment(
+            [rings[1][side], rings[1][next]],
+            Stroke::new(
+                pixel,
+                hex_rgb(0xECD7AB).gamma_multiply(0.55 * (width / pixel).min(1.0)),
+            ),
+        ));
+    }
+    Shape::Vec(shapes)
 }
 
 /// A band round `centre` from `inner` to `outer`, each of its points coloured by `tone`.
