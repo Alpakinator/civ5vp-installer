@@ -342,6 +342,9 @@ pub struct InstallerApp {
     /// Whether the game was running when last looked, and when that was.
     game_running: bool,
     game_checked: Option<Instant>,
+    /// The game's Mods menu is to be read for the player's changes: at start, and each time
+    /// the game closes.
+    game_changes_due: bool,
     /// What the last Launch said: the sentence, and whether it went wrong.
     launch_note: Option<(String, bool)>,
     launcher: GameLauncher,
@@ -349,6 +352,8 @@ pub struct InstallerApp {
     /// can open them, and a developer finds theirs open.
     more_open: bool,
     developer_open: bool,
+    /// Storage, inside More options, unfolded.
+    storage_open: bool,
     /// The Core's word on what is installed, the configuration it was asked for, and when.
     deployment: Option<(InstallConfiguration, civ5vp_core::DeploymentState, Instant)>,
     /// A preview's stated answer instead: its paths are illustrative.
@@ -602,10 +607,12 @@ impl InstallerApp {
             launch_picks,
             game_running: false,
             game_checked: None,
+            game_changes_due: true,
             launch_note: None,
             launcher: GameLauncher::inert(),
             more_open: false,
             developer_open: false,
+            storage_open: false,
             deployment: None,
             deployment_stated: None,
         };
@@ -701,10 +708,12 @@ impl InstallerApp {
             // A picture never looks at the machine's processes.
             game_running: false,
             game_checked: Some(Instant::now()),
+            game_changes_due: false,
             launch_note: None,
             launcher: GameLauncher::inert(),
             more_open: false,
             developer_open: false,
+            storage_open: false,
             deployment: None,
             deployment_stated: Some(civ5vp_core::DeploymentState::NotInstalled),
         };
@@ -1005,14 +1014,14 @@ impl InstallerApp {
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
         ui.add_enabled_ui(!forced, |ui| {
             ui.horizontal(|ui| {
-                deco::radio_value(
+                deco::choice_value(
                     ui,
                     &mut self.install_mode,
                     InstallMode::Mods,
                     MODS_MENU_CHOICE,
                 );
-                ui.add_space(24.0);
-                deco::radio_value(
+                ui.add_space(6.0);
+                deco::choice_value(
                     ui,
                     &mut self.install_mode,
                     InstallMode::Modpack,
@@ -1121,11 +1130,30 @@ impl InstallerApp {
         } else {
             (true, "")
         };
+        // Installing through the Mods menu takes a built pack out of the game, since a pack
+        // left in would load every time: said before the click, not discovered after it.
+        let removes_the_pack = !modpack
+            && !play
+            && !self.busy()
+            && self.resolved.as_ref().is_ok_and(|folders| {
+                civ5vp_core::ClaimedFolder::Modpack
+                    .path_in(folders)
+                    .is_dir()
+            });
         let clicked = ui
             .vertical_centered(|ui| {
-                deco::main_button(ui, enabled, &label)
+                let clicked = deco::main_button(ui, enabled, &label)
                     .on_disabled_hover_text(why)
-                    .clicked()
+                    .clicked();
+                if removes_the_pack {
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(REMOVES_THE_MODPACK)
+                            .small()
+                            .color(theme::EMBER),
+                    );
+                }
+                clicked
             })
             .inner;
         if clicked {
@@ -1362,7 +1390,7 @@ impl InstallerApp {
                 }
             });
             ui.add_space(6.0);
-            deco::plate_frame().show(ui, |ui| self.storage_section(ui));
+            self.storage_section(ui);
         });
         self.more_open = open;
         if chosen {
@@ -1810,12 +1838,50 @@ impl InstallerApp {
             .game_checked
             .is_none_or(|checked| checked.elapsed() >= GAME_POLL)
         {
+            let was_running = self.game_running;
             self.game_running = (self.launcher.is_running)();
             self.game_checked = Some(Instant::now());
+            // Closed: what the player ticked there is in its database now.
+            if was_running && !self.game_running {
+                self.game_changes_due = true;
+                self.refresh_launch_list();
+            }
+        }
+        if self.game_changes_due && self.game_checked.is_some() && !self.game_running {
+            self.game_changes_due = false;
+            self.take_game_changes();
         }
         if ui.ctx().input(|input| input.focused) {
             ui.ctx().request_repaint_after(GAME_POLL);
         }
+    }
+
+    /// Take in what the player changed in the game's own Mods menu, so the list here and the
+    /// game's agree both ways. The Core keeps the game's own doings - a cleared cache, a mod
+    /// scanned again - from unticking anything here: this list is the safe one.
+    fn take_game_changes(&mut self) {
+        if self.launch_stated || self.busy() {
+            return;
+        }
+        let Ok(folders) = &self.resolved else {
+            return;
+        };
+        let picks = self.launch_picks.clone().unwrap_or_default();
+        let Some(adopted) = self
+            .core
+            .picks_from_the_game(folders, &self.launch_list, &picks)
+        else {
+            return;
+        };
+        crate::log_detail(&format!(
+            "launch: took the game's Mods menu ticks: {picks:?} became {adopted:?}"
+        ));
+        self.launch_picks = Some(adopted);
+        self.launch_note = Some((
+            "Your mods follow what you ticked in the game's Mods menu.".to_owned(),
+            false,
+        ));
+        self.remember();
     }
 
     fn refresh_launch_list(&mut self) {
@@ -2415,59 +2481,59 @@ impl InstallerApp {
     /// [`AppDataStore`]; the game is never involved.
     fn storage_section(&mut self, ui: &mut egui::Ui) {
         let location = display_path(self.store.root());
-        let response = egui::CollapsingHeader::new("Storage")
-            .default_open(false)
-            .show(ui, |ui| {
-                if self.store_size.is_none() {
-                    self.store_size = Some(self.store.size_on_disk());
-                }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "The installer keeps its downloads, build files and settings in \
+        let mut open = self.storage_open;
+        let shown = deco::fold(ui, "Storage", &mut open, |ui| {
+            if self.store_size.is_none() {
+                self.store_size = Some(self.store.size_on_disk());
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "The installer keeps its downloads, build files and settings in \
                          {location} - currently {}.",
-                        human_size(self.store_size.unwrap_or(0)),
-                    ))
-                    .small(),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let busy = self.busy();
-                    if deco::button(ui, !busy, egui::Button::new("Clear stored data")).clicked() {
-                        match self.store.clear() {
-                            Ok(()) => {
-                                self.store_size = None;
-                                self.activity.push(
-                                    "Storage: Cleared the installer's stored data. The next \
+                    human_size(self.store_size.unwrap_or(0)),
+                ))
+                .small(),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let busy = self.busy();
+                if deco::button(ui, !busy, egui::Button::new("Clear stored data")).clicked() {
+                    match self.store.clear() {
+                        Ok(()) => {
+                            self.store_size = None;
+                            self.activity.push(
+                                "Storage: Cleared the installer's stored data. The next \
                                      install will download and set up everything again. Your \
                                      saved copy of the game's Lua engine was kept - it is the \
                                      only one there is."
-                                        .to_owned(),
-                                );
-                            }
-                            Err(problem) => {
-                                crate::log_detail(&problem.log_detail());
-                                self.status = Status::Failed {
-                                    message: problem.user_message(),
-                                };
-                            }
+                                    .to_owned(),
+                            );
+                        }
+                        Err(problem) => {
+                            crate::log_detail(&problem.log_detail());
+                            self.status = Status::Failed {
+                                message: problem.user_message(),
+                            };
                         }
                     }
-                    if deco::button(ui, true, egui::Button::new("Recalculate size")).clicked() {
-                        self.store_size = None;
-                    }
-                });
-                ui.label(
-                    egui::RichText::new(
-                        "Clearing never touches the game or its mods - only the installer's \
-                         own folder.",
-                    )
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-                );
+                }
+                if deco::button(ui, true, egui::Button::new("Recalculate size")).clicked() {
+                    self.store_size = None;
+                }
             });
+            ui.label(
+                egui::RichText::new(
+                    "Clearing never touches the game or its mods - only the installer's \
+                         own folder.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+        });
         // While the panel is closed the size is left unknown, so a 5 GB walk does not run
         // just to draw a collapsed header - and a stale number never lingers either.
-        if response.body_response.is_none() {
+        self.storage_open = open;
+        if shown.is_none() {
             self.store_size = None;
         }
     }
@@ -3053,6 +3119,9 @@ const OPEN_LABEL: &str = "Open";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
+/// Under the button when installing through the Mods menu would take a built pack out.
+const REMOVES_THE_MODPACK: &str =
+    "This takes the modpack out of the game - zip it first if you want to keep it.";
 
 /// What the button says on screen. The accessible name adds the folder - see [`folder_field`].
 ///

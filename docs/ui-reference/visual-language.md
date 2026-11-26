@@ -56,7 +56,7 @@ Everything else is unchanged, so the skin never depends on the art.
 | Panel navy   | `#152638` | Panels, at 92%: see-through to the painting. Opaque for what floats over the page - dropdown lists, the file browser. |
 | Raised navy  | `#1C3350` | Buttons at rest. |
 | Raised hover | `#234068` | A button hovered, pressed or open. |
-| Well navy    | `#0A1420` | Sunken: text fields, radio buttons, the progress trough. |
+| Well navy    | `#0A1420` | Sunken: text fields, the progress trough. |
 
 The 92% is the Civilopedia owner's, chosen from 80 to 95 in steps of one.
 
@@ -67,7 +67,7 @@ The 92% is the Civilopedia owner's, chosen from 80 to 95 in steps of one.
 | Parchment        | `#D6C9A4` | Body text. |
 | Parchment bright | `#E3DABE` | Button labels, the wordmark. |
 | Parchment dim    | `#C4BAA1` | Secondary text, the version, fine print. The Civilopedia's, lightened from `#AC9F7C` (2026-11-25) to be easier on the eyes at small sizes. |
-| Heading          | `#F8E7B0` | Section headings. Its glow tone, `#E7B450`, is kept for the faint glow round a chosen radio's pearl. |
+| Heading          | `#F8E7B0` | Section headings. |
 
 Parchment and Parchment bright are the Civilopedia's `#E6D8B0` and `#F4EACC` at 93% (owner,
 2026-11-19): a touch less bright, so that a section heading, which no longer glows, is still the
@@ -77,8 +77,8 @@ brightest text on the page and stands apart from what it heads.
 
 | Name        | Hex       | Role |
 | ----------- | --------- | ---- |
-| Gold bright | `#E7C565` | A radio's pearl, the progress fill's top, the chosen dropdown line. |
-| Gold        | `#C3963C` | The hatched stripes. |
+| Gold bright | `#E7C565` | The choice made, the progress fill's top, the chosen dropdown line. |
+| Gold        | `#C3963C` | The hatched stripes; a choice made that cannot be changed. |
 | Gold dark   | `#7E6226` | The progress fill's foot; text selection. |
 
 ### Rims
@@ -90,8 +90,8 @@ straight above. A box under 20 px tall passes over half its height instead.
 | Strength | Top       | Side      | Bottom    | Used for |
 | -------- | --------- | --------- | --------- | -------- |
 | Panel    | `#C2A66B` | `#8A6F42` | `#5A4422` | Panels, buttons and fields at rest, the hex tile, the progress trough. |
-| Quiet    | `#857350` | `#64553A` | `#463A28` | Radio buttons at rest; anything disabled. |
-| Lit      | `#D9BF84` | as Panel  | as Panel  | Hovered, pressed or open. A radio takes the Panel rim instead. |
+| Quiet    | `#857350` | `#64553A` | `#463A28` | Anything disabled. |
+| Lit      | `#D9BF84` | as Panel  | as Panel  | Hovered, pressed or open. |
 | Focus    | `#EAD29A` | `#B4955A` | as Panel  | Keyboard focus, in place of an outline; round a checkbox, a 2 px ring 2 px out in its top tone. |
 
 Two strengths, so the eye lands on the content and on what is active rather than on a grid of
@@ -141,7 +141,7 @@ behind it; on plain navy it needs none.
   side. Each point is the tone its height gives it, so the rim is the same at any size.
 - **Fill**: inside the rim and no further, so a see-through fill never darkens the rim.
 - **The hex tile**: a pointy-top hexagon, the game's map tile. The one shape not rounded: the
-  top bar's emblem sits on one, 19 px from centre to point, and every radio button is one.
+  top bar's emblem sits on one, 19 px from centre to point.
 
 ## Components
 
@@ -199,9 +199,12 @@ it as any choice's does.
   The game's own art shares states: pressed ticked is lit unticked, and disabled is the same
   ticked or not.
 
-**Radio button.** A Well navy hex tile in the Quiet rim, its points a pixel above and below the
-mark's square; Panel rim under the pointer. Chosen: a
-smaller Gold bright tile inside, centre to point a quarter of the mark's height, in a faint glow.
+**Choice button.** One of a few choices - Through the Mods menu or As a modpack - as the
+Civilopedia's settings make one, which has no radio buttons: each a button (above), side by
+side 6 px apart, 30 px tall to sit level with a checkbox. The one made is lit, Raised hover,
+its name in Gold bright, as a dropdown's chosen line; while the choice cannot be changed, every
+one sinks as a disabled button does and the one made keeps its name in Gold. To a screen reader
+each is a radio button, checked or not.
 
 **Emblem dropdown.** The "What to install" choice, after the Civilopedia's dropdown and its search
 results. Every line is a **card**: the emblem's ring, 36 px across, as its left edge, and a box

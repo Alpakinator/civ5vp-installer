@@ -375,3 +375,156 @@ fn a_mods_deployment_names_what_to_tick() {
     let outcome = core.execute(&plan, &ProgressReporter::silent()).unwrap();
     assert_eq!(outcome.mods_to_tick(), [CP]);
 }
+
+// ── Both ways: the game's Mods menu back into the picks ─────────────────────────────────────
+
+const MODS_DATABASE: &str = "cache/Civ5ModsDatabase.db";
+
+/// The game's Mods menu changed in place, as the game saves a tick or an untick: the same
+/// database file, one mod's row rewritten.
+fn tick_in_the_game(game: &GameFixture, id: &str, version: u32, ticked: bool) {
+    let text = game.read(MODS_DATABASE);
+    let row = |enabled: u8| format!("{id} {version} {enabled}");
+    let changed = if text.contains(&row(u8::from(!ticked))) {
+        text.replace(&row(u8::from(!ticked)), &row(u8::from(ticked)))
+    } else {
+        format!("{text}{}\n", row(u8::from(ticked)))
+    };
+    game.plant(MODS_DATABASE, &changed);
+}
+
+/// Quest Log picked and written, as a Play leaves it.
+fn played_with_quest_log(game: &GameFixture, core: &Core) -> Vec<String> {
+    let list = LaunchList::of(&game.folders());
+    let picks = list.tick(&[], QUEST_LOG);
+    core.write_launch_ticks(&game.folders(), &list, &picks)
+        .unwrap();
+    picks
+}
+
+/// A mod ticked in the game's own Mods menu is ticked here too: the game never ticks one by
+/// itself, so a tick there is always the player's.
+#[test]
+fn a_mod_ticked_in_the_games_menu_is_ticked_here() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let picks = played_with_quest_log(&game, &core);
+    tick_in_the_game(&game, BASE, 1, true);
+
+    let list = LaunchList::of(&game.folders());
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        Some(ids(&[BASE, QUEST_LOG]))
+    );
+}
+
+/// A mod unticked there, in the database the installer wrote, is unticked here too.
+#[test]
+fn a_mod_unticked_in_the_games_menu_is_unticked_here() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let picks = played_with_quest_log(&game, &core);
+    tick_in_the_game(&game, QUEST_LOG, 29, false);
+
+    let list = LaunchList::of(&game.folders());
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        Some(Vec::new())
+    );
+}
+
+/// A cleared cache takes the game's ticks with it, and the game starts a new database with
+/// nothing ticked. Neither unticks anything here: the picks are the safe copy.
+#[test]
+fn a_cleared_cache_unticks_nothing_here() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let picks = played_with_quest_log(&game, &core);
+    let list = LaunchList::of(&game.folders());
+
+    std::fs::remove_file(game.game_root().join(MODS_DATABASE)).unwrap();
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        None
+    );
+
+    // The game's fresh scan: every mod there, none ticked - a new file.
+    game.plant(
+        MODS_DATABASE,
+        &format!("{CP} 152 0\n{VP} 17 0\n{EUI} 1 0\n{QUEST_LOG} 29 0\n{BASE} 1 0\n"),
+    );
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        None
+    );
+}
+
+/// The game scans a mod again when its files change - an update - and unticks it. That untick
+/// is the game's, not the player's, and leaves the pick.
+#[test]
+fn a_mod_the_game_scanned_again_stays_ticked_here() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let picks = played_with_quest_log(&game, &core);
+    // The update: Quest Log's files newer than the write.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    game.plant(
+        "MODS/Quest Log (v 2.9)/Quest Log (v 2.9).modinfo",
+        &modinfo(QUEST_LOG, 29, "Quest Log", &[], &[]),
+    );
+    tick_in_the_game(&game, QUEST_LOG, 29, false);
+
+    let list = LaunchList::of(&game.folders());
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        None
+    );
+}
+
+/// Before the installer has written anything - a first start, or picks from an older
+/// installer - nothing vouches for an untick, so only ticks are taken.
+#[test]
+fn without_a_write_only_ticks_are_taken() {
+    let game = game_with_mods();
+    game.plant(MODS_DATABASE, &format!("{QUEST_LOG} 29 0\n{BASE} 1 1\n"));
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &ids(&[QUEST_LOG])),
+        Some(ids(&[BASE, QUEST_LOG]))
+    );
+}
+
+/// The installer's own mods are ticked whatever the menu says, and a pick the write itself
+/// left unticked - one that cannot run beside Vox Populi - is not the player's untick.
+#[test]
+fn the_installers_mods_and_refused_picks_are_left_alone() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+    let picks = ids(&[OLD_OVERHAUL, QUEST_LOG]);
+    core.write_launch_ticks(&game.folders(), &list, &picks)
+        .unwrap();
+    tick_in_the_game(&game, VP, 17, false);
+
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        None
+    );
+}
+
+/// With a Modpack deployed the Mods menu is not what is played: nothing is taken from it.
+#[test]
+fn with_a_modpack_nothing_is_taken_from_the_menu() {
+    let game = game_with_mods();
+    game.plant(
+        "DLC/VP_MODPACK/Mods/Quest Log/Quest Log.modinfo",
+        &modinfo(QUEST_LOG, 29, "Quest Log", &[], &[]),
+    );
+    game.plant(MODS_DATABASE, &format!("{BASE} 1 1\n"));
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+
+    assert_eq!(core.picks_from_the_game(&game.folders(), &list, &[]), None);
+}

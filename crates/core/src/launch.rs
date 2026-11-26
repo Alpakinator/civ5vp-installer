@@ -213,6 +213,41 @@ impl LaunchList {
         ticked.into_iter().collect()
     }
 
+    /// `picks` with what the player changed in the game's own Mods menu since the installer
+    /// last wrote its ticks (`written`, the player's mods it ticked then), so the two agree both
+    /// ways. Only the player's own mods: the installer's are ticked whatever the menu says.
+    ///
+    /// The game never ticks a mod by itself, so a mod ticked there that was not written ticked
+    /// is the player's and joins the picks. An untick may be the game's own doing - a cleared
+    /// cache starts a database with nothing ticked, and the game unticks every mod it scans
+    /// again - so one is taken only where `may_untick` vouches for it: the same database the
+    /// installer wrote, the mod's files unchanged since. Without a record of a write, only
+    /// ticks are taken.
+    pub fn with_game_changes(
+        &self,
+        picks: &[String],
+        written: Option<&[String]>,
+        game: &[String],
+        may_untick: &dyn Fn(&LaunchMod) -> bool,
+    ) -> Vec<String> {
+        let mut result: BTreeSet<String> = picks.iter().cloned().collect();
+        let ticked_in_game: BTreeSet<&str> = game.iter().map(String::as_str).collect();
+        let was_written = |id: &str| match written {
+            Some(written) => written.iter().any(|w| w == id),
+            None => picks.iter().any(|p| p == id),
+        };
+        for listed in self.own_mods() {
+            let now = ticked_in_game.contains(listed.id.as_str());
+            if now && !was_written(&listed.id) {
+                result.insert(listed.id.clone());
+            }
+            if !now && written.is_some() && was_written(&listed.id) && may_untick(listed) {
+                result.remove(&listed.id);
+            }
+        }
+        result.into_iter().collect()
+    }
+
     /// The picks with `id` ticked, and what it needs that the list has, whatever the Mods
     /// menu's rules say: for a Modpack, whose own rules decide what goes in.
     pub fn tick_regardless(&self, picks: &[String], id: &str) -> Vec<String> {
@@ -387,6 +422,109 @@ pub(crate) fn mods_database(folders: &GameFolders) -> Option<PathBuf> {
     folders
         .cache()
         .map(|cache| cache.join(MODS_DATABASE_FILE_NAME))
+}
+
+/// Where the installer notes its last write of the ticks, in its work directory.
+const WRITTEN_RECORD: &str = "ticks-written.txt";
+
+/// A file's time in nanoseconds since 1970, as the record keeps it.
+fn nanos(time: std::io::Result<std::time::SystemTime>) -> Option<u128> {
+    time.ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_nanos())
+}
+
+/// Note a write: when, into which database - the file, by when it was made, so a database
+/// the game started afresh is told from it - and which of the player's mods it ticked. A
+/// failure costs only the next read's certainty, so it is not an error.
+pub(crate) fn record_written(work_dir: &Path, folders: &GameFolders, ticks: &[ModTick]) {
+    let Some(database) = mods_database(folders) else {
+        return;
+    };
+    let metadata = std::fs::metadata(&database);
+    let at = nanos(metadata.as_ref().map_or_else(
+        |_| Ok(std::time::SystemTime::now()),
+        |metadata| metadata.modified(),
+    ));
+    let born = metadata.ok().and_then(|metadata| nanos(metadata.created()));
+    let mut text = String::new();
+    if let Some(at) = at {
+        text.push_str(&format!("written = {at}\n"));
+    }
+    if let Some(born) = born {
+        text.push_str(&format!("database-born = {born}\n"));
+    }
+    for tick in ticks.iter().filter(|tick| !is_managed(&tick.id)) {
+        text.push_str(&format!("ticked = {}\n", tick.id));
+    }
+    let _ = std::fs::create_dir_all(work_dir);
+    let _ = std::fs::write(work_dir.join(WRITTEN_RECORD), text);
+}
+
+/// The last write, as [`record_written`] noted it.
+struct Written {
+    at: Option<u128>,
+    born: Option<u128>,
+    ticked: Vec<String>,
+}
+
+fn read_written(work_dir: &Path) -> Option<Written> {
+    let text = std::fs::read_to_string(work_dir.join(WRITTEN_RECORD)).ok()?;
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix(" = "))
+            .and_then(|value| value.trim().parse().ok())
+    };
+    Some(Written {
+        at: value("written"),
+        born: value("database-born"),
+        ticked: text
+            .lines()
+            .filter_map(|line| line.strip_prefix("ticked = "))
+            .map(|id| id.trim().to_owned())
+            .collect(),
+    })
+}
+
+/// The picks with the player's changes in the game's Mods menu taken in
+/// ([`LaunchList::with_game_changes`]), or `None` when there is nothing to take: no database,
+/// a Modpack deployed (the Mods menu is not what is played), or no change.
+pub(crate) fn picks_from_the_game(
+    folders: &GameFolders,
+    list: &LaunchList,
+    picks: &[String],
+    work_dir: &Path,
+    assembler: &dyn ModpackAssembler,
+) -> Option<Vec<String>> {
+    if list.modpack_deployed() {
+        return None;
+    }
+    let database = mods_database(folders)?;
+    let game = game_ticks(folders, assembler)?;
+    let written = read_written(work_dir);
+    // The same database file as the write's, or a new one the game started afresh.
+    let born_now = std::fs::metadata(&database)
+        .ok()
+        .and_then(|metadata| nanos(metadata.created()));
+    let same_database = matches!(
+        (&written, born_now),
+        (Some(Written { born: Some(then), .. }), Some(now)) if *then == now
+    );
+    let at = written.as_ref().and_then(|written| written.at);
+    let may_untick = |listed: &LaunchMod| {
+        let changed = nanos(std::fs::metadata(&listed.modinfo).and_then(|m| m.modified()));
+        same_database && matches!((changed, at), (Some(changed), Some(at)) if changed <= at)
+    };
+    let adopted = list.with_game_changes(
+        picks,
+        written.as_ref().map(|written| written.ticked.as_slice()),
+        &game,
+        &may_untick,
+    );
+    let before: BTreeSet<&String> = picks.iter().collect();
+    let after: BTreeSet<&String> = adopted.iter().collect();
+    (before != after).then_some(adopted)
 }
 
 /// The IDs the game's mods database has ticked now, sorted; `None` when there is no database

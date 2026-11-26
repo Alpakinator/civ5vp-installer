@@ -1132,44 +1132,44 @@ const TEXT_FIELD_MARGIN: (i8, i8) = (8, 4);
 
 // ── Choices ──────────────────────────────────────────────────────────────────
 
-/// A radio button: a hex tile, pointy-top as the game's map tiles stand - a well in the quiet
-/// rim, the panel's rim under the pointer, and a smaller gold tile inside the one chosen. The
-/// same tile the top bar's emblem sits on.
-pub fn radio_value<T: PartialEq>(
+/// One of a few choices, as the Civilopedia's settings make one: each a raised button, the one
+/// made lit - Raised hover - with its name in Gold bright, as a dropdown's chosen line. To a
+/// screen reader each is a radio button, checked or not.
+pub fn choice_value<T: PartialEq>(
     ui: &mut egui::Ui,
     current: &mut T,
     chosen: T,
     label: &str,
 ) -> egui::Response {
     let selected = *current == chosen;
-    let mark_size = ui.spacing().icon_width;
-    let mut response = choice(
-        ui,
-        egui::WidgetType::RadioButton,
-        selected,
-        label,
-        mark_size,
-        |painter, mark, tones, ppp, _| {
-            // A point a pixel above and below the mark, so the tile, narrower than a square
-            // of its height, carries the same weight as the checkboxes beside it.
-            let outline = hexagon(mark.center(), mark.height() / 2.0 + 1.0);
-            painter.add(filled(&outline, theme::WELL_NAVY));
-            painter.add(rim(&outline, tones, 1.0 / ppp));
-            if selected {
-                let mark_radius = mark.height() * MARK_RADIUS;
-                painter.add(Shape::convex_polygon(
-                    hexagon(mark.center(), mark_radius + 1.5),
-                    theme::HEADING_GLOW.gamma_multiply(0.25),
-                    Stroke::NONE,
-                ));
-                painter.add(Shape::convex_polygon(
-                    hexagon(mark.center(), mark_radius),
-                    theme::GOLD_BRIGHT,
-                    Stroke::NONE,
-                ));
-            }
-        },
+    let enabled = ui.is_enabled();
+    // A choice that cannot be changed still shows which it is: its gold, quieter.
+    let ink = match (enabled, selected) {
+        (false, true) => theme::GOLD,
+        (false, false) => theme::PARCHMENT_DIM,
+        (true, true) => theme::GOLD_BRIGHT,
+        (true, false) => theme::PARCHMENT_BRIGHT,
+    };
+    let ground = plate(ui);
+    let mut response = ui.add(
+        egui::Button::new(egui::RichText::new(label).color(ink))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .min_size(vec2(0.0, CHOICE_HEIGHT)),
     );
+    let tones = tones_for(&response);
+    let fill = if !enabled {
+        theme::PANEL_NAVY
+    } else if selected || tones != Tones::PANEL {
+        theme::RAISED_HOVER
+    } else {
+        theme::RAISED_NAVY
+    };
+    ui.painter()
+        .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
+    });
     if response.clicked() && !selected {
         *current = chosen;
         response.mark_changed();
@@ -1177,8 +1177,8 @@ pub fn radio_value<T: PartialEq>(
     response
 }
 
-/// The chosen radio's inner tile, centre to point, as a fraction of the mark's height.
-const MARK_RADIUS: f32 = 0.24;
+/// A choice button's height: a checkbox's, so the two sit level.
+const CHOICE_HEIGHT: f32 = 30.0;
 
 /// A checkbox: the game's round check from its Mods menu, as the Civilopedia draws every
 /// checkbox (2026-11-26) - dark glass with a faint tick, bright green with a white one ticked,

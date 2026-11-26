@@ -12,9 +12,10 @@ modpack makers such as Agivan, who build packs to upload to CFC.
 One page, one column, in this order:
 
 - **The card.** The Flavor dropdown, Vox Populi with EUI by default. Under it, how the
-  selection reaches the game: **Through the Mods menu** or **As a modpack**, two tiles side by
-  side, each said in a line under them rather than in a hover box a phone does not have. Then
-  a line on what is installed, and **one button**, whose words the Core decides:
+  selection reaches the game: **Through the Mods menu** or **As a modpack**, two choice
+  buttons side by side, the chosen one said in a line under them rather than in a hover box a
+  phone does not have. Then a line on what is installed, and **one button**, whose words the
+  Core decides:
 
   | Deployment State | Button |
   | --- | --- |

@@ -63,6 +63,7 @@ A single-file executable - **Civ 5 VP Installer** - for Windows and Linux, style
 41. As a player, I want to tick the mods I play in the installer and start the game from it, with those mods ticked in the game's Mods menu even after an install or a cleared cache, so that I never tick the same mods again by hand (tickets 19, 20, 25, ADR-0019).
 42. As a player who knows a phone better than a PC, I want one page with one obvious button - Install, Update, Apply changes or Play, whichever my game needs - and my own mods in one list, so that I never have to work out which part of the window does what (ADR-0020).
 43. As a modpack maker, I want "As a modpack" on the first screen and the built pack's folder a click away, so that I can build a pack and zip it for others without hunting through options (ADR-0020).
+44. As a player, I want what I tick or untick in the game's own Mods menu to be ticked or unticked in the installer too, while a cleared cache or the game's own rescans never erase my selection there, so that the installer is the safe copy of my mods (ADR-0021).
 
 ## Implementation Decisions
 

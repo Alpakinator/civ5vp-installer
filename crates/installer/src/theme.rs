@@ -60,8 +60,6 @@ pub const GOLD_DARK: Color32 = Color32::from_rgb(0x7E, 0x62, 0x26);
 
 /// A section heading's warm gold, brighter than the gold of the trim.
 pub const HEADING: Color32 = Color32::from_rgb(0xF8, 0xE7, 0xB0);
-/// A faint warm glow, round the header tile's emblem and a chosen radio button's pearl.
-pub const HEADING_GLOW: Color32 = Color32::from_rgb(0xE7, 0xB4, 0x50);
 
 // ── The rims ─────────────────────────────────────────────────────────────────
 //

@@ -1022,6 +1022,14 @@ fn picking_the_modpack_mode_builds_a_modpack_and_is_remembered() {
     next.step();
     assert!(is_ticked(&mut next, MODPACK));
     assert!(is_ticked(&mut next, "My Modmod"));
+
+    // Back to the Mods menu: the button would take the pack out, and says so before the click.
+    let removes = "This takes the modpack out of the game - zip it first if you want to keep it.";
+    assert!(next.query_by_label(removes).is_none());
+    next.get_by_label("Through the Mods menu").click_accesskit();
+    next.step();
+    next.step();
+    next.get_by_label(removes);
 }
 
 /// The other half of the wiring: turning a toggle off again takes its folder away.
@@ -2076,6 +2084,65 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
     next.step();
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(!is_ticked(&mut next, "Addon Mod"));
+}
+
+const SOLO: &str = "aaaaaaaa-0000-0000-0000-000000000009";
+
+/// Both ways: what the player ticks and unticks in the game's own Mods menu is ticked and
+/// unticked here once the game closes. A cleared cache, which leaves the game nothing ticked,
+/// unticks nothing here.
+#[test]
+fn the_games_mods_menu_changes_come_back_when_it_closes() {
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    plant_mod(&game, "Solo Mod", SOLO, None);
+    let (launcher, _, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_label(&mut harness, "Play");
+    harness.get_by_label("Base Mod").click_accesskit();
+    harness.step();
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    running.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The launcher is looked at every two seconds.
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+
+    // In the game: Base Mod unticked, Solo Mod ticked, saved in place.
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    let text = fs::read_to_string(&database).unwrap();
+    let unticked: String = text
+        .lines()
+        .map(|line| {
+            let mut fields: Vec<&str> = line.split(' ').collect();
+            if fields.first() == Some(&BASE) {
+                fields[2] = "0";
+            }
+            format!("{}\n", fields.join(" "))
+        })
+        .collect();
+    fs::write(&database, format!("{unticked}{SOLO} 3 1\n")).unwrap();
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(
+        &mut harness,
+        "Your mods follow what you ticked in the game's Mods menu.",
+    );
+    assert!(!is_ticked(&mut harness, "Base Mod"));
+    assert!(is_ticked(&mut harness, "Solo Mod"));
+
+    // A cleared cache, and the game's fresh database with nothing ticked: the picks stand.
+    fs::remove_file(&database).unwrap();
+    fs::write(&database, format!("{BASE} 3 0\n{SOLO} 3 0\n")).unwrap();
+    let mut next = harness_over(game.launch(&game.locations()));
+    next.step();
+    next.step();
+    assert!(is_ticked(&mut next, "Solo Mod"));
+    assert!(!is_ticked(&mut next, "Base Mod"));
 }
 
 /// While the game runs, Play is greyed out and nothing is written: the running game holds

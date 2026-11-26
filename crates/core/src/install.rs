@@ -159,7 +159,29 @@ impl Core {
         list: &crate::LaunchList,
         picks: &[String],
     ) -> Result<crate::LaunchOutcome, crate::BoundaryError> {
-        crate::launch::write_ticks(folders, list, picks, self.modpack_assembler.as_ref())
+        let outcome =
+            crate::launch::write_ticks(folders, list, picks, self.modpack_assembler.as_ref())?;
+        crate::launch::record_written(&self.work_dir, folders, &outcome.ticks.ticks);
+        Ok(outcome)
+    }
+
+    /// The Launch Picks with what the player changed in the game's own Mods menu since the
+    /// last write taken in, so the installer and the game agree both ways - or `None` when
+    /// there is nothing to take. What the game does by itself - a cleared cache, a mod scanned
+    /// again after its files changed - never unticks a pick (`LaunchList::with_game_changes`).
+    pub fn picks_from_the_game(
+        &self,
+        folders: &GameFolders,
+        list: &crate::LaunchList,
+        picks: &[String],
+    ) -> Option<Vec<String>> {
+        crate::launch::picks_from_the_game(
+            folders,
+            list,
+            picks,
+            &self.work_dir,
+            self.modpack_assembler.as_ref(),
+        )
     }
 
     /// What the Version picker lists, straight from the source-provider boundary.
