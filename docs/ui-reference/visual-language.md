@@ -305,6 +305,28 @@ Indeterminate: 45° Gold stripes, 3 px wide and 9 px apart, at 55% opacity. Neve
 **Notice.** A panel in its accent's rim, no fans, its fill Panel navy warmed very slightly
 toward the accent. The text stays parchment - the rim carries the tone.
 
+## Motion
+
+What a click changes glides into place; what was clicked does not move (`motion.rs`).
+
+- **The clicked control holds its pixel.** From the click until the change has settled, the page
+  scrolls by exactly as much as the page above the control grows or shrinks, every frame: each
+  frame is laid out, the control's new place read, the scroll corrected and laid out again before
+  it is shown. Where the page cannot scroll far enough - it shrank above the control at the very
+  top, or below it at the very end - it keeps that much empty room above or below its contents,
+  given back once scrolled out of sight. Not while a dropdown's list is open: nothing moves
+  under it.
+- **Heights glide.** A block that comes, goes or is rewritten - a fold's body, a line under a
+  choice, the mod list - glides from its old height to its new one in 0.18 s, fast out of the
+  start and settling home (cubic ease-out). Opening, its contents are revealed from the top and
+  fade in with it; closing, a fold's contents stay drawn while they are covered; a line that is
+  gone leaves its room to close.
+- **The edge.** While it glides, the block's moving edge carries the headings' Art Deco rule: a
+  1 px Gold hairline opening from the centre to the block's width, a 6 px lozenge at its middle,
+  brightest halfway and gone once it has settled.
+- **Not at the start.** The window's first frames lay the page out without gliding: it is simply
+  there when the window opens.
+
 ## Proportions
 
 - Window: 900 × 640 points is both the default and the minimum.

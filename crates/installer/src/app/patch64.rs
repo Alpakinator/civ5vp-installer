@@ -159,11 +159,13 @@ impl InstallerApp {
                     .to_owned()
             }
         };
-        ui.label(
-            egui::RichText::new(says)
-                .small()
-                .color(theme::PARCHMENT_DIM),
-        );
+        crate::motion::morph(ui, "bitness-says", |ui| {
+            ui.label(
+                egui::RichText::new(says)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+        });
         let changed = shown != shown_before;
         if changed {
             self.patch64 = if shown {
@@ -384,7 +386,9 @@ impl InstallerApp {
         };
         let mut open = self.patch64_options_open;
         deco::fold(ui, PATCH64_OPTIONS_CAPTION, &mut open, |ui| {
-            self.patch64_options_body(ui, &release, pending);
+            crate::motion::morph(ui, "patch64-options", |ui| {
+                self.patch64_options_body(ui, &release, pending);
+            });
         });
         self.patch64_options_open = open;
         true

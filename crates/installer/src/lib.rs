@@ -27,6 +27,7 @@ pub mod cli;
 pub mod deco;
 pub mod game_art;
 pub mod game_process;
+pub mod motion;
 pub mod placeholder;
 pub mod reveal;
 pub mod screenshot;

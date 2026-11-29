@@ -104,6 +104,11 @@ pub fn apply(ctx: &egui::Context) {
     // One skin, not one per system theme: the installer is night-blue and parchment
     // everywhere, so the OS light/dark preference is deliberately overridden.
     ctx.set_theme(egui::Theme::Dark);
+    // A held click lays a frame out more than twice: the click's own pass, the page following
+    // it, and the pass that puts the clicked control back (motion.rs).
+    ctx.options_mut(|options| {
+        options.max_passes = std::num::NonZeroUsize::new(4).unwrap_or(options.max_passes);
+    });
     ctx.set_style_of(egui::Theme::Dark, style());
 }
 

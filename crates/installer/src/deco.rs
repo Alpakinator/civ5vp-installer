@@ -656,12 +656,11 @@ pub fn fold<R>(
             // What follows the heading changes height: lay the page out again now.
             ui.ctx().request_discard("a section folded or unfolded");
         }
-        if *open {
+        // The body glides open and shut, drawn while it closes (motion.rs).
+        crate::motion::reveal(ui, caption, *open, |ui| {
             ui.add_space(4.0);
-            Some(contents(ui))
-        } else {
-            None
-        }
+            contents(ui)
+        })
     })
 }
 

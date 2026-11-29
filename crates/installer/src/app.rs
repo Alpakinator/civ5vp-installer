@@ -27,6 +27,9 @@ mod patch64;
 pub use patch64::{PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE};
 use patch64::{Patch64Options, Patch64Releases};
 
+/// The page's scroll area, by name: the held click reads and sets its offset.
+const PAGE_SCROLL: &str = "page";
+
 /// How many lines of the Activity log the panel is always tall enough to hold.
 ///
 /// A fixed promise rather than a leftover. The log was previously sized from whatever height
@@ -943,7 +946,14 @@ impl InstallerApp {
             );
             // The whole page scrolls: the extra-mod list and a long activity
             // log can outgrow any window, and on small screens even the base layout does.
-            egui::ScrollArea::vertical()
+            // A click's control is held on its pixel while what it changed glides into place:
+            // the scroll offset follows it (motion.rs).
+            let (held, slack) = crate::motion::hold_clicked(ui.ctx());
+            let mut area = egui::ScrollArea::vertical().id_salt(PAGE_SCROLL);
+            if let Some(offset) = held {
+                area = area.vertical_scroll_offset(offset);
+            }
+            let page = area
                 .auto_shrink([false, false])
                 // Both side margins, held inside the scrolling area rather than outside it:
                 // see [`deco::page`]. The bar is centred in the right one by [`theme`], and
@@ -955,8 +965,20 @@ impl InstallerApp {
                     ..egui::Margin::ZERO
                 })
                 .show(ui, |ui| {
+                    if slack.top > 0.0 {
+                        ui.add_space(slack.top);
+                    }
                     self.contents(ui);
+                    if slack.bottom > 0.0 {
+                        ui.add_space(slack.bottom);
+                    }
                 });
+            crate::motion::after_page(
+                ui.ctx(),
+                page.id,
+                page.content_size.y,
+                page.inner_rect.height(),
+            );
         });
         // Last, and outside the page: the browser is a window of its own, drawn over
         // everything the page just put on screen.
@@ -1053,28 +1075,33 @@ impl InstallerApp {
             ui.add_space(6.0);
             chosen |= self.how_it_reaches_the_game(ui);
             ui.add_space(6.0);
-            if self.flavor.includes_community_patch() {
-                chosen |= self.bitness_choice(ui);
+            let with_patch = self.flavor.includes_community_patch();
+            chosen |= crate::motion::reveal(ui, "bitness", with_patch, |ui| {
+                let changed = self.bitness_choice(ui);
                 ui.add_space(6.0);
-            }
+                changed
+            })
+            .unwrap_or(false);
             let state = self.deployment_state();
-            let installed = self.installed_line(&state);
-            ui.label(
-                egui::RichText::new(installed)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
-            self.patch64_status_line(ui);
+            crate::motion::morph(ui, "installed", |ui| {
+                let installed = self.installed_line(&state);
+                ui.label(
+                    egui::RichText::new(installed)
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+                self.patch64_status_line(ui);
+            });
             ui.add_space(8.0);
             self.main_button(ui, &state);
-            self.status_area(ui);
+            crate::motion::morph(ui, "status", |ui| self.status_area(ui));
             ui.add_space(6.0);
             deco::hairline(ui);
             ui.add_space(4.0);
             // Again, after the dropdown: a Flavor picked this frame changes what a pack can
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
-            chosen |= self.own_mods_list(ui);
+            chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
         });
         if chosen && self.resolved.is_ok() {
             self.remember();
@@ -1116,13 +1143,15 @@ impl InstallerApp {
                  multiplayer, ready to share. Your MODS folder stays as it is.",
             ),
         };
-        if let Some(says) = says {
-            ui.label(
-                egui::RichText::new(says)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
-        }
+        crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
+            if let Some(says) = says {
+                ui.label(
+                    egui::RichText::new(says)
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+            }
+        });
         let changed = self.install_mode != before;
         if changed {
             // The button and the list below follow the choice: draw them again now.
@@ -1448,11 +1477,14 @@ impl InstallerApp {
             if self.source_choice == SourceChoice::GitHub {
                 ui.add_enabled_ui(self.flavor.includes_community_patch(), |ui| {
                     ui.label(egui::RichText::new("Which version").color(theme::GOLD_BRIGHT));
-                    chosen |= self.version_picker(ui);
-                    self.save_compatibility_banner(ui);
+                    chosen |= crate::motion::morph(ui, "version", |ui| self.version_picker(ui));
+                    crate::motion::morph(ui, "save-compatibility", |ui| {
+                        self.save_compatibility_banner(ui);
+                    });
                 });
                 ui.add_space(6.0);
-                if self.patch64_release_picker(ui) {
+                if crate::motion::morph(ui, "patch64-release", |ui| self.patch64_release_picker(ui))
+                {
                     chosen = true;
                 }
             }
@@ -1533,10 +1565,10 @@ impl InstallerApp {
         }
         // Not a refusal: this combination failed in October and has not failed since, and
         // nobody has found out why. So it says what to do, for a player who meets it.
-        if self.luajit
+        let warned = self.luajit
             && self.install_mode == InstallMode::Modpack
-            && self.flavor.includes_community_patch()
-        {
+            && self.flavor.includes_community_patch();
+        crate::motion::reveal(ui, "luajit-note", warned, |ui| {
             ui.label(
                 egui::RichText::new(
                     "LuaJIT caused Lua errors in some modpack games, such as the tech panel \
@@ -1545,7 +1577,7 @@ impl InstallerApp {
                 .small()
                 .color(theme::PARCHMENT_DIM),
             );
-        }
+        });
         // The second file the game owns. Same promise as the engine above - saved, and put
         // back when the box is cleared - and the hover text names the one theme it touches,
         // because "the main menu music" is four different files in this game and silencing
@@ -1668,78 +1700,77 @@ impl InstallerApp {
                 };
                 chosen = true;
             }
-            if !own {
-                return;
-            }
-            ui.add_space(4.0);
-            let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
-            chosen |= row.edited;
-            browse = row.browse;
-            if row.open {
-                crate::reveal::folder(Path::new(self.source_folder.trim()));
-            }
-            self.checkout_ref_line(ui);
-            ui.add_space(4.0);
-            if self.dev_mode() {
-                let mut debug = self.build_configuration == BuildConfiguration::Debug;
-                if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
-                    .changed()
-                {
-                    self.build_configuration = if debug {
-                        BuildConfiguration::Debug
-                    } else {
-                        BuildConfiguration::Release
-                    };
-                    chosen = true;
+            crate::motion::reveal(ui, "checkout", own, |ui| {
+                ui.add_space(4.0);
+                let row = folder_field(ui, CHECKOUT_CAPTION, &mut self.source_folder);
+                chosen |= row.edited;
+                browse = row.browse;
+                if row.open {
+                    crate::reveal::folder(Path::new(self.source_folder.trim()));
                 }
-            }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let enabled = !self.busy() && !self.source_folder.trim().is_empty();
-                let why = match self.status {
-                    Status::Installing => "Wait for the install to finish.",
-                    Status::Checking => "Already checking.",
-                    _ => "Pick your checkout's folder first.",
-                };
-                if deco::button(
-                    ui,
-                    enabled && self.can_install(),
-                    egui::Button::new("Install from the checkout"),
-                )
-                .on_disabled_hover_text(why)
-                .clicked()
-                {
-                    self.start_install();
-                }
-                if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
-                    .on_disabled_hover_text(why)
-                    .clicked()
-                {
-                    check = true;
-                }
-            });
-            ui.label(
-                egui::RichText::new(
-                    "Check runs the game's database check, and holds each .modinfo against \
-                         its .civ5proj. It changes nothing.",
-                )
-                .small()
-                .color(theme::PARCHMENT_DIM),
-            );
-            if let Status::Checked(report) = &self.status {
-                ui.add_space(6.0);
-                let colour = if report.is_clean() {
-                    theme::LAUREL
-                } else {
-                    theme::GOLD_BRIGHT
-                };
-                let shown = ui.label(egui::RichText::new(self.status_line()).color(colour));
-                if std::mem::take(&mut self.reveal_result) {
-                    shown.scroll_to_me(Some(egui::Align::TOP));
+                self.checkout_ref_line(ui);
+                ui.add_space(4.0);
+                if self.dev_mode() {
+                    let mut debug = self.build_configuration == BuildConfiguration::Debug;
+                    if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
+                        .changed()
+                    {
+                        self.build_configuration = if debug {
+                            BuildConfiguration::Debug
+                        } else {
+                            BuildConfiguration::Release
+                        };
+                        chosen = true;
+                    }
                 }
                 ui.add_space(4.0);
-                check_report(ui, report);
-            }
+                ui.horizontal(|ui| {
+                    let enabled = !self.busy() && !self.source_folder.trim().is_empty();
+                    let why = match self.status {
+                        Status::Installing => "Wait for the install to finish.",
+                        Status::Checking => "Already checking.",
+                        _ => "Pick your checkout's folder first.",
+                    };
+                    if deco::button(
+                        ui,
+                        enabled && self.can_install(),
+                        egui::Button::new("Install from the checkout"),
+                    )
+                    .on_disabled_hover_text(why)
+                    .clicked()
+                    {
+                        self.start_install();
+                    }
+                    if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
+                        .on_disabled_hover_text(why)
+                        .clicked()
+                    {
+                        check = true;
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Check runs the game's database check, and holds each .modinfo against \
+                         its .civ5proj. It changes nothing.",
+                    )
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                );
+                if let Status::Checked(report) = &self.status {
+                    ui.add_space(6.0);
+                    let colour = if report.is_clean() {
+                        theme::LAUREL
+                    } else {
+                        theme::GOLD_BRIGHT
+                    };
+                    let shown = ui.label(egui::RichText::new(self.status_line()).color(colour));
+                    if std::mem::take(&mut self.reveal_result) {
+                        shown.scroll_to_me(Some(egui::Align::TOP));
+                    }
+                    ui.add_space(4.0);
+                    check_report(ui, report);
+                }
+            });
         });
         self.developer_open = open;
         if chosen {

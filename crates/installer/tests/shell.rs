@@ -40,9 +40,17 @@ fn harness_over(app: InstallerApp) -> Harness<'static, InstallerApp> {
     // under More options, folded until a player unfolds it. Unfolded here the way they do.
     harness.step();
     harness.get_by_label("More options").click();
-    harness.step();
-    harness.step();
+    // Its body glides open (motion.rs): let it, so what is in it can be clicked.
+    settle(&mut harness);
     harness
+}
+
+/// Step until what a click set gliding has come to rest: [`civ5vp_installer::motion::GLIDE`]
+/// and the hold after it, at the harness's frame rate, with room to spare.
+fn settle(harness: &mut Harness<'_, InstallerApp>) {
+    for _ in 0..40 {
+        harness.step();
+    }
 }
 
 /// A Steam library holding a real-shaped Civilization V install and its Proton prefix, plus an
@@ -620,7 +628,8 @@ fn a_mod_is_offered_while_the_selection_holds_what_it_depends_on() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
-    harness.step();
+    // The mod list glides to its new rows: let it, before a row is clicked.
+    settle(&mut harness);
     assert!(
         !harness
             .get_by_label("For VP")
@@ -679,7 +688,8 @@ fn a_mod_blocked_by_a_ticked_mod_comes_back_when_that_is_unticked() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
-    harness.step();
+    // The mod list glides to its new rows: let it, before a row is clicked.
+    settle(&mut harness);
     assert!(!harness.get_by_label("Beta").accesskit_node().is_disabled());
 
     harness.get_by_label("Alpha").click_accesskit();
@@ -798,7 +808,8 @@ fn a_note_appears_under_ticked_mods_that_share_a_file() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
-    harness.step();
+    // The mod list glides to its new rows: let it, before a row is clicked.
+    settle(&mut harness);
     harness.get_by_label("Alpha").click_accesskit();
     harness.step();
     harness.step();
@@ -975,7 +986,8 @@ fn picking_the_modpack_mode_builds_a_modpack_and_is_remembered() {
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch + Vox Populi");
     harness.get_by_label(MODPACK).click_accesskit();
-    harness.step();
+    // The mod list glides to its new rows: let it, before a row is clicked.
+    settle(&mut harness);
     harness.get_by_label("My Modmod").click_accesskit();
     // Modpack mode draws the longest page there is - its explanation, plus a row for every
     // mod the player could bake in - so at the design-minimum window size Install sits below
@@ -2298,5 +2310,62 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
         written.contains("EnableVisualAdditions = 1")
             || written.contains("EnableVisualAdditions=1"),
         "the click is in the patch's options file: {written}"
+    );
+}
+
+/// A click's control stays on its pixel while what the click changed glides into place above it
+/// (motion.rs). Ticking "Compile the DLL myself" brings back the first-run cost line in the card,
+/// above the box: the page scrolls by just as much, every frame, and the box never moves.
+#[test]
+fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
+    let game = TempGame::new();
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    for _ in 0..10 {
+        harness.step();
+    }
+    harness.get_by_label("More options").click();
+    for _ in 0..40 {
+        harness.step();
+    }
+    let box_label = "Compile the DLL myself";
+    let before = harness.get_by_label(box_label).rect();
+    let button_before = harness.get_by_label("Install Vox Populi").rect();
+    assert!(
+        harness
+            .query_all_by_label_contains("First install downloads about")
+            .next()
+            .is_none()
+    );
+
+    harness.get_by_label(box_label).click();
+    for frame in 0..40 {
+        harness.step();
+        let now = harness.get_by_label(box_label).rect();
+        assert!(
+            (now.top() - before.top()).abs() < 0.5,
+            "frame {frame}: the box moved from {} to {}",
+            before.top(),
+            now.top()
+        );
+    }
+    assert!(
+        harness
+            .query_all_by_label_contains("First install downloads about")
+            .next()
+            .is_some(),
+        "the click changed the card above the box"
+    );
+    let button_after = harness.get_by_label("Install Vox Populi").rect();
+    assert!(
+        button_after.top() < button_before.top() - 5.0,
+        "the page scrolled to hold the box: the card's button went up from {} to {}",
+        button_before.top(),
+        button_after.top()
     );
 }
