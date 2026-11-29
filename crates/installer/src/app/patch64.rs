@@ -143,16 +143,16 @@ impl InstallerApp {
         // under More options, and by the line on what is installed.
         let says = match (&offer, shown) {
             (Patch64Offer::NotOffered(reason), _) => format!("32-bit: {reason}"),
-            // From the patch's own README (64bit/README.md, "Mission Statement") and release
-            // notes: what it fixes, how much faster, and what it adds - in its developers' words
-            // where a number is theirs.
-            (_, true) => "The patch runs the mod's game DLL and the drawing of the map in a \
-                          separate 64-bit program beside Civilization V. Long games no longer \
-                          crash out of memory, turns are 35-55% quicker in its developers' \
-                          tests, and the game's own map bugs are fixed: grey tiles when \
-                          scrolling, terrain and roads not updating, vanishing aircraft. Optional \
-                          extras include quicker combat animations. Saves load with or without \
-                          it."
+            // From the patch's own README (64bit/README.md, "Mission Statement"): what it fixes,
+            // how much faster in its developers' measurement, and - the point beyond either -
+            // that the world is now drawn by code that can change, which its options already use.
+            (_, true) => "The patch runs the mod's game DLL and draws the map in its own 64-bit \
+                          program beside Civilization V. Long games no longer crash out of \
+                          memory, and turns are 35-55% quicker in its developers' tests. Since \
+                          the map is drawn by the patch's own code, its look is no longer frozen \
+                          in the 2010 engine: old bugs like grey tiles are fixed, and the world \
+                          can be redrawn and improved - the first such changes are already among \
+                          its options. Saves load with or without it."
                 .to_owned(),
             (_, false) => {
                 "The mod's game DLL runs inside Civilization V, which is 32-bit, as it always \

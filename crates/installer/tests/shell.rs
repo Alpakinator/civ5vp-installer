@@ -2222,7 +2222,7 @@ fn an_install_ticks_what_it_installed() {
 fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "separate 64-bit program");
+    wait_for_label(&mut harness, "in its own 64-bit program");
     assert!(is_ticked(
         &mut harness,
         civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
@@ -2256,7 +2256,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
     use egui_kittest::kittest::NodeT as _;
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "separate 64-bit program");
+    wait_for_label(&mut harness, "in its own 64-bit program");
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     wait_for_label(
         &mut harness,
