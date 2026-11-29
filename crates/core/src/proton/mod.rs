@@ -1,0 +1,236 @@
+//! Proton Setup (ADR-0024): what Civilization V needs from Proton on Linux, set up by one
+//! button and undone by another.
+//!
+//! Civilization V is a 32-bit program. Under Proton's default the Linux side of Wine - its
+//! libraries and the graphics driver - shares the game's 4 GB of address space, and a late Vox
+//! Populi game runs out of it. `PROTON_USE_WOW64=1` moves that side into 64-bit memory, but the
+//! game then crashes at startup: its memory reaches the very top of the 4 GB, and a pointer
+//! there wraps around. The shim `msimg32.dll`, beside the game's EXE, reserves the top 64 KB so
+//! nothing is placed there, and hands the one function the game takes from the real
+//! `msimg32.dll` (`AlphaBlend`) to Wine's own; `WINEDLLOVERRIDES="msimg32=n,b"` makes Wine load
+//! it. The 64-bit patch moves the game's own data out of the 32-bit EXE, but the EXE, its
+//! graphics and the shim's reason stay.
+//!
+//! What it writes is two things outside the Claimed Folders: the game's launch options in the
+//! player's Steam `localconfig.vdf`, only while Steam is closed, and the shim in the Game
+//! Installation. Undo takes both back out: the launch options as they were when they still read
+//! what the setup wrote, otherwise with only the setup's own words removed; the shim only when
+//! it is still the installer's.
+
+mod localconfig;
+mod options;
+
+use std::path::{Path, PathBuf};
+
+use crate::detect::{self, SearchLocations};
+use crate::{AppDataStore, GameFolders};
+
+pub(crate) use options::EditRefused;
+
+/// The shim's file name, beside `CivilizationV_DX11.exe`.
+pub const SHIM_FILE_NAME: &str = "msimg32.dll";
+
+/// The shim: `assets/linux/msimg32.dll`, built from `msimg32.c` beside it (ADR-0024).
+const SHIM: &[u8] = include_bytes!("../../../../assets/linux/msimg32.dll");
+
+/// What the game must start with.
+const ADDITIONS: options::Additions<'static> = options::Additions {
+    variables: &[("PROTON_USE_WOW64", "1")],
+    overrides: &[("msimg32", "n,b")],
+};
+
+/// The record Undo reads: the launch options before, and the ones written.
+const RECORD_FILE_NAME: &str = "proton-setup.txt";
+
+/// Where the game's Proton Setup stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtonSetup {
+    /// The `localconfig.vdf` holding the game's launch options.
+    pub launch_config: PathBuf,
+    /// The game's launch options now; empty for none.
+    pub launch_options: String,
+    /// What Set up would write instead, or why it cannot.
+    pub launch_options_after: Result<String, String>,
+    /// The launch options already hold everything the setup puts there.
+    pub launch_options_set: bool,
+    pub shim: ShimState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShimState {
+    Missing,
+    /// The installer's shim.
+    Ours,
+    /// Some other `msimg32.dll`: kept, and not counted as set up.
+    Other,
+}
+
+impl ProtonSetup {
+    /// Everything is in place.
+    pub fn is_set_up(&self) -> bool {
+        self.launch_options_set && self.shim == ShimState::Ours
+    }
+
+    /// Something of the setup is in place.
+    pub fn is_partly_set_up(&self) -> bool {
+        self.launch_options_set || self.shim == ShimState::Ours
+    }
+}
+
+/// Why Proton Setup cannot be read or written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtonSetupError {
+    /// The game is not run through Proton: its Documents Folder is not inside a Proton prefix.
+    NotProton,
+    /// No Steam client with a `userdata` folder holding this game's library was found.
+    NoSteam,
+    /// Steam is running and would write its own copy of the launch options over the new ones.
+    SteamRunning,
+    /// The launch options cannot be edited safely.
+    LaunchOptions(String),
+    Io(String),
+}
+
+impl ProtonSetupError {
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::NotProton => "The game does not run through Proton, so it needs none of this.".into(),
+            Self::NoSteam => "The installer could not find Steam's settings for your account, \
+                               so it cannot change the game's launch options."
+                .into(),
+            Self::SteamRunning => {
+                "Close Steam first: it keeps its own copy of the launch options and would write \
+                 it back over the new ones when it closes."
+                    .into()
+            }
+            Self::LaunchOptions(why) => format!(
+                "Your launch options already set this up in a way the installer cannot edit \
+                 safely ({why}). Add the line shown yourself in Steam: the game's Properties, \
+                 Launch Options."
+            ),
+            Self::Io(detail) => format!("Could not write the setup: {detail}"),
+        }
+    }
+}
+
+impl std::fmt::Display for EditRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnclosedQuote => formatter.write_str("a quote is never closed"),
+            Self::SetElsewhere(name) => write!(formatter, "{name} is set elsewhere in the line"),
+        }
+    }
+}
+
+/// The Proton Setup of the game in `folders`, found through the Steam clients `locations`
+/// names.
+pub fn proton_setup(
+    folders: &GameFolders,
+    locations: &SearchLocations,
+) -> Result<ProtonSetup, ProtonSetupError> {
+    if crate::launch::wine_spelling(&folders.mods).is_none() {
+        return Err(ProtonSetupError::NotProton);
+    }
+    let steam = detect::steam_client_for(&folders.game_root, &locations.steam_roots)
+        .ok_or(ProtonSetupError::NoSteam)?;
+    let launch_config =
+        localconfig::of_the_current_account(&steam).map_err(|_| ProtonSetupError::NoSteam)?;
+    let text = std::fs::read_to_string(&launch_config).map_err(|_| ProtonSetupError::NoSteam)?;
+    let launch_options = localconfig::launch_options(&text, detect::STEAM_APP_ID);
+    Ok(ProtonSetup {
+        launch_options_after: options::with(&launch_options, &ADDITIONS)
+            .map_err(|refused| refused.to_string()),
+        launch_options_set: options::has(&launch_options, &ADDITIONS),
+        launch_options,
+        launch_config,
+        shim: shim_state(&folders.game_root),
+    })
+}
+
+fn shim_state(game_root: &Path) -> ShimState {
+    match std::fs::read(game_root.join(SHIM_FILE_NAME)) {
+        Ok(bytes) if bytes == SHIM => ShimState::Ours,
+        Ok(_) => ShimState::Other,
+        Err(_) => ShimState::Missing,
+    }
+}
+
+/// Set up Proton for the game: the shim beside the EXE, the launch options in Steam. Refused
+/// while Steam runs. Writes nothing when the launch options cannot be edited.
+pub fn set_up_proton(
+    setup: &ProtonSetup,
+    folders: &GameFolders,
+    store: &AppDataStore,
+    steam_running: bool,
+) -> Result<(), ProtonSetupError> {
+    let after = match &setup.launch_options_after {
+        Ok(after) => after.clone(),
+        Err(why) => return Err(ProtonSetupError::LaunchOptions(why.clone())),
+    };
+    if after != setup.launch_options && steam_running {
+        return Err(ProtonSetupError::SteamRunning);
+    }
+    if setup.shim != ShimState::Ours {
+        write(&folders.game_root.join(SHIM_FILE_NAME), SHIM)?;
+    }
+    if after != setup.launch_options {
+        write_launch_options(&setup.launch_config, &after)?;
+        let record = format!("{}\n{after}\n", setup.launch_options);
+        write(&store.root().join(RECORD_FILE_NAME), record.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Take the setup back out. Refused while Steam runs.
+pub fn undo_proton_setup(
+    setup: &ProtonSetup,
+    folders: &GameFolders,
+    store: &AppDataStore,
+    steam_running: bool,
+) -> Result<(), ProtonSetupError> {
+    let record = store.root().join(RECORD_FILE_NAME);
+    let recorded = std::fs::read_to_string(&record).ok();
+    let before = match recorded.as_deref().and_then(|text| text.split_once('\n')) {
+        Some((before, written)) if written.trim_end_matches('\n') == setup.launch_options => {
+            before.to_string()
+        }
+        _ => options::without(&setup.launch_options, &ADDITIONS)
+            .map_err(|refused| ProtonSetupError::LaunchOptions(refused.to_string()))?,
+    };
+    if before != setup.launch_options {
+        if steam_running {
+            return Err(ProtonSetupError::SteamRunning);
+        }
+        write_launch_options(&setup.launch_config, &before)?;
+    }
+    if setup.shim == ShimState::Ours {
+        std::fs::remove_file(folders.game_root.join(SHIM_FILE_NAME))
+            .map_err(|error| ProtonSetupError::Io(format!("remove {SHIM_FILE_NAME}: {error}")))?;
+    }
+    if recorded.is_some() {
+        std::fs::remove_file(&record)
+            .map_err(|error| ProtonSetupError::Io(format!("remove {}: {error}", record.display())))?;
+    }
+    Ok(())
+}
+
+fn write_launch_options(launch_config: &Path, options: &str) -> Result<(), ProtonSetupError> {
+    let text = std::fs::read_to_string(launch_config)
+        .map_err(|error| ProtonSetupError::Io(format!("read {}: {error}", launch_config.display())))?;
+    let edited = localconfig::with_launch_options(&text, detect::STEAM_APP_ID, options)
+        .ok_or(ProtonSetupError::NoSteam)?;
+    write(launch_config, edited.as_bytes())
+}
+
+/// Written beside and renamed over, so a failure never leaves half a file.
+fn write(path: &Path, bytes: &[u8]) -> Result<(), ProtonSetupError> {
+    let fail = |error: std::io::Error| ProtonSetupError::Io(format!("{}: {error}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, bytes).map_err(fail)?;
+    std::fs::rename(&partial, path).map_err(fail)
+}

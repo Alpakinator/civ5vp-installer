@@ -22,13 +22,42 @@ pub fn game_is_running() -> bool {
         .any(|process| is_the_game(&process.name().to_string_lossy()))
 }
 
+/// Whether the Steam client is running (ADR-0024): it holds the game's launch options in
+/// memory and writes them back when it closes, over anything written meanwhile. Its process is
+/// `steam` on Linux and `steam.exe` on Windows; Proton's `steam.exe` inside the game's prefix
+/// runs only beside the game, which Proton Setup waits for anyway.
+pub fn steam_is_running() -> bool {
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Never),
+    );
+    system
+        .processes()
+        .values()
+        .any(|process| is_steam(&process.name().to_string_lossy()))
+}
+
+fn is_steam(name: &str) -> bool {
+    name.eq_ignore_ascii_case("steam") || name.eq_ignore_ascii_case("steam.exe")
+}
+
 fn is_the_game(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("civilizationv")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_the_game;
+    use super::{is_steam, is_the_game};
+
+    #[test]
+    fn the_steam_client_is_recognised_and_its_helpers_are_not() {
+        assert!(is_steam("steam"));
+        for name in ["steamwebhelper", "steam-runtime-launch-client", "steam.sh", "steamerrorreporter"] {
+            assert!(!is_steam(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_games_executables_are_recognised_and_the_installer_is_not() {

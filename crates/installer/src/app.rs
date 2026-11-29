@@ -24,6 +24,7 @@ use crate::browse::{Browsing, FileSystemChoice};
 use crate::{deco, placeholder, theme};
 
 mod patch64;
+mod proton;
 pub use patch64::{PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE};
 use patch64::{Patch64Options, Patch64Releases};
 
@@ -226,6 +227,9 @@ pub struct GameLauncher {
     pub is_running: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Returns whether the request could be made.
     pub start: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the Steam client runs, and asking it to close: Proton Setup (ADR-0024).
+    pub steam_running: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub close_steam: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl GameLauncher {
@@ -234,6 +238,8 @@ impl GameLauncher {
         Self {
             is_running: Arc::new(crate::game_process::game_is_running),
             start: Arc::new(crate::reveal::start_game),
+            steam_running: Arc::new(crate::game_process::steam_is_running),
+            close_steam: Arc::new(crate::reveal::close_steam),
         }
     }
 
@@ -245,6 +251,8 @@ impl GameLauncher {
                 crate::log_detail("launch: no game launcher wired in, nothing started");
                 false
             }),
+            steam_running: Arc::new(|| false),
+            close_steam: Arc::new(|| false),
         }
     }
 }
@@ -372,6 +380,8 @@ pub struct InstallerApp {
     /// The installed patch's options, read when their fold opens.
     patch64_options: Patch64Options,
     patch64_options_open: bool,
+    /// Proton Setup (ADR-0024), on Linux.
+    proton: proton::ProtonState,
     /// How the installed patch stands, and when that was read.
     patch64_status: Option<(civ5vp_core::Patch64Status, Instant)>,
     /// A preview's installed patch release, as its paths are illustrative.
@@ -642,6 +652,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::NotAsked,
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            proton: proton::ProtonState::default(),
             patch64_status: None,
             patch64_installed_stated: None,
             deployment: None,
@@ -750,6 +761,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::Ready(placeholder::fixture_patch64_catalog()),
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            proton: proton::ProtonState::default(),
             patch64_status: Some((
                 civ5vp_core::Patch64Status::NotInstalled,
                 Instant::now() + Duration::from_secs(3600),
@@ -1018,6 +1030,9 @@ impl InstallerApp {
                     }
                     self.main_card(ui);
                     ui.add_space(6.0);
+                    if self.proton_section(ui) {
+                        ui.add_space(6.0);
+                    }
                     self.more_options(ui);
                     ui.add_space(6.0);
                     if self.patch64_options_section(ui) {

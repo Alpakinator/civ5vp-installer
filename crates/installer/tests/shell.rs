@@ -2030,6 +2030,8 @@ fn recording_launcher() -> (
                 true
             })
         },
+        steam_running: Arc::new(|| false),
+        close_steam: Arc::new(|| false),
     };
     (launcher, starts, running)
 }
@@ -2381,4 +2383,70 @@ fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
         button_before.top(),
         button_after.top()
     );
+}
+
+/// Steam's per-account settings beside the fixture's library, as a Linux player's Steam has
+/// them: the account that last signed in, and the game's launch options.
+fn plant_steam_account(game: &TempGame, launch_options: &str) -> PathBuf {
+    let steam = game.library();
+    fs::create_dir_all(steam.join("config")).unwrap();
+    fs::write(
+        steam.join("config/loginusers.vdf"),
+        "\"users\"\n{\n\t\"76561198099230165\"\n\t{\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n",
+    )
+    .unwrap();
+    let config = steam.join("userdata/138964437/config/localconfig.vdf");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        format!(
+            "\"UserLocalConfigStore\"\n{{\n\t\"Software\"\n\t{{\n\t\t\"Valve\"\n\t\t{{\n\t\t\t\"Steam\"\n\t\t\t{{\n\
+             \t\t\t\t\"apps\"\n\t\t\t\t{{\n\t\t\t\t\t\"8930\"\n\t\t\t\t\t{{\n\
+             \t\t\t\t\t\t\"LaunchOptions\"\t\t\"{launch_options}\"\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n"
+        ),
+    )
+    .unwrap();
+    config
+}
+
+/// On Linux the page offers Proton Setup open while it is missing, says what it changes, and
+/// its button writes the launch options and the shim; Undo takes them out again.
+#[test]
+fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out() {
+    let game = TempGame::new();
+    let config = plant_steam_account(&game, "gamemoderun %command%");
+    let before = fs::read_to_string(&config).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Linux: set up Proton");
+    wait_for_label(&mut harness, "Not set up");
+    wait_for_label(
+        &mut harness,
+        "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" gamemoderun %command%",
+    );
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("proton_setup", &options);
+
+    harness.get_by_label("Set up Proton").click_accesskit();
+    settle(&mut harness);
+    let shim = game.game_folder().join("msimg32.dll");
+    assert!(fs::read(&shim).unwrap().starts_with(b"MZ"));
+    assert!(
+        fs::read_to_string(&config).unwrap().contains(
+            "\"PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\\\"msimg32=n,b\\\" gamemoderun %command%\""
+        )
+    );
+    wait_for_label(&mut harness, "Proton is set up.");
+
+    harness.get_by_label("Undo").click_accesskit();
+    settle(&mut harness);
+    assert_eq!(fs::read_to_string(&config).unwrap(), before);
+    assert!(!shim.exists());
+    wait_for_label(&mut harness, "Proton is back as it was.");
 }

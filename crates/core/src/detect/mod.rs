@@ -33,7 +33,7 @@ pub fn home_directory() -> Option<PathBuf> {
 
 /// Steam's app id for Civilization V. It names the Proton prefix on Linux:
 /// `steamapps/compatdata/8930`.
-const STEAM_APP_ID: &str = "8930";
+pub(crate) const STEAM_APP_ID: &str = "8930";
 
 /// The Game Installation's folder name inside a Steam library. Roman numeral.
 const GAME_FOLDER_NAME: &str = "Sid Meier's Civilization V";
@@ -521,6 +521,30 @@ fn steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
         }
     }
     libraries
+}
+
+/// The Steam client whose libraries hold the game at `game_root` and which keeps account
+/// settings (`userdata/`): where the game's launch options live (ADR-0024). The first such root
+/// otherwise, for a library Steam lists in a way not read here.
+pub(crate) fn steam_client_for(game_root: &Path, steam_roots: &[PathBuf]) -> Option<PathBuf> {
+    let clients: Vec<&PathBuf> = steam_roots
+        .iter()
+        .filter(|root| root.join("userdata").is_dir())
+        .collect();
+    let library = game_root.parent()?.parent()?.parent()?;
+    let same = |a: &Path, b: &Path| match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    clients
+        .iter()
+        .find(|root| {
+            steam_libraries(std::slice::from_ref(**root))
+                .iter()
+                .any(|candidate| same(candidate, library))
+        })
+        .or_else(|| clients.first())
+        .map(|root| (**root).clone())
 }
 
 /// Every place the Documents side might be, as a root and a path relative to it.

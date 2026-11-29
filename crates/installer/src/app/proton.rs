@@ -1,0 +1,227 @@
+//! Proton Setup on the page (ADR-0024): on Linux, what the game needs from Proton, said in full
+//! before the one button that sets it up and the one that takes it out. What it changes and
+//! whether it may is the Core's; this draws it.
+
+use std::time::Instant;
+
+use civ5vp_core::{ProtonSetup, ProtonSetupError, ShimState};
+
+use super::{GAME_POLL, InstallerApp};
+use crate::{deco, theme};
+
+pub const PROTON_CAPTION: &str = "Linux: set up Proton";
+pub const SET_UP_PROTON: &str = "Set up Proton";
+pub const UNDO_PROTON: &str = "Undo";
+pub const CLOSE_STEAM: &str = "Close Steam";
+
+/// The setup as last read, and when.
+#[derive(Default)]
+pub(super) struct ProtonState {
+    pub setup: Option<Result<ProtonSetup, ProtonSetupError>>,
+    pub checked: Option<Instant>,
+    pub steam_running: bool,
+    /// What the last button said, and whether it went wrong.
+    pub note: Option<(String, bool)>,
+    /// Folded or not; `None` until the player chooses: open while not set up.
+    pub open: Option<bool>,
+}
+
+impl InstallerApp {
+    /// The fold, on Linux with the game under Proton only. Returns whether it was drawn.
+    pub(super) fn proton_section(&mut self, ui: &mut egui::Ui) -> bool {
+        self.refresh_proton();
+        let Some(Ok(setup)) = self.proton.setup.clone() else {
+            return false;
+        };
+        let mut open = self.proton.open.unwrap_or(!setup.is_set_up());
+        let before = open;
+        deco::fold(ui, PROTON_CAPTION, &mut open, |ui| {
+            crate::motion::morph(ui, "proton", |ui| self.proton_body(ui, &setup));
+        });
+        if open != before {
+            self.proton.open = Some(open);
+        }
+        true
+    }
+
+    fn refresh_proton(&mut self) {
+        if self
+            .proton
+            .checked
+            .is_some_and(|checked| checked.elapsed() < GAME_POLL)
+        {
+            return;
+        }
+        self.proton.checked = Some(Instant::now());
+        self.proton.setup = match &self.resolved {
+            Ok(folders) => Some(civ5vp_core::proton_setup(folders, &self.locations)),
+            Err(_) => None,
+        };
+        self.proton.steam_running = (self.launcher.steam_running)();
+    }
+
+    fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {
+        let (state, colour) = if setup.is_set_up() {
+            ("Set up.", theme::LAUREL)
+        } else if setup.is_partly_set_up() {
+            ("Partly set up.", theme::GOLD_BRIGHT)
+        } else {
+            (
+                "Not set up: a long Vox Populi game can run out of memory and crash.",
+                theme::GOLD_BRIGHT,
+            )
+        };
+        ui.label(egui::RichText::new(state).color(colour));
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(
+                "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
+                 Proton's default, Wine's own Linux side and the graphics driver live in those \
+                 4 GB too. Setting up Proton changes two things:",
+            )
+            .small(),
+        );
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("1. The game's launch options in Steam").color(theme::GOLD_BRIGHT));
+        let why_wow64 = if self.patch64.is_sixty_four_bit() {
+            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory. The 64-bit patch moves the \
+             game's data out of the 4 GB, but the game's window and graphics stay in them: at turn \
+             100 of a standard map, 2.4 GB free instead of 1.4 GB, and on an NVIDIA card 126 \
+             frames a second instead of 73. WINEDLLOVERRIDES makes Wine load the file below."
+        } else {
+            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory, leaving the 4 GB to the game: \
+             at turn 100 of a standard map, 2.2 GB free instead of 1.1 GB; late in a big game, \
+             1.7 GB instead of 0.4 GB. WINEDLLOVERRIDES makes Wine load the file below."
+        };
+        ui.label(egui::RichText::new(why_wow64).small());
+        options_line(ui, "Now", &setup.launch_options);
+        match &setup.launch_options_after {
+            Ok(after) if *after != setup.launch_options => options_line(ui, "After", after),
+            Ok(_) => {}
+            Err(why) => {
+                ui.label(
+                    egui::RichText::new(
+                        ProtonSetupError::LaunchOptions(why.clone()).user_message(),
+                    )
+                    .color(theme::EMBER),
+                );
+            }
+        }
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "2. {} beside CivilizationV_DX11.exe",
+                civ5vp_core::SHIM_FILE_NAME
+            ))
+            .color(theme::GOLD_BRIGHT),
+        );
+        ui.label(
+            egui::RichText::new(
+                "With 64-bit memory the game crashes at startup: its memory reaches the very top \
+                 of the 4 GB, where a pointer wraps around. This 2.5 KB file reserves that top \
+                 64 KB and passes the one drawing function the game takes from Windows' \
+                 msimg32.dll on to Wine's own. Its source is in the installer's repository.",
+            )
+            .small(),
+        );
+        if setup.shim == ShimState::Other {
+            ui.label(
+                egui::RichText::new(format!(
+                    "The game folder already holds another {}: it is replaced.",
+                    civ5vp_core::SHIM_FILE_NAME
+                ))
+                .color(theme::EMBER),
+            );
+        }
+        ui.add_space(6.0);
+        let busy = self.busy() || self.game_running;
+        let steam_blocks = self.proton.steam_running
+            && setup
+                .launch_options_after
+                .as_ref()
+                .is_ok_and(|after| *after != setup.launch_options);
+        ui.horizontal(|ui| {
+            let can_set_up = !busy && !setup.is_set_up() && setup.launch_options_after.is_ok();
+            if deco::button(ui, can_set_up && !steam_blocks, egui::Button::new(SET_UP_PROTON))
+                .clicked()
+            {
+                let result = self.resolved.as_ref().map_err(Clone::clone).and_then(|folders| {
+                    civ5vp_core::set_up_proton(
+                        setup,
+                        folders,
+                        &self.store,
+                        (self.launcher.steam_running)(),
+                    )
+                    .map_err(|error| error.user_message())
+                });
+                self.proton_done(result, "Proton is set up. Start the game from Steam as usual.");
+            }
+            if deco::button(ui, !busy && setup.is_partly_set_up(), egui::Button::new(UNDO_PROTON))
+                .clicked()
+            {
+                let result = self.resolved.as_ref().map_err(Clone::clone).and_then(|folders| {
+                    civ5vp_core::undo_proton_setup(
+                        setup,
+                        folders,
+                        &self.store,
+                        (self.launcher.steam_running)(),
+                    )
+                    .map_err(|error| error.user_message())
+                });
+                self.proton_done(result, "Proton is back as it was.");
+            }
+            if self.proton.steam_running
+                && deco::button(ui, true, egui::Button::new(CLOSE_STEAM)).clicked()
+            {
+                (self.launcher.close_steam)();
+                self.proton.checked = None;
+            }
+        });
+        if steam_blocks {
+            ui.label(
+                egui::RichText::new(ProtonSetupError::SteamRunning.user_message())
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+        }
+        if self.game_running {
+            ui.label(
+                egui::RichText::new("Close the game first.")
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+        }
+        if let Some((note, failed)) = &self.proton.note {
+            ui.label(egui::RichText::new(note).color(if *failed {
+                theme::EMBER
+            } else {
+                theme::LAUREL
+            }));
+        }
+    }
+
+    fn proton_done(&mut self, result: Result<(), String>, success: &str) {
+        // What the button did stays in view, though the fold's default follows the setup.
+        self.proton.open = Some(true);
+        self.proton.note = Some(match result {
+            Ok(()) => {
+                self.activity.push(format!("Proton: {success}"));
+                (success.to_string(), false)
+            }
+            Err(message) => {
+                crate::log_detail(&format!("proton setup: {message}"));
+                (message, true)
+            }
+        });
+        self.proton.checked = None;
+    }
+}
+
+/// `label` and the launch options, the way Steam's Properties box shows them.
+fn options_line(ui: &mut egui::Ui, label: &str, options: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(format!("{label}:")).small().color(theme::PARCHMENT_DIM));
+        let shown = if options.is_empty() { "(none)" } else { options };
+        ui.label(egui::RichText::new(shown).small().monospace());
+    });
+}

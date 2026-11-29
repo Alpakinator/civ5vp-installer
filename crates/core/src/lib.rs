@@ -48,6 +48,7 @@ mod modpack;
 mod patch64;
 mod plan;
 mod progress;
+mod proton;
 mod replaced;
 mod repo_check;
 mod settings;
@@ -92,6 +93,10 @@ pub use patch64::{
     Patch64Pack, Patch64Payload, Patch64Release, Patch64Status, Patch64ValueChoice,
 };
 pub use plan::Plan;
+pub use proton::{
+    ProtonSetup, ProtonSetupError, SHIM_FILE_NAME, ShimState, proton_setup, set_up_proton,
+    undo_proton_setup,
+};
 pub use progress::{ProgressEvent, ProgressReporter, Stage};
 pub use replaced::{BackupStore, EngineOutcome, ReplacedFile, Restored};
 pub use repo_check::{DataCheck, DataFinding, ModinfoDrift, NearMiss, RepoCheck, SourceSpot};

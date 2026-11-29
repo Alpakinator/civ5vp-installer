@@ -1,0 +1,95 @@
+# On Linux the installer sets up Proton for the game
+
+Civilization V is a 32-bit program with 4 GB of address space. Under Proton's default the Linux
+side of Wine - its libraries and the graphics driver - is mapped into those 4 GB too, and a late
+Vox Populi game runs out of them. The owner's CivFanatics guide (2026-11-02, "Preventing Civ 5
+crashes on Linux via Steam launch options") is the fix every Linux player of Vox Populi needs,
+and the owner asked for it as buttons in the installer, for 32-bit and 64-bit Vox Populi alike,
+saying what they change (2026-11-29).
+
+## The decision
+
+On Linux, with the game under Proton, a fold under the card, **Linux: set up Proton**, open
+while the setup is missing. It says what it changes and shows the launch options before and
+after; **Set up Proton** makes the two changes, **Undo** takes them out.
+
+1. **The game's launch options in Steam** get `PROTON_USE_WOW64=1` and
+   `WINEDLLOVERRIDES="msimg32=n,b"`. WoW64 runs Wine's Linux side as 64-bit, outside the game's
+   4 GB.
+2. **`msimg32.dll` beside `CivilizationV_DX11.exe`**, 2.5 KB: `assets/linux/msimg32.dll`, the
+   guide's DLL as the owner plays with it, beside its source `assets/linux/msimg32.c` (rebuilt
+   with clang it is the same code; only the linker's version, timestamp and import layout
+   differ). Under WoW64 the game gets the whole
+   4 GB, its memory reaches the top, a pointer wraps past 4 GB and the game crashes at startup;
+   the shim reserves the top 64 KB in `DllMain` and forwards the one function the game takes
+   from `msimg32` (`AlphaBlend`) to `gdi32.GdiAlphaBlend`. The override makes Wine load it.
+
+The same two for 32-bit and 64-bit Vox Populi: the 64-bit patch moves the game's data into its
+64-bit server, but the 32-bit EXE - the window, its graphics, the shim's reason - stays.
+
+### The launch options
+
+Steam runs them through a shell with `%command%` replaced by the game's command, and appends them
+to the game's arguments when there is no `%command%`. The variables go in front of the command
+that runs `%command%`: not straight before it (`gamemoderun PROTON_USE_WOW64=1 %command%` would
+pass the variable to `gamemoderun` as a program) and not at the start of the line
+(`W=…; $W %command%` would make it a shell variable the game never sees). An override list the
+player has is extended, not replaced. A line that sets either variable somewhere else - an
+`export`, another command - is refused with the line to add by hand, never guessed at. Everything
+else in the line is kept byte for byte.
+
+They live in `userdata/<account>/config/localconfig.vdf` of the Steam client whose libraries hold
+the game, for the account `config/loginusers.vdf` marks `MostRecent`. Steam keeps the file in
+memory and writes it back when it closes, so it is written only while Steam is closed: the fold
+says so and offers **Close Steam** (`steam://exit`). One value is replaced, or one key added;
+every other byte of the file is kept.
+
+### Undo
+
+The launch options as they were, when they still read what the setup wrote (the App Data
+Store's `proton-setup.txt` holds both); otherwise only the setup's own words are taken out, and a
+variable the player has since given another value is theirs. The shim only while it is the
+installer's, byte for byte: another `msimg32.dll` is shown and left alone.
+
+## Evidence (2026-11-30, Proton 11.0, RTX 3050 laptop, 0.1b5h2 on Release-5.5)
+
+A turn-100 Standard map, 8 players, held paused on the largest city at 1600x900, VSync off; frame
+rate and the per-second 99th-percentile frame time from the patch's compositor log over 60 s,
+cross-checked by DXVK's HUD; free address space in the 32-bit EXE by reserving it in halving
+blocks (the guide's probe).
+
+| | fps | p99 frame time | free in the EXE |
+| --- | --- | --- | --- |
+| 64-bit patch, WoW64 + shim | 126 | 10 ms | 2.4 GB |
+| 64-bit patch, Proton's default | 73 | 36 ms | 1.4 GB |
+| 32-bit, WoW64 + shim | ~120 (HUD, 88-160) | - | 2.2 GB |
+| 32-bit, Proton's default | ~120 (HUD, 103-138) | - | 1.1 GB |
+
+The 32-bit game does not go through the patch's compositor, so its rate is DXVK's HUD read off
+three screenshots, not a 60-second count. WoW64 roughly doubles the free memory either way; for
+the 64-bit patch it is also 70% more frames on this card. The guide's own 32-bit figure, late in
+a huge game: a turn-282 save, 414 MB free without WoW64, 1,744 MB with it, and a crash on the
+first AI turn without.
+
+## Not taken: issue 18's AMD settings
+
+The patch's issue 18 (an AMD RX 9070 XT) went from 32 to 133 fps with
+`VPSHELL_MODEL_DIRECT_STREAM=all` and a `dxvk.conf` holding `d3d11.cachedDynamicResources = a`.
+On this NVIDIA card the first changes nothing (123 fps) and the second costs a third of the frame
+rate and four times the stutter (74 fps, p99 37 ms; both together 72 fps). The first is marked
+"TEST ONLY" in the patch's compositor, and the patch's developer is expected to make the AMD path
+the default. Neither is written; an AMD-only setting can be reconsidered if the patch does not.
+
+## Not taken: anti-aliasing off
+
+The patch's 0.1b4 notes had MSAA 2 or 4 fog the map after about ten seconds. On 0.1b5h2 with
+WoW64, MSAA 2 drew the same map for over a minute and a half, at 101 fps (p99 15 ms) against 126
+without, and the patch wrote no report. The game's own setting is left alone.
+
+## Consequences
+
+- Two more things written outside the Claimed Folders, both only by this button and both undone
+  by its Undo: one value of Steam's `localconfig.vdf`, and `msimg32.dll` in the Game
+  Installation. Steam's "Verify integrity" leaves the shim alone: it is not a game file.
+- The shim is a binary in the repository, beside its source; it changes only with the source.
+- Nothing on Windows: the fold needs the Documents Folder inside a Proton prefix.

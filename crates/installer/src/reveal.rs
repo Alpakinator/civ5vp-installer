@@ -87,6 +87,36 @@ pub fn start_game() -> bool {
     }
 }
 
+/// Ask Steam to close, through the desktop's handler for `steam://` links, so the game's launch
+/// options can be written (ADR-0024). Steam closes as its own Exit menu would close it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's second exception: the desktop's own opener, off the install path"
+)]
+pub fn close_steam() -> bool {
+    let url = "steam://exit";
+    let (program, args) = opener();
+    match Command::new(program)
+        .args(args)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => {
+            crate::log_detail(&format!("proton setup: asked Steam to close ({url})"));
+            true
+        }
+        Err(error) => {
+            crate::log_detail(&format!(
+                "proton setup: could not open {url} with {program}: {error}"
+            ));
+            false
+        }
+    }
+}
+
 /// The command this platform opens a folder with.
 ///
 /// Windows' `explorer` returns a non-zero exit code even when it succeeds, which is one more
