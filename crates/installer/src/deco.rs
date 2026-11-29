@@ -1278,7 +1278,99 @@ pub fn choice_value<T: PartialEq>(
     chosen: T,
     label: &str,
 ) -> egui::Response {
-    choice_value_with(ui, current, chosen, label, None)
+    let selected = *current == chosen;
+    let enabled = ui.is_enabled();
+    // A choice that cannot be changed still shows which it is: its gold, quieter.
+    let ink = match (enabled, selected) {
+        (false, true) => theme::GOLD,
+        (false, false) => theme::PARCHMENT_DIM,
+        (true, true) => theme::GOLD_BRIGHT,
+        (true, false) => theme::PARCHMENT_BRIGHT,
+    };
+    let ground = plate(ui);
+    let mut response = ui.add(
+        egui::Button::new(egui::RichText::new(label).color(ink))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .min_size(vec2(0.0, CHOICE_HEIGHT)),
+    );
+    let tones = tones_for(&response);
+    let fill = if !enabled {
+        theme::PANEL_NAVY
+    } else if selected || tones != Tones::PANEL {
+        theme::RAISED_HOVER
+    } else {
+        theme::RAISED_NAVY
+    };
+    ui.painter()
+        .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
+    });
+    if response.clicked() && !selected {
+        *current = chosen;
+        response.mark_changed();
+    }
+    response
+}
+
+/// A choice with a picture: the Civilopedia's card, as the emblem dropdown's lines - the
+/// picture in the game's ring as the card's left edge, a box from under the ring's centre
+/// holding the words (visual-language.md, *Emblem choice*). Otherwise a [`choice_value`]: the
+/// one made lit, its words Gold bright; sunk while the choice cannot be taken.
+pub fn emblem_choice<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    chosen: T,
+    label: &str,
+    icon: ChoiceIcon,
+) -> egui::Response {
+    let selected = *current == chosen;
+    let enabled = ui.is_enabled();
+    let words = egui::WidgetText::from(egui::RichText::new(label)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let size = vec2(CARD_RING + CARD_GAP + words.size().x + CARD_END, CARD_RING);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let tones = tones_for(&response);
+    let fill = if !enabled {
+        theme::PANEL_NAVY
+    } else if selected || tones != Tones::PANEL {
+        theme::RAISED_HOVER
+    } else {
+        theme::RAISED_NAVY
+    };
+    let ink = match (enabled, selected) {
+        (false, true) => theme::GOLD,
+        (false, false) => theme::PARCHMENT_DIM,
+        (true, true) => theme::GOLD_BRIGHT,
+        (true, false) if tones != Tones::PANEL => theme::PARCHMENT_BRIGHT,
+        (true, false) => theme::PARCHMENT,
+    };
+    let brightness = match (enabled, selected) {
+        (false, _) => RING_SUNK,
+        (true, true) => 1.0,
+        (true, false) if tones != Tones::PANEL => RING_ACTIVE,
+        (true, false) => RING_QUIET,
+    };
+    let ring = card(ui, rect, fill, tones, true);
+    if let Some(texture) = icon.texture(ui.ctx()) {
+        picture_emblem(ui, ring, brightness, texture.id(), icon.placement());
+    } else {
+        emblem(ui, ring, brightness, &[]);
+    }
+    card_words(ui, ring, &words, None, ink);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
+    });
+    if response.clicked() && !selected {
+        *current = chosen;
+        response.mark_changed();
+    }
+    response
 }
 
 /// A picture a choice button can carry before its words.
@@ -1288,6 +1380,19 @@ pub enum ChoiceIcon {
     Patch64,
     /// The Community Patch badge the Vox Populi release installers have always worn.
     CommunityPatchInstaller,
+}
+
+/// How a [`ChoiceIcon`]'s picture lies over its ring - always drawn after the ring, on top of it.
+#[derive(Debug, Clone, Copy)]
+enum Placement {
+    /// The whole picture, sized so that its shape's corners - `corners` of the picture's side
+    /// from the shape's centre - touch the frame's inner edge, and the shape's centre, `centre`
+    /// picture sides from the square's, on the hole's: art with its own outline, whatever of it
+    /// lies further out reaching over the gold.
+    Over { corners: f32, centre: egui::Vec2 },
+    /// The middle `share` of the picture's width, as a disc `over_hole` of the hole's radius:
+    /// square art cut to its round part.
+    Medallion { share: f32, over_hole: f32 },
 }
 
 impl ChoiceIcon {
@@ -1300,13 +1405,23 @@ impl ChoiceIcon {
         }
     }
 
-    /// How much of the picture's width the ring's hole shows, from its centre: the
-    /// Community Patch badge's round medallion without the bars across it; the 64-bit logo's
-    /// hexagon, its letters as large as the hole allows.
-    fn medallion(self) -> f32 {
+    /// How the picture lies over the ring.
+    fn placement(self) -> Placement {
         match self {
-            Self::Patch64 => 0.86,
-            Self::CommunityPatchInstaller => 0.7,
+            // The big hexagon's corners on the frame's inner edge; the leaves and the small
+            // "64" hexagon, further out, spill over the gold. Measured in the 945 px logo: the
+            // corners 387 px from a centre 1 px left of and 3.5 px above the square's.
+            Self::Patch64 => Placement::Over {
+                corners: 387.0 / 945.0,
+                centre: vec2(-1.0 / 945.0, -3.5 / 945.0),
+            },
+            // The badge's round picture out to its own thin gold rim (r 84 of 256), without
+            // the black line, the bands and the bars round it - filling the hole and a hair of
+            // the ring's inner edge, so no black shows between them.
+            Self::CommunityPatchInstaller => Placement::Medallion {
+                share: 168.0 / 256.0,
+                over_hole: 1.05,
+            },
         }
     }
 
@@ -1332,90 +1447,6 @@ impl ChoiceIcon {
         ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
         Some(texture)
     }
-}
-
-/// The ring a choice's picture sits in, in points: the game's round icon frame, as the
-/// dropdown's emblems wear it, a little smaller to sit inside a choice button.
-const CHOICE_ICON_RING: f32 = 34.0;
-
-/// A choice button carrying a picture: tall enough for its ring.
-const CHOICE_ICON_HEIGHT: f32 = 38.0;
-
-/// [`choice_value`], with `icon` before the words.
-pub fn choice_value_with<T: PartialEq>(
-    ui: &mut egui::Ui,
-    current: &mut T,
-    chosen: T,
-    label: &str,
-    icon: Option<ChoiceIcon>,
-) -> egui::Response {
-    let selected = *current == chosen;
-    let enabled = ui.is_enabled();
-    // A choice that cannot be changed still shows which it is: its gold, quieter.
-    let ink = match (enabled, selected) {
-        (false, true) => theme::GOLD,
-        (false, false) => theme::PARCHMENT_DIM,
-        (true, true) => theme::GOLD_BRIGHT,
-        (true, false) => theme::PARCHMENT_BRIGHT,
-    };
-    let ground = plate(ui);
-    let text = egui::RichText::new(label).color(ink);
-    let picture = icon.and_then(|icon| Some((icon, icon.texture(ui.ctx())?)));
-    // The button keeps a ring's room before its words; the ring is painted over it below,
-    // once the button's ground is down.
-    let button = match &picture {
-        Some((_, texture)) => egui::Button::image_and_text(
-            egui::Image::new((texture.id(), egui::Vec2::splat(CHOICE_ICON_RING)))
-                .tint(Color32::TRANSPARENT),
-            text,
-        ),
-        None => egui::Button::new(text),
-    };
-    let height = if picture.is_some() {
-        CHOICE_ICON_HEIGHT
-    } else {
-        CHOICE_HEIGHT
-    };
-    let mut response = ui.add(
-        button
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::NONE)
-            .min_size(vec2(0.0, height)),
-    );
-    let tones = tones_for(&response);
-    let fill = if !enabled {
-        theme::PANEL_NAVY
-    } else if selected || tones != Tones::PANEL {
-        theme::RAISED_HOVER
-    } else {
-        theme::RAISED_NAVY
-    };
-    ui.painter()
-        .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
-    if let Some((icon, texture)) = &picture {
-        let padding = ui.spacing().button_padding.x;
-        let ring = Rect::from_center_size(
-            pos2(
-                response.rect.left() + padding + CHOICE_ICON_RING / 2.0,
-                response.rect.center().y,
-            ),
-            egui::Vec2::splat(CHOICE_ICON_RING),
-        );
-        let brightness = match (enabled, selected || tones != Tones::PANEL) {
-            (false, _) => 0.45,
-            (true, true) => RING_ACTIVE,
-            (true, false) => RING_QUIET,
-        };
-        picture_emblem(ui, ring, brightness, texture.id(), icon.medallion());
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
-    });
-    if response.clicked() && !selected {
-        *current = chosen;
-        response.mark_changed();
-    }
-    response
 }
 
 /// A choice button's height: a checkbox's, so the two sit level.
@@ -1631,6 +1662,8 @@ const ARROW_INSET: f32 = 7.0;
 /// How bright a card's ring is drawn in the list: at rest, and hovered or chosen.
 const RING_QUIET: f32 = 0.68;
 const RING_ACTIVE: f32 = 0.85;
+/// A card's ring while its choice cannot be taken.
+const RING_SUNK: f32 = 0.45;
 
 /// A dropdown whose lines are the Civilopedia's cards: each an emblem in the game's ring as its
 /// left edge, and a box from under the ring's centre holding the words. Closed, it is the chosen
@@ -2017,29 +2050,41 @@ fn emblem(ui: &egui::Ui, ring: Rect, brightness: f32, lines: &[&str]) {
     engrave(ui, hole_centre, hole, lines);
 }
 
-/// [`emblem`] with a picture in the hole instead of words: the middle `share` of the
-/// picture's width, as a disc filling the hole. Drawn `brightness` bright, the frame and the
-/// picture alike.
+/// [`emblem`] with a picture laid over it instead of words, after the ring and on top of it
+/// (`placement`). Drawn `brightness` bright, the frame and the picture alike.
 fn picture_emblem(
     ui: &egui::Ui,
     ring: Rect,
     brightness: f32,
     picture: egui::TextureId,
-    share: f32,
+    placement: Placement,
 ) {
     emblem(ui, ring, brightness, &[]);
     let k = ring.width() / (2.0 * RING_RADIUS);
     let hole_centre = ring.center() + (HOLE_CENTRE - RING_CENTRE) * k;
     let hole = HOLE_RADIUS * k;
     let shade = Color32::from_gray((255.0 * brightness.clamp(0.0, 1.0)).round() as u8);
-    ui.painter().add(picture_disc(
-        picture,
-        hole_centre,
-        hole,
-        share,
-        pixel_of(ui),
-        shade,
-    ));
+    match placement {
+        Placement::Over { corners, centre } => {
+            let side = hole / corners;
+            ui.painter().image(
+                picture,
+                Rect::from_center_size(hole_centre - centre * side, egui::Vec2::splat(side)),
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                shade,
+            );
+        }
+        Placement::Medallion { share, over_hole } => {
+            ui.painter().add(picture_disc(
+                picture,
+                hole_centre,
+                hole * over_hole,
+                share,
+                pixel_of(ui),
+                shade,
+            ));
+        }
+    }
 }
 
 /// The middle `share` of `picture`'s width, as a disc laid over a hole of `radius` at `centre`, feathered half a

@@ -224,6 +224,26 @@ its name in Gold bright, as a dropdown's chosen line; while the choice cannot be
 one sinks as a disabled button does and the one made keeps its name in Gold. To a screen reader
 each is a radio button, checked or not.
 
+**Emblem choice.** A choice button with a picture - 64-bit with the patch's logo, 32-bit with
+the Community Patch badge of Vox Populi's own release installers - is a **card** (Emblem dropdown,
+below), never a button with an icon inside it: the picture in the emblem's ring as the card's
+left edge, the box from under the ring's centre, the name 7 px after the ring, 10 px of box
+after it. Side by side 6 px apart, as choice buttons. States as a choice button's: the one made
+Raised hover, its name Gold bright and its ring at full brightness; the others Raised navy, name
+in Parchment, ring at 68%, lit to Raised hover in the Lit rim, Parchment bright and 85% under the
+pointer; while it cannot be taken, Panel navy in the Quiet rim, the name Parchment dim (Gold if
+made) and the ring at 45%. The picture is drawn after the ring, on top of it, dimmed with it:
+the patch logo whole, its big hexagon's corners on the ring's inner edge and its leaves and small
+"64" hexagon reaching over the gold; the Community Patch badge cut to its round picture out to
+its own thin gold rim, a disc 1.05 of the hole's radius so no black shows between it and the
+ring. To a screen reader each is a radio button, checked or not.
+
+**The rule for every round icon.** Wherever a picture or an emblem goes with words, it sits in
+the emblem's ring as a card's left edge, the box running from under the ring's centre, exactly as
+the Civilopedia draws its cards. A picture is never put loose on a page or inside a button's
+rectangle, and no other frame is drawn round it. The picture lies over the ring, fills it with no
+black between, and what of it lies beyond its main outline may reach over the gold.
+
 **Emblem dropdown.** The "What to install" choice, after the Civilopedia's dropdown and its search
 results. Every line is a **card**: the emblem's ring, 36 px across, as its left edge, and a box
 from under the ring's centre to the card's right, as tall as the ring, so the box's top and

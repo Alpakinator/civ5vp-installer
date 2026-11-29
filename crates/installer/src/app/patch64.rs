@@ -121,21 +121,21 @@ impl InstallerApp {
         let mut shown = shown_before;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!not_offered, |ui| {
-                deco::choice_value_with(
+                deco::emblem_choice(
                     ui,
                     &mut shown,
                     true,
                     SIXTY_FOUR_BIT_CHOICE,
-                    Some(deco::ChoiceIcon::Patch64),
+                    deco::ChoiceIcon::Patch64,
                 );
             });
             ui.add_space(6.0);
-            deco::choice_value_with(
+            deco::emblem_choice(
                 ui,
                 &mut shown,
                 false,
                 THIRTY_TWO_BIT_CHOICE,
-                Some(deco::ChoiceIcon::CommunityPatchInstaller),
+                deco::ChoiceIcon::CommunityPatchInstaller,
             );
         });
         // The same words while the lookup runs as once it lands: the card must not change
