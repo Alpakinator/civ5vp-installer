@@ -25,6 +25,9 @@ const CONFIG_INI_FILE_NAME: &str = "config.ini";
 pub(crate) struct Prepared {
     pub payload: Patch64Payload,
     pub pack: usize,
+    /// The x64 DLL compiled here for "Compile the DLL myself", with the pack's hashes rewritten
+    /// for it (ADR-0023). `None`: the release's own goes in.
+    pub built: Option<super::built::Built>,
 }
 
 impl Prepared {
@@ -421,14 +424,104 @@ impl Core {
                  it with the game's own Lua engine.",
             );
         }
+        let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
+            Some(self.compile_patch64(plan, &payload.release, pack, progress)?)
+        } else {
+            None
+        };
         progress.report(
             Stage::Fetch,
-            format!("The 64-bit patch {} is ready.", release.label),
+            format!("The 64-bit patch {} is ready.", payload.release.label),
         );
         Ok(Some(Prepared {
             payload,
             pack: index,
+            built,
         }))
+    }
+
+    /// "Compile the DLL myself" with the patch: its x64 DLL compiled from the patch's own source
+    /// at the commit the release was built from, checked against the release's, and the pack's
+    /// hashes rewritten for it (ADR-0023). A DLL compiled earlier for the same source, toolchain
+    /// and settings is used again.
+    fn compile_patch64(
+        &self,
+        plan: &Plan,
+        release: &super::Patch64Release,
+        pack: &super::Patch64Pack,
+        progress: &ProgressReporter,
+    ) -> Result<super::built::Built, InstallError> {
+        let untick = "Untick \"Compile the DLL myself\" to install the release's own.";
+        let Some(fork_commit) = pack.fork_commit.as_deref() else {
+            return Err(refusal(
+                format!(
+                    "The 64-bit patch {} does not say which source its DLL was built from, so \
+                     it cannot be compiled here. {untick}",
+                    release.label
+                ),
+                "patch64: manifest has no built.fork_commit",
+            ));
+        };
+        let source_root = self
+            .source_provider
+            .materialize_patch64_source(release, fork_commit, progress)
+            .map_err(InstallError::Fetch)?;
+        let cpp_standard = crate::CppStandard::default();
+        let identity = self.toolchain_runner.patch64_toolchain_identity();
+        let key = crate::sha256::sha256_hex(
+            format!(
+                "{fork_commit}\n{}\n{identity}\n{}\n{}",
+                release.tag,
+                cpp_standard.token(),
+                pack.forty_three_civs
+            )
+            .as_bytes(),
+        );
+        let build_dir = self
+            .work_dir
+            .join("build")
+            .join("patch64")
+            .join(key.get(..16).unwrap_or(&key));
+        let output_path = build_dir.join("CvGameCore_Expansion2_x64.dll");
+        if output_path.is_file() {
+            progress.report(
+                Stage::Build,
+                "Using the 64-bit DLL compiled here before from the same source and settings.",
+            );
+        } else {
+            crate::tree::create_dir_all(&build_dir)?;
+            progress.report(
+                Stage::Build,
+                format!(
+                    "Compiling the 64-bit patch's DLL from its source, as asked ({}). The 32-bit \
+                     DLL it falls back to stays the one Vox Populi {} ships.",
+                    cpp_standard.token(),
+                    vp_version(&release.vp_release)
+                ),
+            );
+            let request = crate::Patch64BuildRequest {
+                source_root,
+                runtime_dir: pack.root.join("VP64"),
+                forty_three_civs: plan.configuration.forty_three_civs,
+                cpp_standard,
+                output_path: output_path.clone(),
+            };
+            self.toolchain_runner
+                .build_patch64_dll(&request, progress)
+                .map_err(InstallError::Build)?;
+        }
+        let built = super::built::restamp(pack, &output_path).map_err(|detail| {
+            refusal(
+                format!(
+                    "The 64-bit DLL compiled here could not be put into the patch {}'s pack. \
+                     {untick}",
+                    release.label
+                ),
+                format!("patch64 restamp: {detail}"),
+            )
+        })?;
+        progress.report(Stage::Build, "The 64-bit DLL is compiled and checked.");
+        Ok(built)
     }
 
     /// Sync's first step for the patch, before anything is removed: when this Deployment does
@@ -487,7 +580,7 @@ impl Core {
         let Some(pack) = prepared.pack() else {
             return Ok(());
         };
-        layer::place(pack, home, mode_off)?;
+        layer::place(pack, prepared.built.as_ref(), home, mode_off)?;
         let label = &prepared.payload.release.label;
         progress.report(
             Stage::Sync,

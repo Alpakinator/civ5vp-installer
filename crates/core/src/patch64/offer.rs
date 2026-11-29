@@ -3,7 +3,7 @@
 //! (ADR-0022).
 
 use super::{Patch64Catalog, Patch64Release};
-use crate::{DllSource, Flavor, FortyThreeCivs, InstallConfiguration, InstallationSource, Version};
+use crate::{Flavor, FortyThreeCivs, InstallConfiguration, InstallationSource, Version};
 
 /// What the 64-bit choice can do for a configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,13 +123,6 @@ pub(crate) fn offer(
             }
         },
     };
-    if configuration.dll_source == DllSource::AlwaysCompile {
-        return Patch64Offer::NotOffered(
-            "The 64-bit patch runs only the DLL the release ships: untick \"Compile the DLL \
-             myself\" to have it."
-                .to_owned(),
-        );
-    }
     let Some(catalog) = catalog else {
         return Patch64Offer::NotKnownYet;
     };

@@ -14,6 +14,7 @@
 //! the Deployment itself is the record, and Vox Populi's DLL is kept beside the patch's
 //! proxy under the name the proxy looks for, `CvGameCore_Expansion2_x86.dll`.
 
+pub(crate) mod built;
 pub(crate) mod checks;
 pub(crate) mod install;
 pub(crate) mod layer;
@@ -170,6 +171,10 @@ pub struct Patch64Pack {
     /// The release's option set (`VP64\release-options.txt`): the values this release writes
     /// into `VP64Options.ini` for every key the player has not set.
     pub release_options: Vec<OptionSetting>,
+    /// The commit of the patch's fork its x64 DLL was built from: the manifest's
+    /// `built.fork_commit`. `None` when the manifest does not say, and then the DLL cannot be
+    /// compiled here (ADR-0023).
+    pub fork_commit: Option<String>,
 }
 
 /// One `Section`, `Key` and whole-number value of `VP64Options.ini`.

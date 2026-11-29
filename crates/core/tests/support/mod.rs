@@ -106,6 +106,25 @@ impl SourceProvider for FixtureSourceProvider {
         }
     }
 
+    /// A stand-in for the patch's source: a folder holding only the fork commit's name.
+    fn materialize_patch64_source(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        fork_commit: &str,
+        _progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        let root = std::env::temp_dir()
+            .join(format!(
+                "civ5vp-fixture-patch64-source-{}",
+                std::process::id()
+            ))
+            .join(&release.tag);
+        fs::create_dir_all(&root)
+            .and_then(|()| fs::write(root.join("FORK_COMMIT"), fork_commit))
+            .map_err(|err| BoundaryError::new("The fixture source failed.", err.to_string()))?;
+        Ok(root)
+    }
+
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
@@ -513,7 +532,32 @@ impl ToolchainRunner for MarkerToolchainRunner {
     fn dll_flag_override(&self) -> Option<String> {
         None
     }
+
+    /// A marker x64 DLL naming what it was asked for, so a test can see the request.
+    fn build_patch64_dll(
+        &self,
+        request: &civ5vp_core::Patch64BuildRequest,
+        progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        progress.report(Stage::Build, "Faking a 64-bit DLL build.");
+        let fork = fs::read_to_string(request.source_root.join("FORK_COMMIT")).unwrap_or_default();
+        fs::write(
+            &request.output_path,
+            format!(
+                "{PATCH64_DLL_MARKER} {fork} {}",
+                request.cpp_standard.token()
+            ),
+        )
+        .map_err(|err| BoundaryError::new("The 64-bit DLL build failed.", err.to_string()))
+    }
+
+    fn patch64_toolchain_identity(&self) -> String {
+        "fake-x64-toolchain-0".to_owned()
+    }
 }
+
+/// What the fake runner's 64-bit DLL starts with.
+pub const PATCH64_DLL_MARKER: &str = "fake x64 DLL from";
 
 /// What [`MarkerToolchainRunner`] writes instead of a real Lua engine.
 pub const LUAJIT_MARKER: &str = "marker artifact standing in for the LuaJIT engine";
@@ -768,7 +812,7 @@ pub const FIXTURE_PROXY: &str = "the 64-bit patch's proxy";
 /// The game EXE build the fixture patch knows and runs on.
 pub const FIXTURE_EXE_STAMP: (u32, u32) = (0x6AF3_837D, 0x063A_2000);
 
-fn sha256_of(bytes: &[u8]) -> String {
+pub fn sha256_of(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
         .iter()
@@ -799,6 +843,11 @@ pub fn patch64_release(
     }
 }
 
+/// The release's x64 DLL in the fixture packs.
+pub const FIXTURE_X64_DLL: &str = "the 64-bit DLL";
+/// The commit of the patch's fork the fixture packs' manifests name.
+pub const FIXTURE_FORK_COMMIT: &str = "8459e414dd4d3c166ec89d16a27f299a910958c0";
+
 /// An unpacked installer of the 64-bit patch in `dir`, its standard pack made for the DLL
 /// `accepted` and its 43-civ pack for `accepted_43`: the real installer's layout, with
 /// stand-in bytes.
@@ -821,21 +870,34 @@ pub fn patch64_payload(
                 "Vox Populi 64-bit patch 0.1b5h2, for Vox Populi 2.0\n",
             ),
             ("VP64/server.exe", "the 64-bit server"),
-            ("VP64/CvGameCore_Expansion2_x64.dll", "the 64-bit DLL"),
-            ("VP64/manifest.json", "{}"),
+            ("VP64/CvGameCore_Expansion2_x64.dll", FIXTURE_X64_DLL),
         ];
+        // The manifest and purity table name the x64 DLL and each other by SHA-256, as the real
+        // ones do, so a DLL compiled here can be stamped into them (ADR-0023).
+        let x64 = sha256_of(FIXTURE_X64_DLL.as_bytes());
+        let purity =
+            format!("# vp64-purity 1\r\ndll_sha256\t{x64}\r\nmethod\tICvUnit1::GetID() const\r\n");
+        let manifest = format!(
+            "{{\n  \"format\": 1,\n  \"x64_dll\": {{\"file\": \"CvGameCore_Expansion2_x64.dll\", \"sha256\": \"{x64}\"}},\n  \"purity\": {{\"file\": \"purity.tsv\", \"sha256\": \"{}\"}},\n  \"built\": {{\"fork_commit\": \"{FIXTURE_FORK_COMMIT}\"}}\n}}\n",
+            sha256_of(purity.as_bytes())
+        );
         let mut listed = Vec::new();
-        for (relative, contents) in files {
+        let generated = [
+            ("VP64/purity.tsv", purity.as_str()),
+            ("VP64/manifest.json", manifest.as_str()),
+        ];
+        for (relative, contents) in files.iter().copied().chain(generated) {
             let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, contents).unwrap();
-            listed.push(((*relative).to_owned(), sha256_of(contents.as_bytes())));
+            listed.push((relative.to_owned(), sha256_of(contents.as_bytes())));
         }
         civ5vp_core::Patch64Pack {
             forty_three_civs,
             root,
             accepted_dlls: vec![sha256_of(&fs::read(accepted).unwrap())],
             files: listed,
+            fork_commit: Some(FIXTURE_FORK_COMMIT.to_owned()),
             release_options: vec![
                 civ5vp_core::OptionSetting {
                     section: "Performance".to_owned(),

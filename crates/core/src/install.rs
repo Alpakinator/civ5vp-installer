@@ -110,7 +110,7 @@ pub struct UninstallOutcome {
 /// [`InstallConfiguration`] and [`Core::execute`] the result.
 pub struct Core {
     pub(crate) source_provider: Box<dyn SourceProvider>,
-    toolchain_runner: Box<dyn ToolchainRunner>,
+    pub(crate) toolchain_runner: Box<dyn ToolchainRunner>,
     modpack_assembler: Box<dyn ModpackAssembler>,
     pub(crate) work_dir: PathBuf,
 }
@@ -642,6 +642,12 @@ impl Core {
         progress: &ProgressReporter,
     ) -> Option<PathBuf> {
         if plan.configuration.dll_source == DllSource::AlwaysCompile {
+            // With the 64-bit patch, "Compile the DLL myself" compiles the patch's 64-bit DLL;
+            // the 32-bit one it falls back to must be the release's, the one its manifest
+            // names (ADR-0023).
+            if plan.configuration.patch64.is_sixty_four_bit() {
+                return self.current_shipped_dll(plan, source_root, progress);
+            }
             progress.report(
                 Stage::Build,
                 "Compiling the DLL, as asked - not using the one this version ships.",

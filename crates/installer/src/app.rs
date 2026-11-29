@@ -2536,13 +2536,26 @@ impl InstallerApp {
                         | PickedVersion::Release(_)
                         | PickedVersion::Custom
                 ) {
+                    // With the 64-bit patch the box compiles the patch's 64-bit DLL, with other
+                    // tools and under Microsoft's licence terms for some of them (ADR-0023), so
+                    // it says so rather than describing the 32-bit build.
+                    let hover = if self.patch64.is_sixty_four_bit() {
+                        "The 64-bit patch's release ships its 64-bit DLL. Tick this to compile \
+                         it here from the patch's own source instead, with LLVM 23; the 32-bit \
+                         DLL it falls back to stays the release's. The first build downloads \
+                         about 1.3 GB of build tools (0.4 GB on Windows), among them \
+                         Microsoft's C++ runtime and Windows SDK files, which come under \
+                         Microsoft's licence terms. A DLL compiled here plays the same game as \
+                         the release's, but runs slower: the release's is tuned with a speed \
+                         profile that is not published."
+                    } else {
+                        "A release ships the DLL it was built from, so the installer \
+                         deploys that one and has nothing to compile. Tick this to build \
+                         it here instead - the first build downloads the build tools, \
+                         which takes a while."
+                    };
                     changed |= deco::checkbox(ui, &mut self.compile_dll, "Compile the DLL myself")
-                        .on_hover_text(
-                            "A release ships the DLL it was built from, so the installer \
-                             deploys that one and has nothing to compile. Tick this to build \
-                             it here instead - the first build downloads the build tools, \
-                             which takes a while.",
-                        )
+                        .on_hover_text(hover)
                         .changed();
                 }
                 deco::checkbox(

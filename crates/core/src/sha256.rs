@@ -4,9 +4,8 @@
 
 use std::io::Read;
 
-/// The SHA-256 of `bytes`, 64 lowercase hex digits. The Core hashes files; this is the
-/// reference its tests hold the streaming hash to.
-#[cfg(test)]
+/// The SHA-256 of `bytes`, 64 lowercase hex digits: the reference the streaming hash is held
+/// to, and what a rewritten `purity.tsv` is named by (`patch64/built.rs`).
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);

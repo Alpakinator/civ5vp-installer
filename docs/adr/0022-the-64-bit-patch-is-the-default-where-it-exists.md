@@ -22,9 +22,11 @@ which release goes in is under More options.
 
 **Where there is no patch, it installs 32-bit and says why.** The proxy hands the game to the one
 DLL it was built against and to no other, so the patch is offered only for a Release the patch
-names, with its Shipped DLL: not for a checkout, an unofficial build, "Compile the DLL myself", a
+names, with its Shipped DLL: not for a checkout, an unofficial build, a
 pack of only the player's own mods, a Release no patch is made for yet, or 43 Civs where the patch
-has no 43-civ pack (`std-only`). The Core settles the choice (`settled_patch64`): 64-bit greyed,
+has no 43-civ pack (`std-only`). ("Compile the DLL myself" was on that list until ADR-0023: with
+64-bit it now compiles the patch's 64-bit DLL, and the 32-bit fallback stays the Shipped DLL.)
+The Core settles the choice (`settled_patch64`): 64-bit greyed,
 32-bit lit, the reason under them. The player's preference is kept as made, so a Version with the
 patch brings it back.
 

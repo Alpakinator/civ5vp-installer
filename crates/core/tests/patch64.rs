@@ -13,8 +13,9 @@ use civ5vp_core::{
     Patch64Choice, Patch64Lookup, Patch64Offer, Patch64Status, ProgressReporter, Version,
 };
 use support::{
-    FIXTURE_EXE_STAMP, FIXTURE_PROXY, FixtureModpackAssembler, FixtureSourceProvider, GameFixture,
-    MarkerToolchainRunner, miniature_repo, patch64_payload, patch64_release, plant_exe,
+    FIXTURE_EXE_STAMP, FIXTURE_FORK_COMMIT, FIXTURE_PROXY, FIXTURE_X64_DLL,
+    FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
+    PATCH64_DLL_MARKER, miniature_repo, patch64_payload, patch64_release, plant_exe, sha256_of,
 };
 
 /// The game's settings file as the game writes it at its first start: CRLF, the patch's keys
@@ -379,9 +380,6 @@ fn where_there_is_no_patch_the_install_is_32_bit_and_says_why() {
         version: Version::Release("Release-1.0".to_owned()),
     };
     cases.push(("a release without a patch", older));
-    let mut compiled = release_2_0(Patch64Choice::newest());
-    compiled.dll_source = DllSource::AlwaysCompile;
-    cases.push(("a compiled DLL", compiled));
     let mut own = release_2_0(Patch64Choice::newest());
     own.flavor = Flavor::OwnModsOnly;
     own.install_mode = InstallMode::Modpack;
@@ -412,6 +410,50 @@ fn where_there_is_no_patch_the_install_is_32_bit_and_says_why() {
         setup.core.settled_patch64(&offline, Patch64Lookup::Pending),
         Patch64Choice::newest(),
         "while the lookup runs the choice stands"
+    );
+}
+
+#[test]
+fn compile_the_dll_myself_compiles_the_64_bit_dll_and_stamps_the_pack_for_it() {
+    let setup = setup();
+    let mut configuration = release_2_0(Patch64Choice::newest());
+    configuration.dll_source = DllSource::AlwaysCompile;
+    install(&setup, &configuration).unwrap();
+    let game = &setup.game;
+    let home = game.game_root().join("MODS/(1) Community Patch");
+
+    let built = fs::read(home.join("VP64/CvGameCore_Expansion2_x64.dll")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&built),
+        format!("{PATCH64_DLL_MARKER} {FIXTURE_FORK_COMMIT} c++14"),
+        "the DLL compiled from the commit the manifest names"
+    );
+    assert_eq!(
+        fs::read(game.game_root().join(KEPT)).unwrap(),
+        shipped_dll(),
+        "the 32-bit fallback stays the release's, the one the pack is made for"
+    );
+    let built_hash = sha256_of(&built);
+    let purity = fs::read(home.join("VP64/purity.tsv")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&purity).contains(&format!("dll_sha256\t{built_hash}\r\n")),
+        "purity.tsv names the built DLL"
+    );
+    let manifest = game.read("MODS/(1) Community Patch/VP64/manifest.json");
+    assert!(
+        manifest.contains(&format!("\"sha256\": \"{built_hash}\"")),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains(&format!("\"sha256\": \"{}\"", sha256_of(&purity))),
+        "the manifest names the rewritten purity.tsv: {manifest}"
+    );
+    assert!(!manifest.contains(&sha256_of(FIXTURE_X64_DLL.as_bytes())));
+    assert_eq!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::On {
+            label: Some("0.1b5h2".to_owned())
+        }
     );
 }
 

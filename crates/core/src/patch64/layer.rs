@@ -81,7 +81,12 @@ pub(crate) fn verify(pack: &Patch64Pack) -> Result<(), InstallError> {
 /// Vox Populi's DLL becomes [`KEPT_DLL_FILE_NAME`]; the proxy takes its place; every other
 /// file of the pack goes in beside them. `mode_off` keeps a player's off switch across the
 /// install, as the patch's own installer does on an update.
-pub(crate) fn place(pack: &Patch64Pack, home: &Path, mode_off: bool) -> Result<(), InstallError> {
+pub(crate) fn place(
+    pack: &Patch64Pack,
+    built: Option<&super::built::Built>,
+    home: &Path,
+    mode_off: bool,
+) -> Result<(), InstallError> {
     let dll = home.join(BUILT_DLL_FILE_NAME);
     let kept = home.join(KEPT_DLL_FILE_NAME);
     tree::copy_file(&dll, &kept)?;
@@ -91,7 +96,11 @@ pub(crate) fn place(pack: &Patch64Pack, home: &Path, mode_off: bool) -> Result<(
         if let Some(parent) = to.parent() {
             tree::create_dir_all(parent)?;
         }
-        tree::copy_file(&from, &to)?;
+        match built.and_then(|built| built.replacement(relative)) {
+            Some(super::built::Replacement::Copy(dll)) => tree::copy_file(dll, &to)?,
+            Some(super::built::Replacement::Write(bytes)) => tree::write_file(&to, bytes)?,
+            None => tree::copy_file(&from, &to)?,
+        }
     }
     if mode_off {
         let ini = home.join(PROXY_INI_FILE_NAME);
