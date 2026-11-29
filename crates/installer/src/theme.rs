@@ -97,7 +97,7 @@ pub const CAPTION_SIZE: f32 = 19.0;
 /// The primary button's label.
 pub const BUTTON_LARGE_SIZE: f32 = 17.0;
 
-/// Install the skin on a context: the embedded Jost (ADR-0003) and the widget styling.
+/// Install the skin on a context: the embedded Populi (ADR-0003) and the widget styling.
 /// Idempotent, but rebuilding the font atlas is not free - call once per context.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
@@ -128,17 +128,17 @@ pub fn window_icon() -> Option<egui::IconData> {
     })
 }
 
-/// Jost for every piece of UI text (ADR-0003: an OFL-licensed geometric sans in the same
-/// Futura lineage as the game's Tw Cen MT - embeddable and redistributable without a
-/// licensing cloud; `assets/fonts/OFL.txt` accompanies it as the license requires).
+/// Populi for every piece of UI text: the Vox Populi Civilopedia's own face, Jost adapted
+/// towards the game's Twentieth Century (ADR-0003; OFL, `assets/fonts/OFL.txt` accompanies it
+/// as the license requires).
 /// It is put first for both families rather than replacing them, so anything the face
 /// lacks - box-drawing, non-Latin - still falls back to egui's defaults instead of tofu.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
-        "jost".to_owned(),
+        "populi".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../../../assets/fonts/Jost-400-Book.ttf"
+            "../../../assets/fonts/Populi-Regular.ttf"
         ))),
     );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -146,7 +146,7 @@ fn fonts() -> FontDefinitions {
             .families
             .entry(family)
             .or_default()
-            .insert(0, "jost".to_owned());
+            .insert(0, "populi".to_owned());
     }
     fonts
 }

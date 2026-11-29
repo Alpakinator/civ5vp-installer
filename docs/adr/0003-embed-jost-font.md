@@ -11,3 +11,11 @@ redistributable match in feel. The OFL text accompanies the font at
 `assets/fonts/OFL.txt`, as the license requires. No game asset is shipped. The skin's
 backdrop painting and corner fans are the game's own, read from the player's installation at
 runtime (ADR-0012); everything else is painted in code.
+
+## 2026-11-29: Populi
+
+The face is now **Populi**, the Vox Populi Civilopedia's own (its `tools/populi_font.py`): Jost's
+outlines adapted towards the game's Twentieth Century - shorter ascenders, a single-storey a, the
+game's widths and spacing - from measurements of the game's rendered glyphs, with no outline of
+the game's font in it. Same licence (OFL, its authors added to `assets/fonts/OFL.txt`), same
+characters, so nothing falls back; the installer reads as the Civilopedia does.

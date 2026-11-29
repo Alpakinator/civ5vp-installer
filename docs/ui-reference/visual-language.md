@@ -109,7 +109,7 @@ toward black along the bottom.
 
 ## Typography
 
-One face, **Jost** (embedded, ADR-0003, OFL). No italics, no synthetic bold.
+One face, **Populi** (embedded, ADR-0003, OFL): the Civilopedia's own, Jost adapted towards the game's Twentieth Century. No italics, no synthetic bold.
 
 | Style    | Size  | Colour           | Use |
 | -------- | ----- | ---------------- | --- |
@@ -287,7 +287,7 @@ letters engraved on the glass as the Civilopedia engraves its link buttons' logo
   through `#0C1222` at the centre to blue `#001866` at the foot, darkening toward its rim, most on
   the left.
 - *Letters*: the selection's abbreviation, the header tile's (CBP, VP, MOD), with EUI on a second
-  line under VP, in Jost Book at its own weight and spacing. A single line is as large as fits
+  line under VP, in Populi at its own weight and spacing. A single line is as large as fits
   1.38 glass radii across and 0.84 down; two lines share 1.12 radii down, the first taking 56%,
   0.12 radii apart. The block is centred on its ink, on the glass's centre. Filled from cream
   `#FEFEEC` at their top, `#EFEED2` halfway and `#DCD9B4` at 85%, to gold `#C8BF94` at their
