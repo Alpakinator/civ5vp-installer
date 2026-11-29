@@ -26,6 +26,12 @@ pub struct ToolCommand {
     /// tools: those run under wine on Linux, and wine with no `WINEPREFIX` creates one in the
     /// user's home and opens a Mono installer dialog at them. Containing that is not optional.
     pub env: Vec<(String, String)>,
+    /// Variables taken out of the inherited environment for this invocation.
+    ///
+    /// Empty but for the 64-bit build, whose recipe runs its compiler without the caller's
+    /// `INCLUDE`, `LIB`, `CL` and `LINK` - each of which clang-cl or lld-link would otherwise
+    /// read on a Windows machine with Visual Studio set up, and build against something else.
+    pub env_remove: Vec<String>,
 }
 
 impl ToolCommand {
@@ -37,6 +43,7 @@ impl ToolCommand {
             args,
             current_dir,
             env: Vec::new(),
+            env_remove: Vec::new(),
         }
     }
 }
@@ -67,9 +74,12 @@ impl ToolInvoker for ProcessInvoker {
         reason = "rule 5's first exception: the bootstrapped clang/lld from the Toolchain Cache"
     )]
     fn run(&self, command: &ToolCommand) -> Result<ToolOutput, String> {
-        let result = Command::new(&command.program)
-            .args(&command.args)
-            .current_dir(&command.current_dir)
+        let mut process = Command::new(&command.program);
+        process.args(&command.args).current_dir(&command.current_dir);
+        for key in &command.env_remove {
+            process.env_remove(key);
+        }
+        let result = process
             .envs(command.env.iter().map(|(key, value)| (key, value)))
             .output()
             .map_err(|error| {

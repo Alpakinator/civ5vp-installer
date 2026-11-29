@@ -31,7 +31,10 @@ msi = "0.10"
 # CAB decompression. The container is parsed in `src/cabinet.rs` - see the note there: the
 # `cab` crate's reader is O(files x folder size) and the SDK cabinets hold ~1000 files in one
 # folder each. These two do the actual decompression, which is what `cab` delegates to as
-# well: `flate2` for MSZIP's deflate, `lzxd` for LZX. Both pure Rust.
+# well: `flate2` for MSZIP's deflate, `lzxd` for LZX. Both pure Rust. `flate2` also inflates the
+# 64-bit toolchain's two VSIX packages, which are plain zip archives read by `src/x64/vsix.rs` -
+# a zip reader is the same few fixed-layout records as a CAB one, and the `zip` crate would add
+# a dozen crates for the two archives the installer opens.
 flate2 = "1"
 lzxd = "0.2"
 
@@ -40,6 +43,13 @@ lzxd = "0.2"
 # feature only widens the platform surface.
 tar = { version = "0.4", default-features = false }
 lzma-rs = "0.3"
+
+# The 64-bit toolchain's LLVM 23 release is a .tar.zst (ADR-0023): llvm.org's `.tar.xz` of the
+# same build is 2.0 GB on Linux against the zstd's 1.2 GB, and decodes several times slower.
+# `ruzstd` is the pure-Rust decoder - the `zstd` crate wraps the C library, which would bring a C
+# toolchain into the build. Default features: `std` for `io::Read`, `hash` so the frame's own
+# XXH64 checksum is checked as well as the download's SHA-256.
+ruzstd = "0.9"
 
 # Neither ISO9660 nor UDF is a dependency. Both are volume descriptors at a fixed sector plus
 # fixed-layout directory records, we need four known paths out of them, and every candidate

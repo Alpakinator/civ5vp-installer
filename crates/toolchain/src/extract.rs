@@ -188,7 +188,7 @@ fn extract_from_cabinet(
 /// The MSI comes off a download, so it is input, not truth. Every path the installer writes
 /// to is derived from a root it owns; `..` in a directory table must not be able to walk out
 /// of the Toolchain Cache.
-fn safe_destination(sdk_root: &Path, relative: &str) -> Result<PathBuf, ToolchainError> {
+pub(crate) fn safe_destination(sdk_root: &Path, relative: &str) -> Result<PathBuf, ToolchainError> {
     let mut destination = sdk_root.to_path_buf();
     for segment in relative
         .split(['/', '\\'])

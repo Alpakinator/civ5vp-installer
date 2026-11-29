@@ -99,7 +99,91 @@ pub fn extract_llvm(
         result
     });
 
-    let mut archive_reader = tar::Archive::new(pipe_reader);
+    // A failure reading the entries returns before the decoder is joined: dropping the pipe's
+    // read end stops the decoder too, and the tar error is the one that says what went wrong.
+    let kept = unpack_entries(pipe_reader, archive_root, destination, &is_kept, progress)?;
+
+    match decoder.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            return Err(ToolchainError::new(
+                "The compiler download came out damaged. Clear the installer's data folder \
+                 and try again.",
+                format!("xz decompression of {} failed: {error}", archive.display()),
+            ));
+        }
+        Err(_) => {
+            return Err(ToolchainError::new(
+                "The installer could not unpack the compiler.",
+                "the decompression thread stopped unexpectedly".to_string(),
+            ));
+        }
+    }
+
+    if kept == 0 {
+        return Err(nothing_under_root(archive, archive_root));
+    }
+    Ok(kept)
+}
+
+/// The largest zstd window the 64-bit LLVM's `.tar.zst` may declare.
+///
+/// llvm.org compresses with a 1 GiB window (`zstd --long=30`), which a decoder has to hold in
+/// memory whole; `ruzstd` refuses anything over 128 MiB unless told otherwise, as a guard
+/// against hostile input. The archive is SHA-256-checked before it is opened, so the limit
+/// here is set at twice what the pinned files use rather than at what an attacker could ask for.
+const ZSTD_MAX_WINDOW: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Unpack a `.tar.zst` into `destination`, stripping `archive_root` and keeping only what
+/// `keep` allows - the 64-bit toolchain's LLVM 23 (ADR-0023).
+///
+/// No worker thread, unlike [`extract_llvm`]: `ruzstd`'s decoder is a reader, so `tar` pulls
+/// straight through it. Peak memory is the 1 GiB window the archive was compressed with.
+pub fn extract_llvm_zst(
+    archive: &Path,
+    archive_root: &str,
+    destination: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    progress: &ProgressReporter,
+) -> Result<usize, ToolchainError> {
+    fs::create_dir_all(destination)
+        .map_err(|error| io_error("create the compiler folder", destination, &error))?;
+    let file = fs::File::open(archive)
+        .map_err(|error| io_error("open the compiler archive", archive, &error))?;
+    let decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
+        BufReader::with_capacity(1024 * 1024, file),
+        ZSTD_MAX_WINDOW,
+    )
+    .map_err(|error| {
+        ToolchainError::new(
+            "The compiler download came out damaged. Clear the installer's data folder and \
+             try again.",
+            format!("zstd header of {}: {error}", archive.display()),
+        )
+    })?;
+    let kept = unpack_entries(decoder, archive_root, destination, keep, progress)?;
+    if kept == 0 {
+        return Err(nothing_under_root(archive, archive_root));
+    }
+    Ok(kept)
+}
+
+fn nothing_under_root(archive: &Path, archive_root: &str) -> ToolchainError {
+    ToolchainError::new(
+        "The compiler download is not the file the installer expected.",
+        format!("no members under {archive_root}/ in {}", archive.display()),
+    )
+}
+
+/// The tar half both compressions share: walk the entries, keep what `keep` allows.
+fn unpack_entries(
+    reader: impl std::io::Read,
+    archive_root: &str,
+    destination: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    progress: &ProgressReporter,
+) -> Result<usize, ToolchainError> {
+    let mut archive_reader = tar::Archive::new(reader);
     let mut kept = 0usize;
     let mut seen = 0usize;
     let entries = archive_reader
@@ -122,7 +206,7 @@ pub fn extract_llvm(
         let Some(relative) = strip_root(&path, archive_root) else {
             continue;
         };
-        if !is_kept(&relative) {
+        if !keep(&relative) {
             continue;
         }
         // The entry's own path still carries the archive root, so the destination is built
@@ -142,30 +226,6 @@ pub fn extract_llvm(
             .unpack(&target)
             .map_err(|error| stream_error("unpack the compiler archive", &error))?;
         kept += 1;
-    }
-
-    match decoder.join() {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            return Err(ToolchainError::new(
-                "The compiler download came out damaged. Clear the installer's data folder \
-                 and try again.",
-                format!("xz decompression of {} failed: {error}", archive.display()),
-            ));
-        }
-        Err(_) => {
-            return Err(ToolchainError::new(
-                "The installer could not unpack the compiler.",
-                "the decompression thread stopped unexpectedly".to_string(),
-            ));
-        }
-    }
-
-    if kept == 0 {
-        return Err(ToolchainError::new(
-            "The compiler download is not the file the installer expected.",
-            format!("no members under {archive_root}/ in {}", archive.display()),
-        ));
     }
     Ok(kept)
 }
@@ -384,6 +444,53 @@ mod tests {
         assert!(!destination.join("include").exists());
     }
 
+    /// The same round trip for the 64-bit toolchain's `.tar.zst`, compressed with `ruzstd`'s
+    /// own encoder, through a caller's filter.
+    #[test]
+    fn a_tar_zst_round_trips_through_the_decoder_and_the_given_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("llvm.tar.zst");
+        let tar_bytes = sample_tar("llvm-root");
+        let compressed = ruzstd::encoding::compress_to_vec(
+            tar_bytes.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        fs::write(&archive, compressed).unwrap();
+
+        let destination = dir.path().join("out");
+        let kept = extract_llvm_zst(
+            &archive,
+            "llvm-root",
+            &destination,
+            &|relative: &str| relative.starts_with("bin/") || relative.starts_with("lib/clang/"),
+            &ProgressReporter::silent(),
+        )
+        .unwrap();
+
+        assert_eq!(kept, 2);
+        assert!(destination.join("bin/clang-cl").exists());
+        assert!(destination.join("lib/clang/18/include/stddef.h").exists());
+        assert!(!destination.join("lib/libclang-cpp.so.18.1").exists());
+    }
+
+    #[test]
+    fn a_damaged_tar_zst_is_refused_with_a_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("llvm.tar.zst");
+        fs::write(&archive, b"not zstd at all").unwrap();
+
+        let error = extract_llvm_zst(
+            &archive,
+            "llvm-root",
+            &dir.path().join("out"),
+            &|_: &str| true,
+            &ProgressReporter::silent(),
+        )
+        .unwrap_err();
+
+        assert!(error.message().contains("damaged"), "{}", error.message());
+    }
+
     #[test]
     fn an_archive_with_nothing_under_the_expected_root_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -404,6 +511,13 @@ mod tests {
     /// `lzma-rs` only decodes, so the fixture is compressed with its LZMA2/xz *encoder*
     /// counterpart - `lzma_rs::xz_compress`, which the crate also ships.
     fn sample_tar_xz(root: &str) -> Vec<u8> {
+        let tar_bytes = sample_tar(root);
+        let mut compressed = Vec::new();
+        lzma_rs::xz_compress(&mut tar_bytes.as_slice(), &mut compressed).unwrap();
+        compressed
+    }
+
+    fn sample_tar(root: &str) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
         for (name, content) in [
             ("bin/clang-cl", "driver"),
@@ -420,10 +534,6 @@ mod tests {
                 .append_data(&mut header, format!("{root}/{name}"), content.as_bytes())
                 .unwrap();
         }
-        let tar_bytes = builder.into_inner().unwrap();
-
-        let mut compressed = Vec::new();
-        lzma_rs::xz_compress(&mut tar_bytes.as_slice(), &mut compressed).unwrap();
-        compressed
+        builder.into_inner().unwrap()
     }
 }

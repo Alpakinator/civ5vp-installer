@@ -358,3 +358,96 @@ The files are this project's own `assets/intro/`, unchanged since that commit; a
 build's length and hash to the asset (`crates/sources/src/intro.rs`). A raw file at a commit is
 byte-stable, unlike a generated archive, but it is checked by SHA-256 anyway, because the bytes
 arrive over a different route than a git fetch's self-verifying objects.
+
+## 9. The 64-bit toolchain (only when the 64-bit DLL is compiled)
+
+Downloaded only for a Deployment that compiles the 64-bit patch's DLL, into the Toolchain Cache's
+own `x64/` folder with its own completeness marker; identity
+`llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100`. Why this toolchain and not the 32-bit one is
+**ADR-0023**. Pinned in `crates/toolchain/src/pinned/x64.rs`; laid out by `src/x64/`.
+
+**About 1.31 GB on Linux, 0.39 GB on Windows**: the host's LLVM plus 109.5 MB of Microsoft
+files.
+
+### LLVM 23.1.6
+
+llvm.org's portable `.tar.zst` per host; GitHub's release API states each asset's digest, and
+both were also measured by downloading the asset (2026-11-29). Decoded in process by `ruzstd`
+(the frames use a 1 GiB window, which the decoder is allowed explicitly); only `bin/clang-cl`,
+`bin/lld-link` (with the `clang`, `clang-23`, `lld` they are symlinks to on Linux) and
+`lib/clang/23/include` are kept - 490 MB of the 12.4 GB the Linux archive unpacks to (43 s).
+
+| Host | URL | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| Linux x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/LLVM-23.1.6-Linux-X64.tar.zst` | 1,198,414,275 | `59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a` |
+| Windows x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst` | 276,226,344 | `7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155` |
+
+The Linux build needs glibc 2.34+, `libstdc++.so.6` and `libz.so.1`. The Windows `clang-cl.exe`
+and `lld-link.exe` import only system DLLs.
+
+### Microsoft's C++ runtime and Windows SDK
+
+Pinned file by file from Visual Studio's release-channel manifest `VisualStudio.17.Release`
+17.14.45+37906.3 (package manifest `da49c304df0fff4e75c20849171840a06840e845ce814104d709dfb5cd461668`),
+the way `xwin` 0.10 reads it. Every URL and SHA-256 is the manifest's; every file was checked
+against the copy `xwin` downloaded. Sizes are the files' (the manifest overstates both VSIX).
+Microsoft's licence terms apply.
+
+Which files, measured rather than guessed (2026-11-29): every system header the C++14 and C++23
+compiles of all 179 DLL sources and the stubs open (`/showIncludes`), and every library the link
+resolves symbols from (its map), against the whole SDK `xwin` lays out. Of an MSI only the
+cabinets holding those files are fetched; its other cabinets are named in its `Media` table and
+skipped. The patch's Windows build has `winrt` and `cppwinrt` on its include path because
+`vcvars64` puts them there; nothing opens them.
+
+| File | Bytes | SHA-256 | Kept |
+| --- | --- | --- | --- |
+| `Microsoft.VC.14.43.17.13.CRT.Headers.base.vsix` | 2,107,050 | `7024677a750afaffd782ac02019b4411e3dcbada380ed2b9f1af011788c024d8` | `Contents/VC/Tools/MSVC/14.43.34808/include/` |
+| `Microsoft.VC.14.43.17.13.CRT.x64.Store.base.vsix` | 27,336,523 | `7085573f096438cf8347231be4684231fb8942cf3fee24e1dda810d8463c0c79` | `.../lib/x64/` less `store/`, `uwp/` |
+| `Windows SDK Desktop Headers x86-x86_en-us.msi` | 790,528 | `a5eb35e4e836294000a72d92d18bb974de35441b1ba6ef6ff3e6a35fb39c702f` | |
+| └ `2e876dd22fa5e6785f137e3422dd50ec.cab` | 9,232,917 | `e1b42d05fb550f843ef12767dacea7e4c1056de690202cf645d28b5b1ffdb352` | `um` headers |
+| `Windows SDK for Windows Store Apps Headers-x86_en-us.msi` | 1,064,960 | `f03974f3b8ab3539b7242a8b97b2b75faf777685eb507c0bf26b5e45638e65e1` | |
+| └ `8125ee239710f33ea485965f76fae646.cab` | 5,798,683 | `651a4af712b84feb5ed1e6d49e2e5e7ab24cc4e1395922840a950c21a90dcd7b` | `um` headers (`Windows.h`) |
+| `Windows SDK for Windows Store Apps Headers OnecoreUap-x86_en-us.msi` | 471,040 | `000706c5007e2427b9b1b6ced1fa21851e17ee53434bdb9897aa46565d172eed` | |
+| └ `e89e3dcbb016928c7e426238337d69eb.cab` | 922,291 | `7981480b62cab7b75f8827cc92e4a53ecb39fe2abbde30fd76ac24a7f80c4bb6` | `shared` headers |
+| `Windows SDK Desktop Libs x64-x86_en-us.msi` | 528,384 | `07b8711bd09a5d393b44acd893c5a4fb22fb5b209b537fe955d9e4eaa78e1cb5` | |
+| └ `58314d0646d7e1a25e97c902166c3155.cab` | 16,641,906 | `5af04452d9edf7222379c4e4c921c8fb5b44432768ee6250160b817efe151a79` | `um/x64` libraries |
+| `Windows SDK for Windows Store Apps Libs-x86_en-us.msi` | 528,384 | `6e178ba010e8217ec34bedd636190e2b1eacc17c49029989a447b1a1cbc7ac72` | |
+| └ `f9b24c8280986c0683fbceca5326d806.cab` | 7,284,850 | `e5254718441412b551fc53efb164dce9e8d0ed9eed356e22d02482d6bb786513` | `um/x64` (`kernel32`, `user32`, ...) |
+| `Universal CRT Headers Libraries and Sources-x86_en-us.msi` | 405,504 | `54448641eef058318b540188245a62982f97ccc462c0c1c1cf3c6d771e26f214` | |
+| └ `b2f03f34ff83ec013b9e45c7cd8e8a73.cab` | 140,191 | `d0edd2447f7314f283f61b3db56eb65e01ca2b6f24bd4be52aaa285466fbc1ff` | `ucrt` headers |
+| └ `a1e2a83aa8a71c48c742eeaff6e71928.cab` | 36,296,724 | `c777aea86b4126c90b7ae9017a2bf753f57b9dd450761db7d312d5bd8f5874fa` | `ucrt/x64` libraries |
+
+URLs: the VSIX under `https://download.visualstudio.microsoft.com/download/pr/a83e9581-0ba5-47ea-8868-dcbf39b074c5/<sha256>/<file>`;
+the SDK files under `https://download.visualstudio.microsoft.com/download/pr/8d9439fc-b60d-44e9-88b6-bae33b111f88/Win11Sdk/Sept2026Servicing26100/WindowsSDK261009457/Installers/<file>`
+(spaces as `%20`); the UCRT from the manifest's own
+`Microsoft.Windows.UniversalCRT.HeadersLibsSources.Msi` package (10.0.26624.1), as `xwin` takes
+it - each of its three files has its own URL, in the source.
+
+Two corrections to what one would expect from the package names:
+
+- **The `/MD` import libraries are in `x64.Store.base`, not `x64.Desktop.base`.** `msvcrt.lib`,
+  `msvcprt.lib`, `vcruntime.lib` and `oldnames.lib` sit in the Store package's plain `lib/x64`;
+  the Desktop package (51 MB) holds only the static runtime (`libcmt.lib`, `libcpmt.lib`) a `/MD`
+  DLL never links, and is not downloaded. `xwin` takes them from the Store package too.
+- **The UCRT MSI's directory table says `10.0.10240.0`.** Its files are laid out under
+  `10.0.26100` beside the SDK's, as `xwin` lays them out - the layout the DLL that played
+  identical games was built against.
+
+### Layout
+
+```text
+x64/llvm-23.1.6/{bin,lib/clang/23/include}
+x64/sysroot/msvc/{include,lib/x64}
+x64/sysroot/sdk/Include/10.0.26100/{ucrt,um,shared}
+x64/sysroot/sdk/Lib/10.0.26100/{ucrt,um}/x64
+x64/sysroot/case/{include,lib}      Linux only
+```
+
+On a case-sensitive file system the SDK's own mixed-case `#include`s (`<winbase.h>` for
+`WinBase.h`, ...) and every library's lower- and upper-case name (`winmm.lib`, `WINMM.lib` for
+`WinMM.Lib`) get relative symlinks in `case/`, from a scan of what the headers actually include
+(about 900 in all). The names the patch's sources include in another case (`<MMSystem.h>`,
+`<dbghelp.h>`, `"psapi.h"`) are aliased the same way per build, in the build folder. Bootstrap
+is complete when clang's builtin headers, one header per include folder and the eighteen
+libraries the link names or pulls in by directive all resolve.
