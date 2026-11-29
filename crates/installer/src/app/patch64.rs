@@ -146,7 +146,7 @@ impl InstallerApp {
             // From the patch's own README (64bit/README.md, "Mission Statement"): what it fixes,
             // how much faster, and - the point beyond either -
             // that the world is now drawn by code that can change, which its options already use.
-            (_, true) => "The patch runs the mod's game DLL and draws the map in its own 64-bit \
+            (_, true) => "The patch runs the game logic and draws the map in its own 64-bit \
                           program beside Civilization V. Long games no longer crash out of \
                           memory, and turns are 35-55% faster. Since the map is drawn by the \
                           patch's own code, its art is no longer stuck in the 2010 engine: old \
@@ -154,7 +154,7 @@ impl InstallerApp {
                           improved - the first such changes are in options."
                 .to_owned(),
             (_, false) => {
-                "The mod's game DLL runs inside Civilization V, which is 32-bit, as it always \
+                "The game logic runs inside Civilization V, which is 32-bit, as it always \
                  has. Saves load either way."
                     .to_owned()
             }

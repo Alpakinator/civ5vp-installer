@@ -94,7 +94,7 @@ pub(crate) fn offer(
 ) -> Patch64Offer {
     if matches!(configuration.flavor, Flavor::OwnModsOnly) {
         return Patch64Offer::NotOffered(
-            "The 64-bit patch runs the Community Patch's game DLL, and a modpack of only your \
+            "The 64-bit patch runs the Community Patch's game core DLL, and a modpack of only your \
              own mods has none."
                 .to_owned(),
         );

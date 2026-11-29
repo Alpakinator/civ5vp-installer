@@ -712,7 +712,7 @@ fn a_second_game_dll_comes_back_when_the_first_is_unticked() {
         .unwrap();
         fs::write(mods.join(name).join("CvGameCore_Expansion2.dll"), "MZ").unwrap();
     }
-    let reason = "It brings its own game DLL, and so does Alpha: only one can load";
+    let reason = "It brings its own game core DLL, and so does Alpha: only one can load";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();

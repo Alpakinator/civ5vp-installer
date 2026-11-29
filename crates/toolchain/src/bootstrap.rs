@@ -143,7 +143,7 @@ impl ToolchainBootstrap {
         let Some(llvm) = self.llvm else {
             return Err(ToolchainError::new(
                 "The installer does not have a compiler for this kind of computer, so it \
-                 cannot build the mod's DLL here.",
+                 cannot build the game core DLL here.",
                 format!(
                     "no pinned LLVM for {}-{}",
                     std::env::consts::OS,

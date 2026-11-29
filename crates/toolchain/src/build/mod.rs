@@ -584,7 +584,7 @@ impl<'a> DllBuild<'a> {
         log.section(&format!("{}.dll", flags::CORE_DLL), &output.output)?;
         if !output.success {
             return Err(ToolchainError::new(
-                "The mod's DLL compiled but did not link. The full linker output is saved in \
+                "The game core DLL compiled but did not link. The full linker output is saved in \
                  the build log.",
                 format!(
                     "lld-link failed:\n{}\nfull log: {}",
@@ -881,7 +881,7 @@ impl BuildLog {
 /// A compile failure outside the parallel section (the shim or the PCH).
 fn compile_failed(source: &str, output: &str, log: &BuildLog) -> ToolchainError {
     ToolchainError::new(
-        "The mod's DLL did not compile. The full compiler output is saved in the build log.",
+        "The game core DLL did not compile. The full compiler output is saved in the build log.",
         format!(
             "{source} failed to compile:\n{}\nfull log: {}",
             excerpt(output),

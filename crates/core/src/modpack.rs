@@ -451,12 +451,12 @@ impl ModFacts {
         self.dll.as_ref()?;
         match selection.dll_owner.as_ref()? {
             DllOwner::CommunityPatch => Some(
-                "it brings its own game DLL, and a pack with the Community Patch runs the \
+                "it brings its own game core DLL, and a pack with the Community Patch runs the \
                  Community Patch's"
                     .to_owned(),
             ),
             DllOwner::Mod(owner) if owner != name => Some(format!(
-                "it brings its own game DLL, and so does {owner}: only one can load"
+                "it brings its own game core DLL, and so does {owner}: only one can load"
             )),
             DllOwner::Mod(_) => None,
         }
@@ -851,7 +851,7 @@ fn bakeable_mod_roots(folder: &Path) -> Result<(Vec<PathBuf>, ModFacts), Unbakea
         .map_err(|error| Unbakeable::Refused(error.user_message()))?;
     if dlls.len() > 1 {
         return Err(Unbakeable::Refused(
-            "it carries more than one copy of the game DLL, and only one can load".to_owned(),
+            "it carries more than one copy of the game core DLL, and only one can load".to_owned(),
         ));
     }
     facts.dll = dlls
