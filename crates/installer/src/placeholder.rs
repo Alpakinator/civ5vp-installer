@@ -108,6 +108,15 @@ impl SourceProvider for DirectorySourceProvider {
         Ok(fixture_version_catalog())
     }
 
+    /// The 64-bit patch's releases a fixture GitHub would list: the page offers the patch
+    /// for the fixture's newest Release, as the real one does for Vox Populi 5.5.
+    fn patch64_releases(
+        &self,
+        _progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Catalog, BoundaryError> {
+        Ok(fixture_patch64_catalog())
+    }
+
     fn unofficial_versions(
         &self,
         releases: &[String],
@@ -183,6 +192,173 @@ pub fn fixture_version_catalog() -> civ5vp_core::VersionCatalog {
         ("refs/tags/Release-5.1", "a".repeat(40)),
         ("refs/heads/master", "c".repeat(40)),
     ])
+}
+
+/// The 64-bit patch's releases a preview shows: one for the fixture catalog's newest Release,
+/// as GitHub lists them. Previews never open a socket.
+pub fn fixture_patch64_catalog() -> civ5vp_core::Patch64Catalog {
+    let release = |label: &str, published: &str| civ5vp_core::Patch64Release {
+        label: label.to_owned(),
+        tag: label.to_owned(),
+        vp_release: "Release-5.2".to_owned(),
+        forty_three_civs: true,
+        asset_name: format!("VP64-Patch-{label}-for-VP5.2.exe"),
+        asset_url: String::new(),
+        size: 0,
+        sha256: None,
+        published: published.to_owned(),
+        prerelease: false,
+    };
+    civ5vp_core::Patch64Catalog::new(vec![
+        release("0.1b5h2", "2026-11-29T06:35:59Z"),
+        release("0.1b5h1", "2026-11-28T19:47:02Z"),
+    ])
+}
+
+/// A few of the 64-bit patch's options as its 0.1b5h2 installer lists them, for the preview
+/// of its options: a locked switch with one under it, a choice, a range and a text.
+pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
+    use civ5vp_core::{Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64ValueChoice};
+    let option =
+        |section: &str, key: &str, title: &str, default: i32, min: i32, max: i32| Patch64Option {
+            section: section.to_owned(),
+            key: key.to_owned(),
+            title: title.to_owned(),
+            help: format!("{title}."),
+            default,
+            min,
+            max,
+            kind: Patch64OptionKind::Switch,
+            depth: 1,
+            needs: None,
+            locked: false,
+        };
+    let choice = |low: i32, high: i32, caption: &str| Patch64ValueChoice {
+        low,
+        high,
+        caption: caption.to_owned(),
+    };
+    vec![
+        Patch64OptionGroup {
+            section: "Renderer".to_owned(),
+            options: vec![
+                Patch64Option {
+                    kind: Patch64OptionKind::Choice(vec![
+                        choice(
+                            -1,
+                            -1,
+                            "-1 = prevent gray tiles by caching the whole map (default)",
+                        ),
+                        choice(
+                            0,
+                            128,
+                            "0 to 128 = only the tiles within that many rings of the screen",
+                        ),
+                    ]),
+                    ..option(
+                        "Renderer",
+                        "BakedTileCameraRadius",
+                        "How much of the map's terrain stays baked",
+                        -1,
+                        -1,
+                        128,
+                    )
+                },
+                Patch64Option {
+                    locked: true,
+                    ..option(
+                        "Renderer",
+                        "ServerRenderer",
+                        "Server draws the map's terrain",
+                        0,
+                        0,
+                        1,
+                    )
+                },
+                Patch64Option {
+                    depth: 2,
+                    needs: Some("ServerRenderer".to_owned()),
+                    ..option("Renderer", "ServerUnits", "Server draws the units", 0, 0, 1)
+                },
+            ],
+        },
+        Patch64OptionGroup {
+            section: "Performance".to_owned(),
+            options: vec![Patch64Option {
+                kind: Patch64OptionKind::Choice(vec![
+                    choice(0, 0, "0 = off (default)"),
+                    choice(1, 1, "1 = on"),
+                    choice(
+                        2,
+                        2,
+                        "2 = on, but the next AI waits until the last moves are shown",
+                    ),
+                ]),
+                ..option(
+                    "Performance",
+                    "AiSkipVisualDrain",
+                    "AI players' turns end before last moves shown",
+                    0,
+                    0,
+                    2,
+                )
+            }],
+        },
+        Patch64OptionGroup {
+            section: "Extras".to_owned(),
+            options: vec![
+                option("Extras", "EnableBugfixes", "Bugfixes", 1, 0, 1),
+                Patch64Option {
+                    depth: 2,
+                    needs: Some("EnableBugfixes".to_owned()),
+                    ..option(
+                        "Extras",
+                        "FixAirBases",
+                        "Aircraft shown at their base after a move",
+                        1,
+                        0,
+                        1,
+                    )
+                },
+                option(
+                    "Extras",
+                    "EnableVisualAdditions",
+                    "Visual additions",
+                    0,
+                    0,
+                    1,
+                ),
+                Patch64Option {
+                    depth: 2,
+                    needs: Some("EnableVisualAdditions".to_owned()),
+                    ..option(
+                        "Extras",
+                        "QuickCombatAnimations",
+                        "Quick combat animations",
+                        0,
+                        0,
+                        1,
+                    )
+                },
+            ],
+        },
+        Patch64OptionGroup {
+            section: "Shell".to_owned(),
+            options: vec![Patch64Option {
+                kind: Patch64OptionKind::Text {
+                    on_text: "[VP64] ".to_owned(),
+                },
+                ..option(
+                    "Shell",
+                    "WindowTitlePrefix",
+                    "Show [VP64] in the window title",
+                    1,
+                    0,
+                    1,
+                )
+            }],
+        },
+    ]
 }
 
 /// Writes a marker where the Built DLL belongs, so the rest of the pipeline can be exercised

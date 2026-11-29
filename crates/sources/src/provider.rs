@@ -9,6 +9,7 @@ use civ5vp_core::{
 use crate::intro::IntroCache;
 use crate::local;
 use crate::luajit::LuaJitCache;
+use crate::patch64::Patch64Cache;
 use crate::upstream::UpstreamCache;
 
 /// Both Installation Sources, because the Core sees them as one boundary.
@@ -25,6 +26,9 @@ pub struct InstallationSources {
     upstream: UpstreamCache,
     luajit: LuaJitCache,
     intro: IntroCache,
+    /// Where a 64-bit Deployment's patch is downloaded to. Without one the patch's releases
+    /// are still listed, from GitHub, but none can be installed.
+    patch64: Option<Patch64Cache>,
 }
 
 impl InstallationSources {
@@ -33,7 +37,14 @@ impl InstallationSources {
             upstream,
             luajit,
             intro,
+            patch64: None,
         }
+    }
+
+    /// The same, downloading the 64-bit patch into `patch64` (ADR-0022).
+    pub fn with_patch64(mut self, patch64: Patch64Cache) -> Self {
+        self.patch64 = Some(patch64);
+        self
     }
 }
 
@@ -102,5 +113,29 @@ impl SourceProvider for InstallationSources {
         progress: &ProgressReporter,
     ) -> Result<PathBuf, BoundaryError> {
         self.intro.fetch(progress)
+    }
+
+    fn patch64_releases(
+        &self,
+        progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Catalog, BoundaryError> {
+        match &self.patch64 {
+            Some(cache) => cache.releases(progress),
+            None => crate::patch64::list_releases(crate::patch64::API_BASE, progress),
+        }
+    }
+
+    fn materialize_patch64(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
+        match &self.patch64 {
+            Some(cache) => cache.materialize(release, progress),
+            None => Err(BoundaryError::new(
+                "The 64-bit patch cannot be downloaded here.",
+                "materialize_patch64: no Patch64Cache given to InstallationSources",
+            )),
+        }
     }
 }

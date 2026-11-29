@@ -1,0 +1,560 @@
+//! The 64-bit patch on the page (ADR-0022): the card's 64-bit / 32-bit choice, the line on
+//! how the installed patch stands, the patch release picker under More options, and the
+//! patch's own options. What is offered, and why not, is the Core's; this draws it.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Instant;
+
+use civ5vp_core::{
+    Patch64Catalog, Patch64Choice, Patch64Lookup, Patch64Offer, Patch64OptionGroup,
+    Patch64OptionKind, Patch64OptionSection, Patch64OptionState, Patch64Release, Patch64Status,
+    ProgressReporter,
+};
+
+use super::{GAME_POLL, InstallerApp};
+use crate::{deco, theme};
+
+pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
+pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
+pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
+
+/// Where the lookup of the patch's releases is.
+pub(super) enum Patch64Releases {
+    NotAsked,
+    Fetching(Receiver<Result<Patch64Catalog, String>>),
+    Ready(Patch64Catalog),
+    Failed(String),
+}
+
+/// The installed patch's options: its tree, read once from its installer on a thread, and
+/// the values `VP64Options.ini` holds, re-read every few seconds and after every click.
+pub(super) enum Patch64Options {
+    NotAsked,
+    Loading {
+        label: String,
+        receiver: Receiver<Result<Vec<Patch64OptionGroup>, String>>,
+    },
+    Ready {
+        label: String,
+        tree: Vec<Patch64OptionGroup>,
+        values: Vec<Patch64OptionSection>,
+        read: Instant,
+    },
+    Failed(String),
+}
+
+impl InstallerApp {
+    /// The lookup as the Core takes it.
+    pub(super) fn patch64_lookup(&self) -> Patch64Lookup<'_> {
+        match &self.patch64_releases {
+            Patch64Releases::Ready(catalog) => Patch64Lookup::Ready(catalog),
+            Patch64Releases::Failed(reason) => Patch64Lookup::Failed(reason),
+            Patch64Releases::NotAsked | Patch64Releases::Fetching(_) => Patch64Lookup::Pending,
+        }
+    }
+
+    pub(super) fn patch64_catalog(&self) -> Option<&Patch64Catalog> {
+        match &self.patch64_releases {
+            Patch64Releases::Ready(catalog) => Some(catalog),
+            _ => None,
+        }
+    }
+
+    /// Look the patch's releases up once, on a thread: one small call, nothing downloaded.
+    pub(super) fn poll_patch64_releases(&mut self, ui: &egui::Ui) {
+        if matches!(self.patch64_releases, Patch64Releases::NotAsked) {
+            let (sender, receiver) = channel();
+            let core = Arc::clone(&self.core);
+            std::thread::spawn(move || {
+                let looked_up =
+                    core.patch64_releases(&ProgressReporter::silent())
+                        .map_err(|error| {
+                            crate::log_detail(&error.log_detail());
+                            error.user_message()
+                        });
+                let _ = sender.send(looked_up);
+            });
+            self.patch64_releases = Patch64Releases::Fetching(receiver);
+        }
+        if let Patch64Releases::Fetching(receiver) = &self.patch64_releases {
+            match receiver.try_recv() {
+                Ok(Ok(catalog)) => {
+                    self.patch64_releases = Patch64Releases::Ready(catalog);
+                    self.deployment = None;
+                }
+                Ok(Err(message)) => self.patch64_releases = Patch64Releases::Failed(message),
+                Err(TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.patch64_releases = Patch64Releases::Failed(
+                        "Could not look up the 64-bit patch. Check your internet connection."
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+
+    /// What the 64-bit choice offers for the configuration on screen, asked as if it were
+    /// chosen: the button is offered or greyed by that.
+    fn patch64_offer_here(&self) -> Patch64Offer {
+        let mut configuration = self.configuration();
+        configuration.patch64 = match &self.patch64 {
+            Patch64Choice::ThirtyTwoBit => Patch64Choice::newest(),
+            chosen => chosen.clone(),
+        };
+        self.core
+            .patch64_offer(&configuration, self.patch64_lookup())
+    }
+
+    /// The card's second choice: the 64-bit patch, or Vox Populi's own 32-bit game - two
+    /// buttons as "Through the Mods menu" and "As a modpack" are, said in a line under them.
+    pub(super) fn bitness_choice(&mut self, ui: &mut egui::Ui) -> bool {
+        let offer = self.patch64_offer_here();
+        let not_offered = matches!(offer, Patch64Offer::NotOffered(_));
+        // What installs: the patch where there is one, else 32-bit - the choice as the Core
+        // settles it, while the player's own preference stays for a Version that has one.
+        let shown_before = self.patch64.is_sixty_four_bit() && !not_offered;
+        let mut shown = shown_before;
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!not_offered, |ui| {
+                deco::choice_value(ui, &mut shown, true, SIXTY_FOUR_BIT_CHOICE);
+            });
+            ui.add_space(6.0);
+            deco::choice_value(ui, &mut shown, false, THIRTY_TWO_BIT_CHOICE);
+        });
+        // The same words while the lookup runs as once it lands: the card must not change
+        // height under the pointer a moment after it is drawn. Which patch goes in is said
+        // under More options, and by the line on what is installed.
+        let says = match (&offer, shown) {
+            (Patch64Offer::NotOffered(reason), _) => format!("32-bit: {reason}"),
+            (_, true) => "Vox Populi's game runs in its own 64-bit program, so long games no \
+                          longer run out of memory and AI turns are faster. Saves load with or \
+                          without it."
+                .to_owned(),
+            (_, false) => {
+                "Vox Populi's own 32-bit game, as without the patch. Saves load either way."
+                    .to_owned()
+            }
+        };
+        ui.label(
+            egui::RichText::new(says)
+                .small()
+                .color(theme::PARCHMENT_DIM),
+        );
+        let changed = shown != shown_before;
+        if changed {
+            self.patch64 = if shown {
+                Patch64Choice::newest()
+            } else {
+                Patch64Choice::ThirtyTwoBit
+            };
+            ui.ctx()
+                .request_discard("the page follows the 64-bit choice");
+        }
+        changed
+    }
+
+    /// How the installed patch stands, re-read with the deployment state.
+    pub(super) fn patch64_status(&mut self) -> Patch64Status {
+        let fresh = self
+            .patch64_status
+            .as_ref()
+            .is_some_and(|(_, when)| when.elapsed() < GAME_POLL);
+        if !fresh {
+            let status = match &self.resolved {
+                Ok(folders) => self.core.patch64_status(folders),
+                Err(_) => Patch64Status::NotInstalled,
+            };
+            self.patch64_status = Some((status, Instant::now()));
+        }
+        self.patch64_status
+            .as_ref()
+            .map_or(Patch64Status::NotInstalled, |(status, _)| status.clone())
+    }
+
+    /// The installed patch's version, for the line under the dropdown.
+    pub(super) fn installed_patch64_label(&mut self) -> Option<String> {
+        match self.patch64_status() {
+            Patch64Status::NotInstalled => None,
+            Patch64Status::On { label }
+            | Patch64Status::WaitingForTheGame { label }
+            | Patch64Status::SwitchedOff { label }
+            | Patch64Status::Failed { label } => Some(label.unwrap_or_default()),
+        }
+    }
+
+    /// A line, and a way out, when the installed patch is not simply on.
+    pub(super) fn patch64_status_line(&mut self, ui: &mut egui::Ui) {
+        let status = self.patch64_status();
+        let (says, action) = match &status {
+            Patch64Status::NotInstalled | Patch64Status::On { .. } => return,
+            Patch64Status::WaitingForTheGame { .. } => (
+                "The 64-bit patch's settings go into the game's config.ini once the game has \
+                 been started once."
+                    .to_owned(),
+                None,
+            ),
+            Patch64Status::SwitchedOff { .. } => (
+                "The 64-bit patch is switched off, so the game runs 32-bit.".to_owned(),
+                Some("Switch the 64-bit patch on"),
+            ),
+            Patch64Status::Failed { .. } => (
+                "The 64-bit patch failed at the last start and switched itself off; its report \
+                 says why."
+                    .to_owned(),
+                Some("Try the 64-bit patch again"),
+            ),
+        };
+        ui.label(egui::RichText::new(says).small().color(theme::EMBER));
+        let Some(action) = action else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            if deco::button(
+                ui,
+                !self.game_running && !self.busy(),
+                egui::Button::new(egui::RichText::new(action).small()),
+            )
+            .clicked()
+                && let Ok(folders) = &self.resolved
+            {
+                match self.core.switch_patch64_on(folders) {
+                    Ok(()) => {
+                        crate::log_detail("64-bit patch: switched on again");
+                        self.launch_note = Some((
+                            "The 64-bit patch is on for the next game.".to_owned(),
+                            false,
+                        ));
+                    }
+                    Err(error) => {
+                        crate::log_detail(&error.log_detail());
+                        self.launch_note = Some((error.user_message(), true));
+                    }
+                }
+                self.patch64_status = None;
+            }
+            if matches!(status, Patch64Status::Failed { .. })
+                && let Ok(folders) = &self.resolved
+                && let Some(documents) = folders.mods.parent()
+            {
+                let reports = documents.join("VP64").join("reports");
+                if reports.is_dir()
+                    && deco::button(
+                        ui,
+                        true,
+                        egui::Button::new(egui::RichText::new("Open its reports").small()),
+                    )
+                    .on_hover_text(reports.display().to_string())
+                    .clicked()
+                {
+                    crate::reveal::folder(&reports);
+                }
+            }
+        });
+    }
+
+    /// Before a Launch and when the game closes: the switch made whole where it is on.
+    pub(super) fn settle_patch64_switch(&mut self) {
+        if let Ok(folders) = &self.resolved
+            && let Some(note) = self.core.settle_patch64_switch(folders)
+        {
+            crate::log_detail(&format!("64-bit patch: {note}"));
+        }
+        self.patch64_status = None;
+    }
+
+    /// Under More options: which release of the patch, the newest by default.
+    pub(super) fn patch64_release_picker(&mut self, ui: &mut egui::Ui) -> bool {
+        let Patch64Offer::Offered(offered) = self.patch64_offer_here() else {
+            return false;
+        };
+        if !self.patch64.is_sixty_four_bit() {
+            return false;
+        }
+        let Some(catalog) = self.patch64_catalog() else {
+            return false;
+        };
+        let releases: Vec<Patch64Release> = catalog
+            .for_vp_release(&offered.vp_release)
+            .into_iter()
+            .cloned()
+            .collect();
+        let newest = releases.first().map(|release| release.label.clone());
+        ui.label(egui::RichText::new("Which 64-bit patch").color(theme::GOLD_BRIGHT));
+        let selected = match &self.patch64 {
+            Patch64Choice::SixtyFourBit { release } if !release.is_empty() => release.clone(),
+            _ => format!("Latest {}", newest.clone().unwrap_or_default()),
+        };
+        let mut changed = false;
+        let dropdown = ui.visuals().clone();
+        ui.horizontal(|ui| {
+            let plate = deco::plate(ui);
+            let combo = ui
+                .scope(|ui| {
+                    deco::blank_frames(ui);
+                    egui::ComboBox::from_id_salt("patch64-release")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            *ui.visuals_mut() = dropdown;
+                            if let Some(newest) = &newest {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.patch64,
+                                        Patch64Choice::newest(),
+                                        format!("Latest {newest}"),
+                                    )
+                                    .changed();
+                            }
+                            for release in releases.iter().skip(1) {
+                                let caption = if release.forty_three_civs {
+                                    release.label.clone()
+                                } else {
+                                    format!("{} (no 43-civ version)", release.label)
+                                };
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.patch64,
+                                        Patch64Choice::SixtyFourBit {
+                                            release: release.label.clone(),
+                                        },
+                                        caption,
+                                    )
+                                    .on_hover_text(format!("Published {}", release.published))
+                                    .changed();
+                            }
+                        })
+                })
+                .inner;
+            plate.settle(ui, &combo.response);
+            combo.response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Which 64-bit patch")
+            });
+        });
+        changed
+    }
+
+    /// The installed patch's options, folded, under More options: a checkbox or a list for
+    /// each, indented under the one it needs, greyed while that one is off.
+    pub(super) fn patch64_options_section(&mut self, ui: &mut egui::Ui) {
+        let installed = match (&self.resolved, self.patch64_catalog()) {
+            _ if self.patch64_installed_stated.is_some() => self.patch64_installed_stated.clone(),
+            (Ok(folders), Some(catalog)) => self.core.installed_patch64_release(folders, catalog),
+            _ => None,
+        };
+        let Some(installed) = installed else {
+            return;
+        };
+        let mut open = self.patch64_options_open;
+        deco::fold(ui, PATCH64_OPTIONS_CAPTION, &mut open, |ui| {
+            self.patch64_options_body(ui, &installed);
+        });
+        self.patch64_options_open = open;
+    }
+
+    fn patch64_options_body(&mut self, ui: &mut egui::Ui, installed: &Patch64Release) {
+        // The tree once per installed release, on a thread: the installer is in the App Data
+        // Store after its install, so this is a read, not a download.
+        let wanted = &installed.label;
+        let current = match &self.patch64_options {
+            Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
+                Some(label.clone())
+            }
+            _ => None,
+        };
+        if current.as_ref() != Some(wanted)
+            && !matches!(self.patch64_options, Patch64Options::Failed(_))
+        {
+            let (sender, receiver) = channel();
+            let core = Arc::clone(&self.core);
+            let release = installed.clone();
+            std::thread::spawn(move || {
+                let tree = core
+                    .patch64_option_tree(&release, &ProgressReporter::silent())
+                    .map_err(|error| {
+                        crate::log_detail(&error.log_detail());
+                        error.user_message()
+                    });
+                let _ = sender.send(tree);
+            });
+            self.patch64_options = Patch64Options::Loading {
+                label: wanted.clone(),
+                receiver,
+            };
+        }
+        if let Patch64Options::Loading { label, receiver } = &self.patch64_options {
+            match receiver.try_recv() {
+                Ok(Ok(tree)) => {
+                    let values = match &self.resolved {
+                        Ok(folders) => self.core.patch64_option_values(folders, &tree),
+                        Err(_) => Vec::new(),
+                    };
+                    self.patch64_options = Patch64Options::Ready {
+                        label: label.clone(),
+                        tree,
+                        values,
+                        read: Instant::now(),
+                    };
+                }
+                Ok(Err(message)) => self.patch64_options = Patch64Options::Failed(message),
+                Err(TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.patch64_options =
+                        Patch64Options::Failed("Could not read the patch's options.".to_owned());
+                }
+            }
+        }
+        // The file is the truth - the player may edit it, the patch writes it - so it is read
+        // again every few seconds.
+        if let (
+            Patch64Options::Ready {
+                tree, values, read, ..
+            },
+            Ok(folders),
+        ) = (&mut self.patch64_options, &self.resolved)
+            && read.elapsed() >= GAME_POLL
+        {
+            *values = self.core.patch64_option_values(folders, tree);
+            *read = Instant::now();
+        }
+        let sections = match &self.patch64_options {
+            Patch64Options::NotAsked | Patch64Options::Loading { .. } => {
+                ui.label(
+                    egui::RichText::new("Reading the patch's options…")
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+                return;
+            }
+            Patch64Options::Failed(message) => {
+                ui.label(
+                    egui::RichText::new(message.as_str())
+                        .small()
+                        .color(theme::EMBER),
+                );
+                return;
+            }
+            Patch64Options::Ready { values, .. } if values.is_empty() => {
+                ui.label(
+                    egui::RichText::new(
+                        "This release of the patch does not say which options it has. Its \
+                         options file, VP64Options.ini, is in the game's Documents folder.",
+                    )
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                );
+                return;
+            }
+            Patch64Options::Ready { values, .. } => values.clone(),
+        };
+        let editable = !self.game_running && !self.busy();
+        ui.label(
+            egui::RichText::new(if self.game_running {
+                "Read at every game start. Close the game to change them."
+            } else {
+                "Read at every game start, from VP64Options.ini in the game's Documents folder."
+            })
+            .small()
+            .color(theme::PARCHMENT_DIM),
+        );
+        let mut set: Option<(Patch64OptionState, i32)> = None;
+        for section in &sections {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(section.section.as_str()).color(theme::GOLD_BRIGHT));
+            for state in &section.options {
+                if let Some(value) = option_row(ui, state, editable) {
+                    set = Some((state.clone(), value));
+                }
+            }
+        }
+        if let (Some((state, value)), Ok(folders)) = (set, &self.resolved) {
+            match self.core.set_patch64_option(folders, &state.option, value) {
+                Ok(line) => crate::log_detail(&line),
+                Err(error) => {
+                    crate::log_detail(&error.log_detail());
+                    self.launch_note = Some((error.user_message(), true));
+                }
+            }
+            if let Patch64Options::Ready {
+                tree, values, read, ..
+            } = &mut self.patch64_options
+            {
+                *values = self.core.patch64_option_values(folders, tree);
+                *read = Instant::now();
+            }
+        }
+    }
+}
+
+/// One option's row: its new value when the player changed it.
+fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> Option<i32> {
+    let option = &state.option;
+    let enabled = editable && !option.locked && state.in_effect;
+    let mut changed = None;
+    ui.horizontal(|ui| {
+        ui.add_space(18.0 * f32::from(option.depth.saturating_sub(1)));
+        ui.add_enabled_ui(enabled, |ui| match &option.kind {
+            Patch64OptionKind::Switch | Patch64OptionKind::Text { .. } => {
+                let mut on = state.value != 0;
+                if deco::checkbox(ui, &mut on, &option.title)
+                    .on_hover_text(option.help.as_str())
+                    .on_disabled_hover_text(option.help.as_str())
+                    .changed()
+                {
+                    changed = Some(i32::from(on));
+                }
+            }
+            Patch64OptionKind::Choice(choices) => {
+                ui.label(egui::RichText::new(option.title.as_str()))
+                    .on_hover_text(option.help.as_str());
+                let current = choices
+                    .iter()
+                    .find(|choice| (choice.low..=choice.high).contains(&state.value));
+                let selected = match current {
+                    Some(choice) if choice.low == choice.high => choice.caption.clone(),
+                    Some(_) => format!("{}", state.value),
+                    None => format!("{}", state.value),
+                };
+                let mut picked = state.value;
+                egui::ComboBox::from_id_salt(("patch64-option", option.key.as_str()))
+                    .selected_text(truncate(&selected, 48))
+                    .show_ui(ui, |ui| {
+                        for choice in choices {
+                            let value = if (choice.low..=choice.high).contains(&state.value) {
+                                state.value
+                            } else {
+                                choice.low
+                            };
+                            ui.selectable_value(&mut picked, value, choice.caption.as_str());
+                        }
+                    })
+                    .response
+                    .on_hover_text(option.help.as_str());
+                // A range ("0 to 128 = ...") takes its number here.
+                if let Some(range) = choices.iter().find(|choice| {
+                    choice.low != choice.high && (choice.low..=choice.high).contains(&picked)
+                }) {
+                    ui.add(egui::DragValue::new(&mut picked).range(range.low..=range.high));
+                }
+                if picked != state.value {
+                    changed = Some(picked);
+                }
+            }
+        });
+    });
+    changed
+}
+
+fn truncate(text: &str, at: usize) -> String {
+    if text.chars().count() <= at {
+        text.to_owned()
+    } else {
+        format!("{}…", text.chars().take(at).collect::<String>())
+    }
+}

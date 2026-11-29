@@ -132,6 +132,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         InstallConfiguration {
             source: InstallationSource::UpstreamCache {
@@ -149,6 +150,7 @@ fn the_remembered_state_survives_the_round_trip() {
             // The intro too, for the same reason.
             opening_movie: civ5vp_core::OpeningMovie::VoxPopuli,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         InstallConfiguration {
             source: InstallationSource::UpstreamCache {
@@ -163,6 +165,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         InstallConfiguration {
             source: InstallationSource::UpstreamCache {
@@ -177,6 +180,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         // An unofficial build: the label and the commit both survive.
         InstallConfiguration {
@@ -195,6 +199,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         // Compiling a release by choice: the one setting that costs a multi-gigabyte
         // download, so a relaunch that forgot it would be a surprise the player never asked
@@ -212,6 +217,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::AlwaysCompile,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         // Modpack mode with extra picks - names with spaces and parentheses, like real
         // mod folders have.
@@ -228,6 +234,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
         // A Modpack of the player's own mods alone - neither Community Patch nor Vox Populi.
         InstallConfiguration {
@@ -243,6 +250,7 @@ fn the_remembered_state_survives_the_round_trip() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         },
     ];
 
@@ -324,6 +332,7 @@ fn remembered_folders_pre_fill_the_next_launch() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     store
@@ -486,6 +495,7 @@ fn a_configuration_with_no_installation_source_still_remembers_its_flavor() {
                 menu_theme: civ5vp_core::MenuTheme::Stock,
                 opening_movie: civ5vp_core::OpeningMovie::Stock,
                 dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
             }),
             dev_checkout: None,
             launch_picks: None,
@@ -526,6 +536,7 @@ fn a_remembered_upstream_version_survives_a_round_trip() {
                 menu_theme: civ5vp_core::MenuTheme::Stock,
                 opening_movie: civ5vp_core::OpeningMovie::Stock,
                 dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
             }),
             dev_checkout: None,
             launch_picks: None,
@@ -562,6 +573,7 @@ fn the_dev_checkout_outlives_a_switch_back_to_github() {
                 menu_theme: civ5vp_core::MenuTheme::Stock,
                 opening_movie: civ5vp_core::OpeningMovie::Stock,
                 dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
             }),
             dev_checkout: Some(PathBuf::from("/home/player/src/Community-Patch-DLL")),
             launch_picks: None,
@@ -640,6 +652,7 @@ fn a_known_key_left_out_this_time_is_not_resurrected() {
                 menu_theme: civ5vp_core::MenuTheme::Stock,
                 opening_movie: civ5vp_core::OpeningMovie::Stock,
                 dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
             }),
             ..Settings::default()
         })

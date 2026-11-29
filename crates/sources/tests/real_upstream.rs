@@ -230,6 +230,7 @@ fn a_real_release_installs_end_to_end() {
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         // A Release would otherwise deploy the DLL it ships, and this checks the built one.
         dll_source: DllSource::AlwaysCompile,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     let plan = core.plan(&configuration, &folders).unwrap();

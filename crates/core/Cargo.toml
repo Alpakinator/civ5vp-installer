@@ -16,3 +16,6 @@ tempfile = "3.27"
 # Random game folders for the Sync properties (tests/sync_properties.rs). `std` alone: no
 # forking or timeouts, which a plain property run does not need.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# The 64-bit patch's fixture packs name their files by SHA-256, as the real ones do
+# (tests/patch64.rs); the Core computes its own. Already in the tree through the sources.
+sha2 = "0.10"

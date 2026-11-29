@@ -155,6 +155,38 @@ pub trait SourceProvider: Send + Sync {
     /// does not recognise as an installer intro.
     fn fetch_vox_populi_intro(&self, progress: &ProgressReporter)
     -> Result<PathBuf, BoundaryError>;
+
+    /// Every installer of the 64-bit patch there is (ADR-0022), newest first: one small call
+    /// to GitHub's API in production. Safe while the player is still deciding - nothing is
+    /// downloaded beyond the list.
+    ///
+    /// The default answers that there is none to be had, which is what a provider without the
+    /// network means: the page then offers 32-bit only, and says why.
+    fn patch64_releases(
+        &self,
+        _progress: &ProgressReporter,
+    ) -> Result<crate::Patch64Catalog, BoundaryError> {
+        Err(BoundaryError::new(
+            "The 64-bit patch's releases cannot be looked up here.",
+            "patch64_releases: this source provider has none",
+        ))
+    }
+
+    /// The installer `release` names, downloaded into the App Data Store if it is not there
+    /// yet, checked, and unpacked: its packs, its options and the EXE builds it knows.
+    ///
+    /// Only called for a Deployment with the 64-bit patch, so a 32-bit install never
+    /// downloads it. Nothing here touches the game.
+    fn materialize_patch64(
+        &self,
+        _release: &crate::Patch64Release,
+        _progress: &ProgressReporter,
+    ) -> Result<crate::Patch64Payload, BoundaryError> {
+        Err(BoundaryError::new(
+            "The 64-bit patch cannot be downloaded here.",
+            "materialize_patch64: this source provider has none",
+        ))
+    }
 }
 
 /// What the Core asks the toolchain runner to compile.

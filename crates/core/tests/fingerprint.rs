@@ -55,6 +55,7 @@ fn configuration(repo: &Path, forty_three_civs: FortyThreeCivs) -> InstallConfig
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }
 }
 
@@ -295,6 +296,7 @@ fn a_debug_build_outside_dev_mode_is_refused() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     let refused = core.plan(&config, &game.folders()).unwrap_err();

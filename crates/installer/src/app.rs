@@ -15,13 +15,17 @@ use std::time::{Duration, Instant};
 use civ5vp_core::{
     AppDataStore, BrowseField, BrowseRequest, BuildConfiguration, CheckoutRef, Core, DllSource,
     Eui, Flavor, FolderRejected, FortyThreeCivs, GameFolders, InstallConfiguration, InstallError,
-    InstallMode, InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, ProgressEvent,
-    ProgressReporter, SaveCompatibility, SearchLocations, Settings, Version, VersionCatalog,
-    browse_start, home_directory, resolve_game_folders, start_up,
+    InstallMode, InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Patch64Choice,
+    ProgressEvent, ProgressReporter, SaveCompatibility, SearchLocations, Settings, Version,
+    VersionCatalog, browse_start, home_directory, resolve_game_folders, start_up,
 };
 
 use crate::browse::{Browsing, FileSystemChoice};
 use crate::{deco, placeholder, theme};
+
+mod patch64;
+pub use patch64::{PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE};
+use patch64::{Patch64Options, Patch64Releases};
 
 /// How many lines of the Activity log the panel is always tall enough to hold.
 ///
@@ -102,10 +106,12 @@ pub enum Screen {
     /// Vox Populi installed and current - the button reads Play - with More options and the
     /// developers' section unfolded.
     MoreOptions,
+    /// Vox Populi installed with the 64-bit patch, its options unfolded (ADR-0022).
+    Patch64Options,
 }
 
 impl Screen {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -118,6 +124,7 @@ impl Screen {
         Self::OwnModsModpack,
         Self::ChoosingFlavor,
         Self::MoreOptions,
+        Self::Patch64Options,
     ];
 
     /// Used to name the PNG this screen renders to.
@@ -135,6 +142,7 @@ impl Screen {
             Self::OwnModsModpack => "ready-own-mods-modpack",
             Self::ChoosingFlavor => "choosing-what-to-install",
             Self::MoreOptions => "more-options",
+            Self::Patch64Options => "installed-64-bit-options",
         }
     }
 }
@@ -272,6 +280,8 @@ pub struct InstallerApp {
     /// without the Toolchain Bootstrap's download.
     compile_dll: bool,
     install_mode: InstallMode,
+    /// The 64-bit patch, or Vox Populi's own 32-bit DLL (ADR-0022).
+    patch64: Patch64Choice,
     /// The player's own MODS-folder mods as the Core read them. Re-read on a timer - that
     /// means reading every modinfo and walking every mod, not a per-frame job.
     extra_mods_scan: civ5vp_core::ExtraModScan,
@@ -354,6 +364,15 @@ pub struct InstallerApp {
     developer_open: bool,
     /// Storage, inside More options, unfolded.
     storage_open: bool,
+    /// The 64-bit patch's releases (ADR-0022), looked up once.
+    patch64_releases: Patch64Releases,
+    /// The installed patch's options, read when their fold opens.
+    patch64_options: Patch64Options,
+    patch64_options_open: bool,
+    /// How the installed patch stands, and when that was read.
+    patch64_status: Option<(civ5vp_core::Patch64Status, Instant)>,
+    /// A preview's installed patch release, as its paths are illustrative.
+    patch64_installed_stated: Option<civ5vp_core::Patch64Release>,
     /// The Core's word on what is installed, the configuration it was asked for, and when.
     deployment: Option<(InstallConfiguration, civ5vp_core::DeploymentState, Instant)>,
     /// A preview's stated answer instead: its paths are illustrative.
@@ -509,6 +528,7 @@ impl InstallerApp {
             compile_dll,
             install_mode,
             extra_mods_picked,
+            patch64,
         ) = match &startup.configuration {
             Some(configuration) => (
                 configuration.flavor.clone(),
@@ -520,6 +540,7 @@ impl InstallerApp {
                 configuration.dll_source == DllSource::AlwaysCompile,
                 configuration.install_mode,
                 configuration.extra_mods.clone(),
+                configuration.patch64.clone(),
             ),
             None => (
                 Flavor::suggested(),
@@ -531,6 +552,7 @@ impl InstallerApp {
                 false,
                 InstallMode::Mods,
                 Vec::new(),
+                Patch64Choice::newest(),
             ),
         };
         let game_folder = startup
@@ -577,6 +599,7 @@ impl InstallerApp {
             build_configuration,
             compile_dll,
             install_mode,
+            patch64,
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked,
@@ -613,6 +636,11 @@ impl InstallerApp {
             more_open: false,
             developer_open: false,
             storage_open: false,
+            patch64_releases: Patch64Releases::NotAsked,
+            patch64_options: Patch64Options::NotAsked,
+            patch64_options_open: false,
+            patch64_status: None,
+            patch64_installed_stated: None,
             deployment: None,
             deployment_stated: None,
         };
@@ -666,6 +694,7 @@ impl InstallerApp {
             // A picture of the ordinary case: a Release install takes the DLL it ships.
             compile_dll: false,
             install_mode: InstallMode::Mods,
+            patch64: Patch64Choice::newest(),
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked: Vec::new(),
@@ -714,6 +743,15 @@ impl InstallerApp {
             more_open: false,
             developer_open: false,
             storage_open: false,
+            // Pre-loaded, as the Version catalog is: a picture never opens a socket.
+            patch64_releases: Patch64Releases::Ready(placeholder::fixture_patch64_catalog()),
+            patch64_options: Patch64Options::NotAsked,
+            patch64_options_open: false,
+            patch64_status: Some((
+                civ5vp_core::Patch64Status::NotInstalled,
+                Instant::now() + Duration::from_secs(3600),
+            )),
+            patch64_installed_stated: None,
             deployment: None,
             deployment_stated: Some(civ5vp_core::DeploymentState::NotInstalled),
         };
@@ -763,6 +801,33 @@ impl InstallerApp {
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 app.more_open = true;
                 app.developer_open = true;
+            }
+            Screen::Patch64Options => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
+                let catalog = placeholder::fixture_patch64_catalog();
+                let installed = catalog.releases().first().cloned();
+                app.patch64_status = Some((
+                    civ5vp_core::Patch64Status::On {
+                        label: installed.as_ref().map(|release| release.label.clone()),
+                    },
+                    Instant::now() + Duration::from_secs(3600),
+                ));
+                let tree = placeholder::fixture_patch64_options();
+                let values = match &app.resolved {
+                    Ok(folders) => app.core.patch64_option_values(folders, &tree),
+                    Err(_) => Vec::new(),
+                };
+                app.patch64_options = Patch64Options::Ready {
+                    label: installed
+                        .as_ref()
+                        .map(|release| release.label.clone())
+                        .unwrap_or_default(),
+                    tree,
+                    values,
+                    read: Instant::now() + Duration::from_secs(3600),
+                };
+                app.patch64_installed_stated = installed;
+                app.patch64_options_open = true;
             }
             Screen::Installed => {
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
@@ -933,6 +998,7 @@ impl InstallerApp {
                     ui.add_space(6.0);
                     self.more_options(ui);
                     ui.add_space(6.0);
+                    self.patch64_options_section(ui);
                     self.developer_section(ui);
                     if !self.activity.is_empty() {
                         self.activity_panel(ui);
@@ -953,6 +1019,7 @@ impl InstallerApp {
     fn main_card(&mut self, ui: &mut egui::Ui) {
         self.poll_launch(ui);
         self.poll_extra_mods(ui);
+        self.poll_patch64_releases(ui);
         // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
         // option changes what can be baked in.
         self.settle_extra_mods();
@@ -984,12 +1051,18 @@ impl InstallerApp {
             ui.add_space(6.0);
             chosen |= self.how_it_reaches_the_game(ui);
             ui.add_space(6.0);
+            if self.flavor.includes_community_patch() {
+                chosen |= self.bitness_choice(ui);
+                ui.add_space(6.0);
+            }
             let state = self.deployment_state();
+            let installed = self.installed_line(&state);
             ui.label(
-                egui::RichText::new(self.installed_line(&state))
+                egui::RichText::new(installed)
                     .small()
                     .color(theme::PARCHMENT_DIM),
             );
+            self.patch64_status_line(ui);
             ui.add_space(8.0);
             self.main_button(ui, &state);
             self.status_area(ui);
@@ -1058,7 +1131,7 @@ impl InstallerApp {
     }
 
     /// One line on what is installed, under the dropdown.
-    fn installed_line(&self, state: &civ5vp_core::DeploymentState) -> String {
+    fn installed_line(&mut self, state: &civ5vp_core::DeploymentState) -> String {
         use civ5vp_core::DeploymentState;
         let how = if self.install_mode == InstallMode::Modpack {
             " as a modpack"
@@ -1066,10 +1139,18 @@ impl InstallerApp {
             ""
         };
         let chosen = self.chosen_label();
+        let patch = match self.installed_patch64_label() {
+            Some(label) if label.is_empty() => " with the 64-bit patch".to_owned(),
+            Some(label) => format!(" with the 64-bit patch {label}"),
+            None => String::new(),
+        };
         match state {
             _ if self.resolved.is_err() => "Choose the game's folders first.".to_owned(),
             DeploymentState::NotInstalled => "Not installed yet.".to_owned(),
-            DeploymentState::Current => format!("{chosen} is installed{how}."),
+            DeploymentState::Current => format!("{chosen}{patch} is installed{how}."),
+            DeploymentState::NewerPatch64 { installed, newest } => {
+                format!("{chosen} with the 64-bit patch {installed} is installed; {newest} is out.")
+            }
             DeploymentState::OtherVersion { installed } => {
                 format!("{installed} is installed; {chosen} is chosen.")
             }
@@ -1118,6 +1199,7 @@ impl InstallerApp {
             }
             DeploymentState::OtherChoices if modpack => "Rebuild the modpack".to_owned(),
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
+            DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
         };
         let (enabled, why) = if self.resolved.is_err() {
             (false, "Choose the game's folders first.")
@@ -1126,7 +1208,7 @@ impl InstallerApp {
         } else if play && self.game_running {
             (false, "The game is already running.")
         } else if !play && !self.can_install() {
-            (false, "Looking up the newest release…")
+            (false, "Looking up the newest release and the 64-bit patch…")
         } else {
             (true, "")
         };
@@ -1165,7 +1247,9 @@ impl InstallerApp {
         }
         let something_installed = matches!(
             state,
-            DeploymentState::OtherVersion { .. } | DeploymentState::OtherChoices
+            DeploymentState::OtherVersion { .. }
+                | DeploymentState::OtherChoices
+                | DeploymentState::NewerPatch64 { .. }
         );
         // A pack maker's next step is the pack itself - to zip it, to look in it - so its
         // folder is a click from the card, not under More options.
@@ -1366,6 +1450,9 @@ impl InstallerApp {
                     self.save_compatibility_banner(ui);
                 });
                 ui.add_space(6.0);
+                if self.patch64_release_picker(ui) {
+                    chosen = true;
+                }
             }
             ui.label(egui::RichText::new("Options").color(theme::GOLD_BRIGHT));
             chosen |= self.game_options(ui);
@@ -1680,7 +1767,10 @@ impl InstallerApp {
             .is_some_and(|(asked, _, when)| *asked == configuration && when.elapsed() < GAME_POLL);
         if !fresh {
             let state = match &self.resolved {
-                Ok(folders) => self.core.deployment_state(&configuration, folders),
+                Ok(folders) => {
+                    self.core
+                        .deployment_state_with(&configuration, folders, self.patch64_catalog())
+                }
                 Err(_) => civ5vp_core::DeploymentState::NotInstalled,
             };
             self.deployment = Some((configuration, state, Instant::now()));
@@ -1845,6 +1935,9 @@ impl InstallerApp {
             if was_running && !self.game_running {
                 self.game_changes_due = true;
                 self.refresh_launch_list();
+                // The game may have made its first config.ini, or the patch switched itself
+                // off: the switch is settled again, and the line under the card re-read.
+                self.settle_patch64_switch();
             }
         }
         if self.game_changes_due && self.game_checked.is_some() && !self.game_running {
@@ -1908,6 +2001,14 @@ impl InstallerApp {
             return;
         }
         self.refresh_launch_list();
+        // The 64-bit patch's settings whole again, should the game have made its first
+        // config.ini since the install.
+        self.settle_patch64_switch();
+        let sixty_four = matches!(
+            self.patch64_status(),
+            civ5vp_core::Patch64Status::On { .. }
+                | civ5vp_core::Patch64Status::WaitingForTheGame { .. }
+        );
         let picks = self.launch_picks.clone().unwrap_or_default();
         match self
             .core
@@ -1917,12 +2018,18 @@ impl InstallerApp {
                 log_launch(&outcome);
                 if (self.launcher.start)() {
                     let ticked = outcome.ticks.ticks.len();
-                    let note = match (ticked, self.launch_list.modpack_deployed()) {
+                    let mut note = match (ticked, self.launch_list.modpack_deployed()) {
                         (0, true) => "Starting the game with the Modpack.".to_owned(),
                         (0, false) => "Starting the game without mods.".to_owned(),
                         (1, _) => "Starting the game: 1 mod is ticked in Mods.".to_owned(),
                         (n, _) => format!("Starting the game: {n} mods are ticked in Mods."),
                     };
+                    if sixty_four {
+                        note.push_str(
+                            " The 64-bit patch runs in the DirectX 11 version: pick that one if \
+                             Steam asks.",
+                        );
+                    }
                     self.launch_note = Some((note, false));
                 } else {
                     self.launch_note = Some((
@@ -2040,6 +2147,9 @@ impl InstallerApp {
         ) {
             configuration.source = InstallationSource::unchosen();
         }
+        // The player's preference, not what this Version settles it to: 64-bit chosen on a
+        // Version without the patch is still 64-bit for the next one that has it.
+        configuration.patch64 = self.patch64.clone();
         let settings = Settings {
             game_installation: Some(PathBuf::from(self.game_folder.trim())),
             documents_folder: Some(PathBuf::from(self.documents_folder.trim())),
@@ -2470,10 +2580,15 @@ impl InstallerApp {
         // still out (or failed) - wait until the catalog says which release that is. Unless
         // nothing is taken from a release at all: a pack of the player's own mods alone
         // needs no Version, so it need not wait for one.
-        !(self.flavor.includes_community_patch()
+        let waits_for_the_release = self.flavor.includes_community_patch()
             && self.source_choice == SourceChoice::GitHub
             && self.picked_version == PickedVersion::NewestRelease
-            && !matches!(&self.versions, VersionsState::Ready(_)))
+            && !matches!(&self.versions, VersionsState::Ready(_));
+        // Nor before it is known whether there is a 64-bit patch for it: the install would
+        // otherwise not know whether to put one in.
+        let waits_for_the_patch = self.configuration().patch64.is_sixty_four_bit()
+            && matches!(self.patch64_lookup(), civ5vp_core::Patch64Lookup::Pending);
+        !(waits_for_the_release || waits_for_the_patch)
     }
 
     /// The storage panel: where the App Data Store is, how large it is, and
@@ -2598,7 +2713,7 @@ impl InstallerApp {
                 version: self.effective_version(),
             },
         };
-        InstallConfiguration {
+        let mut configuration = InstallConfiguration {
             source,
             flavor: self.flavor.clone(),
             forty_three_civs: self.forty_three_civs,
@@ -2638,7 +2753,14 @@ impl InstallerApp {
             } else {
                 DllSource::ShippedWhenCurrent
             },
-        }
+            patch64: self.patch64.clone(),
+        };
+        // Installed with the 64-bit patch where there is one for it; 32-bit where not, which
+        // the card says - the Core's ruling, the player's preference kept as made.
+        configuration.patch64 = self
+            .core
+            .settled_patch64(&configuration, self.patch64_lookup());
+        configuration
     }
 
     fn start_install(&mut self) {

@@ -45,11 +45,13 @@ mod layout;
 mod md5;
 mod modinfo;
 mod modpack;
+mod patch64;
 mod plan;
 mod progress;
 mod replaced;
 mod repo_check;
 mod settings;
+mod sha256;
 mod tree;
 mod versions;
 mod xml_scan;
@@ -64,7 +66,7 @@ pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
 pub use configuration::{
     BuildConfiguration, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
-    InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Version,
+    InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Patch64Choice, Version,
 };
 pub use deployed::DeploymentState;
 pub use detect::{
@@ -83,6 +85,12 @@ pub use launch::{
     registrations_for_every_mod,
 };
 pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};
+pub use patch64::{
+    KEPT_DLL_FILE_NAME, KnownExeBuild, OPTIONS_FILE_NAME, OptionSetting, PATCH64_RELEASES_PAGE,
+    PATCH64_REPOSITORY, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Lookup, Patch64Offer,
+    Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64OptionSection, Patch64OptionState,
+    Patch64Pack, Patch64Payload, Patch64Release, Patch64Status, Patch64ValueChoice,
+};
 pub use plan::Plan;
 pub use progress::{ProgressEvent, ProgressReporter, Stage};
 pub use replaced::{BackupStore, EngineOutcome, ReplacedFile, Restored};

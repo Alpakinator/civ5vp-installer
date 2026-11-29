@@ -1,0 +1,578 @@
+//! The 64-bit patch's part of a Deployment, an Uninstall and a Launch (ADR-0022).
+//!
+//! Before Sync: the release is looked up, downloaded and checked against the game and the DLL
+//! the Deployment puts in, so a refusal leaves the game as it was. In Sync: the switch is
+//! turned off first when the patch is leaving - the one step there that can refuse - and the
+//! pack goes in after the DLL, followed by the release's options and the switch.
+
+use std::path::{Path, PathBuf};
+
+use super::checks::{ExeVerdict, exe_verdict, runtime_shortfall};
+use super::switch::{self, ProxyMode};
+use super::{
+    OPTIONS_FILE_NAME, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Offer, Patch64Payload, layer,
+    offer::vp_version,
+};
+use crate::claimed::GameFolders;
+use crate::error::InstallError;
+use crate::progress::{ProgressReporter, Stage};
+use crate::{Core, InstallMode, Patch64Choice, Plan};
+
+/// The game's settings file, which the patch's switch writes into.
+const CONFIG_INI_FILE_NAME: &str = "config.ini";
+
+/// A downloaded and checked release of the patch, and which of its packs goes in.
+pub(crate) struct Prepared {
+    pub payload: Patch64Payload,
+    pub pack: usize,
+}
+
+impl Prepared {
+    fn pack(&self) -> Option<&super::Patch64Pack> {
+        self.payload.packs.get(self.pack)
+    }
+}
+
+/// The three files the switch writes, for `folders`.
+pub(crate) struct SwitchFiles {
+    pub config_ini: PathBuf,
+    pub options_ini: PathBuf,
+}
+
+pub(crate) fn switch_files(folders: &GameFolders) -> Option<SwitchFiles> {
+    let documents = folders.documents_root()?;
+    Some(SwitchFiles {
+        config_ini: documents.join(CONFIG_INI_FILE_NAME),
+        options_ini: documents.join(OPTIONS_FILE_NAME),
+    })
+}
+
+/// Where the patch is installed now, if it is: the folder of the DLL it sits beside, in MODS
+/// or inside the Modpack.
+pub(crate) fn installed_home(folders: &GameFolders) -> Option<(InstallMode, PathBuf)> {
+    [InstallMode::Mods, InstallMode::Modpack]
+        .into_iter()
+        .map(|mode| (mode, crate::install::deployed_dll_home(folders, mode)))
+        .find(|(_, home)| layer::is_in(home))
+}
+
+fn refusal(message: String, detail: impl Into<String>) -> InstallError {
+    InstallError::UnsupportedConfiguration {
+        message,
+        detail: detail.into(),
+    }
+}
+
+fn switch_failure(error: switch::SwitchError) -> InstallError {
+    InstallError::UnsupportedConfiguration {
+        message: error.message,
+        detail: error.detail,
+    }
+}
+
+/// How the patch stands in the game right now - what the page says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Patch64Status {
+    /// The patch is not installed.
+    NotInstalled,
+    /// Installed and switched on: the next game runs 64-bit.
+    On { label: Option<String> },
+    /// Installed, but its settings are not in `config.ini` yet - the game has never been
+    /// started, so it has no `config.ini` to write them into. The installer writes them
+    /// once the game has made one.
+    WaitingForTheGame { label: Option<String> },
+    /// Switched off with the patch's own off switch: the game runs as the 32-bit one.
+    SwitchedOff { label: Option<String> },
+    /// The patch failed at a game start and switched itself off; its report says why.
+    Failed { label: Option<String> },
+}
+
+impl Core {
+    /// Every installer of the 64-bit patch there is, newest first.
+    pub fn patch64_releases(
+        &self,
+        progress: &ProgressReporter,
+    ) -> Result<Patch64Catalog, InstallError> {
+        self.source_provider
+            .patch64_releases(progress)
+            .map_err(InstallError::Fetch)
+    }
+
+    /// What the 64-bit choice can do for `configuration`: which release of the patch goes in,
+    /// or why none can.
+    pub fn patch64_offer(
+        &self,
+        configuration: &crate::InstallConfiguration,
+        lookup: super::Patch64Lookup<'_>,
+    ) -> Patch64Offer {
+        super::offer::offer_after(configuration, lookup)
+    }
+
+    /// The patch choice `configuration` installs with: the 64-bit patch is the default
+    /// wherever there is one for it, and where there is none - an older Version, a checkout,
+    /// 43 civilizations without a 43-civ pack - it is 32-bit, which the page says. The
+    /// player's preference is kept as they made it, so a Version with the patch brings it
+    /// back. While the lookup is pending, the choice stands as made.
+    pub fn settled_patch64(
+        &self,
+        configuration: &crate::InstallConfiguration,
+        lookup: super::Patch64Lookup<'_>,
+    ) -> Patch64Choice {
+        if !configuration.patch64.is_sixty_four_bit() {
+            return Patch64Choice::ThirtyTwoBit;
+        }
+        match super::offer::offer_after(configuration, lookup) {
+            Patch64Offer::NotOffered(_) => Patch64Choice::ThirtyTwoBit,
+            Patch64Offer::Offered(_) | Patch64Offer::NotKnownYet => configuration.patch64.clone(),
+        }
+    }
+
+    /// The release of the patch installed now, as the catalog lists it.
+    pub fn installed_patch64_release(
+        &self,
+        folders: &GameFolders,
+        catalog: &Patch64Catalog,
+    ) -> Option<super::Patch64Release> {
+        let (_, home) = installed_home(folders)?;
+        let (label, vp_release) = layer::installed_names(&home)?;
+        catalog.find(&vp_release, &label).cloned()
+    }
+
+    /// The options `release` of the patch has, as its options page groups them: read from
+    /// its installer, which is in the App Data Store once it has been installed (downloaded
+    /// otherwise). Empty when the installer's page could not be read.
+    pub fn patch64_option_tree(
+        &self,
+        release: &super::Patch64Release,
+        progress: &ProgressReporter,
+    ) -> Result<Vec<super::Patch64OptionGroup>, InstallError> {
+        self.source_provider
+            .materialize_patch64(release, progress)
+            .map(|payload| payload.options)
+            .map_err(InstallError::Fetch)
+    }
+
+    /// The options of `tree` as `VP64Options.ini` sets them now: a read of one small file.
+    pub fn patch64_option_values(
+        &self,
+        folders: &GameFolders,
+        tree: &[super::Patch64OptionGroup],
+    ) -> Vec<super::Patch64OptionSection> {
+        match switch_files(folders) {
+            Some(files) => super::options::read(tree, &files.options_ini),
+            None => super::options::read(tree, Path::new("")),
+        }
+    }
+
+    /// Set one of the patch's options for its next start. Never while the game runs: the
+    /// caller makes sure of that, as for the Launch ticks.
+    pub fn set_patch64_option(
+        &self,
+        folders: &GameFolders,
+        option: &super::Patch64Option,
+        value: i32,
+    ) -> Result<String, InstallError> {
+        if option.locked {
+            return Err(refusal(
+                format!(
+                    "\"{}\" is set by the patch's switch, not by hand.",
+                    option.title
+                ),
+                format!("set_patch64_option: {} is locked", option.key),
+            ));
+        }
+        let files = switch_files(folders).ok_or_else(|| {
+            refusal(
+                "The game's Documents folder is not settled.".to_owned(),
+                "set_patch64_option: no documents root",
+            )
+        })?;
+        switch::set_option_line(
+            &files.options_ini,
+            &option.section,
+            &option.key,
+            &super::options::line_value(option, value),
+        )
+        .map_err(switch_failure)?;
+        Ok(format!(
+            "64-bit patch option: [{}] {} = {} in {}",
+            option.section,
+            option.key,
+            super::options::line_value(option, value),
+            files.options_ini.display()
+        ))
+    }
+
+    /// How the patch stands in the game right now.
+    pub fn patch64_status(&self, folders: &GameFolders) -> Patch64Status {
+        let Some((_, home)) = installed_home(folders) else {
+            return Patch64Status::NotInstalled;
+        };
+        let label = layer::installed_label(&home);
+        match switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) {
+            Some(ProxyMode::Off) => return Patch64Status::SwitchedOff { label },
+            Some(ProxyMode::Failed) => return Patch64Status::Failed { label },
+            Some(ProxyMode::On) | None => {}
+        }
+        match switch_files(folders) {
+            Some(files)
+                if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile =>
+            {
+                Patch64Status::WaitingForTheGame { label }
+            }
+            _ => Patch64Status::On { label },
+        }
+    }
+
+    /// Make the patch's switch whole again where it is on but its settings are not all in
+    /// place - the game made its first `config.ini` since the install, or the player reset
+    /// it. Called before a Launch and when the game closes. Changes nothing for a patch that
+    /// is switched off or failed: that is the player's, or the patch's, decision.
+    pub fn settle_patch64_switch(&self, folders: &GameFolders) -> Option<String> {
+        let (_, home) = installed_home(folders)?;
+        let proxy_ini = home.join(PROXY_INI_FILE_NAME);
+        if switch::proxy_mode(&proxy_ini) != Some(ProxyMode::On) {
+            return None;
+        }
+        let files = switch_files(folders)?;
+        if switch::config_status(&files.config_ini) == switch::SwitchState::On
+            && switch::renderer_status(&files.options_ini) == switch::SwitchState::On
+        {
+            return None;
+        }
+        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+            return None;
+        }
+        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini) {
+            Ok(_) => {
+                Some("The 64-bit patch's settings are in the game's config.ini now.".to_owned())
+            }
+            Err(error) => Some(format!("{} ({})", error.message, error.detail)),
+        }
+    }
+
+    /// Switch the patch on again after its off switch, or after it failed at a start: the
+    /// patch's own "Try again next start".
+    pub fn switch_patch64_on(&self, folders: &GameFolders) -> Result<(), InstallError> {
+        let (_, home) = installed_home(folders).ok_or_else(|| {
+            refusal(
+                "The 64-bit patch is not installed.".to_owned(),
+                "switch_patch64_on: no patch in either home",
+            )
+        })?;
+        let files = switch_files(folders).ok_or_else(|| {
+            refusal(
+                "The game's Documents folder is not settled.".to_owned(),
+                "switch_patch64_on: no documents root",
+            )
+        })?;
+        let proxy_ini = home.join(PROXY_INI_FILE_NAME);
+        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+            // Nothing to write into yet: mode=on is the whole switch until the game makes
+            // its config.ini, and the rest follows then.
+            switch::set_proxy_key(&proxy_ini, "failed", None).map_err(switch_failure)?;
+            switch::set_proxy_key(&proxy_ini, "mode", Some("on")).map_err(switch_failure)?;
+            return Ok(());
+        }
+        switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini)
+            .map(|_| ())
+            .map_err(switch_failure)
+    }
+
+    /// Everything about the patch that can fail, before Sync: which release, downloaded,
+    /// checked against the game's EXE and against the DLL `dll` this Deployment puts in.
+    /// `None` for a 32-bit install.
+    pub(crate) fn prepare_patch64(
+        &self,
+        plan: &Plan,
+        dll: Option<&Path>,
+        progress: &ProgressReporter,
+    ) -> Result<Option<Prepared>, InstallError> {
+        let configuration = &plan.configuration;
+        if !configuration.patch64.is_sixty_four_bit() {
+            return Ok(None);
+        }
+        let pick_32 = " Pick 32-bit to install without it.";
+        let catalog = self.patch64_releases(progress).map_err(|error| {
+            refusal(
+                format!(
+                    "Could not look up the 64-bit patch's releases. Check the internet \
+                     connection and try again.{pick_32}"
+                ),
+                format!("patch64_releases: {}", error.log_detail()),
+            )
+        })?;
+        let release = match super::offer::offer(configuration, Some(&catalog)) {
+            Patch64Offer::Offered(release) => release,
+            Patch64Offer::NotOffered(reason) => {
+                return Err(refusal(
+                    format!("{reason}{pick_32}"),
+                    "patch64: not offered",
+                ));
+            }
+            Patch64Offer::NotKnownYet => {
+                return Err(refusal(
+                    format!("Which 64-bit patch fits this install is not known yet.{pick_32}"),
+                    "patch64: version not resolved",
+                ));
+            }
+        };
+        let Some(dll) = dll else {
+            return Err(refusal(
+                format!("The 64-bit patch needs the Community Patch's DLL.{pick_32}"),
+                "patch64: no DLL",
+            ));
+        };
+        progress.report(
+            Stage::Fetch,
+            format!(
+                "Getting the 64-bit patch {} for Vox Populi {}.",
+                release.label,
+                vp_version(&release.vp_release)
+            ),
+        );
+        let payload = self
+            .source_provider
+            .materialize_patch64(&release, progress)
+            .map_err(InstallError::Fetch)?;
+
+        match exe_verdict(&plan.folders.game_root, &payload.exe_builds) {
+            ExeVerdict::Ready => {}
+            ExeVerdict::NotChecked => progress.report(
+                Stage::Fetch,
+                "Could not read which game builds this 64-bit patch knows, so the game's build \
+                 was not checked. The patch checks it itself at the game's start.",
+            ),
+            ExeVerdict::NotReady { steam_build } => progress.heads_up(
+                Stage::Fetch,
+                format!(
+                    "Civilization V is Steam build {steam_build}, which the 64-bit patch {} does \
+                     not support yet: it switches itself off at the game's start, with a \
+                     message, and the game runs as the 32-bit one until a patch for it is out.",
+                    release.label
+                ),
+            ),
+            ExeVerdict::Unknown(stamp) => {
+                return Err(refusal(
+                    format!(
+                        "Civilization V was updated to a build the 64-bit patch {} does not know \
+                         yet, so it would only switch itself off. Pick 32-bit for now, and look \
+                         for a newer patch at {}.",
+                        release.label,
+                        super::PATCH64_RELEASES_PAGE
+                    ),
+                    format!(
+                        "CivilizationV_DX11.exe PE stamp 0x{:08X}, SizeOfImage 0x{:08X}",
+                        stamp.time_date_stamp, stamp.size_of_image
+                    ),
+                ));
+            }
+            ExeVerdict::Missing => {
+                return Err(refusal(
+                    format!(
+                        "The 64-bit patch runs in the DirectX 11 version of the game, and \
+                         CivilizationV_DX11.exe is not in {}.{pick_32}",
+                        plan.folders.game_root.display()
+                    ),
+                    "patch64: no CivilizationV_DX11.exe",
+                ));
+            }
+        }
+
+        let dll_sha256 =
+            crate::sha256::sha256_hex_of_file(dll).map_err(|cause| InstallError::Deployment {
+                action: "read",
+                path: dll.to_path_buf(),
+                cause,
+            })?;
+        let forty_three = configuration.forty_three_civs == crate::FortyThreeCivs::Enabled;
+        let pack = layer::pack_for(
+            &payload,
+            forty_three,
+            &dll_sha256,
+            vp_version(&release.vp_release),
+        )
+        .map_err(|reason| {
+            refusal(
+                format!("{reason}{pick_32}"),
+                format!("patch64: DLL SHA-256 {dll_sha256} not accepted"),
+            )
+        })?;
+        layer::verify(pack)?;
+        let index = payload
+            .packs
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, pack))
+            .unwrap_or_default();
+
+        if let Some(shortfall) = runtime_shortfall(payload.runtime_minimum.as_deref()) {
+            progress.heads_up(Stage::Fetch, shortfall);
+        }
+        if configuration.luajit == crate::LuaJitEngine::LuaJit {
+            progress.heads_up(
+                Stage::Fetch,
+                "The 64-bit patch has not been tested with LuaJIT. If the game misbehaves, try \
+                 it with the game's own Lua engine.",
+            );
+        }
+        progress.report(
+            Stage::Fetch,
+            format!("The 64-bit patch {} is ready.", release.label),
+        );
+        Ok(Some(Prepared {
+            payload,
+            pack: index,
+        }))
+    }
+
+    /// Sync's first step for the patch, before anything is removed: when this Deployment does
+    /// not put the patch in, its switch goes off, so the game's own settings are back before
+    /// the files that could put them back are gone. Returns whether the patch now installed
+    /// is switched off by the player, whose switch the new install keeps.
+    pub(crate) fn patch64_before_sync(
+        &self,
+        plan: &Plan,
+        puts_the_patch_in: bool,
+        progress: &ProgressReporter,
+    ) -> Result<bool, InstallError> {
+        let mode_off = installed_home(&plan.folders).is_some_and(|(_, home)| {
+            switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) == Some(ProxyMode::Off)
+        });
+        if !puts_the_patch_in {
+            self.switch_patch64_off(&plan.folders, progress)?;
+        }
+        Ok(mode_off)
+    }
+
+    /// The switch off, if it was ever turned on: what the patch's own removal runs first.
+    pub(crate) fn switch_patch64_off(
+        &self,
+        folders: &GameFolders,
+        progress: &ProgressReporter,
+    ) -> Result<(), InstallError> {
+        let Some(files) = switch_files(folders) else {
+            return Ok(());
+        };
+        if !switch::switch_was_turned_on(&files.config_ini, &files.options_ini) {
+            return Ok(());
+        }
+        let report = switch::switch_off(&files.config_ini, None, &files.options_ini)
+            .map_err(switch_failure)?;
+        progress.report(
+            Stage::Sync,
+            "Put the game's own settings back in config.ini - the 64-bit patch's are gone.",
+        );
+        if let Some(note) = report.note {
+            progress.report(Stage::Sync, format!("64-bit patch switch: {note}"));
+        }
+        Ok(())
+    }
+
+    /// Sync's step for the patch once the DLL is in `home`: the pack beside it, the release's
+    /// options, and the switch - unless the player had switched the patch off, which stays so.
+    pub(crate) fn patch64_after_dll(
+        &self,
+        plan: &Plan,
+        prepared: &Prepared,
+        home: &Path,
+        mode_off: bool,
+        progress: &ProgressReporter,
+    ) -> Result<(), InstallError> {
+        let Some(pack) = prepared.pack() else {
+            return Ok(());
+        };
+        layer::place(pack, home, mode_off)?;
+        let label = &prepared.payload.release.label;
+        progress.report(
+            Stage::Sync,
+            format!(
+                "Installed the 64-bit patch {label}{}.",
+                if pack.forty_three_civs {
+                    " (43 civilizations)"
+                } else {
+                    ""
+                }
+            ),
+        );
+        let Some(files) = switch_files(&plan.folders) else {
+            return Ok(());
+        };
+        match super::options::write_release_set(&files.options_ini, &pack.release_options) {
+            Ok(written) if !written.is_empty() => {
+                progress.report(
+                    Stage::Sync,
+                    format!(
+                        "Wrote this release's 64-bit patch options: {}.",
+                        written.join("; ")
+                    ),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => progress.heads_up(Stage::Sync, error.message),
+        }
+        if mode_off {
+            progress.heads_up(
+                Stage::Sync,
+                "The 64-bit patch stays switched off, as you left it.",
+            );
+            return Ok(());
+        }
+        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+            progress.report(
+                Stage::Sync,
+                "The game has not made its config.ini yet: the 64-bit patch's settings go in \
+                 once it has been started once.",
+            );
+            return Ok(());
+        }
+        let proxy_ini = home.join(PROXY_INI_FILE_NAME);
+        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini) {
+            Ok(report) => {
+                progress.report(
+                    Stage::Sync,
+                    format!(
+                        "Switched the 64-bit patch on ({}).",
+                        if report.keys.is_empty() {
+                            "it was on already".to_owned()
+                        } else {
+                            report.keys.join(", ")
+                        }
+                    ),
+                );
+            }
+            Err(error) => {
+                // The files are in; without the switch the patch runs with the game drawing
+                // the map itself, which is safe. Said rather than undone.
+                progress.report(
+                    Stage::Sync,
+                    format!("64-bit patch switch: {}", error.detail),
+                );
+                progress.heads_up(
+                    Stage::Sync,
+                    format!(
+                        "The 64-bit patch is installed, but its settings could not be switched \
+                         on: {} Until they are, the game draws the map itself.",
+                        error.message
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The configuration a Deployment records: `chosen` with the patch's release named, so the
+/// record says what went in rather than "the newest".
+pub(crate) fn as_installed(
+    chosen: &crate::InstallConfiguration,
+    prepared: Option<&Prepared>,
+) -> crate::InstallConfiguration {
+    let mut recorded = chosen.clone();
+    recorded.patch64 = match prepared {
+        Some(prepared) => Patch64Choice::SixtyFourBit {
+            release: prepared.payload.release.label.clone(),
+        },
+        None => Patch64Choice::ThirtyTwoBit,
+    };
+    recorded
+}

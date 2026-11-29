@@ -1,0 +1,450 @@
+//! The 64-bit patch (ADR-0022): a Release installs with the patch's pack beside its DLL and
+//! the patch's switch on, and every way of taking the patch out puts the game's own settings
+//! back. The patch's installer is a fixture: stand-in files, laid out as the real one's.
+
+mod support;
+
+use std::fs;
+use std::path::PathBuf;
+
+use civ5vp_core::{
+    BuildConfiguration, Core, DeploymentState, DllSource, Flavor, FortyThreeCivs,
+    InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine, Patch64Catalog,
+    Patch64Choice, Patch64Lookup, Patch64Offer, Patch64Status, ProgressReporter, Version,
+};
+use support::{
+    FIXTURE_EXE_STAMP, FIXTURE_PROXY, FixtureModpackAssembler, FixtureSourceProvider, GameFixture,
+    MarkerToolchainRunner, miniature_repo, patch64_payload, patch64_release, plant_exe,
+};
+
+/// The game's settings file as the game writes it at its first start: CRLF, the patch's keys
+/// among others, two of them absent.
+const CONFIG_INI: &str = "[Game]\r\nQuickCombat = 0\r\n\r\n[DisableSystems]\r\nOverlayDebug = 1\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nFluidFOW = 0\r\nRiver = 0\r\nColorKeyEdit = 1\r\n\r\n[Video]\r\nFullScreen = 1\r\n";
+
+const DLL: &str = "MODS/(1) Community Patch/CvGameCore_Expansion2.dll";
+const KEPT: &str = "MODS/(1) Community Patch/CvGameCore_Expansion2_x86.dll";
+
+fn release_2_0(patch64: Patch64Choice) -> InstallConfiguration {
+    InstallConfiguration {
+        source: InstallationSource::UpstreamCache {
+            version: Version::Release("Release-2.0".to_owned()),
+        },
+        flavor: Flavor::CommunityPatch,
+        forty_three_civs: FortyThreeCivs::Disabled,
+        build_configuration: BuildConfiguration::Release,
+        install_mode: InstallMode::Mods,
+        extra_mods: Vec::new(),
+        luajit: LuaJitEngine::Stock,
+        menu_theme: civ5vp_core::MenuTheme::Stock,
+        opening_movie: civ5vp_core::OpeningMovie::Stock,
+        dll_source: DllSource::ShippedWhenCurrent,
+        patch64,
+    }
+}
+
+/// A game with Steam's current EXE and a config.ini, and a Core whose patch is made for the
+/// miniature repo's shipped DLLs.
+struct Setup {
+    game: GameFixture,
+    core: Core,
+    _packs: tempfile::TempDir,
+}
+
+fn catalog() -> Patch64Catalog {
+    Patch64Catalog::new(vec![
+        patch64_release("0.1b5h1", "Release-2.0", "2026-11-28T19:47:02Z"),
+        patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+    ])
+}
+
+fn setup_with(catalog: Patch64Catalog, accepted: Option<PathBuf>) -> Setup {
+    let game = GameFixture::new();
+    plant_exe(
+        &game.game_root().join("CivilizationV_DX11.exe"),
+        FIXTURE_EXE_STAMP,
+    );
+    game.plant("config.ini", CONFIG_INI);
+    let packs = tempfile::tempdir().unwrap();
+    let repo = miniature_repo();
+    let accepted =
+        accepted.unwrap_or_else(|| repo.join("(1) Community Patch/CvGameCore_Expansion2.dll"));
+    let payload = patch64_payload(
+        packs.path(),
+        &accepted,
+        &repo.join("(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll"),
+    );
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::at_a_release_commit(repo).with_patch64(catalog, payload)),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    );
+    Setup {
+        game,
+        core,
+        _packs: packs,
+    }
+}
+
+fn setup() -> Setup {
+    setup_with(catalog(), None)
+}
+
+fn install(setup: &Setup, configuration: &InstallConfiguration) -> Result<(), String> {
+    let plan = setup
+        .core
+        .plan(configuration, &setup.game.folders())
+        .map_err(|error| error.user_message())?;
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::silent())
+        .map(|_| ())
+        .map_err(|error| error.user_message())
+}
+
+fn shipped_dll() -> Vec<u8> {
+    fs::read(miniature_repo().join("(1) Community Patch/CvGameCore_Expansion2.dll")).unwrap()
+}
+
+#[test]
+fn a_release_installs_with_the_patch_beside_its_dll_and_the_switch_on() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let game = &setup.game;
+
+    assert_eq!(
+        game.read(DLL),
+        FIXTURE_PROXY,
+        "the proxy takes the DLL's place"
+    );
+    assert_eq!(
+        fs::read(game.game_root().join(KEPT)).unwrap(),
+        shipped_dll(),
+        "Vox Populi's DLL is kept under the proxy's fallback name"
+    );
+    for file in [
+        "vp64helper.exe",
+        "vpproxy.ini",
+        "VP64/server.exe",
+        "VP64/CvGameCore_Expansion2_x64.dll",
+    ] {
+        assert!(
+            game.game_root()
+                .join("MODS/(1) Community Patch")
+                .join(file)
+                .is_file(),
+            "{file} is beside the proxy"
+        );
+    }
+    let config = game.read("config.ini");
+    for key in ["Decal", "Forest", "FOW", "FluidFOW"] {
+        assert!(
+            config.contains(&format!("{key} = 1\r\n")),
+            "{key} on in:\n{config}"
+        );
+    }
+    assert!(
+        config.contains("River = 0\r\n"),
+        "keys not the patch's stay"
+    );
+    assert!(config.contains("[Video]\r\nFullScreen = 1\r\n"));
+    assert!(game.game_root().join("vp64-config-side.ini").is_file());
+    let options = game.read("VP64Options.ini");
+    assert!(options.contains("ServerRenderer = 1"), "{options}");
+    assert!(
+        options.contains("AiDrainUnordered = 1"),
+        "the release's option set: {options}"
+    );
+    assert!(
+        game.read("MODS/(1) Community Patch/vpproxy.ini")
+            .contains("mode=on")
+    );
+    assert_eq!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::On {
+            label: Some("0.1b5h2".to_owned())
+        }
+    );
+}
+
+#[test]
+fn the_newest_patch_is_the_one_installed_unless_one_is_named() {
+    let setup = setup();
+    let lookup_catalog = catalog();
+    let chosen = release_2_0(Patch64Choice::newest());
+    assert_eq!(
+        setup
+            .core
+            .patch64_offer(&chosen, Patch64Lookup::Ready(&lookup_catalog))
+            .release()
+            .map(|release| release.label.as_str()),
+        Some("0.1b5h2")
+    );
+    let named = release_2_0(Patch64Choice::SixtyFourBit {
+        release: "0.1b5h1".to_owned(),
+    });
+    assert_eq!(
+        setup
+            .core
+            .patch64_offer(&named, Patch64Lookup::Ready(&lookup_catalog))
+            .release()
+            .map(|release| release.label.as_str()),
+        Some("0.1b5h1")
+    );
+}
+
+#[test]
+fn going_32_bit_puts_the_games_own_settings_back_byte_for_byte() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    install(&setup, &release_2_0(Patch64Choice::ThirtyTwoBit)).unwrap();
+    let game = &setup.game;
+
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+    assert!(!game.game_root().join("vp64-config-side.ini").exists());
+    assert!(!game.game_root().join("vp64-options-side.ini").exists());
+    assert_eq!(fs::read(game.game_root().join(DLL)).unwrap(), shipped_dll());
+    assert!(!game.game_root().join(KEPT).exists());
+    assert!(
+        !game
+            .game_root()
+            .join("MODS/(1) Community Patch/VP64")
+            .exists()
+    );
+    assert_eq!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::NotInstalled
+    );
+}
+
+#[test]
+fn uninstall_puts_the_games_own_settings_back() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    setup
+        .core
+        .uninstall(&setup.game.folders(), &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(setup.game.read("config.ini"), CONFIG_INI);
+    assert!(!setup.game.game_root().join("vp64-config-side.ini").exists());
+    // The player's settings for the patch stay, as the patch's own removal keeps them.
+    assert!(
+        setup
+            .game
+            .read("VP64Options.ini")
+            .contains("AiDrainUnordered = 1")
+    );
+}
+
+#[test]
+fn a_dll_the_patch_is_not_made_for_is_refused_before_the_game_is_touched() {
+    let other = tempfile::NamedTempFile::new().unwrap();
+    fs::write(other.path(), "some other DLL").unwrap();
+    let setup = setup_with(catalog(), Some(other.path().to_path_buf()));
+    let before = setup.game.files();
+    let refusal = install(&setup, &release_2_0(Patch64Choice::newest())).unwrap_err();
+    assert!(refusal.contains("Pick 32-bit"), "{refusal}");
+    assert_eq!(setup.game.files(), before, "nothing in the game changed");
+    assert_eq!(setup.game.read("config.ini"), CONFIG_INI);
+}
+
+#[test]
+fn a_game_build_the_patch_does_not_know_is_refused() {
+    let setup = setup();
+    plant_exe(
+        &setup.game.game_root().join("CivilizationV_DX11.exe"),
+        (0x1234_5678, 0x0600_0000),
+    );
+    let before = setup.game.files();
+    let refusal = install(&setup, &release_2_0(Patch64Choice::newest())).unwrap_err();
+    assert!(refusal.contains("Civilization V was updated"), "{refusal}");
+    assert_eq!(setup.game.files(), before);
+}
+
+#[test]
+fn the_players_off_switch_survives_an_install_over_it() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let game = &setup.game;
+    // The patch's own off switch: the game's settings back, mode=off.
+    let ini = game
+        .game_root()
+        .join("MODS/(1) Community Patch/vpproxy.ini");
+    let text = fs::read_to_string(&ini)
+        .unwrap()
+        .replace("mode=on", "mode=off");
+    fs::write(&ini, text).unwrap();
+    fs::remove_file(game.game_root().join("vp64-config-side.ini")).unwrap();
+    fs::remove_file(game.game_root().join("vp64-options-side.ini")).unwrap();
+    game.plant("config.ini", CONFIG_INI);
+
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert!(
+        game.read("MODS/(1) Community Patch/vpproxy.ini")
+            .contains("mode=off")
+    );
+    assert_eq!(game.read("config.ini"), CONFIG_INI, "the switch stays off");
+    assert!(matches!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::SwitchedOff { .. }
+    ));
+
+    setup.core.switch_patch64_on(&game.folders()).unwrap();
+    assert!(game.read("config.ini").contains("FOW = 1\r\n"));
+    assert!(
+        game.read("MODS/(1) Community Patch/vpproxy.ini")
+            .contains("mode=on")
+    );
+}
+
+#[test]
+fn a_game_never_started_gets_the_switch_once_it_has_its_config_ini() {
+    let setup = setup();
+    fs::remove_file(setup.game.game_root().join("config.ini")).unwrap();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let folders = setup.game.folders();
+    assert!(matches!(
+        setup.core.patch64_status(&folders),
+        Patch64Status::WaitingForTheGame { .. }
+    ));
+    assert_eq!(setup.core.settle_patch64_switch(&folders), None);
+
+    setup.game.plant("config.ini", CONFIG_INI);
+    assert!(setup.core.settle_patch64_switch(&folders).is_some());
+    assert!(setup.game.read("config.ini").contains("FOW = 1\r\n"));
+    assert!(matches!(
+        setup.core.patch64_status(&folders),
+        Patch64Status::On { .. }
+    ));
+    assert_eq!(
+        setup.core.settle_patch64_switch(&folders),
+        None,
+        "settled once, nothing more to do"
+    );
+}
+
+#[test]
+fn the_deployment_state_knows_32_bit_from_64_bit_and_a_newer_patch() {
+    let setup = setup();
+    let folders = setup.game.folders();
+    let older = release_2_0(Patch64Choice::SixtyFourBit {
+        release: "0.1b5h1".to_owned(),
+    });
+    install(&setup, &older).unwrap();
+    // The fixture's notice names 0.1b5h2 whatever was asked, as one installer stands in for
+    // both: what counts is what the notice in the game says.
+    let newest = release_2_0(Patch64Choice::newest());
+    let catalog = catalog();
+    assert_eq!(
+        setup
+            .core
+            .deployment_state_with(&newest, &folders, Some(&catalog)),
+        DeploymentState::Current
+    );
+    assert_eq!(
+        setup
+            .core
+            .deployment_state(&release_2_0(Patch64Choice::ThirtyTwoBit), &folders),
+        DeploymentState::OtherChoices
+    );
+    let newer = Patch64Catalog::new(vec![
+        patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+        patch64_release("0.1b6", "Release-2.0", "2026-12-05T00:00:00Z"),
+    ]);
+    assert_eq!(
+        setup
+            .core
+            .deployment_state_with(&newest, &folders, Some(&newer)),
+        DeploymentState::NewerPatch64 {
+            installed: "0.1b5h2".to_owned(),
+            newest: "0.1b6".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn where_there_is_no_patch_the_install_is_32_bit_and_says_why() {
+    let setup = setup();
+    let catalog = catalog();
+    let lookup = Patch64Lookup::Ready(&catalog);
+    let mut cases = Vec::new();
+
+    let mut checkout = release_2_0(Patch64Choice::newest());
+    checkout.source = InstallationSource::LocalRepo {
+        path: miniature_repo(),
+    };
+    cases.push(("a checkout", checkout));
+    let mut older = release_2_0(Patch64Choice::newest());
+    older.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-1.0".to_owned()),
+    };
+    cases.push(("a release without a patch", older));
+    let mut compiled = release_2_0(Patch64Choice::newest());
+    compiled.dll_source = DllSource::AlwaysCompile;
+    cases.push(("a compiled DLL", compiled));
+    let mut own = release_2_0(Patch64Choice::newest());
+    own.flavor = Flavor::OwnModsOnly;
+    own.install_mode = InstallMode::Modpack;
+    cases.push(("only your own mods", own));
+
+    for (case, configuration) in cases {
+        assert!(
+            matches!(
+                setup.core.patch64_offer(&configuration, lookup),
+                Patch64Offer::NotOffered(_)
+            ),
+            "{case}"
+        );
+        assert_eq!(
+            setup.core.settled_patch64(&configuration, lookup),
+            Patch64Choice::ThirtyTwoBit,
+            "{case}"
+        );
+    }
+    let offline = release_2_0(Patch64Choice::newest());
+    assert!(matches!(
+        setup
+            .core
+            .patch64_offer(&offline, Patch64Lookup::Failed("offline")),
+        Patch64Offer::NotOffered(_)
+    ));
+    assert_eq!(
+        setup.core.settled_patch64(&offline, Patch64Lookup::Pending),
+        Patch64Choice::newest(),
+        "while the lookup runs the choice stands"
+    );
+}
+
+#[test]
+fn a_43_civ_install_takes_the_43_civ_pack() {
+    let setup = setup();
+    let mut forty_three = release_2_0(Patch64Choice::newest());
+    forty_three.forty_three_civs = FortyThreeCivs::Enabled;
+    install(&setup, &forty_three).unwrap();
+    let kept = fs::read(setup.game.game_root().join(KEPT)).unwrap();
+    assert_eq!(
+        kept,
+        fs::read(miniature_repo().join("(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll"))
+            .unwrap()
+    );
+    assert_eq!(setup.game.read(DLL), FIXTURE_PROXY);
+}
+
+#[test]
+fn the_switch_off_is_the_first_thing_an_install_without_the_patch_does() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    // A config.ini the switch cannot write: the 32-bit install must stop before it removes
+    // anything, or the game would keep the patch's settings with nothing left to undo them.
+    let config = setup.game.game_root().join("config.ini");
+    let mut permissions = fs::metadata(&config).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&config, permissions.clone()).unwrap();
+    let before = setup.game.files();
+    let refusal = install(&setup, &release_2_0(Patch64Choice::ThirtyTwoBit));
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&config, permissions).unwrap();
+    assert!(refusal.is_err());
+    assert_eq!(setup.game.files(), before);
+}

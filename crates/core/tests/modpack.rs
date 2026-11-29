@@ -32,6 +32,7 @@ fn vox_populi_modpack() -> InstallConfiguration {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }
 }
 
@@ -2506,6 +2507,7 @@ fn a_modpack_of_only_own_mods_needs_the_toolchain_only_for_luajit() {
             path: miniature_repo(),
         },
         dll_source: DllSource::AlwaysCompile,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         ..own_mods_only_modpack()
     };
     assert!(!configuration.needs_the_toolchain());

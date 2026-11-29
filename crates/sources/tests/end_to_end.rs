@@ -114,6 +114,7 @@ fn a_release_from_the_upstream_cache_installs_end_to_end() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     let plan = core.plan(&configuration, &game.folders()).unwrap();
@@ -166,6 +167,7 @@ fn switching_version_between_installs_removes_what_the_new_version_dropped() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         };
         let plan = core.plan(&configuration, &game.folders()).unwrap();
         core.execute(&plan, &ProgressReporter::silent()).unwrap();

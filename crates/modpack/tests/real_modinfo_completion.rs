@@ -131,6 +131,7 @@ fn configuration(tree: &Path, flavor: Flavor, mode: InstallMode) -> InstallConfi
         menu_theme: MenuTheme::Stock,
         opening_movie: OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }
 }
 

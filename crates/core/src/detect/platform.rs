@@ -140,3 +140,21 @@ pub(crate) fn search_locations() -> SearchLocations {
         documents_roots,
     }
 }
+
+/// The two DLLs of the Microsoft Visual C++ 2015-2022 x64 runtime the 64-bit patch's programs
+/// import (ADR-0022), where Windows keeps them: `msvcp140.dll`, and `vcruntime140_1.dll`,
+/// which only the x64 runtime has. Read for their version, never loaded.
+#[cfg(windows)]
+pub(crate) fn vc_runtime_x64_dlls() -> Option<Vec<PathBuf>> {
+    let system = variable("SystemRoot")?.join("System32");
+    Some(vec![
+        system.join("msvcp140.dll"),
+        system.join("vcruntime140_1.dll"),
+    ])
+}
+
+/// Proton brings the runtime with it, so there is nothing to look for.
+#[cfg(unix)]
+pub(crate) fn vc_runtime_x64_dlls() -> Option<Vec<PathBuf>> {
+    None
+}

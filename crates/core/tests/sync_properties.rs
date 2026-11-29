@@ -304,6 +304,7 @@ fn configuration() -> impl Strategy<Value = InstallConfiguration> {
                     OpeningMovie::Stock
                 },
                 dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
             },
         )
 }

@@ -1451,6 +1451,7 @@ fn a_remembered_development_version_opens_on_the_newest_release() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     });
     store.save(&settings).unwrap();
 
@@ -1491,6 +1492,7 @@ fn the_newest_release_is_always_shown_as_the_latest_one() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     });
     store.save(&settings).unwrap();
 
@@ -2207,5 +2209,67 @@ fn an_install_ticks_what_it_installed() {
         mods_database(&game).contains("d1b6328c-ff44-4b0d-aad7-c657f83610cd"),
         "{}",
         mods_database(&game)
+    );
+}
+
+/// 64-bit is the default where the patch exists, 32-bit is one click, and the choice is
+/// remembered (ADR-0022).
+#[test]
+fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "its own 64-bit program");
+    assert!(is_ticked(
+        &mut harness,
+        civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
+    ));
+
+    harness
+        .get_by_label(civ5vp_installer::THIRTY_TWO_BIT_CHOICE)
+        .click_accesskit();
+    harness.step();
+    assert!(is_ticked(
+        &mut harness,
+        civ5vp_installer::THIRTY_TWO_BIT_CHOICE
+    ));
+    assert_eq!(
+        remembered_configuration(&game).patch64,
+        civ5vp_core::Patch64Choice::ThirtyTwoBit
+    );
+
+    let mut next = harness_over(game.launch(&game.nowhere()));
+    wait_for_label(&mut next, "Vox Populi's own 32-bit game");
+    assert!(is_ticked(
+        &mut next,
+        civ5vp_installer::THIRTY_TWO_BIT_CHOICE
+    ));
+}
+
+/// A checkout's DLL is compiled here, and the patch runs only a release's own: the page says
+/// so, installs 32-bit, and keeps the 64-bit preference for when a release is picked again.
+#[test]
+fn a_checkout_installs_32_bit_and_the_page_says_why() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "its own 64-bit program");
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    wait_for_label(
+        &mut harness,
+        "32-bit: The 64-bit patch runs only the DLL a Vox Populi release ships",
+    );
+    assert!(is_ticked(
+        &mut harness,
+        civ5vp_installer::THIRTY_TWO_BIT_CHOICE
+    ));
+    assert!(
+        harness
+            .get_by_label(civ5vp_installer::SIXTY_FOUR_BIT_CHOICE)
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        remembered_configuration(&game).patch64.is_sixty_four_bit(),
+        "the preference stays for a release"
     );
 }

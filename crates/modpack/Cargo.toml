@@ -26,3 +26,5 @@ quick-xml = "0.38"
 [dev-dependencies]
 # Temporary fixture-database and scratch directories for the tests.
 tempfile = "3.27"
+# The Core's shared test support names its fixture 64-bit patch's files by SHA-256.
+sha2 = "0.10"

@@ -34,7 +34,9 @@ pub mod theme;
 pub mod update;
 pub mod wiring;
 
-pub use app::{InstallerApp, Screen};
+pub use app::{
+    InstallerApp, PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, Screen, THIRTY_TWO_BIT_CHOICE,
+};
 
 /// Where the log file lives once [`init_log_file`] has run - inside the App Data Store.
 static LOG_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

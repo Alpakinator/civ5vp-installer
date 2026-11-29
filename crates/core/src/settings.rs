@@ -313,6 +313,7 @@ impl Settings {
             on_off(configuration.opening_movie == OpeningMovie::VoxPopuli),
         );
         write_line(&mut text, "dll-source", configuration.dll_source.token());
+        write_line(&mut text, "patch64", &configuration.patch64.token());
         if !configuration.extra_mods.is_empty() {
             // `|` cannot appear in a folder name the game accepts (Windows forbids it),
             // so it is a safe separator for the one list-valued line.
@@ -589,6 +590,14 @@ fn read_configuration(values: &Values) -> Option<InstallConfiguration> {
     } else {
         DllSource::ShippedWhenCurrent
     };
+    // Absent means the newest 64-bit patch: the default for every player (ADR-0022), and a
+    // settings file from before the choice existed is a player who has not made it. What
+    // is *installed* is not read from here - a Deployment's record says that, and a record
+    // without the line was a 32-bit install (`deployed.rs`).
+    let patch64 = values
+        .get("patch64")
+        .map(crate::Patch64Choice::from_token)
+        .unwrap_or_default();
     let extra_mods = values
         .get("extra-mods")
         .map(|line| {
@@ -610,6 +619,7 @@ fn read_configuration(values: &Values) -> Option<InstallConfiguration> {
         menu_theme,
         opening_movie,
         dll_source,
+        patch64,
     })
 }
 
@@ -680,6 +690,7 @@ const KNOWN_KEYS: &[&str] = &[
     "menu-theme-silent",
     "opening-movie-vp",
     "dll-source",
+    "patch64",
     "extra-mods",
     "launch-picks",
 ];

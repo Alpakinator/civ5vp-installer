@@ -17,6 +17,13 @@ serde_json = "1"
 # Pins the downloaded Vox Populi intro (`intro.rs`), as the toolchain pins its downloads -
 # the same crate, already in the binary through `civ5vp-toolchain`.
 sha2 = "0.10"
+# The Vox Populi 64-bit patch ships only as an Inno Setup installer (ADR-0022): its packs and
+# its own lists of them are read out of that installer in-process, as the toolchain reads the
+# SDK's ISO, MSI and CAB files, since no program may be started to unpack it (rule 5). Pure
+# Rust (`lzma-rust2` for LZMA, `flate2` on its Rust backend, `#![forbid(unsafe_code)]`);
+# `extract` is the feature that reads file data and checks it against the installer's own
+# checksums.
+inno = { version = "0.7.6", default-features = false, features = ["extract"] }
 gix = { version = "0.74", default-features = false, features = [
     # HTTPS goes through `ureq` (`https.rs`), not one of gix's own HTTP stacks.
     "blocking-network-client",
@@ -31,6 +38,9 @@ gix = { version = "0.74", default-features = false, features = [
 gix-transport = { version = "0.49", features = ["http-client"] }
 
 [dev-dependencies]
+# The Windows-1252 decoder `inno` reads the setup's compiled code with, to show that every
+# byte comes back (`patch64.rs`). Already in the tree through `inno`.
+encoding_rs = "0.8"
 tempfile = "3.27"
 # The fixture repositories the fast suite fetches from are built with the same library the
 # installer uses, so no test needs the `git` CLI to author a commit, a tag, or a branch.

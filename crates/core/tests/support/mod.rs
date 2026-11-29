@@ -35,6 +35,9 @@ pub struct FixtureSourceProvider {
     git_description: Option<String>,
     /// The file handed back as the downloaded intro; `None` is the repository's own.
     intro: Option<PathBuf>,
+    /// The 64-bit patch's releases and the one installer every release unpacks to; `None`
+    /// is a provider without the network, as the trait's default.
+    patch64: Option<(civ5vp_core::Patch64Catalog, civ5vp_core::Patch64Payload)>,
 }
 
 impl FixtureSourceProvider {
@@ -46,7 +49,20 @@ impl FixtureSourceProvider {
             shipped_dll_is_current: false,
             git_description: None,
             intro: None,
+            patch64: None,
         }
+    }
+
+    /// The same fixture tree, with the 64-bit patch's releases `catalog`; whichever of them
+    /// is asked for unpacks to `payload`, its release named as asked.
+    #[must_use]
+    pub fn with_patch64(
+        mut self,
+        catalog: civ5vp_core::Patch64Catalog,
+        payload: civ5vp_core::Patch64Payload,
+    ) -> Self {
+        self.patch64 = Some((catalog, payload));
+        self
     }
 
     /// The same fixture tree, handing back `intro` as the downloaded Vox Populi intro.
@@ -71,11 +87,46 @@ impl FixtureSourceProvider {
             shipped_dll_is_current: true,
             git_description: None,
             intro: None,
+            patch64: None,
         }
     }
 }
 
 impl SourceProvider for FixtureSourceProvider {
+    fn patch64_releases(
+        &self,
+        _progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Catalog, BoundaryError> {
+        match &self.patch64 {
+            Some((catalog, _)) => Ok(catalog.clone()),
+            None => Err(BoundaryError::new(
+                "Could not look up the 64-bit patch's releases.",
+                "fixture provider: no patch64",
+            )),
+        }
+    }
+
+    fn materialize_patch64(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
+        progress.report(
+            Stage::Fetch,
+            format!("Fixture 64-bit patch {}.", release.label),
+        );
+        match &self.patch64 {
+            Some((_, payload)) => Ok(civ5vp_core::Patch64Payload {
+                release: release.clone(),
+                ..payload.clone()
+            }),
+            None => Err(BoundaryError::new(
+                "Could not download the 64-bit patch.",
+                "fixture provider: no patch64",
+            )),
+        }
+    }
+
     fn on_disk(&self, _source: &InstallationSource) -> Option<PathBuf> {
         Some(self.root.clone())
     }
@@ -709,4 +760,120 @@ fn collect_files(root: &Path, dir: &Path, found: &mut Vec<String>) {
             found.push(relative.to_string_lossy().replace('\\', "/"));
         }
     }
+}
+
+/// The proxy's bytes in a fixture pack: recognisably not a DLL anyone built.
+pub const FIXTURE_PROXY: &str = "the 64-bit patch's proxy";
+
+/// The game EXE build the fixture patch knows and runs on.
+pub const FIXTURE_EXE_STAMP: (u32, u32) = (0x6AF3_837D, 0x063A_2000);
+
+fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// One release of the 64-bit patch for `vp_release`, as GitHub would list it.
+pub fn patch64_release(
+    label: &str,
+    vp_release: &str,
+    published: &str,
+) -> civ5vp_core::Patch64Release {
+    civ5vp_core::Patch64Release {
+        label: label.to_owned(),
+        tag: label.to_owned(),
+        vp_release: vp_release.to_owned(),
+        forty_three_civs: true,
+        asset_name: format!(
+            "VP64-Patch-{label}-for-VP{}.exe",
+            vp_release.trim_start_matches("Release-")
+        ),
+        asset_url: "https://example.invalid/patch.exe".to_owned(),
+        size: 1,
+        sha256: None,
+        published: published.to_owned(),
+        prerelease: false,
+    }
+}
+
+/// An unpacked installer of the 64-bit patch in `dir`, its standard pack made for the DLL
+/// `accepted` and its 43-civ pack for `accepted_43`: the real installer's layout, with
+/// stand-in bytes.
+pub fn patch64_payload(
+    dir: &Path,
+    accepted: &Path,
+    accepted_43: &Path,
+) -> civ5vp_core::Patch64Payload {
+    let pack = |name: &str, forty_three_civs: bool, accepted: &Path| {
+        let root = dir.join(name);
+        let files: &[(&str, &str)] = &[
+            ("CvGameCore_Expansion2.dll", FIXTURE_PROXY),
+            ("vp64helper.exe", "the patch's helper"),
+            (
+                "vpproxy.ini",
+                "# vpproxy.ini of the Vox Populi 64-bit patch, written by its installer.\r\nmode=on\r\nfallback_dll=CvGameCore_Expansion2_x86.dll\r\nx64_dir=VP64\r\npack=1\r\n",
+            ),
+            (
+                "VP64-NOTICE.txt",
+                "Vox Populi 64-bit patch 0.1b5h2, for Vox Populi 2.0\n",
+            ),
+            ("VP64/server.exe", "the 64-bit server"),
+            ("VP64/CvGameCore_Expansion2_x64.dll", "the 64-bit DLL"),
+            ("VP64/manifest.json", "{}"),
+        ];
+        let mut listed = Vec::new();
+        for (relative, contents) in files {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, contents).unwrap();
+            listed.push(((*relative).to_owned(), sha256_of(contents.as_bytes())));
+        }
+        civ5vp_core::Patch64Pack {
+            forty_three_civs,
+            root,
+            accepted_dlls: vec![sha256_of(&fs::read(accepted).unwrap())],
+            files: listed,
+            release_options: vec![
+                civ5vp_core::OptionSetting {
+                    section: "Performance".to_owned(),
+                    key: "AiDrainUnordered".to_owned(),
+                    value: 1,
+                },
+                civ5vp_core::OptionSetting {
+                    section: "Renderer".to_owned(),
+                    key: "ServerUnits".to_owned(),
+                    value: 1,
+                },
+            ],
+        }
+    };
+    civ5vp_core::Patch64Payload {
+        release: patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+        packs: vec![pack("std", false, accepted), pack("m43", true, accepted_43)],
+        options: Vec::new(),
+        exe_builds: vec![civ5vp_core::KnownExeBuild {
+            steam_build: "26577625".to_owned(),
+            time_date_stamp: FIXTURE_EXE_STAMP.0,
+            size_of_image: FIXTURE_EXE_STAMP.1,
+            ready: true,
+        }],
+        runtime_minimum: None,
+    }
+}
+
+/// A program file with only the PE header fields an EXE build is known by.
+pub fn plant_exe(path: &Path, (time_date_stamp, size_of_image): (u32, u32)) {
+    let mut bytes = vec![0_u8; 512];
+    bytes[0..2].copy_from_slice(b"MZ");
+    bytes[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+    bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+    bytes[0x48..0x4C].copy_from_slice(&time_date_stamp.to_le_bytes());
+    let optional = 0x40 + 24;
+    bytes[optional..optional + 2].copy_from_slice(&0x10b_u16.to_le_bytes());
+    bytes[optional + 56..optional + 60].copy_from_slice(&size_of_image.to_le_bytes());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
 }

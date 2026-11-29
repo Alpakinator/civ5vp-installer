@@ -67,6 +67,7 @@ fn a_distributed_modpack_carries_vpui_text_from_the_selected_source() {
             menu_theme: MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         };
         let plan = core.plan(&configuration, &game.folders()).unwrap();
         core.execute(&plan, &ProgressReporter::silent()).unwrap();
@@ -159,6 +160,7 @@ fn a_modpack_of_only_own_mods_merges_them_into_the_bare_game() {
         menu_theme: MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     let plan = core.plan(&configuration, &game.folders()).unwrap();

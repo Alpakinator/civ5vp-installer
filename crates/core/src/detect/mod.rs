@@ -19,6 +19,8 @@ use crate::claimed::GameFolders;
 mod platform;
 mod vdf;
 
+pub(crate) use platform::vc_runtime_x64_dlls;
+
 // The App Data Store's location is the other question only the platform can answer, so it is
 // answered in the same adapter rather than in a second `#[cfg]` split elsewhere.
 pub(crate) use platform::{APP_DATA_VARIABLE, app_data_root, as_the_game_spells};

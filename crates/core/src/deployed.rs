@@ -22,8 +22,11 @@ pub enum DeploymentState {
     /// The game has another Version, named as its label (`Release-5.4.8`).
     OtherVersion { installed: String },
     /// The same Version with other choices: EUI, 43 Civs, LuaJIT, the Modpack's mods, how it
-    /// reaches the game...
+    /// reaches the game, 32-bit or 64-bit...
     OtherChoices,
+    /// Everything as chosen, but a newer release of the 64-bit patch is out for this Version
+    /// (ADR-0022): `installed` and `newest` are the patch's own versions (`0.1b5h1`).
+    NewerPatch64 { installed: String, newest: String },
 }
 
 fn record_path(work_dir: &Path) -> PathBuf {
@@ -58,6 +61,29 @@ fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfigurati
     crate::settings::configuration_from_text(&text)
 }
 
+/// The 64-bit patch as it is in the game, whatever any record says: the patch's own
+/// installer can add it, and Vox Populi's can remove it, behind this one's back.
+fn patch64_on_disk(folders: &GameFolders) -> crate::Patch64Choice {
+    match crate::patch64::install::installed_home(folders) {
+        Some((_, home)) => crate::Patch64Choice::SixtyFourBit {
+            release: crate::patch64::layer::installed_label(&home).unwrap_or_default(),
+        },
+        None => crate::Patch64Choice::ThirtyTwoBit,
+    }
+}
+
+/// Whether the installed patch is the one chosen: 32-bit against 32-bit, the patch against
+/// the newest (which release is newest is [`state`]'s catalog's question), or the same release.
+fn same_patch64(installed: &crate::Patch64Choice, chosen: &crate::Patch64Choice) -> bool {
+    use crate::Patch64Choice::{SixtyFourBit, ThirtyTwoBit};
+    match (installed, chosen) {
+        (ThirtyTwoBit, ThirtyTwoBit) => true,
+        (SixtyFourBit { .. }, SixtyFourBit { release }) if release.is_empty() => true,
+        (SixtyFourBit { release: a }, SixtyFourBit { release: b }) => a == b,
+        _ => false,
+    }
+}
+
 /// Whether what `configuration` puts in the game is there: its mods in MODS, or its pack.
 fn present(configuration: &InstallConfiguration, folders: &GameFolders) -> bool {
     match configuration.install_mode {
@@ -86,6 +112,11 @@ fn same_choices(installed: &InstallConfiguration, chosen: &InstallConfiguration)
     let mut b = chosen.clone();
     a.source = InstallationSource::unchosen();
     b.source = InstallationSource::unchosen();
+    if !same_patch64(&a.patch64, &b.patch64) {
+        return false;
+    }
+    a.patch64 = crate::Patch64Choice::ThirtyTwoBit;
+    b.patch64 = crate::Patch64Choice::ThirtyTwoBit;
     // A Mods Deployment's own mods are ticked at Launch, not installed: only a pack bakes them.
     if a.install_mode == InstallMode::Mods {
         a.extra_mods.clear();
@@ -117,8 +148,43 @@ pub(crate) fn state(
     chosen: &InstallConfiguration,
     folders: &GameFolders,
     sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
+    patch64_catalog: Option<&crate::Patch64Catalog>,
 ) -> DeploymentState {
-    if let Some(installed) = recorded(work_dir, folders) {
+    let base = state_without_newer_patch(work_dir, chosen, folders, sidecar_label);
+    if base != DeploymentState::Current {
+        return base;
+    }
+    // Current - unless the patch is the newest one by choice, and a newer one is out.
+    let (crate::Patch64Choice::SixtyFourBit { release: installed }, Some(catalog)) =
+        (patch64_on_disk(folders), patch64_catalog)
+    else {
+        return base;
+    };
+    if !matches!(&chosen.patch64, crate::Patch64Choice::SixtyFourBit { release } if release.is_empty())
+    {
+        return base;
+    }
+    match crate::patch64::offer::offer(chosen, Some(catalog)) {
+        crate::Patch64Offer::Offered(newest)
+            if newest.label != installed && !installed.is_empty() =>
+        {
+            DeploymentState::NewerPatch64 {
+                installed,
+                newest: newest.label,
+            }
+        }
+        _ => base,
+    }
+}
+
+fn state_without_newer_patch(
+    work_dir: &Path,
+    chosen: &InstallConfiguration,
+    folders: &GameFolders,
+    sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
+) -> DeploymentState {
+    if let Some(mut installed) = recorded(work_dir, folders) {
+        installed.patch64 = patch64_on_disk(folders);
         if !present(&installed, folders) {
             return DeploymentState::NotInstalled;
         }
@@ -140,7 +206,11 @@ pub(crate) fn state(
     // says which choices, so the choices are taken to be the ones made.
     match sidecar_label(chosen.install_mode) {
         Some(label) if version_unknown(chosen) || label == chosen.source.version_label() => {
-            DeploymentState::Current
+            if same_patch64(&patch64_on_disk(folders), &chosen.patch64) {
+                DeploymentState::Current
+            } else {
+                DeploymentState::OtherChoices
+            }
         }
         Some(label) => DeploymentState::OtherVersion { installed: label },
         None => {

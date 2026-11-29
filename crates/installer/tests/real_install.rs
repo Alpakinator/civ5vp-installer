@@ -106,6 +106,7 @@ fn a_fresh_machine_installs_the_newest_release_from_github() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
     let plan = core.plan(&configuration, &folders).unwrap_or_else(|error| {
         panic!("{}\n  detail: {}", error.user_message(), error.log_detail())
@@ -313,6 +314,7 @@ fn old_releases_install_from_github() {
             menu_theme: civ5vp_core::MenuTheme::Stock,
             opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         };
         let (progress, printer) = printing_progress();
         let plan = core.plan(&configuration, &folders).unwrap();
@@ -412,6 +414,7 @@ fn old_releases_install_from_github() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
     let plan = core.plan(&configuration, &folders).unwrap();
     core.execute(&plan, &progress).unwrap();
@@ -482,6 +485,7 @@ fn a_real_version_installs_end_to_end_with_a_genuinely_built_dll() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
     let plan = core.plan(&configuration, &folders).unwrap_or_else(|error| {
         panic!("{}\n  detail: {}", error.user_message(), error.log_detail())
@@ -666,6 +670,7 @@ fn luajit_is_built_deployed_and_restored() {
         menu_theme: civ5vp_core::MenuTheme::Stock,
         opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
 
     let plan = core.plan(&configuration, &folders).unwrap_or_else(|error| {

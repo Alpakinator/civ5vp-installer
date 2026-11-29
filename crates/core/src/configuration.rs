@@ -236,6 +236,61 @@ pub enum OpeningMovie {
     VoxPopuli,
 }
 
+/// Whether the 64-bit patch goes in over Vox Populi (ADR-0022): Vox Populi's game DLL then runs
+/// in a separate 64-bit program, so a long game no longer runs the 32-bit game out of memory.
+///
+/// The default is the patch, and the newest one: that is what nearly every player should
+/// get. It needs a Vox Populi Release the patch is made for, with its own DLL - the patch's
+/// proxy hands the game to the DLL it was built against and to no other - so where there is
+/// none, the page offers 32-bit only and says why ([`crate::Core::patch64_offer`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Patch64Choice {
+    /// Vox Populi's own 32-bit DLL runs the game, as without the patch.
+    ThirtyTwoBit,
+    /// The 64-bit patch over it. `release` is the patch's own version (`0.1b5h2`); empty
+    /// means the newest one made for the Version installed.
+    SixtyFourBit { release: String },
+}
+
+impl Default for Patch64Choice {
+    fn default() -> Self {
+        Self::SixtyFourBit {
+            release: String::new(),
+        }
+    }
+}
+
+impl Patch64Choice {
+    /// The newest patch for whichever Version is installed.
+    pub fn newest() -> Self {
+        Self::default()
+    }
+
+    /// Whether this choice puts the patch in.
+    pub fn is_sixty_four_bit(&self) -> bool {
+        matches!(self, Self::SixtyFourBit { .. })
+    }
+
+    /// The one token the settings file writes: `off`, `newest`, or the patch's version.
+    pub(crate) fn token(&self) -> String {
+        match self {
+            Self::ThirtyTwoBit => "off".to_owned(),
+            Self::SixtyFourBit { release } if release.is_empty() => "newest".to_owned(),
+            Self::SixtyFourBit { release } => release.clone(),
+        }
+    }
+
+    pub(crate) fn from_token(token: &str) -> Self {
+        match token.trim() {
+            "off" => Self::ThirtyTwoBit,
+            "newest" | "" => Self::newest(),
+            release => Self::SixtyFourBit {
+                release: release.to_owned(),
+            },
+        }
+    }
+}
+
 /// The complete user selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallConfiguration {
@@ -265,6 +320,8 @@ pub struct InstallConfiguration {
     pub opening_movie: OpeningMovie,
     /// Whether a current Shipped DLL may be deployed instead of compiling one.
     pub dll_source: DllSource,
+    /// Whether the 64-bit patch goes in over Vox Populi, and which (ADR-0022).
+    pub patch64: Patch64Choice,
 }
 
 impl InstallConfiguration {

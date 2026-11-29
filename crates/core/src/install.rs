@@ -35,6 +35,8 @@ struct Built<'a> {
     luajit: Option<&'a Path>,
     /// The Vox Populi intro, when the configuration plays it.
     intro: Option<&'a [u8]>,
+    /// The 64-bit patch, downloaded and checked, when the configuration puts it in.
+    patch64: Option<&'a crate::patch64::install::Prepared>,
 }
 
 /// What a Deployment takes from the Installation Source: the materialized sources, the DLL
@@ -107,10 +109,10 @@ pub struct UninstallOutcome {
 /// Construct it with its two boundaries and a work directory it owns, then [`Core::plan`] an
 /// [`InstallConfiguration`] and [`Core::execute`] the result.
 pub struct Core {
-    source_provider: Box<dyn SourceProvider>,
+    pub(crate) source_provider: Box<dyn SourceProvider>,
     toolchain_runner: Box<dyn ToolchainRunner>,
     modpack_assembler: Box<dyn ModpackAssembler>,
-    work_dir: PathBuf,
+    pub(crate) work_dir: PathBuf,
 }
 
 impl Core {
@@ -278,6 +280,13 @@ impl Core {
             );
             None
         };
+        // The 64-bit patch, checked against the DLL just settled and against the game, before
+        // the game is touched: a release that does not fit is refused here, not half placed.
+        let patch64 = self.prepare_patch64(
+            plan,
+            from_source.as_ref().map(|from| from.dll.as_path()),
+            progress,
+        )?;
         // Built before Sync for the same reason the DLL is: the game is not touched until
         // everything that can fail has succeeded. A LuaJIT build that fails - no wine, a
         // broken download, an engine missing a symbol the game needs - must leave the
@@ -359,11 +368,16 @@ impl Core {
                 modpack: staged_modpack.as_ref(),
                 luajit: built_luajit.as_deref(),
                 intro: intro.as_deref(),
+                patch64: patch64.as_ref(),
             },
             progress,
         )?;
         outcome.validation = validation;
-        crate::deployed::record(&self.work_dir, &plan.configuration, &plan.folders);
+        crate::deployed::record(
+            &self.work_dir,
+            &crate::patch64::install::as_installed(&plan.configuration, patch64.as_ref()),
+            &plan.folders,
+        );
         Ok(outcome)
     }
 
@@ -374,9 +388,25 @@ impl Core {
         chosen: &InstallConfiguration,
         folders: &GameFolders,
     ) -> crate::DeploymentState {
-        crate::deployed::state(&self.work_dir, chosen, folders, &|mode| {
-            self.installed_version_label(folders, mode)
-        })
+        self.deployment_state_with(chosen, folders, None)
+    }
+
+    /// [`Self::deployment_state`], knowing the 64-bit patch's releases: an install that is
+    /// everything chosen but has an older patch than the newest is
+    /// [`crate::DeploymentState::NewerPatch64`].
+    pub fn deployment_state_with(
+        &self,
+        chosen: &InstallConfiguration,
+        folders: &GameFolders,
+        patch64_catalog: Option<&crate::Patch64Catalog>,
+    ) -> crate::DeploymentState {
+        crate::deployed::state(
+            &self.work_dir,
+            chosen,
+            folders,
+            &|mode| self.installed_version_label(folders, mode),
+            patch64_catalog,
+        )
     }
 
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one
@@ -456,7 +486,12 @@ impl Core {
             let Some(promised_hash) = fingerprint.matches_sidecar(&sidecar) else {
                 continue;
             };
-            let deployed = folder.join(BUILT_DLL_FILE_NAME);
+            // With the 64-bit patch in, Vox Populi's DLL is the one kept beside its proxy.
+            let deployed = if crate::patch64::layer::is_in(&folder) {
+                folder.join(crate::KEPT_DLL_FILE_NAME)
+            } else {
+                folder.join(BUILT_DLL_FILE_NAME)
+            };
             if fnv1a64_of_file(&deployed) != Some(promised_hash) {
                 continue;
             }
@@ -799,8 +834,14 @@ impl Core {
             modpack: staged_modpack,
             luajit: built_luajit,
             intro,
+            patch64,
         } = *built;
         progress.report(Stage::Sync, "Installing into the game.");
+
+        // The 64-bit patch's switch first, when the patch is leaving: putting the game's own
+        // settings back is the one step here that can refuse, and a refusal must find the
+        // game as it was.
+        let patch64_mode_off = self.patch64_before_sync(plan, patch64.is_some(), progress)?;
 
         // Resolved before a single deletion, not between them. `fetch` has already checked the
         // same thing, but Sync must not depend on that: the moment this runs after a removal
@@ -940,6 +981,13 @@ impl Core {
             Some(from) => Some(self.deploy_dll(plan, from, staged_modpack.is_none(), progress)?),
             None => None,
         };
+        // The patch beside the DLL, once the DLL and its fingerprint are in: the fingerprint
+        // describes Vox Populi's DLL, which the patch keeps under its fallback name.
+        if let (Some(prepared), Some(dll)) = (patch64, &built_dll)
+            && let Some(home) = dll.parent()
+        {
+            self.patch64_after_dll(plan, prepared, home, patch64_mode_off, progress)?;
+        }
 
         // The Replaced File, last of all: it is the one write outside the Claimed set
         // (ADR-0006), so it happens only once everything the installer owns is already right.
@@ -1250,6 +1298,9 @@ impl Core {
     ) -> Result<UninstallOutcome, InstallError> {
         folders.check()?;
         progress.report(Stage::Sync, "Removing Vox Populi from the game.");
+        // Before anything goes: the game's own settings back in config.ini, which only the
+        // patch's switch can tell from its own.
+        self.switch_patch64_off(folders, progress)?;
         crate::deployed::forget(&self.work_dir);
 
         let mut removed = Vec::new();
@@ -1318,7 +1369,7 @@ impl Core {
 
 /// Where the deployed DLL (and its fingerprint sidecar) lives for a given install mode:
 /// the root of `(1) Community Patch` - in MODS, or inside the Modpack.
-fn deployed_dll_home(folders: &GameFolders, mode: crate::InstallMode) -> PathBuf {
+pub(crate) fn deployed_dll_home(folders: &GameFolders, mode: crate::InstallMode) -> PathBuf {
     match mode {
         crate::InstallMode::Mods => ClaimedFolder::CommunityPatch.path_in(folders),
         crate::InstallMode::Modpack => ClaimedFolder::Modpack

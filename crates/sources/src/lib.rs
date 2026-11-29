@@ -16,6 +16,10 @@
 //! player never chooses it: the **pinned LuaJIT checkout** (see [`LuaJitCache`]), fetched only
 //! when the configuration opts into the LuaJIT engine.
 //!
+//! The **Vox Populi 64-bit patch** rides along the same way (see [`Patch64Cache`]): its
+//! releases listed from GitHub, and the one a 64-bit Deployment takes downloaded and unpacked
+//! (ADR-0022).
+//!
 //! The git work is done by `gix` (gitoxide) in-process. Nothing here runs an external
 //! program, so the installer works on a machine that has never had git installed.
 
@@ -41,6 +45,7 @@ mod https;
 mod intro;
 mod local;
 mod luajit;
+mod patch64;
 mod provider;
 mod upstream;
 mod version;
@@ -49,5 +54,6 @@ pub use civ5vp_core::VersionCatalog;
 pub use error::{LocalRepoProblem, SourceError};
 pub use intro::{INTRO_COMMIT, IntroCache, IntroEncoding, THIS_BUILDS_INTRO};
 pub use luajit::{LUAJIT_COMMIT, LUAJIT_URL, LuaJitCache};
+pub use patch64::Patch64Cache;
 pub use provider::InstallationSources;
 pub use upstream::{UPSTREAM_URL, UpstreamCache};

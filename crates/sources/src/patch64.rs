@@ -1,0 +1,1431 @@
+//! The Vox Populi 64-bit patch's releases: listed from GitHub, and one of them downloaded,
+//! checked and unpacked into the App Data Store when a Deployment takes it (ADR-0022).
+//!
+//! Each release of the patch is an Inno Setup installer. Everything the Core needs is read out
+//! of that installer itself, so no list of the patch's is kept here: its two packs (the files
+//! of `tmp\payload\std` and `tmp\payload\m43`), its own SHA-256 list of every one of them, and
+//! the data of its options page - the three live as string literals in the setup's compiled
+//! Pascal code. Only the EXE builds the release knows are read elsewhere: from the patch's
+//! source at the release's tag, the one list the patch itself keeps of them.
+//!
+//! ```text
+//! <App Data Store>/patch64-cache/<label>-<Vox Populi version>/
+//!     VP64-Patch-0.1b5h2-for-VP5.5.exe    the installer, kept while it verifies
+//!     vp_exe_build.h                       the EXE builds the release knows
+//!     packs/std/ packs/m43/                the packs, exactly as they go beside VP's DLL
+//!     packs/unpacked.txt                   the installer's SHA-256 the packs came from
+//! ```
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use civ5vp_core::{
+    BoundaryError, KnownExeBuild, OptionSetting, PATCH64_REPOSITORY, Patch64Catalog, Patch64Option,
+    Patch64OptionGroup, Patch64OptionKind, Patch64Pack, Patch64Payload, Patch64Release,
+    Patch64ValueChoice, ProgressReporter, Stage,
+};
+use sha2::{Digest, Sha256};
+
+pub(crate) const API_BASE: &str = "https://api.github.com";
+const RAW_BASE: &str = "https://raw.githubusercontent.com";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+/// 20 MB in fifteen minutes is 22 KB/s, slower than any connection that could have
+/// downloaded the rest of an install.
+const BODY_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// The marker a finished unpack leaves, naming the installer it came from.
+const UNPACKED_MARKER: &str = "unpacked.txt";
+/// The two packs, by the folder the installer extracts each to.
+const PACKS: [(&str, bool); 2] = [("std", false), ("m43", true)];
+
+/// The patch's cache folder in the App Data Store.
+pub struct Patch64Cache {
+    root: PathBuf,
+    api_base: String,
+    raw_base: String,
+}
+
+impl Patch64Cache {
+    pub fn new(root: PathBuf) -> Self {
+        Self::with_url_bases(root, API_BASE, RAW_BASE)
+    }
+
+    /// The same, asking other servers: for tests.
+    pub fn with_url_bases(root: PathBuf, api_base: &str, raw_base: &str) -> Self {
+        Self {
+            root,
+            api_base: api_base.trim_end_matches('/').to_owned(),
+            raw_base: raw_base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// Every installer of the patch, newest first.
+    pub fn releases(&self, progress: &ProgressReporter) -> Result<Patch64Catalog, BoundaryError> {
+        list_releases(&self.api_base, progress)
+    }
+
+    /// `release` downloaded (once), checked and unpacked.
+    pub fn materialize(
+        &self,
+        release: &Patch64Release,
+        progress: &ProgressReporter,
+    ) -> Result<Patch64Payload, BoundaryError> {
+        let folder = self.root.join(cache_folder_name(release));
+        fs::create_dir_all(&folder)
+            .map_err(|error| cache_unwritable(format!("create {}: {error}", folder.display())))?;
+
+        let installer = folder.join(safe_file_name(&release.asset_name));
+        let installer_sha = self.settle_installer(release, &installer, progress)?;
+
+        let code = compiled_code(&installer)?;
+        let literals = string_literals(&code);
+        let file_lists = payload_file_lists(&literals);
+        if file_lists.is_empty() {
+            return Err(BoundaryError::new(
+                format!(
+                    "The 64-bit patch {} is not an installer this one can read. Pick another \
+                     release of it, or 32-bit.",
+                    release.label
+                ),
+                format!(
+                    "{}: no payload file list among {} literals of its compiled code",
+                    installer.display(),
+                    literals.len()
+                ),
+            ));
+        }
+
+        let packs_dir = folder.join("packs");
+        if !unpacked_from(&packs_dir, &installer_sha)
+            || verify_packs(&packs_dir, &file_lists).is_err()
+        {
+            progress.report(
+                Stage::Fetch,
+                format!("Unpacking the 64-bit patch {}.", release.label),
+            );
+            unpack(&installer, &folder, &packs_dir, &file_lists, &installer_sha)?;
+        }
+
+        let mut packs = Vec::new();
+        for (name, forty_three_civs) in PACKS {
+            let Some(files) = file_lists.iter().find(|(pack, _)| pack == name) else {
+                continue;
+            };
+            packs.push(read_pack(
+                &packs_dir.join(name),
+                forty_three_civs,
+                files.1.clone(),
+            )?);
+        }
+
+        let options = match option_groups(&literals) {
+            Ok(options) => options,
+            Err(why) => {
+                progress.report(
+                    Stage::Fetch,
+                    format!(
+                        "The 64-bit patch's options could not be read from its installer ({why}); \
+                         it runs on its own defaults."
+                    ),
+                );
+                Vec::new()
+            }
+        };
+        let exe_builds = self.exe_builds(release, &folder, progress);
+        Ok(Patch64Payload {
+            release: release.clone(),
+            packs,
+            options,
+            exe_builds,
+            runtime_minimum: runtime_minimum(&literals),
+        })
+    }
+
+    /// The installer at `path`, downloaded when there is no copy that verifies. Returns its
+    /// SHA-256.
+    fn settle_installer(
+        &self,
+        release: &Patch64Release,
+        path: &Path,
+        progress: &ProgressReporter,
+    ) -> Result<String, BoundaryError> {
+        if let Some(sha) = verified_copy(path, release) {
+            progress.report(
+                Stage::Fetch,
+                format!("The 64-bit patch {} is already here.", release.label),
+            );
+            return Ok(sha);
+        }
+        progress.report(
+            Stage::Fetch,
+            format!(
+                "Downloading the 64-bit patch {} ({} MB).",
+                release.label,
+                release.size.div_ceil(1_000_000)
+            ),
+        );
+        let partial = path.with_extension("download");
+        let result = download(&release.asset_url, &partial, release.size);
+        let sha = match result {
+            Ok(sha) => sha,
+            Err(detail) => {
+                let _ = fs::remove_file(&partial);
+                return Err(BoundaryError::new(
+                    "Could not download the 64-bit patch. Check your internet connection and \
+                     try again, or install 32-bit.",
+                    format!("download {}: {detail}", release.asset_url),
+                ));
+            }
+        };
+        if let Some(expected) = &release.sha256
+            && !sha.eq_ignore_ascii_case(expected)
+        {
+            let _ = fs::remove_file(&partial);
+            return Err(BoundaryError::new(
+                "The downloaded 64-bit patch is not the file its release names, so it was not \
+                 used. Try again.",
+                format!(
+                    "{}: SHA-256 {sha}, the release names {expected}",
+                    release.asset_url
+                ),
+            ));
+        }
+        fs::rename(&partial, path).map_err(|error| {
+            cache_unwritable(format!(
+                "rename {} to {}: {error}",
+                partial.display(),
+                path.display()
+            ))
+        })?;
+        Ok(sha)
+    }
+
+    /// The EXE builds `release` knows, from its source at its tag; kept beside the installer.
+    fn exe_builds(
+        &self,
+        release: &Patch64Release,
+        folder: &Path,
+        progress: &ProgressReporter,
+    ) -> Vec<KnownExeBuild> {
+        let cached = folder.join("vp_exe_build.h");
+        if let Ok(text) = fs::read_to_string(&cached) {
+            let builds = parse_exe_builds(&text);
+            if !builds.is_empty() {
+                return builds;
+            }
+        }
+        let url = format!(
+            "{}/{PATCH64_REPOSITORY}/{}/64bit/exebuild/include/vp_exe_build.h",
+            self.raw_base, release.tag
+        );
+        let builds = match get_text(&url) {
+            Ok(text) => {
+                let builds = parse_exe_builds(&text);
+                if !builds.is_empty() {
+                    let _ = fs::write(&cached, text);
+                }
+                builds
+            }
+            Err(_) => Vec::new(),
+        };
+        if builds.is_empty() {
+            progress.report(
+                Stage::Fetch,
+                "Could not read which game builds the 64-bit patch knows, so your game's build \
+                 is not checked; the patch checks it itself when the game starts.",
+            );
+        }
+        builds
+    }
+}
+
+// ---- the release list ----------------------------------------------------------------------
+
+/// Every installer of the patch on its releases page, newest first.
+pub(crate) fn list_releases(
+    api_base: &str,
+    progress: &ProgressReporter,
+) -> Result<Patch64Catalog, BoundaryError> {
+    let url = format!("{api_base}/repos/{PATCH64_REPOSITORY}/releases?per_page=100");
+    let body = get_text(&url).map_err(|detail| {
+        BoundaryError::new(
+            "Could not look up the 64-bit patch's releases. Check your internet connection.",
+            format!("{url}: {detail}"),
+        )
+    })?;
+    let mut releases = parse_releases(&body).map_err(|detail| {
+        BoundaryError::new(
+            "GitHub answered with something other than the 64-bit patch's releases.",
+            format!("{url}: {detail}"),
+        )
+    })?;
+    // The checksums file of a release, read once per release that has one.
+    let mut sums: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for release in &mut releases {
+        let Some(sums_url) = &release.sums_url else {
+            continue;
+        };
+        if !sums.iter().any(|(url, _)| url == sums_url) {
+            let parsed = get_text(sums_url)
+                .map(|text| parse_sha256_sums(&text))
+                .unwrap_or_else(|error| {
+                    progress.report(
+                        Stage::Fetch,
+                        format!("Could not read the 64-bit patch's checksums ({error})."),
+                    );
+                    Vec::new()
+                });
+            sums.push((sums_url.clone(), parsed));
+        }
+        if let Some((_, list)) = sums.iter().find(|(url, _)| url == sums_url)
+            && let Some((sha, _)) = list
+                .iter()
+                .find(|(_, name)| *name == release.release.asset_name)
+        {
+            release.release.sha256 = Some(sha.clone());
+        }
+    }
+    Ok(Patch64Catalog::new(
+        releases.into_iter().map(|listed| listed.release).collect(),
+    ))
+}
+
+/// One installer as the API lists it, and where its release's checksums file is.
+#[derive(Debug)]
+struct Listed {
+    release: Patch64Release,
+    sums_url: Option<String>,
+}
+
+/// The installers in a GitHub `releases` answer. A release's `SHA256SUMS.txt` is noted for
+/// reading; the asset's own `digest` stands in meanwhile.
+fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(body).map_err(|error| format!("not JSON: {error}"))?;
+    let list = parsed
+        .as_array()
+        .ok_or_else(|| "not a list of releases".to_owned())?;
+    let mut found = Vec::new();
+    for release in list {
+        if release["draft"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let tag = release["tag_name"].as_str().unwrap_or_default().to_owned();
+        let published = release["published_at"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let prerelease = release["prerelease"].as_bool().unwrap_or(false);
+        let assets = release["assets"].as_array().cloned().unwrap_or_default();
+        let sums_url = assets.iter().find_map(|asset| {
+            (asset["name"].as_str()? == "SHA256SUMS.txt")
+                .then(|| asset["browser_download_url"].as_str().map(str::to_owned))?
+        });
+        for asset in &assets {
+            let Some(name) = asset["name"].as_str() else {
+                continue;
+            };
+            let Some((label, vp_version, std_only)) = parse_asset_name(name) else {
+                continue;
+            };
+            let Some(url) = asset["browser_download_url"].as_str() else {
+                continue;
+            };
+            let digest = asset["digest"]
+                .as_str()
+                .and_then(|digest| digest.strip_prefix("sha256:"))
+                .filter(|hex| is_sha256(hex))
+                .map(str::to_ascii_lowercase);
+            found.push(Listed {
+                release: Patch64Release {
+                    label,
+                    tag: tag.clone(),
+                    vp_release: format!("Release-{vp_version}"),
+                    forty_three_civs: !std_only,
+                    asset_name: name.to_owned(),
+                    asset_url: url.to_owned(),
+                    size: asset["size"].as_u64().unwrap_or(0),
+                    sha256: digest,
+                    published: published.clone(),
+                    prerelease,
+                },
+                sums_url: sums_url.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// `VP64-Patch-<label>[-std-only]-for-VP<x.y.z>.exe` → the label, the Vox Populi version and
+/// whether it is `std-only`.
+fn parse_asset_name(name: &str) -> Option<(String, String, bool)> {
+    let rest = name.strip_prefix("VP64-Patch-")?.strip_suffix(".exe")?;
+    let (head, vp_version) = rest.rsplit_once("-for-VP")?;
+    let (label, std_only) = match head.strip_suffix("-std-only") {
+        Some(label) => (label, true),
+        None => (head, false),
+    };
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    };
+    (plain(label) && plain(vp_version) && vp_version.starts_with(|c: char| c.is_ascii_digit()))
+        .then(|| (label.to_owned(), vp_version.to_owned(), std_only))
+}
+
+/// `<sha256>  <file name>` lines (sha256sum's format; a `*` before the name is binary mode).
+fn parse_sha256_sums(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (sha, name) = line.trim().split_once(char::is_whitespace)?;
+            let name = name.trim_start().trim_start_matches('*');
+            is_sha256(sha).then(|| (sha.to_ascii_lowercase(), name.to_owned()))
+        })
+        .collect()
+}
+
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+// ---- the installer's compiled code ---------------------------------------------------------
+
+/// The setup's compiled Pascal code, as the bytes it holds.
+///
+/// The `inno` crate decodes it as Windows-1252, which maps each of the 256 bytes to one
+/// character, so the bytes come back by the reverse of that map.
+fn compiled_code(installer: &Path) -> Result<Vec<u8>, BoundaryError> {
+    let unreadable = |detail: String| {
+        BoundaryError::new(
+            "The downloaded 64-bit patch could not be read. Try again, or install 32-bit.",
+            detail,
+        )
+    };
+    let inno = inno::Inno::open(installer)
+        .map_err(|error| unreadable(format!("open {}: {error}", installer.display())))?;
+    let text = inno
+        .header()
+        .compiled_code_text()
+        .ok_or_else(|| unreadable(format!("{}: no compiled code", installer.display())))?;
+    Ok(text.chars().map(windows_1252_byte).collect())
+}
+
+/// The byte Windows-1252 (as the WHATWG maps it, every byte to one character) decodes to `c`.
+fn windows_1252_byte(c: char) -> u8 {
+    const HIGH: [(char, u8); 27] = [
+        ('\u{20AC}', 0x80),
+        ('\u{201A}', 0x82),
+        ('\u{0192}', 0x83),
+        ('\u{201E}', 0x84),
+        ('\u{2026}', 0x85),
+        ('\u{2020}', 0x86),
+        ('\u{2021}', 0x87),
+        ('\u{02C6}', 0x88),
+        ('\u{2030}', 0x89),
+        ('\u{0160}', 0x8A),
+        ('\u{2039}', 0x8B),
+        ('\u{0152}', 0x8C),
+        ('\u{017D}', 0x8E),
+        ('\u{2018}', 0x91),
+        ('\u{2019}', 0x92),
+        ('\u{201C}', 0x93),
+        ('\u{201D}', 0x94),
+        ('\u{2022}', 0x95),
+        ('\u{2013}', 0x96),
+        ('\u{2014}', 0x97),
+        ('\u{02DC}', 0x98),
+        ('\u{2122}', 0x99),
+        ('\u{0161}', 0x9A),
+        ('\u{203A}', 0x9B),
+        ('\u{0153}', 0x9C),
+        ('\u{017E}', 0x9E),
+        ('\u{0178}', 0x9F),
+    ];
+    match u8::try_from(u32::from(c)) {
+        Ok(byte) => byte,
+        Err(_) => HIGH
+            .iter()
+            .find(|(high, _)| *high == c)
+            .map_or(b'?', |(_, byte)| *byte),
+    }
+}
+
+/// The text literals of PascalScript bytecode, in the order they appear.
+///
+/// A unicode string constant is its type's number (four bytes), its length in characters (four
+/// bytes) and that many UTF-16LE characters. The type's number is the same for every one in a
+/// script but differs between scripts, so it is found first: the number most often in front
+/// of a long literal-looking run. Then the bytes are walked once, taking each literal whole, so
+/// no false match starts inside a real one.
+fn string_literals(code: &[u8]) -> Vec<String> {
+    let mut tags: Vec<(u32, usize)> = Vec::new();
+    let mut at = 0;
+    while at + 8 <= code.len() {
+        if let Some((text, end)) = literal_at(code, at + 4)
+            && text.chars().count() >= 8
+        {
+            let tag = read_u32(code, at);
+            match tags.iter_mut().find(|(seen, _)| *seen == tag) {
+                Some((_, count)) => *count += 1,
+                None => tags.push((tag, 1)),
+            }
+            at = end;
+            continue;
+        }
+        at += 1;
+    }
+    let Some(&(tag, _)) = tags.iter().max_by_key(|(_, count)| *count) else {
+        return Vec::new();
+    };
+    let mut literals = Vec::new();
+    let mut at = 0;
+    while at + 8 <= code.len() {
+        if read_u32(code, at) == tag
+            && let Some((text, end)) = literal_at(code, at + 4)
+        {
+            literals.push(text);
+            at = end;
+            continue;
+        }
+        at += 1;
+    }
+    literals
+}
+
+/// A length-prefixed UTF-16LE text at `at`, and where it ends: printable characters, tabs and
+/// line ends only.
+fn literal_at(code: &[u8], at: usize) -> Option<(String, usize)> {
+    let length = usize::try_from(read_u32(code, at)).ok()?;
+    if length == 0 || length > 100_000 {
+        return None;
+    }
+    let start = at + 4;
+    let end = start.checked_add(length * 2)?;
+    let bytes = code.get(start..end)?;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let text = String::from_utf16(&units).ok()?;
+    text.chars()
+        .all(|c| matches!(c, '\t' | '\r' | '\n') || (!c.is_control() && c != '\u{FEFF}'))
+        .then_some((text, end))
+}
+
+fn read_u32(code: &[u8], at: usize) -> u32 {
+    code.get(at..at + 4)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The installer's own SHA-256 list of each pack's files: `std|VP64\server.exe|<sha256>`.
+/// Paths come back with forward slashes.
+fn payload_file_lists(literals: &[String]) -> Vec<(String, Vec<(String, String)>)> {
+    let mut lists: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for literal in literals {
+        let mut parts = literal.split('|');
+        let (Some(pack), Some(path), Some(sha), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if !PACKS.iter().any(|(name, _)| *name == pack) || !is_sha256(sha) || path.is_empty() {
+            continue;
+        }
+        let path = path.replace('\\', "/");
+        if path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            continue;
+        }
+        let entry = (path, sha.to_ascii_lowercase());
+        match lists.iter_mut().find(|(name, _)| name == pack) {
+            Some((_, files)) => {
+                if !files.contains(&entry) {
+                    files.push(entry);
+                }
+            }
+            None => lists.push((pack.to_owned(), vec![entry])),
+        }
+    }
+    lists
+}
+
+/// The oldest Visual C++ runtime the patch names: `..., version 14.43.34808 or later`.
+fn runtime_minimum(literals: &[String]) -> Option<String> {
+    literals.iter().find_map(|literal| {
+        let before = literal.find(" or later")?;
+        let version = literal[..before].rsplit(' ').next()?;
+        let numbers: Vec<&str> = version.split('.').collect();
+        (literal.contains("Visual C++")
+            && numbers.len() >= 2
+            && numbers
+                .iter()
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())))
+        .then(|| version.to_owned())
+    })
+}
+
+// ---- the options page's data ---------------------------------------------------------------
+
+/// One option row of the options page's data: `section|key|default|min|max|kind|start|locked|
+/// parent|title[|text]`, and the help literal that follows it.
+#[derive(Debug, Clone)]
+struct OptionRow {
+    section: String,
+    key: String,
+    default: i32,
+    min: i32,
+    max: i32,
+    kind: char,
+    locked: bool,
+    parent: Option<usize>,
+    title: String,
+    text: Option<String>,
+    help: String,
+}
+
+fn parse_option_row(literal: &str) -> Option<OptionRow> {
+    let parts: Vec<&str> = literal.splitn(11, '|').collect();
+    if parts.len() < 10 {
+        return None;
+    }
+    let word = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric());
+    if !word(parts[0]) || !word(parts[1]) {
+        return None;
+    }
+    let number = |text: &str| text.parse::<i32>().ok();
+    let kind = match parts[5] {
+        "B" => 'B',
+        "R" => 'R',
+        "T" => 'T',
+        _ => return None,
+    };
+    let locked = match parts[7] {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let parent = number(parts[8])?;
+    // The starting value (parts[6]) is the page's, overlaid with the player's file; the Core
+    // reads the player's file itself.
+    number(parts[6])?;
+    Some(OptionRow {
+        section: parts[0].to_owned(),
+        key: parts[1].to_owned(),
+        default: number(parts[2])?,
+        min: number(parts[3])?,
+        max: number(parts[4])?,
+        kind,
+        locked,
+        parent: usize::try_from(parent).ok(),
+        title: parts[9].to_owned(),
+        text: parts.get(10).map(|text| (*text).to_owned()),
+        help: String::new(),
+    })
+}
+
+/// The options page's tree, from its data rows: the options with their help, the value lines
+/// of every option with more than two values, and the page's order (`S|section`,
+/// `O|depth|option`). Any inconsistency refuses the whole tree with the reason: a page shown
+/// wrong is worse than none.
+fn option_groups(literals: &[String]) -> Result<Vec<Patch64OptionGroup>, String> {
+    let mut rows: Vec<OptionRow> = Vec::new();
+    let mut last_row_literal = None;
+    for (at, literal) in literals.iter().enumerate() {
+        if let Some(row) = parse_option_row(literal) {
+            let help = literals
+                .get(at + 1)
+                .filter(|next| parse_option_row(next).is_none())
+                .ok_or_else(|| format!("option {} has no help", row.key))?;
+            rows.push(OptionRow {
+                help: help.replace("\r\n", "\n"),
+                ..row
+            });
+            last_row_literal = Some(at + 1);
+        }
+    }
+    let Some(data_start) = last_row_literal else {
+        return Err("no option rows".to_owned());
+    };
+    let count = rows.len();
+
+    // Value lines and the page's order come after the last option and its help.
+    let mut choices: Vec<(usize, Patch64ValueChoice)> = Vec::new();
+    let mut order: Vec<(String, Vec<(u8, usize)>)> = Vec::new();
+    for literal in &literals[data_start + 1..] {
+        if let Some(section) = literal.strip_prefix("S|") {
+            if section.is_empty() || !section.chars().all(|c| c.is_ascii_alphanumeric()) {
+                break;
+            }
+            order.push((section.to_owned(), Vec::new()));
+            continue;
+        }
+        if let Some(item) = literal.strip_prefix("O|") {
+            let (depth, option) = item
+                .split_once('|')
+                .ok_or_else(|| format!("item {literal:?}"))?;
+            let depth: u8 = depth.parse().map_err(|_| format!("item {literal:?}"))?;
+            let option: usize = option.parse().map_err(|_| format!("item {literal:?}"))?;
+            let (_, items) = order
+                .last_mut()
+                .ok_or_else(|| format!("item {literal:?} before any section"))?;
+            items.push((depth, option));
+            continue;
+        }
+        if !order.is_empty() {
+            // The page's order is the end of its data.
+            break;
+        }
+        let mut parts = literal.splitn(4, '|');
+        let (Some(option), Some(low), Some(high), Some(caption)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (Ok(option), Ok(low), Ok(high)) = (
+            option.parse::<usize>(),
+            low.parse::<i32>(),
+            high.parse::<i32>(),
+        ) else {
+            continue;
+        };
+        choices.push((
+            option,
+            Patch64ValueChoice {
+                low,
+                high,
+                caption: caption.to_owned(),
+            },
+        ));
+    }
+    if order.is_empty() {
+        return Err("no page order".to_owned());
+    }
+
+    let mut placed = vec![false; count];
+    let mut groups = Vec::new();
+    for (section, items) in order {
+        let mut options = Vec::new();
+        for (depth, index) in items {
+            let row = rows
+                .get(index)
+                .ok_or_else(|| format!("item names option {index} of {count}"))?;
+            if row.section != section {
+                return Err(format!("{} listed under [{section}]", row.key));
+            }
+            if placed[index] {
+                return Err(format!("{} listed twice", row.key));
+            }
+            placed[index] = true;
+            if row.min > row.max || row.default < row.min || row.default > row.max {
+                return Err(format!(
+                    "{} has default {} outside its range",
+                    row.key, row.default
+                ));
+            }
+            let needs = match row.parent {
+                Some(parent) => Some(
+                    rows.get(parent)
+                        .ok_or_else(|| format!("{} needs option {parent} of {count}", row.key))?
+                        .key
+                        .clone(),
+                ),
+                None => None,
+            };
+            let kind = match row.kind {
+                'B' if row.min == 0 && row.max == 1 => Patch64OptionKind::Switch,
+                'T' if row.min == 0 && row.max == 1 => Patch64OptionKind::Text {
+                    on_text: row.text.clone().unwrap_or_default(),
+                },
+                'R' => {
+                    let mine: Vec<Patch64ValueChoice> = choices
+                        .iter()
+                        .filter(|(option, _)| *option == index)
+                        .map(|(_, choice)| choice.clone())
+                        .collect();
+                    if mine.is_empty() {
+                        return Err(format!("{} has no value lines", row.key));
+                    }
+                    if mine.iter().any(|choice| {
+                        choice.low > choice.high || choice.low < row.min || choice.high > row.max
+                    }) {
+                        return Err(format!("{} has a value line outside its range", row.key));
+                    }
+                    Patch64OptionKind::Choice(mine)
+                }
+                other => {
+                    return Err(format!(
+                        "{} has kind {other} with range {}..{}",
+                        row.key, row.min, row.max
+                    ));
+                }
+            };
+            options.push(Patch64Option {
+                section: row.section.clone(),
+                key: row.key.clone(),
+                title: row.title.clone(),
+                help: row.help.clone(),
+                default: row.default,
+                min: row.min,
+                max: row.max,
+                kind,
+                depth,
+                needs,
+                locked: row.locked,
+            });
+        }
+        groups.push(Patch64OptionGroup { section, options });
+    }
+    if let Some(missing) = placed.iter().position(|placed| !placed) {
+        return Err(format!(
+            "{} is on no section of the page",
+            rows[missing].key
+        ));
+    }
+    Ok(groups)
+}
+
+// ---- the EXE builds ------------------------------------------------------------------------
+
+/// The builds of `vp_exe_build.h`: `B(0, "4390913", 0x546CD0A8u, 0x06519000u, "...")`, each
+/// ready when `VpExeBuildProductReady` names it.
+fn parse_exe_builds(header: &str) -> Vec<KnownExeBuild> {
+    let ready_body = header
+        .find("VpExeBuildProductReady")
+        .and_then(|at| {
+            let rest = &header[at..];
+            let open = rest.find('{')?;
+            let close = rest[open..].find('}')?;
+            Some(&rest[open..open + close])
+        })
+        .unwrap_or("");
+    let mut builds = Vec::new();
+    for line in header.lines() {
+        let line = line.trim().trim_end_matches('\\').trim();
+        let Some(inside) = line
+            .strip_prefix("B(")
+            .and_then(|rest| rest.rsplit_once(')'))
+            .map(|(inside, _)| inside)
+        else {
+            continue;
+        };
+        let fields: Vec<&str> = inside.splitn(5, ',').map(str::trim).collect();
+        let [_, build, stamp, size, _] = fields.as_slice() else {
+            continue;
+        };
+        let steam_build = build.trim_matches('"');
+        let (Some(stamp), Some(size)) = (hex_u32(stamp), hex_u32(size)) else {
+            continue;
+        };
+        if steam_build.is_empty() || !steam_build.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        builds.push(KnownExeBuild {
+            steam_build: steam_build.to_owned(),
+            time_date_stamp: stamp,
+            size_of_image: size,
+            ready: ready_body.contains(&format!("kVpExeBuild{steam_build}")),
+        });
+    }
+    builds
+}
+
+/// `0x546CD0A8u` → its value.
+fn hex_u32(text: &str) -> Option<u32> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))?
+        .trim_end_matches(['u', 'U']);
+    u32::from_str_radix(digits, 16).ok()
+}
+
+// ---- unpacking and the packs ---------------------------------------------------------------
+
+/// Whether `packs` came whole from the installer hashing to `sha`.
+fn unpacked_from(packs: &Path, sha: &str) -> bool {
+    fs::read_to_string(packs.join(UNPACKED_MARKER)).is_ok_and(|text| text.trim() == sha)
+}
+
+/// Every listed file of every pack is there and hashes to what the installer lists.
+fn verify_packs(packs: &Path, lists: &[(String, Vec<(String, String)>)]) -> Result<(), String> {
+    for (pack, files) in lists {
+        for (path, sha) in files {
+            let full = packs.join(pack).join(path);
+            let actual =
+                sha256_of_file(&full).map_err(|error| format!("{}: {error}", full.display()))?;
+            if actual != *sha {
+                return Err(format!(
+                    "{}: SHA-256 {actual}, listed {sha}",
+                    full.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Extract both packs into a fresh folder beside `packs`, check every file against the
+/// installer's list, then put the folder in `packs`' place: a half unpack is never used.
+fn unpack(
+    installer: &Path,
+    folder: &Path,
+    packs: &Path,
+    lists: &[(String, Vec<(String, String)>)],
+    installer_sha: &str,
+) -> Result<(), BoundaryError> {
+    let failed = |detail: String| {
+        BoundaryError::new(
+            "The 64-bit patch could not be unpacked. Try again, or install 32-bit.",
+            detail,
+        )
+    };
+    let staging = folder.join("packs.unpacking");
+    if staging.exists() {
+        fs::remove_dir_all(&staging)
+            .map_err(|error| cache_unwritable(format!("remove {}: {error}", staging.display())))?;
+    }
+    let mut inno = inno::Inno::open(installer)
+        .map_err(|error| failed(format!("open {}: {error}", installer.display())))?;
+    let mut files = inno.streaming_files(|entry| {
+        entry
+            .file()
+            .normalized_destination()
+            .is_some_and(|destination| pack_path(&destination).is_some())
+    });
+    while let Some(next) = files.next() {
+        let (entry, mut reader) =
+            next.map_err(|error| failed(format!("read {}: {error}", installer.display())))?;
+        let Some((pack, path)) = entry
+            .file()
+            .normalized_destination()
+            .as_deref()
+            .and_then(pack_path)
+        else {
+            continue;
+        };
+        let target = staging.join(&pack).join(&path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                cache_unwritable(format!("create {}: {error}", parent.display()))
+            })?;
+        }
+        let mut out = fs::File::create(&target)
+            .map_err(|error| cache_unwritable(format!("create {}: {error}", target.display())))?;
+        io::copy(&mut reader, &mut out)
+            .map_err(|error| failed(format!("extract {pack}/{path}: {error}")))?;
+        out.sync_all()
+            .map_err(|error| cache_unwritable(format!("flush {}: {error}", target.display())))?;
+    }
+    drop(files);
+    verify_packs(&staging, lists).map_err(|detail| {
+        let _ = fs::remove_dir_all(&staging);
+        BoundaryError::new(
+            "The 64-bit patch's files are not the ones its installer lists, so it was not used. \
+             Try again, or pick another release of it.",
+            detail,
+        )
+    })?;
+    fs::write(staging.join(UNPACKED_MARKER), format!("{installer_sha}\n"))
+        .map_err(|error| cache_unwritable(format!("write marker: {error}")))?;
+    if packs.exists() {
+        fs::remove_dir_all(packs)
+            .map_err(|error| cache_unwritable(format!("remove {}: {error}", packs.display())))?;
+    }
+    fs::rename(&staging, packs).map_err(|error| {
+        cache_unwritable(format!(
+            "rename {} to {}: {error}",
+            staging.display(),
+            packs.display()
+        ))
+    })
+}
+
+/// `payload/std/VP64/server.exe` (the installer's `{tmp}\payload\std\VP64\server.exe`) → the
+/// pack and the path inside it. Anything else, or a path that climbs, is no pack's.
+fn pack_path(destination: &str) -> Option<(String, String)> {
+    let rest = destination
+        .strip_prefix("tmp/")
+        .unwrap_or(destination)
+        .strip_prefix("payload/")?;
+    let (pack, path) = rest.split_once('/')?;
+    if !PACKS.iter().any(|(name, _)| *name == pack)
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    Some((pack.to_owned(), path.to_owned()))
+}
+
+/// One unpacked pack, with what its manifest and option set say.
+fn read_pack(
+    root: &Path,
+    forty_three_civs: bool,
+    files: Vec<(String, String)>,
+) -> Result<Patch64Pack, BoundaryError> {
+    let manifest_path = root.join("VP64").join("manifest.json");
+    let unusable = |detail: String| {
+        BoundaryError::new(
+            "The 64-bit patch's pack has no usable manifest, so it was not used. Pick another \
+             release of it, or 32-bit.",
+            detail,
+        )
+    };
+    let manifest = fs::read_to_string(&manifest_path)
+        .map_err(|error| unusable(format!("read {}: {error}", manifest_path.display())))?;
+    let accepted_dlls = accepted_dlls(&manifest)
+        .map_err(|detail| unusable(format!("{}: {detail}", manifest_path.display())))?;
+    let release_options = fs::read_to_string(root.join("VP64").join("release-options.txt"))
+        .map(|text| parse_release_options(&text))
+        .unwrap_or_default();
+    Ok(Patch64Pack {
+        forty_three_civs,
+        root: root.to_path_buf(),
+        accepted_dlls,
+        files,
+        release_options,
+    })
+}
+
+/// The manifest's `x86_dlls[].sha256`, lowercase.
+fn accepted_dlls(manifest: &str) -> Result<Vec<String>, String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(manifest).map_err(|error| format!("not JSON: {error}"))?;
+    if parsed["format"].as_u64() != Some(1) {
+        return Err(format!("manifest format {}", parsed["format"]));
+    }
+    let dlls: Vec<String> = parsed["x86_dlls"]
+        .as_array()
+        .ok_or_else(|| "no x86_dlls".to_owned())?
+        .iter()
+        .filter_map(|dll| dll["sha256"].as_str())
+        .filter(|sha| is_sha256(sha))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if dlls.is_empty() {
+        return Err("x86_dlls names no DLL".to_owned());
+    }
+    Ok(dlls)
+}
+
+/// `Section<TAB>Key<TAB>Value` lines; `#` starts a comment line.
+fn parse_release_options(text: &str) -> Vec<OptionSetting> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_end_matches('\r');
+            if line.trim_start().starts_with('#') {
+                return None;
+            }
+            let mut parts = line.split('\t');
+            let (Some(section), Some(key), Some(value), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return None;
+            };
+            Some(OptionSetting {
+                section: section.trim().to_owned(),
+                key: key.trim().to_owned(),
+                value: value.trim().parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+// ---- the network and the cache ---------------------------------------------------------------
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(RESPONSE_TIMEOUT))
+            .timeout_recv_body(Some(BODY_TIMEOUT))
+            .build(),
+    )
+}
+
+/// A small text over HTTPS.
+fn get_text(url: &str) -> Result<String, String> {
+    let mut response = agent()
+        .get(url)
+        // GitHub's API refuses requests without a User-Agent.
+        .header("User-Agent", "civ5vp-installer")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|error| error.to_string())?;
+    response
+        .body_mut()
+        .read_to_string()
+        .map_err(|error| error.to_string())
+}
+
+/// Download `url` into `path`, hashing as it arrives; `length` is what GitHub states, 0 when
+/// it stated none. Returns the SHA-256, hex.
+fn download(url: &str, path: &Path, length: u64) -> Result<String, String> {
+    let mut response = agent()
+        .get(url)
+        .header("User-Agent", "civ5vp-installer")
+        .call()
+        .map_err(|error| error.to_string())?;
+    let mut body = response.body_mut().as_reader();
+    let mut file =
+        fs::File::create(path).map_err(|error| format!("create {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut received = 0_u64;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = match body.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("after {received} bytes: {error}")),
+        };
+        received += read as u64;
+        if length > 0 && received > length {
+            return Err(format!("more than the stated {length} bytes"));
+        }
+        hasher.update(&buffer[..read]);
+        file.write_all(&buffer[..read])
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
+    }
+    if length > 0 && received != length {
+        return Err(format!("{received} bytes, expected {length}"));
+    }
+    file.sync_all()
+        .map_err(|error| format!("flush {}: {error}", path.display()))?;
+    Ok(hex(&hasher.finalize()))
+}
+
+/// The SHA-256 of a kept installer that is still the release's file; `None` means download.
+fn verified_copy(path: &Path, release: &Patch64Release) -> Option<String> {
+    let length = fs::metadata(path).ok()?.len();
+    if release.size > 0 && length != release.size {
+        return None;
+    }
+    let sha = sha256_of_file(path).ok()?;
+    match &release.sha256 {
+        Some(expected) if !sha.eq_ignore_ascii_case(expected) => None,
+        _ => Some(sha),
+    }
+}
+
+fn sha256_of_file(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 256 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buffer[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `0.1b5h2-5.5`: the folder of one installer in the cache.
+fn cache_folder_name(release: &Patch64Release) -> String {
+    let vp = release
+        .vp_release
+        .strip_prefix("Release-")
+        .unwrap_or(&release.vp_release);
+    let std_only = if release.forty_three_civs {
+        ""
+    } else {
+        "-std-only"
+    };
+    safe_file_name(&format!("{}{std_only}-{vp}", release.label))
+}
+
+/// A file name made only of characters every file system takes.
+fn safe_file_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn cache_unwritable(detail: String) -> BoundaryError {
+    BoundaryError::new(
+        "Could not write the 64-bit patch into the installer's own data folder. Check that the \
+         disk is not full.",
+        detail,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    /// PascalScript bytes holding `texts` as unicode constants of type `tag`, with noise
+    /// between them as compiled code has.
+    fn bytecode(tag: u32, texts: &[&str]) -> Vec<u8> {
+        let mut code = b"IFPS\x17\x00\x00\x00".to_vec();
+        for (at, text) in texts.iter().enumerate() {
+            code.extend_from_slice(&[0x60, 0x01, at as u8, 0x00]);
+            code.extend_from_slice(&tag.to_le_bytes());
+            let units: Vec<u16> = text.encode_utf16().collect();
+            code.extend_from_slice(&(units.len() as u32).to_le_bytes());
+            for unit in units {
+                code.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+        code
+    }
+
+    #[test]
+    fn the_literal_scanner_finds_short_and_long_texts_in_order() {
+        let texts = [
+            "std|VP64\\server.exe|3f53537cc636829591a8ffe16c87e7f7c2f75c0ba7e25d3bab515e5eb94943a2",
+            "O|1|0",
+            "S|Renderer",
+            "a help text\r\nwith two lines, and ünïcode",
+            "x",
+        ];
+        assert_eq!(string_literals(&bytecode(0x14, &texts)), texts);
+        assert_eq!(string_literals(&bytecode(0x2b, &texts)), texts);
+    }
+
+    #[test]
+    fn windows_1252_gives_every_byte_back() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let (decoded, _, _) = encoding_rs::WINDOWS_1252.decode(&bytes);
+        let back: Vec<u8> = decoded.chars().map(windows_1252_byte).collect();
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn asset_names_give_the_label_the_vox_populi_version_and_the_packs() {
+        assert_eq!(
+            parse_asset_name("VP64-Patch-0.1b5h2-for-VP5.5.exe"),
+            Some(("0.1b5h2".to_owned(), "5.5".to_owned(), false))
+        );
+        assert_eq!(
+            parse_asset_name("VP64-Patch-0.1b5-std-only-for-VP5.4.8.exe"),
+            Some(("0.1b5".to_owned(), "5.4.8".to_owned(), true))
+        );
+        assert_eq!(parse_asset_name("SHA256SUMS.txt"), None);
+        assert_eq!(parse_asset_name("VP64-Patch-0.1-for-VP.exe"), None);
+    }
+
+    #[test]
+    fn a_releases_answer_lists_every_installer_skipping_drafts() {
+        let body = r#"[
+          {"tag_name":"0.1b5h2","draft":false,"prerelease":false,"published_at":"2026-11-29T06:35:59Z",
+           "assets":[
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://x/sums","size":99},
+             {"name":"VP64-Patch-0.1b5h2-for-VP5.5.exe","browser_download_url":"https://x/a.exe","size":19624629,
+              "digest":"sha256:366EDEC2818B2B21E60232F9F13415C7A90641415356E3255491EE20073A1AEE"}]},
+          {"tag_name":"VP64-0.1b5","draft":false,"prerelease":true,"published_at":"2026-11-28T01:54:37Z",
+           "assets":[
+             {"name":"VP64-Patch-0.1b5-for-VP5.5.exe","browser_download_url":"https://x/b.exe","size":5},
+             {"name":"VP64-Patch-0.1b5-std-only-for-VP5.4.8.exe","browser_download_url":"https://x/c.exe","size":6}]},
+          {"tag_name":"draft","draft":true,"published_at":"2026-11-30T00:00:00Z",
+           "assets":[{"name":"VP64-Patch-9-for-VP9.exe","browser_download_url":"https://x/d.exe","size":1}]}
+        ]"#;
+        let listed = parse_releases(body).unwrap();
+        assert_eq!(listed.len(), 3);
+        let newest = &listed[0];
+        assert_eq!(newest.release.label, "0.1b5h2");
+        assert_eq!(newest.release.vp_release, "Release-5.5");
+        assert!(newest.release.forty_three_civs);
+        assert_eq!(
+            newest.release.sha256.as_deref(),
+            Some("366edec2818b2b21e60232f9f13415c7a90641415356e3255491ee20073a1aee")
+        );
+        assert_eq!(newest.sums_url.as_deref(), Some("https://x/sums"));
+        assert_eq!(listed[2].release.vp_release, "Release-5.4.8");
+        assert!(!listed[2].release.forty_three_civs);
+        assert!(listed[2].release.prerelease);
+        assert_eq!(listed[2].sums_url, None);
+    }
+
+    #[test]
+    fn sha256_sums_lines_are_read() {
+        let sums = parse_sha256_sums(
+            "366edec2818b2b21e60232f9f13415c7a90641415356e3255491ee20073a1aee  VP64-Patch-0.1b5h2-for-VP5.5.exe\n\
+             not a line\n",
+        );
+        assert_eq!(
+            sums,
+            [(
+                "366edec2818b2b21e60232f9f13415c7a90641415356e3255491ee20073a1aee".to_owned(),
+                "VP64-Patch-0.1b5h2-for-VP5.5.exe".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn the_payload_lists_take_only_the_two_packs_lines() {
+        let sha = "f80d7590729a2248f461b9c0aee3dbbc42019cd04cdda8ccc280ea67d63b411e";
+        let literals: Vec<String> = [
+            format!("std|vpproxy.ini|{sha}"),
+            format!("m43|VP64\\server.exe|{sha}"),
+            format!("{sha}|Release-5.5|22|https://example"),
+            format!("std|..\\evil|{sha}"),
+            format!("other|x|{sha}"),
+        ]
+        .into();
+        let lists = payload_file_lists(&literals);
+        assert_eq!(
+            lists,
+            [
+                (
+                    "std".to_owned(),
+                    vec![("vpproxy.ini".to_owned(), sha.to_owned())]
+                ),
+                (
+                    "m43".to_owned(),
+                    vec![("VP64/server.exe".to_owned(), sha.to_owned())]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_runtime_minimum_is_the_version_the_refusal_names() {
+        let literals = [
+            "14.43.34808 (test mode)".to_owned(),
+            "The patch needs the Microsoft Visual C++ 2015-2022 x64 runtime, version 14.43.34808 or later".to_owned(),
+        ];
+        assert_eq!(runtime_minimum(&literals).as_deref(), Some("14.43.34808"));
+        assert_eq!(runtime_minimum(&literals[..1]), None);
+    }
+
+    fn options_literals() -> Vec<String> {
+        [
+            "Renderer|BakedTileCameraRadius|-1|-1|128|R|-1|0|-1|How much of the map's terrain stays baked",
+            "How much is baked.\r\n  -1 = all (default).",
+            "Renderer|ServerRenderer|0|0|1|B|1|1|-1|Server draws the map's terrain",
+            "Whether the server draws.",
+            "Renderer|ServerUnits|0|0|1|B|1|0|1|Server draws the units",
+            "Whether the server draws units.",
+            "Shell|WindowTitlePrefix|1|0|1|T|1|0|-1|Show [VP64] in the window title|[VP64] ",
+            "Text put in front of the title.",
+            "0|-1|-1|-1 = all (default)",
+            "0|0|128|0 to 128 = rings",
+            "S|Renderer",
+            "O|1|0",
+            "O|1|1",
+            "O|2|2",
+            "S|Shell",
+            "O|1|3",
+            "P64: ",
+        ]
+        .iter()
+        .map(|text| (*text).to_owned())
+        .collect()
+    }
+
+    #[test]
+    fn the_options_tree_is_read_from_the_page_data() {
+        let groups = option_groups(&options_literals()).unwrap();
+        assert_eq!(groups.len(), 2);
+        let renderer = &groups[0];
+        assert_eq!(renderer.section, "Renderer");
+        let keys: Vec<&str> = renderer.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["BakedTileCameraRadius", "ServerRenderer", "ServerUnits"]
+        );
+        let baked = &renderer.options[0];
+        assert_eq!(baked.default, -1);
+        assert_eq!(baked.help, "How much is baked.\n  -1 = all (default).");
+        let Patch64OptionKind::Choice(choices) = &baked.kind else {
+            panic!("{:?}", baked.kind)
+        };
+        assert_eq!(choices.len(), 2);
+        assert_eq!((choices[1].low, choices[1].high), (0, 128));
+        assert!(renderer.options[1].locked);
+        assert_eq!(renderer.options[2].needs.as_deref(), Some("ServerRenderer"));
+        assert_eq!(renderer.options[2].depth, 2);
+        assert_eq!(
+            groups[1].options[0].kind,
+            Patch64OptionKind::Text {
+                on_text: "[VP64] ".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn an_inconsistent_page_gives_no_tree() {
+        let mut literals = options_literals();
+        literals.retain(|text| text != "O|1|3");
+        assert!(option_groups(&literals).is_err(), "an option on no section");
+        let mut literals = options_literals();
+        literals.retain(|text| !text.starts_with("0|"));
+        assert!(option_groups(&literals).is_err(), "a choice without values");
+    }
+
+    #[test]
+    fn the_exe_builds_and_which_are_ready_are_read_from_the_header() {
+        let header = r#"
+#define VPEXE_KNOWN_BUILDS(B) \
+	B(0, "4390913",  0x546CD0A8u, 0x06519000u, "Steam build 4390913 (2014-11-19 EXE, with CEG)") \
+	B(1, "26577625", 0x6AF3837Du, 0x063A2000u, "Steam build 26577625 (Firaxis' 2026-11-19 update, no CEG)")
+inline bool VpExeBuildProductReady(int id)
+{
+	return id == kVpExeBuild26577625;
+}
+"#;
+        let builds = parse_exe_builds(header);
+        assert_eq!(builds.len(), 2);
+        assert_eq!(builds[1].steam_build, "26577625");
+        assert_eq!(builds[1].time_date_stamp, 0x6AF3_837D);
+        assert_eq!(builds[1].size_of_image, 0x063A_2000);
+        assert!(builds[1].ready);
+        assert!(!builds[0].ready);
+    }
+
+    #[test]
+    fn a_manifest_names_the_dlls_its_pack_is_for() {
+        let manifest = r#"{"format":1,"x86_dlls":[{"sha256":"FD2FC01F337DF5F0F3B0AD839E6CF270D229CB1A3062A7BD22370216052715E7","origin":"x"}]}"#;
+        assert_eq!(
+            accepted_dlls(manifest).unwrap(),
+            ["fd2fc01f337df5f0f3b0ad839e6cf270d229cb1a3062a7bd22370216052715e7"]
+        );
+        assert!(accepted_dlls(r#"{"format":2,"x86_dlls":[]}"#).is_err());
+    }
+
+    #[test]
+    fn the_release_option_set_is_read() {
+        let set = parse_release_options(
+            "# The option set of this release\nPerformance\tAiDrainUnordered\t1\r\nRenderer\tServerArc\t0\n",
+        );
+        assert_eq!(set.len(), 2);
+        assert_eq!(set[0].key, "AiDrainUnordered");
+        assert_eq!(set[1].value, 0);
+    }
+
+    #[test]
+    fn only_paths_inside_a_pack_are_extracted() {
+        assert_eq!(
+            pack_path("tmp/payload/std/VP64/server.exe"),
+            Some(("std".to_owned(), "VP64/server.exe".to_owned()))
+        );
+        assert_eq!(
+            pack_path("payload/m43/vpproxy.ini").map(|p| p.0),
+            Some("m43".to_owned())
+        );
+        assert_eq!(pack_path("payload/std/../x"), None);
+        assert_eq!(pack_path("app/readme.txt"), None);
+    }
+}

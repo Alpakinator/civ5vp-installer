@@ -8,7 +8,7 @@
 
 use crate::configuration::Version;
 
-const RELEASE_PREFIX: &str = "Release-";
+pub(crate) const RELEASE_PREFIX: &str = "Release-";
 
 /// Releases whose DLL is in no commit, and which are not listed for that reason (ADR-0016).
 ///
