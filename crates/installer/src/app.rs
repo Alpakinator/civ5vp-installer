@@ -1102,25 +1102,25 @@ impl InstallerApp {
                 );
             });
         });
+        // Through the Mods menu needs no words; a modpack's difference does.
         let says = match self.install_mode {
-            InstallMode::Mods => {
-                "Each mod stays its own: the game starts with them ticked in its Mods menu - \
-                 open Mods and press Next."
-            }
-            InstallMode::Modpack if forced => {
+            InstallMode::Mods => None,
+            InstallMode::Modpack if forced => Some(
                 "Your own mods, built into one package the game loads by itself - only a \
-                 modpack can hold them without Vox Populi."
-            }
-            InstallMode::Modpack => {
+                 modpack can hold them without Vox Populi.",
+            ),
+            InstallMode::Modpack => Some(
                 "Built into one package the game loads by itself: no Mods menu, works in \
-                 multiplayer, ready to share. Your MODS folder stays as it is."
-            }
+                 multiplayer, ready to share. Your MODS folder stays as it is.",
+            ),
         };
-        ui.label(
-            egui::RichText::new(says)
-                .small()
-                .color(theme::PARCHMENT_DIM),
-        );
+        if let Some(says) = says {
+            ui.label(
+                egui::RichText::new(says)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+        }
         let changed = self.install_mode != before;
         if changed {
             // The button and the list below follow the choice: draw them again now.
@@ -1551,7 +1551,7 @@ impl InstallerApp {
         let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
             .on_hover_text(
                 "Replaces Brave New World's main menu theme with silence. Only that one \
-                 theme, which is the one Vox Populi reaches. Your original file is saved, \
+                 theme, which is the one that plays with Vox Populi. Your original file is saved, \
                  and put back if you clear this box or uninstall.",
             );
         if theme.changed() {

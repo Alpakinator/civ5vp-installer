@@ -406,7 +406,7 @@ fn the_unofficial_versions_list_and_install_for_real() {
 ///
 /// The whole change rests on claims about how upstream works - that the Release commit is the
 /// commit that refreshes the checked-in DLLs, and that a Release which did not refresh them
-/// carries an earlier Release's DLL only when no game code changed in between. Only this test
+/// carries an earlier Release's DLL only when none of the DLL's source code changed in between. Only this test
 /// can hold those claims against the real repository. The historical cases are fixed facts,
 /// so they cannot drift with whatever upstream did this week:
 ///

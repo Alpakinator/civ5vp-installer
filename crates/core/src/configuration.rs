@@ -236,7 +236,7 @@ pub enum OpeningMovie {
     VoxPopuli,
 }
 
-/// Whether the 64-bit patch goes in over Vox Populi (ADR-0022): Vox Populi's game DLL then runs
+/// Whether the 64-bit patch goes in over Vox Populi (ADR-0022): the mod's game DLL then runs
 /// in a separate 64-bit program, so a long game no longer runs the 32-bit game out of memory.
 ///
 /// The default is the patch, and the newest one: that is what nearly every player should
@@ -245,7 +245,7 @@ pub enum OpeningMovie {
 /// none, the page offers 32-bit only and says why ([`crate::Core::patch64_offer`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Patch64Choice {
-    /// Vox Populi's own 32-bit DLL runs the game, as without the patch.
+    /// The mod's game DLL runs inside Civilization V's 32-bit EXE, as without the patch.
     ThirtyTwoBit,
     /// The 64-bit patch over it. `release` is the patch's own version (`0.1b5h2`); empty
     /// means the newest one made for the Version installed.

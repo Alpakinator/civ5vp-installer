@@ -1278,6 +1278,77 @@ pub fn choice_value<T: PartialEq>(
     chosen: T,
     label: &str,
 ) -> egui::Response {
+    choice_value_with(ui, current, chosen, label, None)
+}
+
+/// A picture a choice button can carry before its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceIcon {
+    /// The 64-bit patch's logo.
+    Patch64,
+    /// The Community Patch badge the Vox Populi release installers have always worn.
+    CommunityPatchInstaller,
+}
+
+impl ChoiceIcon {
+    fn png(self) -> &'static [u8] {
+        match self {
+            Self::Patch64 => include_bytes!("../../../assets/icon/VP64_logo.png"),
+            Self::CommunityPatchInstaller => {
+                include_bytes!("../../../assets/icon/CP_installer.png")
+            }
+        }
+    }
+
+    /// How much of the picture's width the ring's hole shows, from its centre: the
+    /// Community Patch badge's round medallion without the bars across it; the 64-bit logo's
+    /// hexagon, its letters as large as the hole allows.
+    fn medallion(self) -> f32 {
+        match self {
+            Self::Patch64 => 0.86,
+            Self::CommunityPatchInstaller => 0.7,
+        }
+    }
+
+    /// Decoded once, then kept on the context. `None` for a picture that would not decode -
+    /// the button then carries its words alone.
+    fn texture(self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        let id = egui::Id::new(("civ5vp-choice-icon", self as u8));
+        if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+            return Some(texture);
+        }
+        let picture = image::load_from_memory_with_format(self.png(), image::ImageFormat::Png)
+            .ok()?
+            .into_rgba8();
+        let size = [picture.width() as usize, picture.height() as usize];
+        let texture = ctx.load_texture(
+            format!("choice-icon-{}", self as u8),
+            egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw()),
+            egui::TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..egui::TextureOptions::LINEAR
+            },
+        );
+        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+        Some(texture)
+    }
+}
+
+/// The ring a choice's picture sits in, in points: the game's round icon frame, as the
+/// dropdown's emblems wear it, a little smaller to sit inside a choice button.
+const CHOICE_ICON_RING: f32 = 34.0;
+
+/// A choice button carrying a picture: tall enough for its ring.
+const CHOICE_ICON_HEIGHT: f32 = 38.0;
+
+/// [`choice_value`], with `icon` before the words.
+pub fn choice_value_with<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    chosen: T,
+    label: &str,
+    icon: Option<ChoiceIcon>,
+) -> egui::Response {
     let selected = *current == chosen;
     let enabled = ui.is_enabled();
     // A choice that cannot be changed still shows which it is: its gold, quieter.
@@ -1288,11 +1359,28 @@ pub fn choice_value<T: PartialEq>(
         (true, false) => theme::PARCHMENT_BRIGHT,
     };
     let ground = plate(ui);
+    let text = egui::RichText::new(label).color(ink);
+    let picture = icon.and_then(|icon| Some((icon, icon.texture(ui.ctx())?)));
+    // The button keeps a ring's room before its words; the ring is painted over it below,
+    // once the button's ground is down.
+    let button = match &picture {
+        Some((_, texture)) => egui::Button::image_and_text(
+            egui::Image::new((texture.id(), egui::Vec2::splat(CHOICE_ICON_RING)))
+                .tint(Color32::TRANSPARENT),
+            text,
+        ),
+        None => egui::Button::new(text),
+    };
+    let height = if picture.is_some() {
+        CHOICE_ICON_HEIGHT
+    } else {
+        CHOICE_HEIGHT
+    };
     let mut response = ui.add(
-        egui::Button::new(egui::RichText::new(label).color(ink))
+        button
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
-            .min_size(vec2(0.0, CHOICE_HEIGHT)),
+            .min_size(vec2(0.0, height)),
     );
     let tones = tones_for(&response);
     let fill = if !enabled {
@@ -1304,6 +1392,22 @@ pub fn choice_value<T: PartialEq>(
     };
     ui.painter()
         .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
+    if let Some((icon, texture)) = &picture {
+        let padding = ui.spacing().button_padding.x;
+        let ring = Rect::from_center_size(
+            pos2(
+                response.rect.left() + padding + CHOICE_ICON_RING / 2.0,
+                response.rect.center().y,
+            ),
+            egui::Vec2::splat(CHOICE_ICON_RING),
+        );
+        let brightness = match (enabled, selected || tones != Tones::PANEL) {
+            (false, _) => 0.45,
+            (true, true) => RING_ACTIVE,
+            (true, false) => RING_QUIET,
+        };
+        picture_emblem(ui, ring, brightness, texture.id(), icon.medallion());
+    }
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
     });
@@ -1911,6 +2015,71 @@ fn emblem(ui: &egui::Ui, ring: Rect, brightness: f32, lines: &[&str]) {
         painter.add(drawn_glass(hole_centre, hole, pixel));
     }
     engrave(ui, hole_centre, hole, lines);
+}
+
+/// [`emblem`] with a picture in the hole instead of words: the middle `share` of the
+/// picture's width, as a disc filling the hole. Drawn `brightness` bright, the frame and the
+/// picture alike.
+fn picture_emblem(
+    ui: &egui::Ui,
+    ring: Rect,
+    brightness: f32,
+    picture: egui::TextureId,
+    share: f32,
+) {
+    emblem(ui, ring, brightness, &[]);
+    let k = ring.width() / (2.0 * RING_RADIUS);
+    let hole_centre = ring.center() + (HOLE_CENTRE - RING_CENTRE) * k;
+    let hole = HOLE_RADIUS * k;
+    let shade = Color32::from_gray((255.0 * brightness.clamp(0.0, 1.0)).round() as u8);
+    ui.painter().add(picture_disc(
+        picture,
+        hole_centre,
+        hole,
+        share,
+        pixel_of(ui),
+        shade,
+    ));
+}
+
+/// The middle `share` of `picture`'s width, as a disc laid over a hole of `radius` at `centre`, feathered half a
+/// pixel either side of the edge, as [`glass_disc`] lays the glass.
+fn picture_disc(
+    texture: egui::TextureId,
+    centre: Pos2,
+    radius: f32,
+    share: f32,
+    pixel: f32,
+    shade: Color32,
+) -> Shape {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let uv = |offset: egui::Vec2| pos2(0.5, 0.5) + offset * share / (2.0 * radius);
+    let vertex = |offset: egui::Vec2, color: Color32| egui::epaint::Vertex {
+        pos: centre + offset,
+        uv: uv(offset),
+        color,
+    };
+    mesh.vertices.push(vertex(egui::Vec2::ZERO, shade));
+    let around = 72;
+    for step in 0..around {
+        let angle = std::f32::consts::TAU * step as f32 / around as f32;
+        let direction = vec2(angle.cos(), angle.sin());
+        mesh.vertices
+            .push(vertex(direction * (radius - pixel / 2.0), shade));
+        mesh.vertices.push(vertex(
+            direction * (radius + pixel / 2.0),
+            Color32::TRANSPARENT,
+        ));
+    }
+    for step in 0..around {
+        let next = (step + 1) % around;
+        let (inner, outer) = (1 + 2 * step, 2 + 2 * step);
+        let (inner_next, outer_next) = (1 + 2 * next, 2 + 2 * next);
+        mesh.add_triangle(0, inner, inner_next);
+        mesh.add_triangle(inner, outer, outer_next);
+        mesh.add_triangle(inner, outer_next, inner_next);
+    }
+    Shape::mesh(mesh)
 }
 
 /// The bare button's glass laid in a hole of `radius` at `centre`: its glass out to

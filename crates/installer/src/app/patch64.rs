@@ -110,7 +110,7 @@ impl InstallerApp {
             .patch64_offer(&configuration, self.patch64_lookup())
     }
 
-    /// The card's second choice: the 64-bit patch, or Vox Populi's own 32-bit game - two
+    /// The card's second choice: the 64-bit patch, or the mod's DLL inside the game's 32-bit EXE - two
     /// buttons as "Through the Mods menu" and "As a modpack" are, said in a line under them.
     pub(super) fn bitness_choice(&mut self, ui: &mut egui::Ui) -> bool {
         let offer = self.patch64_offer_here();
@@ -121,22 +121,35 @@ impl InstallerApp {
         let mut shown = shown_before;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!not_offered, |ui| {
-                deco::choice_value(ui, &mut shown, true, SIXTY_FOUR_BIT_CHOICE);
+                deco::choice_value_with(
+                    ui,
+                    &mut shown,
+                    true,
+                    SIXTY_FOUR_BIT_CHOICE,
+                    Some(deco::ChoiceIcon::Patch64),
+                );
             });
             ui.add_space(6.0);
-            deco::choice_value(ui, &mut shown, false, THIRTY_TWO_BIT_CHOICE);
+            deco::choice_value_with(
+                ui,
+                &mut shown,
+                false,
+                THIRTY_TWO_BIT_CHOICE,
+                Some(deco::ChoiceIcon::CommunityPatchInstaller),
+            );
         });
         // The same words while the lookup runs as once it lands: the card must not change
         // height under the pointer a moment after it is drawn. Which patch goes in is said
         // under More options, and by the line on what is installed.
         let says = match (&offer, shown) {
             (Patch64Offer::NotOffered(reason), _) => format!("32-bit: {reason}"),
-            (_, true) => "Vox Populi's game runs in its own 64-bit program, so long games no \
-                          longer run out of memory and AI turns are faster. Saves load with or \
-                          without it."
+            (_, true) => "The patch runs the mod's game DLL in a separate 64-bit program beside \
+                          Civilization V, so long games no longer run out of memory and AI turns \
+                          are faster. Saves load with or without it."
                 .to_owned(),
             (_, false) => {
-                "Vox Populi's own 32-bit game, as without the patch. Saves load either way."
+                "The mod's game DLL runs inside Civilization V, which is 32-bit, as it always \
+                 has. Saves load either way."
                     .to_owned()
             }
         };

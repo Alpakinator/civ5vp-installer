@@ -1784,9 +1784,11 @@ fn cancelling_the_browser_leaves_the_folder_as_it_was() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
 
+    // Pressed as a screen reader presses it: with More options open, the Documents row sits
+    // below the fold of the design-minimum window.
     harness
         .get_by_label("Choose the Civilization 5 Documents folder")
-        .click();
+        .click_accesskit();
     harness.step();
     harness.step();
     wait_for_label(&mut harness, "Cancel");
@@ -1825,9 +1827,11 @@ fn browsing_from_a_path_that_is_gone_fills_in_what_detection_found() {
     );
     harness.step();
 
+    // Pressed as a screen reader presses it: with More options open, the Documents row sits
+    // below the fold of the design-minimum window.
     harness
         .get_by_label("Choose the Civilization 5 Documents folder")
-        .click();
+        .click_accesskit();
     harness.step();
     harness.step();
 
@@ -2218,7 +2222,7 @@ fn an_install_ticks_what_it_installed() {
 fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "its own 64-bit program");
+    wait_for_label(&mut harness, "separate 64-bit program");
     assert!(is_ticked(
         &mut harness,
         civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
@@ -2238,7 +2242,7 @@ fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
     );
 
     let mut next = harness_over(game.launch(&game.nowhere()));
-    wait_for_label(&mut next, "Vox Populi's own 32-bit game");
+    wait_for_label(&mut next, "runs inside Civilization V, which is 32-bit");
     assert!(is_ticked(
         &mut next,
         civ5vp_installer::THIRTY_TWO_BIT_CHOICE
@@ -2252,7 +2256,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
     use egui_kittest::kittest::NodeT as _;
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "its own 64-bit program");
+    wait_for_label(&mut harness, "separate 64-bit program");
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     wait_for_label(
         &mut harness,

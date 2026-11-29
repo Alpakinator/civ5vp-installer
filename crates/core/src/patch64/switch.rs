@@ -485,7 +485,7 @@ fn read_config(path: &Path) -> Result<ConfigText, ConfigProblem> {
 fn config_problem(problem: ConfigProblem, path: &Path) -> SwitchError {
     match problem {
         ConfigProblem::Missing => error(
-            "Start the game once with Vox Populi, so that it writes its config.ini, then install \
+            "Start Civilization V once, so that it writes its config.ini, then install \
              again.",
             format!(
                 "no config.ini at {} (start the game once so that it writes one)",
@@ -493,7 +493,7 @@ fn config_problem(problem: ConfigProblem, path: &Path) -> SwitchError {
             ),
         ),
         ConfigProblem::NoSection => error(
-            "Start the game once with Vox Populi, so that it writes its config.ini, then install \
+            "Start Civilization V once, so that it writes its config.ini, then install \
              again.",
             format!(
                 "config.ini has no [DisableSystems] section: {} (start the game once so that it \
@@ -1887,7 +1887,7 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
             config_on(&files.config)
                 .unwrap_err()
                 .message
-                .starts_with("Start the game once")
+                .starts_with("Start Civilization V once")
         );
         assert_eq!(config_status(&files.config), SwitchState::NoFile);
         std::fs::remove_file(&files.config).unwrap();
@@ -1895,7 +1895,7 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
             config_on(&files.config)
                 .unwrap_err()
                 .message
-                .starts_with("Start the game once")
+                .starts_with("Start Civilization V once")
         );
         std::fs::write(&files.config, b"\xFF\xFE[\0D\0").unwrap();
         assert!(config_on(&files.config).is_err());

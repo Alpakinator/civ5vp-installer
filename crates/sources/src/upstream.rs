@@ -218,7 +218,7 @@ impl UpstreamCache {
         };
         match self.dll_sources_changed(last_touched, commit) {
             Ok(false) => {}
-            Ok(true) => return stale(", and the game code has changed since"),
+            Ok(true) => return stale(", and the DLL's source code has changed since"),
             Err(_) => return stale(" - what changed since could not be checked"),
         }
         let release = match self.release_at(last_touched) {
@@ -229,7 +229,7 @@ impl UpstreamCache {
         progress.report(
             Stage::Fetch,
             format!(
-                "{label} ships the DLL of {release}, and no game code has changed since - \
+                "{label} ships the DLL of {release}, and none of the DLL's source code has changed since - \
                  using it."
             ),
         );

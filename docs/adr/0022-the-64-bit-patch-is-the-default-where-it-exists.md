@@ -1,7 +1,7 @@
 # The 64-bit patch is the default where it exists
 
-The Vox Populi 64-bit patch ("VP64", `artemigkh/Community-Patch-DLL`, `64bit/`) runs Vox
-Populi's game DLL, and the parts of the world renderer that grow with a game, in a separate
+The Vox Populi 64-bit patch ("VP64", `artemigkh/Community-Patch-DLL`, `64bit/`) runs the
+Community Patch's game DLL that Vox Populi ships, and the parts of the world renderer that grow with a game, in a separate
 64-bit program. The game's own 32-bit EXE stays as it is: a 32-bit proxy takes the DLL's place
 inside it and forwards to the 64-bit server. Long games stop running the 32-bit address space
 out of memory, and AI turns are faster. Saves are the same either way.
