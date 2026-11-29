@@ -28,10 +28,14 @@ the VC9 runtime of the 32-bit build. That runtime and the Windows SDK are plain 
 - **LLVM 23.1.6** (clang-cl, lld-link), llvm.org's portable `.tar.zst` for each host: 1.2 GB on
   Linux (glibc 2.34 or newer), 276 MB on Windows. `.tar.zst` over `.tar.xz` (2.0 GB, 0.9 GB):
   smaller and far faster to decode. The patch builds with LLVM 19.1.7; 23 is the newest.
-- **MSVC 14.43.17.13 CRT and STL** (`Microsoft.VC.14.43.17.13.CRT.Headers.base`,
-  `.CRT.x64.Desktop.base`, VSIX = zip) and **Windows SDK 10.0.26100** (headers, x64 libs, UCRT;
-  MSI + CAB), pinned file by file - URL and SHA-256 - from Visual Studio's release-channel
-  manifest, the way `xwin` reads it. About 100 MB. Microsoft's licence terms apply to these
+- **MSVC 14.43.17.13 CRT and STL** (`Microsoft.VC.14.43.17.13.CRT.Headers.base` and
+  `.CRT.x64.Store.base`, VSIX = zip: the `/MD` import libraries are in the Store package, not
+  `x64.Desktop.base`, which holds only the static runtime) and **Windows SDK 10.0.26100** (its
+  `um` and `shared` headers and x64 libraries, and the UCRT from the manifest's own
+  `Microsoft.Windows.UniversalCRT.HeadersLibsSources.Msi`; MSI + only the cabinets that hold
+  them), pinned file by file - URL and SHA-256 - from Visual Studio's release-channel manifest,
+  the way `xwin` reads it. 109.5 MB: measured from every system header a C++14 and a C++23
+  compile open and every library the link takes (`winrt` and `cppwinrt` are never opened). Microsoft's licence terms apply to these
   files; the installer names them where the player chooses the compile.
 - The three runtime libraries the DLL links against - `CvGameDatabase_x64`,
   `CvLocalization_x64`, `lua51_x64` - are not rebuilt: their import libraries are made from the
