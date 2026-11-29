@@ -76,7 +76,7 @@ pub(crate) fn release_tag_name(name: &str) -> String {
 ///
 /// Only the local bookkeeping ref goes through this; what is sent to the remote is what the
 /// user typed.
-fn sanitize(reference: &str) -> String {
+pub(crate) fn sanitize(reference: &str) -> String {
     let cleaned: String = reference
         .chars()
         .map(|character| {

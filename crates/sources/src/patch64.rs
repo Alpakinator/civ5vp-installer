@@ -14,6 +14,7 @@
 //!     vp_exe_build.h                       the EXE builds the release knows
 //!     packs/std/ packs/m43/                the packs, exactly as they go beside VP's DLL
 //!     packs/unpacked.txt                   the installer's SHA-256 the packs came from
+//! <App Data Store>/patch64-cache/source/<fork commit>/   its DLL source (`patch64_source.rs`)
 //! ```
 
 use std::fs;
@@ -47,6 +48,8 @@ pub struct Patch64Cache {
     root: PathBuf,
     api_base: String,
     raw_base: String,
+    /// The git repository the patch's DLL source is fetched from - the fork's, on GitHub.
+    fork_url: String,
 }
 
 impl Patch64Cache {
@@ -60,7 +63,23 @@ impl Patch64Cache {
             root,
             api_base: api_base.trim_end_matches('/').to_owned(),
             raw_base: raw_base.trim_end_matches('/').to_owned(),
+            fork_url: format!("https://github.com/{PATCH64_REPOSITORY}.git"),
         }
+    }
+
+    /// The same, fetching the patch's DLL source from another repository: for tests.
+    pub fn with_fork_url(mut self, url: impl Into<String>) -> Self {
+        self.fork_url = url.into();
+        self
+    }
+
+    /// Where the patch's DLL source is written, one folder per fork commit.
+    pub(crate) fn source_root(&self) -> PathBuf {
+        self.root.join("source")
+    }
+
+    pub(crate) fn fork_url(&self) -> &str {
+        &self.fork_url
     }
 
     /// Every installer of the patch, newest first.

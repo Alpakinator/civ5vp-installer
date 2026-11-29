@@ -20,6 +20,10 @@
 //! Objects accumulate and are never pruned. That is the whole incrementality story: the local
 //! refs under `refs/civ5vp/` are what the next fetch offers the server as "already have", so
 //! content that is the same between two Versions is not sent twice.
+//!
+//! The 64-bit patch's fork shares this history, so its DLL source is fetched into the same
+//! repository, under `refs/civ5vp/patch64/`, and written out of it to a folder of its own -
+//! never into the working tree (`patch64_source.rs`).
 
 use std::fs;
 use std::num::NonZeroU32;
@@ -457,20 +461,8 @@ impl UpstreamCache {
             Stage::Fetch,
             format!("Downloading {} - only what is new.", target.label),
         );
-        self.fetch(&repo, &target)?;
-
-        let commit = repo
-            .find_reference(target.local.as_str())
-            .map_err(|err| SourceError::VersionNotFound {
-                version: target.label.clone(),
-                detail: chain(&err),
-            })?
-            .peel_to_id()
-            .map_err(|err| SourceError::CheckoutFailed {
-                version: target.label.clone(),
-                detail: chain(&err),
-            })?
-            .detach();
+        self.fetch(&repo, &self.url, &target)?;
+        let commit = local_commit(&repo, &target)?;
 
         let tree = (|| -> Result<String, String> {
             let object = repo.find_object(commit).map_err(|err| chain(&err))?;
@@ -567,12 +559,22 @@ impl UpstreamCache {
         Ok(repository)
     }
 
-    /// Fetch exactly one commit for `target`, keeping every previously fetched Version.
-    fn fetch(&self, repo: &gix::Repository, target: &RefTarget) -> Result<(), SourceError> {
+    /// Fetch exactly one commit for `target` from `url`, keeping every previously fetched
+    /// Version.
+    fn fetch(
+        &self,
+        repo: &gix::Repository,
+        url: &str,
+        target: &RefTarget,
+    ) -> Result<(), SourceError> {
+        let unreachable = |err: &dyn std::error::Error| SourceError::UpstreamUnreachable {
+            url: url.to_owned(),
+            detail: chain(err),
+        };
         let refspec = format!("+{}:{}", target.remote, target.local);
         let remote = repo
-            .remote_at(self.url.as_str())
-            .map_err(|err| self.unreachable(&err))?
+            .remote_at(url)
+            .map_err(|err| unreachable(&err))?
             .with_refspecs([refspec.as_str()], Direction::Fetch)
             .map_err(|err| SourceError::VersionNotFound {
                 version: target.label.clone(),
@@ -582,26 +584,26 @@ impl UpstreamCache {
             // every Version would drag in a snapshot per tag.
             .with_fetch_tags(Tags::None);
 
-        let connection = crate::https::connect(&remote).map_err(|err| self.unreachable(&err))?;
+        let connection = crate::https::connect(&remote).map_err(|err| unreachable(&err))?;
         let prepared = connection
             .prepare_fetch(
                 gix::progress::Discard,
                 gix::remote::ref_map::Options::default(),
             )
-            .map_err(|err| self.unreachable(&err))?;
+            .map_err(|err| unreachable(&err))?;
 
         // The remote answered but had nothing matching: a wrong Version, not a network problem.
         if prepared.ref_map().mappings.is_empty() {
             return Err(SourceError::VersionNotFound {
                 version: target.label.clone(),
-                detail: format!("{} matched no ref on {}", target.remote, self.url),
+                detail: format!("{} matched no ref on {url}", target.remote),
             });
         }
 
         prepared
             .with_shallow(Shallow::DepthAtRemote(SHALLOW_DEPTH))
             .receive(gix::progress::Discard, &NEVER_INTERRUPTED)
-            .map_err(|err| self.unreachable(&err))?;
+            .map_err(|err| unreachable(&err))?;
         Ok(())
     }
 
@@ -670,6 +672,109 @@ impl UpstreamCache {
         Ok(())
     }
 
+    /// Fetch one commit of another repository - `remote` at `url`, a ref name or a commit id -
+    /// into this cache's repository as `local`, and return the commit.
+    ///
+    /// For a repository that shares history with upstream: a fork. Its objects then land beside
+    /// every Version's, and the cache's refs are offered as "already have", so only what the
+    /// fork changed is sent. The working tree is not touched - it is the Version being
+    /// installed - and neither is the index.
+    pub(crate) fn fetch_foreign_commit(
+        &self,
+        url: &str,
+        remote: &str,
+        local: &str,
+        label: &str,
+    ) -> Result<gix::ObjectId, SourceError> {
+        let repo = self.open_or_init()?;
+        let target = RefTarget {
+            remote: remote.to_owned(),
+            local: local.to_owned(),
+            label: label.to_owned(),
+        };
+        self.fetch(&repo, url, &target)?;
+        let id = local_commit(&repo, &target)?;
+        let failed = |err: &dyn std::error::Error| SourceError::CheckoutFailed {
+            version: label.to_owned(),
+            detail: chain(err),
+        };
+        let object = repo.find_object(id).map_err(|err| failed(&err))?;
+        Ok(object.peel_to_commit().map_err(|err| failed(&err))?.id)
+    }
+
+    /// Write the files of `commit` under `wanted` into `destination`, straight from the object
+    /// database, as a Windows checkout holds them - [`windows_checkout_options`], the rule the
+    /// cache's own working tree follows.
+    ///
+    /// An entry of `wanted` ending in `/` is a folder, anything else one file. The commit's
+    /// `.gitattributes` on the way to them are read for their line-end rules and not left
+    /// behind. Nothing in `destination` may already be at a path this writes; the cache's own
+    /// working tree and index are not touched.
+    pub(crate) fn write_files_of(
+        &self,
+        commit: gix::ObjectId,
+        wanted: &[&str],
+        destination: &std::path::Path,
+    ) -> Result<(), String> {
+        let repo = self.open_or_init().map_err(|err| err.log_detail())?;
+        let tree = repo
+            .find_object(commit)
+            .map_err(|err| chain(&err))?
+            .peel_to_tree()
+            .map_err(|err| chain(&err))?
+            .id;
+        // In memory only: the cache's own `.git/index` describes its working tree.
+        let mut index = repo.index_from_tree(&tree).map_err(|err| chain(&err))?;
+        let is_wanted = |path: &str| {
+            wanted.iter().any(|want| match want.strip_suffix('/') {
+                Some(folder) => path
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/')),
+                None => path == *want,
+            })
+        };
+        // A `.gitattributes` whose folder is on the way to something wanted applies to it.
+        let rules_for_wanted = |path: &str| {
+            path.strip_suffix(".gitattributes").is_some_and(|folder| {
+                folder.is_empty()
+                    || (folder.ends_with('/') && wanted.iter().any(|want| want.starts_with(folder)))
+            })
+        };
+        let mut rules_only = Vec::new();
+        index.remove_entries(|_, path, _| {
+            let path = path.to_string();
+            if is_wanted(&path) {
+                return false;
+            }
+            if rules_for_wanted(&path) {
+                rules_only.push(path);
+                return false;
+            }
+            true
+        });
+
+        let objects = repo.objects.clone().into_arc().map_err(|err| chain(&err))?;
+        let options = windows_checkout_options(&self.root)?;
+        fs::create_dir_all(destination)
+            .map_err(|err| format!("create {}: {err}", destination.display()))?;
+        gix::worktree::state::checkout(
+            &mut index,
+            destination,
+            objects,
+            &gix::progress::Discard,
+            &gix::progress::Discard,
+            &NEVER_INTERRUPTED,
+            options,
+        )
+        .map_err(|err| chain(&err))?;
+        for path in rules_only {
+            let written = destination.join(&path);
+            fs::remove_file(&written)
+                .map_err(|err| format!("remove {}: {err}", written.display()))?;
+        }
+        Ok(())
+    }
+
     /// Remove everything in the cache directory except the repository itself.
     ///
     /// This deletes a whole directory tree, so it first checks the directory is one this code
@@ -709,6 +814,23 @@ impl UpstreamCache {
             detail: chain(error),
         }
     }
+}
+
+/// The object the local ref for `target` points at, tags peeled - the commit a fetch just
+/// wrote it for.
+fn local_commit(repo: &gix::Repository, target: &RefTarget) -> Result<gix::ObjectId, SourceError> {
+    Ok(repo
+        .find_reference(target.local.as_str())
+        .map_err(|err| SourceError::VersionNotFound {
+            version: target.label.clone(),
+            detail: chain(&err),
+        })?
+        .peel_to_id()
+        .map_err(|err| SourceError::CheckoutFailed {
+            version: target.label.clone(),
+            detail: chain(&err),
+        })?
+        .detach())
 }
 
 /// The compare response, reduced to what the picker needs: the commits after the base tag
@@ -856,7 +978,8 @@ fn windows_checkout_options(
             object_hash: isolated.object_hash(),
         },
     );
-    // True because `empty_working_tree` just made it so.
+    // True because `empty_working_tree` just made it so, and because the patch's source is
+    // written into a folder of its own that nothing else writes to.
     options.destination_is_initially_empty = true;
     Ok(options)
 }

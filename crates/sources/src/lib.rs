@@ -18,7 +18,8 @@
 //!
 //! The **Vox Populi 64-bit patch** rides along the same way (see [`Patch64Cache`]): its
 //! releases listed from GitHub, and the one a 64-bit Deployment takes downloaded and unpacked
-//! (ADR-0022).
+//! (ADR-0022) - and, for compiling its x64 DLL, its DLL source fetched from its fork into the
+//! Upstream Cache's repository and written out beside it (ADR-0023).
 //!
 //! The git work is done by `gix` (gitoxide) in-process. Nothing here runs an external
 //! program, so the installer works on a machine that has never had git installed.
@@ -46,6 +47,7 @@ mod intro;
 mod local;
 mod luajit;
 mod patch64;
+mod patch64_source;
 mod provider;
 mod upstream;
 mod version;
