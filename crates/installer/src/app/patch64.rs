@@ -544,7 +544,20 @@ impl InstallerApp {
 /// One option's row: its new value when the player changed it.
 fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> Option<i32> {
     let option = &state.option;
-    let enabled = editable && !option.locked && state.in_effect;
+    // The switch's own options are the switch's: shown as they stand, lit, and left alone - a
+    // greyed box would look off when it is on.
+    if option.locked {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0 * f32::from(option.depth.saturating_sub(1)));
+            let mut on = state.value != 0;
+            deco::checkbox(ui, &mut on, &option.title).on_hover_text(format!(
+                "{} Set by the patch's switch: on while the patch is on.",
+                option.help
+            ));
+        });
+        return None;
+    }
+    let enabled = editable && state.in_effect;
     let mut changed = None;
     ui.horizontal(|ui| {
         ui.add_space(18.0 * f32::from(option.depth.saturating_sub(1)));

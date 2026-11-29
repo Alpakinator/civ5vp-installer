@@ -2302,6 +2302,19 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
         .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
         .click_accesskit();
     wait_for_label(&mut harness, "The patch is not installed yet");
+    // The switch's own option is the patch's, and the install turns it on: it shows on, and
+    // what needs it can be set already.
+    {
+        use egui_kittest::kittest::NodeT as _;
+        assert!(is_ticked(&mut harness, "Server draws the map's terrain"));
+        assert!(
+            !harness
+                .get_by_label("Server draws the units")
+                .accesskit_node()
+                .is_disabled(),
+            "an option under the switch's is open before the install"
+        );
+    }
     harness.get_by_label("Visual additions").click_accesskit();
     harness.step();
     let file = game.documents_folder().join("VP64Options.ini");

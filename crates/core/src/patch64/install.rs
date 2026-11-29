@@ -158,9 +158,15 @@ impl Core {
         folders: &GameFolders,
         tree: &[super::Patch64OptionGroup],
     ) -> Vec<super::Patch64OptionSection> {
+        // On, or on with the next install; off only where the player or the patch switched it
+        // off.
+        let switch_on = !matches!(
+            self.patch64_status(folders),
+            Patch64Status::SwitchedOff { .. } | Patch64Status::Failed { .. }
+        );
         match switch_files(folders) {
-            Some(files) => super::options::read(tree, &files.options_ini),
-            None => super::options::read(tree, Path::new("")),
+            Some(files) => super::options::read(tree, &files.options_ini, switch_on),
+            None => super::options::read(tree, Path::new(""), switch_on),
         }
     }
 
