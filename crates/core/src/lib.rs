@@ -57,10 +57,10 @@ mod versions;
 mod xml_scan;
 
 pub use boundaries::{
-    BoundaryError, BuildRequest, CacheState, LocalizedText, LuaJitBuildRequest, MaterializedSource,
-    MergeReport, ModRegistration, ModTick, ModpackAssembler, ModpackDatabaseJob,
-    RegisteredEntryPoint, RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten,
-    ToolchainRunner,
+    BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
+    MaterializedSource, MergeReport, ModRegistration, ModTick, ModpackAssembler,
+    ModpackDatabaseJob, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
+    RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};

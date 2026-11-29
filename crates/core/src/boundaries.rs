@@ -187,6 +187,27 @@ pub trait SourceProvider: Send + Sync {
             "materialize_patch64: this source provider has none",
         ))
     }
+
+    /// The patch's DLL source at `fork_commit` - the commit its release was built from, which
+    /// the pack's `manifest.json` names (`built.fork_commit`) - written out to a directory of
+    /// its own, and that directory's path.
+    ///
+    /// Only the folders the 64-bit build reads are written: the DLL's sources, the closed
+    /// libraries' headers, the patch's stub sources (`64bit/tools/x64-dll/closedlib-stubs`), its
+    /// lock (`64bit/deps/dll.lock`) and the source list (`build_vp_clang.py`). Called only for a
+    /// Deployment that compiles the 64-bit DLL, so nothing else downloads it. Nothing here
+    /// touches the game.
+    fn materialize_patch64_source(
+        &self,
+        _release: &crate::Patch64Release,
+        _fork_commit: &str,
+        _progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        Err(BoundaryError::new(
+            "The 64-bit patch's source cannot be downloaded here.",
+            "materialize_patch64_source: this source provider has none",
+        ))
+    }
 }
 
 /// What the Core asks the toolchain runner to compile.
@@ -231,6 +252,52 @@ pub struct LuaJitBuildRequest {
     pub output_path: PathBuf,
 }
 
+/// The C++ standard the 64-bit DLL is compiled as.
+///
+/// C++14 is what the patch's own build uses. The newer ones compile only with four switches that
+/// keep the old code's meaning (ADR-0023), and all of them play the same game byte for byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CppStandard {
+    #[default]
+    Cpp14,
+    Cpp20,
+    Cpp23,
+}
+
+impl CppStandard {
+    /// The one token used where this is written down: the settings file and the Build
+    /// Fingerprint.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Cpp14 => "c++14",
+            Self::Cpp20 => "c++20",
+            Self::Cpp23 => "c++23",
+        }
+    }
+}
+
+/// What the Core asks the toolchain runner to compile for the 64-bit patch: its x64 game DLL.
+///
+/// A third request type: the source is the patch's own (not the Installation Source), the
+/// toolchain is a different one (LLVM 23 with Microsoft's current C++ runtime, ADR-0023), and
+/// the DLL links against libraries the patch ships.
+#[derive(Debug, Clone)]
+pub struct Patch64BuildRequest {
+    /// What [`SourceProvider::materialize_patch64_source`] wrote.
+    pub source_root: PathBuf,
+    /// The pack's `VP64` folder: the shipped `CvGameDatabase_x64.dll`, `CvLocalization_x64.dll`
+    /// and `lua51_x64.dll` the DLL links against, and the release's own
+    /// `CvGameCore_Expansion2_x64.dll`, which the built one must match in exports and in what it
+    /// imports from the database. Read, never written.
+    pub runtime_dir: PathBuf,
+    /// The 43-civ pack's DLL (`MOD_GLOBAL_MAX_MAJOR_CIVS=43`), or the standard one.
+    pub forty_three_civs: FortyThreeCivs,
+    pub cpp_standard: CppStandard,
+    /// Exactly where the DLL must be written - inside the Core's build directory, never a game
+    /// folder.
+    pub output_path: PathBuf,
+}
+
 /// Boundary two: compiling the Built DLL.
 ///
 /// The real implementation drives the bootstrapped clang from the Toolchain Cache.
@@ -256,6 +323,26 @@ pub trait ToolchainRunner: Send + Sync {
     /// A stable identifier for this toolchain, e.g. `clang-18.1.8`. Folded into the Build
     /// Fingerprint.
     fn toolchain_identity(&self) -> String;
+
+    /// Compile the 64-bit patch's x64 game DLL and write it to
+    /// [`Patch64BuildRequest::output_path`]. Downloads its own toolchain on first use. Like
+    /// [`Self::build_dll`], never writes into a game folder.
+    fn build_patch64_dll(
+        &self,
+        _request: &Patch64BuildRequest,
+        _progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        Err(BoundaryError::new(
+            "The 64-bit DLL cannot be compiled here.",
+            "build_patch64_dll: this toolchain runner has none",
+        ))
+    }
+
+    /// The 64-bit toolchain's identity (`llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100`), folded
+    /// into the 64-bit DLL's Build Fingerprint.
+    fn patch64_toolchain_identity(&self) -> String {
+        String::from("none")
+    }
 
     /// The optimisation flags a maintainer has overridden for this build, if any, rendered
     /// as one stable line. Folded into the Build Fingerprint.
