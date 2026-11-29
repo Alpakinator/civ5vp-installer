@@ -3,7 +3,9 @@
 //!
 //! This module is the code-side copy of that document. Nothing else in the crate may build a
 //! URL: if a host name appears anywhere but here, something is fetching an artifact nobody
-//! pinned.
+//! pinned. The 64-bit toolchain's pins are in [`x64`], a submodule for the same reason.
+
+pub mod x64;
 
 /// The Windows SDK 7.0 ISO - the only mandatory download (`docs/pinned-artifacts.md` §1).
 ///

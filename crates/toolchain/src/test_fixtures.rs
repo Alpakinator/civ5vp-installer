@@ -800,3 +800,65 @@ pub mod deb {
         deb
     }
 }
+
+/// A zip archive as a VSIX package is one: a local header before each member, a central
+/// directory at the end. Written here byte by byte, with `flate2` deflating, because no zip
+/// writer is in the tree - and a fixture produced by the reader's own assumptions would test
+/// nothing, so the layout follows the APPNOTE rather than `src/x64/vsix.rs`.
+pub mod zip {
+    use std::io::Write;
+
+    /// `(name, contents, deflate?)` per member, in order.
+    pub fn build(members: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, contents, deflate) in members {
+            let mut crc = flate2::Crc::new();
+            crc.update(contents);
+            let (method, data): (u16, Vec<u8>) = if *deflate {
+                let mut encoder =
+                    flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(contents).expect("in memory");
+                (8, encoder.finish().expect("in memory"))
+            } else {
+                (0, contents.to_vec())
+            };
+            let offset = out.len() as u32;
+            let mut header = Vec::new();
+            header.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            header.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            header.extend_from_slice(&0u16.to_le_bytes()); // flags
+            header.extend_from_slice(&method.to_le_bytes());
+            header.extend_from_slice(&0u32.to_le_bytes()); // time and date
+            header.extend_from_slice(&crc.sum().to_le_bytes());
+            header.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            header.extend_from_slice(&(contents.len() as u32).to_le_bytes());
+            header.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            header.extend_from_slice(&0u16.to_le_bytes()); // extra
+            out.extend_from_slice(&header);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&data);
+
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+            central.extend_from_slice(&header[4..]); // version needed .. extra length
+            central.extend_from_slice(&0u16.to_le_bytes()); // comment
+            central.extend_from_slice(&0u16.to_le_bytes()); // disk
+            central.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
+            central.extend_from_slice(&0u32.to_le_bytes()); // external attributes
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let directory_offset = out.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        out.extend_from_slice(&directory_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out
+    }
+}

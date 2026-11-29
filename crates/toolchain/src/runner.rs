@@ -6,14 +6,16 @@
 use std::path::PathBuf;
 
 use civ5vp_core::{
-    BoundaryError, BuildRequest, LuaJitBuildRequest, ProgressReporter, SearchLocations,
-    ToolchainRunner,
+    BoundaryError, BuildRequest, LuaJitBuildRequest, Patch64BuildRequest, ProgressReporter,
+    SearchLocations, ToolchainRunner,
 };
 
 use crate::bootstrap::ToolchainBootstrap;
 use crate::build::{DllBuild, ProcessInvoker, flags};
+use crate::build64::Patch64Build;
 use crate::cache::{Toolchain, ToolchainCache};
 use crate::luajit;
+use crate::x64::{self, X64Bootstrap, X64Cache, X64Toolchain};
 
 /// A [`ToolchainRunner`] backed by the Toolchain Cache.
 pub struct BootstrappedToolchain {
@@ -21,6 +23,8 @@ pub struct BootstrappedToolchain {
     /// Where to look for a Proton, which is where a Linux host finds a wine to run LuaJIT's
     /// build tools under. Empty on Windows, where nothing needs one.
     steam_roots: Vec<PathBuf>,
+    /// How many 64-bit compiles run at once; every hardware thread unless set.
+    patch64_jobs: Option<usize>,
 }
 
 impl BootstrappedToolchain {
@@ -32,6 +36,7 @@ impl BootstrappedToolchain {
             // threaded in from the shell because it is a fact about the machine, like which
             // LLVM tarball this host needs, and the DLL build already resolves those itself.
             steam_roots: SearchLocations::for_this_platform().steam_roots,
+            patch64_jobs: None,
         }
     }
 
@@ -41,7 +46,34 @@ impl BootstrappedToolchain {
         Self {
             cache: ToolchainCache::new(cache_root),
             steam_roots,
+            patch64_jobs: None,
         }
+    }
+
+    /// The same runner compiling the 64-bit DLL at most `jobs` files at a time - for a machine
+    /// that is doing other work, and for the real-build test, which shares one.
+    pub fn with_patch64_jobs(mut self, jobs: usize) -> Self {
+        self.patch64_jobs = Some(jobs.max(1));
+        self
+    }
+
+    /// Acquire the 64-bit toolchain (ADR-0023), downloading and unpacking it into the Toolchain
+    /// Cache's `x64` folder if it is not there yet.
+    pub fn bootstrap_patch64(
+        &self,
+        progress: &ProgressReporter,
+    ) -> Result<X64Toolchain, BoundaryError> {
+        Ok(X64Bootstrap::new(self.cache.root()).ensure(progress)?)
+    }
+
+    /// The sentence to show before the first 64-bit compile, while the 64-bit toolchain still
+    /// costs a download (about 1.3 GB on Linux, 0.4 GB on Windows); `None` once it is set up.
+    ///
+    /// Not on the `ToolchainRunner` boundary, which has the 32-bit build's
+    /// `first_run_expectation` only: a Core that offers the 64-bit compile reaches it through
+    /// a boundary method of its own.
+    pub fn patch64_first_run_expectation(&self) -> Option<String> {
+        x64::first_run_expectation(&X64Cache::inside(self.cache.root()))
     }
 
     /// Acquire the Toolchain, downloading and extracting it if the cache is empty.
@@ -82,6 +114,27 @@ impl ToolchainRunner for BootstrappedToolchain {
             request,
             progress,
         )?)
+    }
+
+    /// Make the 64-bit toolchain exist, then compile the 64-bit patch's DLL with it.
+    fn build_patch64_dll(
+        &self,
+        request: &Patch64BuildRequest,
+        progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        let toolchain = self.bootstrap_patch64(progress)?;
+        let invoker = ProcessInvoker;
+        let mut build = Patch64Build::new(&toolchain, &invoker);
+        if let Some(jobs) = self.patch64_jobs {
+            build = build.with_parallelism(jobs);
+        }
+        build.run(request, progress).map_err(Into::into)
+    }
+
+    /// Known before anything is downloaded, like [`Self::toolchain_identity`]: it is what is
+    /// pinned, not what is on disk.
+    fn patch64_toolchain_identity(&self) -> String {
+        x64::identity()
     }
 
     fn toolchain_identity(&self) -> String {
@@ -131,6 +184,47 @@ mod tests {
         assert!(identity.contains("winsdk-7.0"));
         // Nothing was created just by asking.
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_64_bit_identity_and_first_run_sentence_need_no_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = BootstrappedToolchain::new(dir.path().join("toolchain"));
+
+        assert_eq!(
+            runner.patch64_toolchain_identity(),
+            "llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100"
+        );
+        let sentence = runner.patch64_first_run_expectation().unwrap();
+        assert!(sentence.contains("64-bit"), "{sentence}");
+        assert!(!dir.path().join("toolchain").exists());
+    }
+
+    /// The 64-bit build refuses a source without its lock before any tool is spawned, against
+    /// an already set-up 64-bit cache (an empty one would head for the 1.3 GB download).
+    #[test]
+    fn the_64_bit_build_uses_the_set_up_cache_and_refuses_a_sourceless_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = X64Cache::inside(&dir.path().join("toolchain"));
+        std::fs::create_dir_all(cache.llvm_root()).unwrap();
+        std::fs::create_dir_all(cache.sysroot()).unwrap();
+        cache.mark_complete().unwrap();
+        let runner = BootstrappedToolchain::new(dir.path().join("toolchain"));
+        let request = Patch64BuildRequest {
+            source_root: dir.path().join("empty-source"),
+            runtime_dir: dir.path().join("VP64"),
+            forty_three_civs: FortyThreeCivs::Disabled,
+            cpp_standard: civ5vp_core::CppStandard::Cpp14,
+            output_path: dir.path().join("out/CvGameCore_Expansion2_x64.dll"),
+        };
+        std::fs::create_dir_all(dir.path().join("out")).unwrap();
+
+        let error = runner
+            .build_patch64_dll(&request, &ProgressReporter::silent())
+            .unwrap_err();
+
+        assert!(error.message().contains("64-bit patch's source"), "{}", error.message());
+        assert!(!request.output_path.exists());
     }
 
     #[test]

@@ -259,6 +259,7 @@ impl<'a> DllBuild<'a> {
             .collect(),
             current_dir: variant_dir.to_path_buf(),
             env: Vec::new(),
+            env_remove: Vec::new(),
         })?;
 
         let ignored: Vec<&str> = output
@@ -327,6 +328,7 @@ impl<'a> DllBuild<'a> {
                     .collect(),
                 current_dir: source_root.clone(),
                 env: Vec::new(),
+                env_remove: Vec::new(),
             })?;
             log.section(flags::CLANG_SHIM, &output.output)?;
             if !output.success {
@@ -350,6 +352,7 @@ impl<'a> DllBuild<'a> {
                     .collect(),
                 current_dir: variant_dir.to_path_buf(),
                 env: Vec::new(),
+                env_remove: Vec::new(),
             })?;
             log.section(VC9_COMPAT_FILE, &output.output)?;
             if !output.success {
@@ -383,6 +386,7 @@ impl<'a> DllBuild<'a> {
                 .collect(),
                 current_dir: source_root.clone(),
                 env: Vec::new(),
+                env_remove: Vec::new(),
             })?;
             log.section(flags::PCH_SOURCE, &output.output)?;
             if !output.success {
@@ -430,6 +434,7 @@ impl<'a> DllBuild<'a> {
                     .collect(),
                     current_dir: source_root.clone(),
                     env: Vec::new(),
+                    env_remove: Vec::new(),
                 },
                 source: source_text,
                 bytes: fs::metadata(&source_path).map_or(0, |meta| meta.len()),
@@ -580,6 +585,7 @@ impl<'a> DllBuild<'a> {
             args: vec![format!("@{}", response_file.display())],
             current_dir: source_root.clone(),
             env: Vec::new(),
+            env_remove: Vec::new(),
         })?;
         log.section(&format!("{}.dll", flags::CORE_DLL), &output.output)?;
         if !output.success {
@@ -836,7 +842,7 @@ fn crt_first(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// The first couple of thousand characters - enough for the actual error, which clang puts
 /// first, without copying a whole compile session into the error detail.
-fn excerpt(output: &str) -> &str {
+pub(crate) fn excerpt(output: &str) -> &str {
     if output.len() <= 2000 {
         return output;
     }
@@ -847,24 +853,25 @@ fn excerpt(output: &str) -> &str {
     &output[..end]
 }
 
-/// The build log: every tool's full output, one section per file.
-struct BuildLog {
+/// The build log: every tool's full output, one section per file. The 64-bit build writes
+/// one the same way.
+pub(crate) struct BuildLog {
     file: fs::File,
     path: PathBuf,
 }
 
 impl BuildLog {
-    fn create(path: PathBuf) -> Result<Self, ToolchainError> {
+    pub(crate) fn create(path: PathBuf) -> Result<Self, ToolchainError> {
         let file = fs::File::create(&path)
             .map_err(|error| io_error("create the build log", &path, &error))?;
         Ok(Self { file, path })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    fn section(&mut self, title: &str, contents: &str) -> Result<(), ToolchainError> {
+    pub(crate) fn section(&mut self, title: &str, contents: &str) -> Result<(), ToolchainError> {
         writeln!(self.file, "==== {title} ====")
             .and_then(|()| self.file.write_all(contents.as_bytes()))
             .and_then(|()| {

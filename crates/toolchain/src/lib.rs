@@ -16,6 +16,10 @@
 //!
 //! Everything it is allowed to fetch is in [`pinned`], transcribed from
 //! `docs/pinned-artifacts.md`.
+//!
+//! The 64-bit patch's DLL has a toolchain of its own (ADR-0023): LLVM 23 with Microsoft's
+//! current C++ runtime and Windows SDK, bootstrapped by [`X64Bootstrap`] into the same cache's
+//! `x64` folder and driven by [`Patch64Build`].
 
 // This is reachable from the UI, through the `ToolchainRunner` boundary, so nothing here may
 // panic. Unlike the Core, this crate's tests live *inside* it - the parsers are internal and
@@ -38,6 +42,7 @@
 
 mod bootstrap;
 mod build;
+mod build64;
 mod cabinet;
 mod cache;
 mod deb;
@@ -59,10 +64,13 @@ mod tarball;
 mod test_fixtures;
 mod udf;
 mod verify;
+mod x64;
 
 pub use bootstrap::ToolchainBootstrap;
 pub use build::DllBuild;
+pub use build64::Patch64Build;
 pub use cache::{Toolchain, ToolchainCache};
 pub use error::ToolchainError;
 pub use runner::BootstrappedToolchain;
 pub use verify::{Baseline, ExtractionReport, REFERENCE_BASELINE, verify_extraction};
+pub use x64::{X64Bootstrap, X64Cache, X64Toolchain};

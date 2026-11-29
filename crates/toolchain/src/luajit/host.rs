@@ -67,6 +67,7 @@ impl HostRunner {
                         ("WINEDLLOVERRIDES".to_owned(), "mscoree,mshtml=".to_owned()),
                         ("WINEDEBUG".to_owned(), "-all".to_owned()),
                     ],
+                    env_remove: Vec::new(),
                 }
             }
         }
