@@ -2277,3 +2277,26 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
         "the preference stays for a release"
     );
 }
+
+/// The 64-bit patch's options can be set before it is installed: the fold is there whenever
+/// 64-bit is chosen, says the patch is not in yet, and a click writes VP64Options.ini, which an
+/// install keeps (ADR-0022).
+#[test]
+fn the_patch_options_can_be_set_before_the_patch_is_installed() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "in its own 64-bit program");
+    harness
+        .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
+        .click_accesskit();
+    wait_for_label(&mut harness, "The patch is not installed yet");
+    harness.get_by_label("Visual additions").click_accesskit();
+    harness.step();
+    let file = game.documents_folder().join("VP64Options.ini");
+    let written = fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        written.contains("EnableVisualAdditions = 1")
+            || written.contains("EnableVisualAdditions=1"),
+        "the click is in the patch's options file: {written}"
+    );
+}

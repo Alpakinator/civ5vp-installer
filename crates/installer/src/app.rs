@@ -998,7 +998,9 @@ impl InstallerApp {
                     ui.add_space(6.0);
                     self.more_options(ui);
                     ui.add_space(6.0);
-                    self.patch64_options_section(ui);
+                    if self.patch64_options_section(ui) {
+                        ui.add_space(6.0);
+                    }
                     self.developer_section(ui);
                     if !self.activity.is_empty() {
                         self.activity_panel(ui);

@@ -117,6 +117,22 @@ impl SourceProvider for DirectorySourceProvider {
         Ok(fixture_patch64_catalog())
     }
 
+    /// A release's options, and nothing to install: a preview shows the patch's options page,
+    /// and an install from it stops before the game is touched, as with no network.
+    fn materialize_patch64(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        _progress: &ProgressReporter,
+    ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
+        Ok(civ5vp_core::Patch64Payload {
+            release: release.clone(),
+            packs: Vec::new(),
+            options: fixture_patch64_options(),
+            exe_builds: Vec::new(),
+            runtime_minimum: None,
+        })
+    }
+
     fn unofficial_versions(
         &self,
         releases: &[String],

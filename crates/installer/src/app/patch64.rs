@@ -358,25 +358,48 @@ impl InstallerApp {
 
     /// The installed patch's options, folded, under More options: a checkbox or a list for
     /// each, indented under the one it needs, greyed while that one is off.
-    pub(super) fn patch64_options_section(&mut self, ui: &mut egui::Ui) {
+    /// Whether it drew anything.
+    pub(super) fn patch64_options_section(&mut self, ui: &mut egui::Ui) -> bool {
         let installed = match (&self.resolved, self.patch64_catalog()) {
             _ if self.patch64_installed_stated.is_some() => self.patch64_installed_stated.clone(),
             (Ok(folders), Some(catalog)) => self.core.installed_patch64_release(folders, catalog),
             _ => None,
         };
-        let Some(installed) = installed else {
-            return;
+        // The release 64-bit installs, when it is chosen and there is one - so its options can
+        // be set before the install, which keeps whatever VP64Options.ini already sets - and
+        // else the one in the game.
+        let offered = if self.patch64.is_sixty_four_bit() {
+            self.patch64_offer_here().release().cloned()
+        } else {
+            None
+        };
+        // Not in the game yet: no patch there, or another release goes in with the next install.
+        let pending = match (&installed, &offered) {
+            (None, _) => true,
+            (Some(installed), Some(offered)) => installed.label != offered.label,
+            (Some(_), None) => false,
+        };
+        let Some(release) = offered.or(installed) else {
+            return false;
         };
         let mut open = self.patch64_options_open;
         deco::fold(ui, PATCH64_OPTIONS_CAPTION, &mut open, |ui| {
-            self.patch64_options_body(ui, &installed);
+            self.patch64_options_body(ui, &release, pending);
         });
         self.patch64_options_open = open;
+        true
     }
 
-    fn patch64_options_body(&mut self, ui: &mut egui::Ui, installed: &Patch64Release) {
-        // The tree once per installed release, on a thread: the installer is in the App Data
-        // Store after its install, so this is a read, not a download.
+    /// `pending`: `installed` is not in the game yet - it goes in with the next install.
+    fn patch64_options_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        installed: &Patch64Release,
+        pending: bool,
+    ) {
+        // The tree once per release, on a thread: after an install the patch's installer is in
+        // the App Data Store, so this is a read; before one it is the download the install would
+        // make, made early and kept for it.
         let wanted = &installed.label;
         let current = match &self.patch64_options {
             Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
@@ -476,6 +499,9 @@ impl InstallerApp {
         ui.label(
             egui::RichText::new(if self.game_running {
                 "Read at every game start. Close the game to change them."
+            } else if pending {
+                "The patch is not installed yet. What you set here is kept in VP64Options.ini, \
+                 in the game's Documents folder, and read at every game start once it is."
             } else {
                 "Read at every game start, from VP64Options.ini in the game's Documents folder."
             })
