@@ -199,8 +199,9 @@ card's dropdown, its choice rows and their short notes (centred lines, wrapping 
 the main button. Lists, folds and their contents stay left-aligned.
 
 **Main button.** Install, Update or Play: a plaque of one constant shape (owner, 2026-11-30) -
-208 x 62 px, the buttons' shaded fill and rounded corners in the Panel rim - on the card's centre
-line. Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top
+232 x 56 px, the buttons' shaded fill and rounded corners in the Panel rim - on the card's centre
+line. Its height follows its width so that its corners lie on the outer edges of the two rays
+that leave it level either side (13.5 degrees off the level). Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top
 and bottom, and the label in spaced capitals (18 px, 2.5 px tracking) over a dark drop, broken
 into two even lines when it is long. **A rule runs out from it either side**, at the middle of
 its height - the Art Deco separator - starting 16 px from the plaque and ending 22 px short of
@@ -227,6 +228,28 @@ its sides and its shadows - so they follow the layout in the frame it changes, s
 scale. The two rays that leave the button level leave a gap between them, and the button's rules
 lie in it. 44 px are left clear above the button. Drawn in code, so it is the same without the
 game's art.
+
+**The tracery.** From the moment Play starts the game, and for as long as the game is on, thin
+gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an Art Deco
+skylight): 1 px, Gold bright at 62%, only where a ray shows.
+1. A line along each edge of each ray, out from the button, all at one speed (1300 px a second).
+   Meanwhile bright gold runs round the button's inner line from its two diamonds, both ways, to
+   meet at the middle of its sides.
+2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
+   second). As it passes each ring - 24 px from the button's centre, then each 9% further and no
+   less than 7 px, the same on every ray - a chevron is drawn back from it. From 70 px out, where
+   a ray is wide enough, the whole pattern: two arms sweep back at 35 degrees to halfway to the
+   ray's edges, then run back along that halfway line to the arms before; from each arm's turn a
+   quarter arch springs, leaving along the halfway line and meeting the ray's edge square on,
+   80% of the way to the next ring. Nearer, the arms run straight to the ray's edges.
+3. With the insides, **the same pattern fills the button**: the same lines on the same rays and
+   rings, drawn back from the button's edge toward its middle and stopping at its label (9 px
+   either side of each line of it), between the button's ground and its words. It takes as long
+   as the rays outside take to reach the panel's rim, so both are done together.
+
+The tracery stays while the game is on - also when the installer is opened beside a running game
+- and fades over 0.7 s when the game is closed. The button itself is dimmed then, as it cannot
+be pressed; its tracery is not.
 
 **Words on the card.** What a choice means is said by its tooltip, not under it: the card holds
 only what is the case - why a choice is not the player's, what is installed, what a run said.

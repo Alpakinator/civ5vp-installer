@@ -58,6 +58,9 @@ const RUNNING_POLL: Duration = Duration::from_millis(100);
 
 /// How often the Play panel looks for a running game. Launch is refused while it runs, and
 /// the button has to come back on its own once the player quits.
+/// How long after Play the game may take to show as running, before the tracery gives up.
+const LAUNCH_WAIT: Duration = Duration::from_secs(90);
+
 const GAME_POLL: Duration = Duration::from_secs(2);
 
 /// The widest the page's one column gets: wider, a short list stretches across the screen.
@@ -363,6 +366,9 @@ pub struct InstallerApp {
     launch_picks: Option<Vec<String>>,
     /// Whether the game was running when last looked, and when that was.
     game_running: bool,
+    /// When Play last started the game, until the game is seen running: the rays' tracery is
+    /// drawn from the click, not from when the game's process shows.
+    launch_started: Option<Instant>,
     game_checked: Option<Instant>,
     /// The game's Mods menu is to be read for the player's changes: at start, and each time
     /// the game closes.
@@ -643,6 +649,7 @@ impl InstallerApp {
             launch_stated: false,
             launch_picks,
             game_running: false,
+            launch_started: None,
             game_checked: None,
             game_changes_due: true,
             launch_note: None,
@@ -751,6 +758,7 @@ impl InstallerApp {
             ),
             // A picture never looks at the machine's processes.
             game_running: false,
+            launch_started: None,
             game_checked: Some(Instant::now()),
             game_changes_due: false,
             launch_note: None,
@@ -1129,6 +1137,14 @@ impl InstallerApp {
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
             chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
+            // The tracery over the rays, from a start that worked until the game is closed.
+            if self.game_running {
+                self.launch_started = None;
+            }
+            let starting = self
+                .launch_started
+                .is_some_and(|started| started.elapsed() < LAUNCH_WAIT);
+            deco::ray_tracery_on(ui.ctx(), self.game_running || starting);
             rays.paint(ui);
         });
         if chosen && self.resolved.is_ok() {
@@ -2111,6 +2127,7 @@ impl InstallerApp {
             Ok(outcome) => {
                 log_launch(&outcome);
                 if (self.launcher.start)() {
+                    self.launch_started = Some(Instant::now());
                     let ticked = outcome.ticks.ticks.len();
                     let mut note = match (ticked, self.launch_list.modpack_deployed()) {
                         (0, true) => "Starting the game with the Modpack.".to_owned(),
