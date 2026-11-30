@@ -217,15 +217,16 @@ behind it, all the way round: 18 degrees from one to the next, the first 9 degre
 up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
 it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Gold bright
 at 10% (20% under the pointer), falling to 45% of that 560 px out. They lie under everything on
-the card and **flow round what is on it**: every centred row and note, the button's own notes,
-the list of mods. A ray that meets one turns aside, slides along it with its edge 8 px clear, and
-once past its end curves outward to **join the next ray that passes there freely** - it meets
-that ray and becomes it, never running beside it; rays turned aside by the same thing run as one.
-Where rays lie over each other they are **no brighter**: the field is one picture, each point as
-bright as the brightest ray over it. Something that reaches both sides of the panel (a progress
-bar, a notice) is a wall the field ends at. The paths are worked out from where things are laid
-out, and again whenever that changes, so they follow every change of layout, text and width.
-44 px are left clear above the button. Drawn in code, so it is the same without the game's art.
+the card and **stop at what is on it, as light does**: a ray ends flat against the thing's own
+edge, and what lies behind it from the button is in its shadow; a ray half met goes on half as
+wide. The edge is the thing's **own shape**, not the rectangle it was laid out in: a button's
+rounded box, an emblem card's ring as a disc with its box rounded at the right, a round check
+as a disc, text one line at a time with 4 px either side. Buttons, cards and checks say their
+own shapes where they are drawn; only what is on the card's own layer counts, so a tooltip or an
+open dropdown casts no shadow. Something that reaches both sides of the panel (a progress bar,
+a notice) is a wall the field ends at. The picture is worked out from where things are laid out,
+and again whenever that changes. 44 px are left clear above the button. Drawn in code, so it is
+the same without the game's art.
 
 **Words on the card.** What a choice means is said by its tooltip, not under it: the card holds
 only what is the case - why a choice is not the player's, what is installed, what a run said.

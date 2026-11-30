@@ -575,11 +575,7 @@ pub fn centered_row<R>(
             ui.add_space(indent);
             let start = ui.cursor().left();
             let inner = contents(ui);
-            let rect = Rect::from_min_max(pos2(start, ui.min_rect().top()), ui.min_rect().max);
-            if known.is_some() {
-                ray_obstacle(ui.ctx(), rect);
-            }
-            (inner, rect.width())
+            (inner, ui.min_rect().right() - start)
         })
         .inner;
     if known.is_none_or(|known| (known - width).abs() > 0.5) {
@@ -600,9 +596,19 @@ pub fn centered_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response 
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.set_width(width);
-                let label = ui.label(text);
-                ray_obstacle(ui.ctx(), label.rect);
-                label
+                // Laid out here rather than by `ui.label`, for the box of each of its lines:
+                // the rays stop at the lines, not at the box round them all.
+                let (at, galley, response) = egui::Label::new(text).layout_in_ui(ui);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+                });
+                for row in &galley.rows {
+                    ray_block(ui, RayBlock::text(row.rect().translate(at.to_vec2())));
+                }
+                if ui.is_rect_visible(response.rect) {
+                    ui.painter().galley(at, galley, ui.visuals().text_color());
+                }
+                response
             },
         )
         .inner
@@ -1426,43 +1432,19 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 // ── The rays ─────────────────────────────────────────────────────────────────
 
 /// How many rays leave the plaque either side of straight up, and the angle from one to the
-/// next: all the way round. The first stands half that angle off straight up, so no ray has
-/// to choose a side of what is over the button.
+/// next: all the way round. The first stands half that angle off straight up.
 const RAYS_A_SIDE: usize = 10;
 const RAY_PITCH_ANGLE: f32 = 18.0;
-/// The length of one step of a ray's path.
-const RAY_STEP: f32 = 3.0;
-/// How far a ray keeps from what it flows round.
-const RAY_STANDOFF: f32 = 8.0;
-/// How hard a ray turns toward the ray it is to join - radians of turn per radian still
-/// between them - and the most it turns.
-const RAY_STEER: f32 = 6.0;
-const RAY_STEER_MOST: f32 = 0.7;
 /// How strongly a ray shows at rest and under the pointer, and the share of that left where
 /// it is [`RAY_REACH`] from the button.
 const RAY_ALPHA: [f32; 2] = [0.10, 0.20];
 const RAY_REACH: f32 = 560.0;
 const RAY_FAR: f32 = 0.45;
-/// How many points either side each point of a path is averaged with, twice, to round its
-/// turns.
-const RAY_SMOOTH: usize = 7;
-/// Something that reaches within this of both sides of the panel is a wall: the rays end at
-/// it, since there is no way round.
+/// Something that reaches within this of both sides of the panel is a wall: the field ends
+/// at it.
 const RAY_WALL: f32 = 60.0;
-
-/// What a ray does at something on the card. Both are kept while the owner chooses between
-/// them (2026-11-30): [`RAY_STYLE`] is the one drawn.
-#[allow(dead_code, reason = "one of the two styles is not the one drawn")]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RayStyle {
-    /// Turns aside, slides along it and joins the next free ray.
-    Flowing,
-    /// Stops at it, flat against its edge, as light stops at a thing: what lies behind it
-    /// from the button is in its shadow.
-    Stopping,
-}
-
-const RAY_STYLE: RayStyle = RayStyle::Flowing;
+/// The room a line of text keeps to its left and right, where it has no edge of its own.
+const RAY_TEXT_ROOM: f32 = 4.0;
 
 /// A ray's half-width, as far from the plaque's centre as `distance`: half the angle to the
 /// next ray, so rays and the gaps between them are as wide as each other.
@@ -1470,41 +1452,168 @@ fn ray_half_width(distance: f32) -> f32 {
     distance * (RAY_PITCH_ANGLE / 4.0).to_radians().tan()
 }
 
-#[derive(Clone, Default)]
-struct RayObstacles(Vec<Rect>);
-
-fn obstacles_id() -> egui::Id {
-    egui::Id::new("civ5vp-ray-obstacles")
+/// A simple shape a ray stops at.
+#[derive(Clone, Copy)]
+enum RayPiece {
+    Box(Rect),
+    Disc(Pos2, f32),
 }
 
-/// Something the rays flow round: a line of text, a row of buttons.
-pub fn ray_obstacle(ctx: &egui::Context, rect: Rect) {
-    if rect.width() < 1.0 || rect.height() < 1.0 {
+/// Something on the card the rays stop at, in the shape it is drawn in: a ray ends at its
+/// edge, not at the rectangle it was laid out in (owner, 2026-11-30).
+#[derive(Clone)]
+pub struct RayBlock {
+    /// The box all of it lies in.
+    bounds: Rect,
+    pieces: Vec<RayPiece>,
+}
+
+impl RayBlock {
+    /// A plain rectangle.
+    pub fn rect(rect: Rect) -> Self {
+        Self {
+            bounds: rect,
+            pieces: vec![RayPiece::Box(rect)],
+        }
+    }
+
+    /// A line of text: its box, with a little room either side.
+    pub fn text(rect: Rect) -> Self {
+        Self::rect(rect.expand2(vec2(RAY_TEXT_ROOM, 0.0)))
+    }
+
+    /// A disc.
+    pub fn disc(centre: Pos2, radius: f32) -> Self {
+        Self {
+            bounds: Rect::from_center_size(centre, egui::Vec2::splat(2.0 * radius)),
+            pieces: vec![RayPiece::Disc(centre, radius)],
+        }
+    }
+
+    /// A rectangle with its corners rounded to `radii`, clockwise from the top left.
+    pub fn rounded(rect: Rect, radii: [f32; 4]) -> Self {
+        let [top_left, top_right, bottom_right, bottom_left] = radii;
+        // How far in the straight middle starts, from each side.
+        let (left, right) = (top_left.max(bottom_left), top_right.max(bottom_right));
+        let (top, bottom) = (top_left.max(top_right), bottom_left.max(bottom_right));
+        let mut pieces = vec![
+            RayPiece::Box(Rect::from_min_max(
+                pos2(rect.left() + left, rect.top()),
+                pos2(rect.right() - right, rect.bottom()),
+            )),
+            RayPiece::Box(Rect::from_min_max(
+                pos2(rect.left(), rect.top() + top),
+                pos2(rect.right(), rect.bottom() - bottom),
+            )),
+        ];
+        // Each corner: its disc, and what of its square the disc's own square leaves.
+        for (corner, radius, inward) in [
+            (rect.left_top(), top_left, vec2(left, top)),
+            (rect.right_top(), top_right, vec2(-right, top)),
+            (rect.right_bottom(), bottom_right, vec2(-right, -bottom)),
+            (rect.left_bottom(), bottom_left, vec2(left, -bottom)),
+        ] {
+            let inner = corner + inward;
+            let centre = corner + vec2(inward.x.signum(), inward.y.signum()) * radius;
+            if radius > 0.0 {
+                pieces.push(RayPiece::Disc(centre, radius));
+            }
+            for filler in [
+                Rect::from_two_pos(pos2(centre.x, corner.y), inner),
+                Rect::from_two_pos(pos2(corner.x, centre.y), inner),
+            ] {
+                if filler.width() > 0.01 && filler.height() > 0.01 {
+                    pieces.push(RayPiece::Box(filler));
+                }
+            }
+        }
+        Self {
+            bounds: rect,
+            pieces,
+        }
+    }
+
+    /// This and `other`, as one thing.
+    #[must_use]
+    pub fn with(mut self, other: Self) -> Self {
+        self.bounds = self.bounds.union(other.bounds);
+        self.pieces.extend(other.pieces);
+        self
+    }
+
+    /// Whether the straight line from `from` along `along` to its end crosses it.
+    fn stops(&self, from: Pos2, along: egui::Vec2) -> bool {
+        line_meets_box(from, along, self.bounds)
+            && self.pieces.iter().any(|piece| match *piece {
+                RayPiece::Box(rect) => line_meets_box(from, along, rect),
+                RayPiece::Disc(centre, radius) => {
+                    let t = ((centre - from).dot(along) / along.length_sq().max(1e-6))
+                        .clamp(0.0, 1.0);
+                    (from + along * t - centre).length_sq() < radius * radius
+                }
+            })
+    }
+}
+
+/// Whether the straight line from `from` along `along` to its end passes through `rect`.
+fn line_meets_box(from: Pos2, along: egui::Vec2, rect: Rect) -> bool {
+    // The stretch of the line inside the box's width, or its height.
+    let span = |from: f32, by: f32, low: f32, high: f32| {
+        if by.abs() < 1e-6 {
+            if from > low && from < high { (0.0, 1.0) } else { (1.0, 0.0) }
+        } else {
+            let (a, b) = ((low - from) / by, (high - from) / by);
+            (a.min(b), a.max(b))
+        }
+    };
+    let across = span(from.x, along.x, rect.left(), rect.right());
+    let down = span(from.y, along.y, rect.top(), rect.bottom());
+    across.0.max(down.0).max(0.0) < across.1.min(down.1).min(1.0)
+}
+
+/// What the rays stop at this frame, noted while the card they are on is being laid out.
+#[derive(Clone, Default)]
+struct RayBlocks {
+    /// The layer the card is on, while it is being laid out: a tooltip or an open dropdown
+    /// over the card is not on it.
+    layer: Option<egui::LayerId>,
+    blocks: Vec<RayBlock>,
+}
+
+fn blocks_id() -> egui::Id {
+    egui::Id::new("civ5vp-ray-blocks")
+}
+
+/// Something the rays stop at, in its own shape. Heeded only on the card the rays are on,
+/// while it is being laid out; the boxes, cards and checks drawn here say theirs themselves.
+pub fn ray_block(ui: &egui::Ui, block: RayBlock) {
+    if block.bounds.width() < 1.0 || block.bounds.height() < 1.0 {
         return;
     }
-    ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<RayObstacles>(obstacles_id())
-            .0
-            .push(rect);
+    let layer = ui.layer_id();
+    ui.ctx().data_mut(|data| {
+        let noted = data.get_temp_mut_or_default::<RayBlocks>(blocks_id());
+        if noted.layer == Some(layer) {
+            noted.blocks.push(block);
+        }
     });
 }
 
-/// What `contents` draws, as one thing the rays flow round.
+/// What `contents` draws, as one rectangle the rays stop at.
 pub fn blocking_rays<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let scope = ui.scope(contents);
-    ray_obstacle(ui.ctx(), scope.response.rect);
+    ray_block(ui, RayBlock::rect(scope.response.rect));
     scope.inner
 }
 
-/// A widget the rays flow round.
+/// A line of text the rays stop at.
 pub trait BlocksRays {
-    #[must_use]
     fn blocks_rays(self, ui: &egui::Ui) -> Self;
 }
 
 impl BlocksRays for egui::Response {
     fn blocks_rays(self, ui: &egui::Ui) -> Self {
-        ray_obstacle(ui.ctx(), self.rect);
+        ray_block(ui, RayBlock::text(self.rect));
         self
     }
 }
@@ -1514,20 +1623,25 @@ impl BlocksRays for egui::Response {
 /// way round, each as wide as the gap to the next - so at the panel's rim, where they end, gold
 /// and navy are one to one.
 ///
-/// A ray that meets something on the card - a line of text, a row of buttons - turns aside,
-/// runs along it, and once it is clear curves outward to join the next ray that passes there
-/// freely: it meets that ray and becomes it, never running beside it. Where rays lie over each
-/// other they are no brighter: the field is one picture, each point as bright as the brightest
-/// ray on it.
+/// A ray stops at what it meets on the card - a button, a round emblem, a line of text - as
+/// light does: flat against the thing's own edge, round where the thing is round, and what
+/// lies behind it from the button is in its shadow. A ray half met goes on half as wide.
 ///
 /// Reserved before the card's contents, so it lies under them; painted once they are laid out.
 #[must_use = "rays never painted leave nothing on the card"]
 pub struct RayField(egui::layers::ShapeIdx);
 
-/// Reserve the rays' place under what `ui` holds next, and forget last frame's obstacles.
+/// Reserve the rays' place under what `ui` holds next, and start noting what they stop at.
 pub fn ray_field(ui: &egui::Ui) -> RayField {
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(obstacles_id(), RayObstacles::default()));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            blocks_id(),
+            RayBlocks {
+                layer: Some(ui.layer_id()),
+                blocks: Vec::new(),
+            },
+        );
+    });
     RayField(ui.painter().add(Shape::Noop))
 }
 
@@ -1540,9 +1654,14 @@ struct RayPicture {
 }
 
 impl RayField {
-    /// Paint the rays, from the plaque laid out this frame round the obstacles noted since
+    /// Paint the rays, from the plaque laid out this frame to what was noted since
     /// [`ray_field`]. `ui` is the panel's, with all its contents laid out.
     pub fn paint(self, ui: &egui::Ui) {
+        let blocks = ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<RayBlocks>(blocks_id()))
+            .unwrap_or_default()
+            .blocks;
         let plaque: Option<(Rect, f32, bool)> = ui.ctx().data(|data| data.get_temp(plaque_id()));
         let Some((plaque, lit, enabled)) = plaque else {
             return;
@@ -1556,15 +1675,11 @@ impl RayField {
         )
         .round_to_pixels(ppp);
         let origin = plaque.center();
-        let mut obstacles = ui
-            .ctx()
-            .data(|data| data.get_temp::<RayObstacles>(obstacles_id()))
-            .unwrap_or_default()
-            .0;
-        // A wall across the panel ends the field: the rays stop at it.
+        // A wall across the panel ends the field.
         let (left, right) = (bounds.left() + RAY_WALL, bounds.right() - RAY_WALL);
-        for wall in obstacles
+        for wall in blocks
             .iter()
+            .map(|block| block.bounds)
             .filter(|rect| rect.left() < left && rect.right() > right)
         {
             if wall.center().y > origin.y {
@@ -1573,19 +1688,23 @@ impl RayField {
                 bounds.min.y = bounds.min.y.max(wall.bottom());
             }
         }
-        let obstacles: Vec<Rect> = obstacles
-            .drain(..)
-            .filter(|rect| rect.intersects(bounds) && !rect.expand(RAY_STANDOFF).contains(origin))
-            .collect();
         if !bounds.is_positive() || !bounds.contains(origin) {
             return;
         }
+        let blocks: Vec<RayBlock> = blocks
+            .into_iter()
+            .filter(|block| block.bounds.intersects(bounds) && !block.bounds.contains(origin))
+            .collect();
         let scale = ppp.min(2.0);
         let key: Vec<i32> = [bounds, plaque]
-            .iter()
-            .chain(&obstacles)
-            .flat_map(|rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y])
-            .chain([scale, f32::from(RAY_STYLE as u8)])
+            .into_iter()
+            .map(RayPiece::Box)
+            .chain(blocks.iter().flat_map(|block| block.pieces.iter().copied()))
+            .flat_map(|piece| match piece {
+                RayPiece::Box(rect) => [rect.min.x, rect.min.y, rect.max.x, rect.max.y],
+                RayPiece::Disc(centre, radius) => [centre.x, centre.y, radius, -1.0],
+            })
+            .chain([scale])
             .map(|value| (value * 8.0).round() as i32)
             .collect();
         let id = egui::Id::new("civ5vp-ray-picture");
@@ -1593,21 +1712,7 @@ impl RayField {
         let picture = match known.filter(|picture| picture.key == key) {
             Some(picture) => picture,
             None => {
-                let image = match RAY_STYLE {
-                    RayStyle::Flowing => {
-                        let mut paths = Vec::with_capacity(2 * RAYS_A_SIDE);
-                        for index in 0..RAYS_A_SIDE {
-                            let angle = (RAY_PITCH_ANGLE * (index as f32 + 0.5)).to_radians();
-                            for side in [-1.0_f32, 1.0] {
-                                let path = trace_ray(origin, angle, side, &obstacles, bounds);
-                                paths.push(smoothed(&smoothed(&path)));
-                            }
-                        }
-                        ray_picture(&paths, origin, bounds, plaque, scale)
-                    }
-                    RayStyle::Stopping => stopped_picture(origin, bounds, &obstacles, scale),
-                };
-                let Some(image) = image else {
+                let Some(image) = ray_picture(origin, bounds, &blocks, scale) else {
                     return;
                 };
                 let rect = Rect::from_min_size(
@@ -1644,207 +1749,13 @@ impl RayField {
     }
 }
 
-/// The face of an obstacle a ray slides along.
-#[derive(Clone, Copy)]
-enum Face {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
-/// One ray's path, the ray that leaves `origin` at `angle` from straight up on `side` (-1 left,
-/// 1 right): straight out, sliding along each of `obstacles` it meets and, once clear, curving
-/// outward onto the line of the next ray, until it is out of `bounds`. Its edge, not its
-/// middle, keeps [`RAY_STANDOFF`] from what it flows round.
-fn trace_ray(origin: Pos2, angle: f32, side: f32, obstacles: &[Rect], bounds: Rect) -> Vec<Pos2> {
-    let pitch = RAY_PITCH_ANGLE.to_radians();
-    // How far the ray's middle keeps from an obstacle, at `point`.
-    let clear = |point: Pos2| RAY_STANDOFF + ray_half_width((point - origin).length());
-    let blocked = |point: Pos2| {
-        let clear = clear(point) - 0.01;
-        obstacles
-            .iter()
-            .position(|rect| rect.expand(clear).contains(point))
-    };
-    // `point` put on `face` of an obstacle, as far off it as a ray keeps there.
-    let on_face = |rect: Rect, face: Face, point: Pos2| {
-        let clear = clear(point);
-        match face {
-            Face::Top => pos2(point.x, rect.top() - clear),
-            Face::Bottom => pos2(point.x, rect.bottom() + clear),
-            Face::Left => pos2(rect.left() - clear, point.y),
-            Face::Right => pos2(rect.right() + clear, point.y),
-        }
-    };
-    // The ray whose line this one is on, or is curving onto.
-    let mut joins = angle;
-    let mut at = origin + vec2(side * angle.sin(), -angle.cos()) * RAY_STEP;
-    let mut path = vec![origin, at];
-    // Sliding along an obstacle: which, on which face, and which way.
-    let mut slide: Option<(usize, Face, egui::Vec2)> = None;
-    for _ in 0..1500 {
-        let out = at - origin;
-        let radial = out.normalized();
-        // Where it is, as an angle from straight up.
-        let here = (side * out.x).atan2(-out.y).abs();
-        if here > joins + 1e-4 {
-            joins = ((here / pitch - 0.5).ceil() + 0.5) * pitch;
-        }
-        let turn = ((joins - here) * RAY_STEER).clamp(0.0, RAY_STEER_MOST);
-        let around = vec2(side * here.cos(), here.sin());
-        let wanted = radial * turn.cos() + around * turn.sin();
-        let next = at + wanted * RAY_STEP;
-        match blocked(next) {
-            None => {
-                slide = None;
-                at = next;
-            }
-            Some(met) => {
-                let on = slide
-                    .map(|(index, face, tangent)| {
-                        on_face(obstacles[index], face, at + tangent * RAY_STEP)
-                    })
-                    .filter(|point| blocked(*point).is_none());
-                if let Some(on) = on {
-                    at = on;
-                } else {
-                    let rect = obstacles[met].expand(clear(at));
-                    let (face, tangent) = slide_along(rect, at, wanted, side, origin);
-                    let on = on_face(obstacles[met], face, at + tangent * RAY_STEP);
-                    // Boxed in: the ray ends here.
-                    if blocked(on).is_some() {
-                        break;
-                    }
-                    path.push(on_face(obstacles[met], face, at));
-                    at = on;
-                    slide = Some((met, face, tangent));
-                }
-            }
-        }
-        path.push(at);
-        if !bounds.expand(4.0 * RAY_STEP).contains(at) {
-            break;
-        }
-    }
-    path
-}
-
-/// A ray at `at`, wanting to go `wanted`, has met `obstacle`: the face it met, and the way it
-/// slides along that face - the way `wanted` leans, and outward if it leans neither.
-fn slide_along(
-    obstacle: Rect,
-    at: Pos2,
-    wanted: egui::Vec2,
-    side: f32,
-    origin: Pos2,
-) -> (Face, egui::Vec2) {
-    let lean = |along: f32, otherwise: f32| {
-        if along.abs() > 0.08 {
-            along.signum()
-        } else {
-            otherwise
-        }
-    };
-    if at.y >= obstacle.bottom() - 0.5 {
-        (Face::Bottom, vec2(lean(wanted.x, side), 0.0))
-    } else if at.y <= obstacle.top() + 0.5 {
-        (Face::Top, vec2(lean(wanted.x, side), 0.0))
-    } else {
-        let face = if at.x <= obstacle.center().x {
-            Face::Left
-        } else {
-            Face::Right
-        };
-        let outward = if at.y < origin.y { -1.0 } else { 1.0 };
-        (face, vec2(0.0, lean(wanted.y, outward)))
-    }
-}
-
-/// `path` with every point but its ends averaged with [`RAY_SMOOTH`] either side: its turns
-/// rounded.
-fn smoothed(path: &[Pos2]) -> Vec<Pos2> {
-    let last = path.len().saturating_sub(1);
-    (0..path.len())
-        .map(|index| {
-            // Fewer neighbours near either end, so the ray still starts and ends where it did.
-            let radius = RAY_SMOOTH.min(index).min(last - index);
-            let window = &path[index - radius..=index + radius];
-            let sum = window
-                .iter()
-                .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2());
-            (sum / window.len() as f32).to_pos2()
-        })
-        .collect()
-}
-
-/// The rays along `paths` as one picture of `bounds`, `scale` pixels to the point: white, as
-/// clear at each pixel as the brightest ray over it is - so rays that meet are one ray, no
-/// brighter. Each ray is as wide as [`ray_half_width`] makes it at its distance from `origin`,
-/// soft over one pixel at its edges. Nothing is drawn of what `hidden` covers.
+/// The rays as one picture of `bounds`, `scale` pixels to the point, white where a ray shows:
+/// a pixel is lit if it lies in a ray and the straight line to it from `origin` crosses none
+/// of `blocks` - so a ray ends flat against the edge of what it meets.
 fn ray_picture(
-    paths: &[Vec<Pos2>],
     origin: Pos2,
     bounds: Rect,
-    hidden: Rect,
-    scale: f32,
-) -> Option<egui::ColorImage> {
-    let width = (bounds.width() * scale).ceil() as usize;
-    let height = (bounds.height() * scale).ceil() as usize;
-    if width == 0 || height == 0 || width * height > 1 << 24 {
-        return None;
-    }
-    let mut picture = vec![0_u8; width * height];
-    let hidden = hidden.shrink(4.0);
-    for path in paths {
-        // Every other point: the turns are rounded already.
-        let points: Vec<Pos2> = path.iter().step_by(2).chain(path.last()).copied().collect();
-        for pair in points.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            if hidden.contains(a) && hidden.contains(b) {
-                continue;
-            }
-            let (far_a, far_b) = ((a - origin).length(), (b - origin).length());
-            let (half_a, half_b) = (ray_half_width(far_a) * scale, ray_half_width(far_b) * scale);
-            let (a, b) = ((a - bounds.min) * scale, (b - bounds.min) * scale);
-            let along = b - a;
-            let length_sq = along.length_sq().max(1e-6);
-            let reach = half_a.max(half_b) + 1.0;
-            let left = (a.x.min(b.x) - reach).floor().max(0.0) as usize;
-            let top = (a.y.min(b.y) - reach).floor().max(0.0) as usize;
-            let right = ((a.x.max(b.x) + reach).ceil().max(0.0) as usize).min(width);
-            let bottom = ((a.y.max(b.y) + reach).ceil().max(0.0) as usize).min(height);
-            for y in top..bottom {
-                for x in left..right {
-                    let pixel = vec2(x as f32 + 0.5, y as f32 + 0.5);
-                    let t = ((pixel - a).dot(along) / length_sq).clamp(0.0, 1.0);
-                    let off = (pixel - (a + along * t)).length();
-                    let cover = (half_a + (half_b - half_a) * t + 0.5 - off).clamp(0.0, 1.0);
-                    if cover > 0.0 {
-                        let far = far_a + (far_b - far_a) * t;
-                        let fade = 1.0 - (1.0 - RAY_FAR) * (far / RAY_REACH).min(1.0);
-                        let value = (cover * fade * 255.0) as u8;
-                        let cell = &mut picture[y * width + x];
-                        *cell = (*cell).max(value);
-                    }
-                }
-            }
-        }
-    }
-    Some(egui::ColorImage::new(
-        [width, height],
-        picture.into_iter().map(Color32::from_white_alpha).collect(),
-    ))
-}
-
-/// The rays as straight wedges from `origin` that stop at `obstacles`, as one picture of
-/// `bounds`, `scale` pixels to the point: a pixel is lit if it lies in a ray and the straight
-/// line to it from `origin` crosses no obstacle - so a ray ends flat against the edge of what
-/// it meets, and a ray half met goes on half as wide.
-fn stopped_picture(
-    origin: Pos2,
-    bounds: Rect,
-    obstacles: &[Rect],
+    blocks: &[RayBlock],
     scale: f32,
 ) -> Option<egui::ColorImage> {
     let width = (bounds.width() * scale).ceil() as usize;
@@ -1853,24 +1764,12 @@ fn stopped_picture(
         return None;
     }
     let pitch = RAY_PITCH_ANGLE.to_radians();
-    // Whether the line from the origin to `point` is clear of every obstacle.
     let seen = |point: Pos2| {
         let along = point - origin;
-        obstacles.iter().all(|rect| {
-            // Where along the line it is inside the obstacle's width, and its height.
-            let span = |from: f32, by: f32, low: f32, high: f32| {
-                if by.abs() < 1e-6 {
-                    if from > low && from < high { (0.0, 1.0) } else { (1.0, 0.0) }
-                } else {
-                    let (a, b) = ((low - from) / by, (high - from) / by);
-                    (a.min(b), a.max(b))
-                }
-            };
-            let across = span(origin.x, along.x, rect.left(), rect.right());
-            let down = span(origin.y, along.y, rect.top(), rect.bottom());
-            across.0.max(down.0).max(0.0) >= across.1.min(down.1).min(1.0)
-        })
+        !blocks.iter().any(|block| block.stops(origin, along))
     };
+    // Four looks to a pixel, so a shadow's edge is soft.
+    let looks = [(-1.0, -3.0), (3.0, -1.0), (1.0, 3.0), (-3.0, 1.0)].map(|(x, y)| vec2(x, y) / (8.0 * scale));
     let mut pixels = Vec::with_capacity(width * height);
     for y in 0..height {
         for x in 0..width {
@@ -1879,16 +1778,11 @@ fn stopped_picture(
             let far = out.length();
             // How far it is, across the ray, from the middle of the nearest ray.
             let angle = out.x.abs().atan2(-out.y);
-            let off = ((angle / pitch - 0.5).round() + 0.5) * pitch - angle;
-            let cover = ((ray_half_width(far) - off.abs() * far) * scale + 0.5).clamp(0.0, 1.0);
+            let nearest = ((angle / pitch - 0.5).round().min(RAYS_A_SIDE as f32 - 1.0) + 0.5) * pitch;
+            let off = (nearest - angle).abs() * far;
+            let cover = ((ray_half_width(far) - off) * scale + 0.5).clamp(0.0, 1.0);
             let value = if cover > 0.0 {
-                // The shadow's edge softened: four looks to a pixel.
-                let quarter = 0.25 / scale;
-                let lit = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-                    .iter()
-                    .filter(|(dx, dy)| seen(point + vec2(*dx, *dy) * quarter))
-                    .count() as f32
-                    / 4.0;
+                let lit = looks.iter().filter(|look| seen(point + **look)).count() as f32 / 4.0;
                 let fade = 1.0 - (1.0 - RAY_FAR) * (far / RAY_REACH).min(1.0);
                 (cover * lit * fade * 255.0) as u8
             } else {
@@ -1999,6 +1893,7 @@ impl Plate {
         } else {
             theme::RAISED_HOVER
         };
+        ray_block(ui, RayBlock::rounded(response.rect, [RADIUS; 4]));
         ui.painter()
             .set(self.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
     }
@@ -2109,6 +2004,7 @@ pub fn choice_value<T: PartialEq>(
     } else {
         theme::RAISED_NAVY
     };
+    ray_block(ui, RayBlock::rounded(response.rect, [RADIUS; 4]));
     ui.painter()
         .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
     if selected {
@@ -2432,6 +2328,17 @@ fn choice(
             tones if tones == Tones::LIT => Tones::PANEL,
             tones => tones,
         };
+        let words = Rect::from_min_size(
+            pos2(
+                rect.left() + mark_size + gap,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley.size(),
+        );
+        ray_block(
+            ui,
+            RayBlock::disc(mark.center(), mark.width() / 2.0).with(RayBlock::text(words)),
+        );
         paint(ui.painter(), mark, tones, ppp, &response);
         ui.painter().galley(
             pos2(
@@ -2670,6 +2577,10 @@ fn card(ui: &egui::Ui, rect: Rect, fill: Color32, tones: Tones, shaded: bool) ->
     let ring = Rect::from_min_size(rect.min, egui::Vec2::splat(rect.height()));
     let body = Rect::from_min_max(pos2(ring.center().x, rect.top()), rect.max);
     let radii = [0.0, CARD_RADIUS, CARD_RADIUS, 0.0];
+    ray_block(
+        ui,
+        RayBlock::disc(ring.center(), ring.height() / 2.0).with(RayBlock::rounded(body, radii)),
+    );
     let painter = ui.painter();
     painter.add(shaded_fill(body, radii, fill, shaded, ppp));
     painter.add(rim(&rounded_each(body, radii, ppp), tones, pixel_of(ui)));

@@ -1131,9 +1131,7 @@ impl InstallerApp {
             // Again, after the dropdown: a Flavor picked this frame changes what a pack can
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
-            chosen |= crate::motion::morph(ui, "own-mods", |ui| {
-                deco::blocking_rays(ui, |ui| self.own_mods_list(ui))
-            });
+            chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
             rays.paint(ui);
         });
         if chosen && self.resolved.is_ok() {
@@ -1338,8 +1336,7 @@ impl InstallerApp {
                     true,
                     egui::Button::new(egui::RichText::new(OPEN_THE_MODPACK).small()),
                 )
-                .tip(pack.display().to_string())
-                .blocks_rays(ui);
+                .tip(pack.display().to_string());
                 if open.clicked() {
                     crate::reveal::folder(pack);
                 }
@@ -1356,8 +1353,7 @@ impl InstallerApp {
                 } else {
                     "Start the game with what is in it now, without installing the choices above \
                      first."
-                })
-                .blocks_rays(ui);
+                });
                 if quiet.clicked() {
                     self.start_launch();
                 }
@@ -1454,15 +1450,19 @@ impl InstallerApp {
         } else {
             "Your mods"
         };
-        ui.label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT));
+        let _ = ui
+            .label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT))
+            .blocks_rays(ui);
         if mods.is_empty() {
-            ui.label(
-                egui::RichText::new(
-                    "Mods you add to your MODS folder show up here, to tick for playing.",
+            let _ = ui
+                .label(
+                    egui::RichText::new(
+                        "Mods you add to your MODS folder show up here, to tick for playing.",
+                    )
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
                 )
-                .small()
-                .color(theme::PARCHMENT_DIM),
-            );
+                .blocks_rays(ui);
             return false;
         }
         let picks = self.launch_picks.clone().unwrap_or_default();
@@ -3204,11 +3204,13 @@ fn note_under_mod(ui: &mut egui::Ui, clause: &str) {
             ..egui::Margin::ZERO
         })
         .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(sentence_case(clause))
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
+            let _ = ui
+                .label(
+                    egui::RichText::new(sentence_case(clause))
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                )
+                .blocks_rays(ui);
         });
 }
 
