@@ -8,10 +8,42 @@ publishes binaries for.
 
 ### Added
 
+- **Play.** Once something is installed the main button starts the game, and stays off
+  while the game is running. Nothing is installed or uninstalled under a running game.
+- **Your mods, ticked from the installer.** The page lists the mods in your MODS folder; the
+  ones you tick are ticked in the Mods menu of the game at Play, with what they need. What
+  you tick or untick in the game is taken over at the next start of the installer. Clearing
+  the cache of the game never unticks anything here. A mod that cannot run with what is
+  installed says why, and its tooltip says what the Mods menu would.
+- **Open the MODS folder**, beside the list, and links to the mods on CivFanatics (the Vox
+  Populi section, or all of Civilization V with "Neither"), to Vox Populi and the 64-bit patch
+  on GitHub, and to the Vox Populi Discord.
+- **The 64-bit patch** (VP64), as a choice beside 32-bit wherever a release of it exists for
+  the chosen Vox Populi version. It runs the game logic and draws the map in a separate 64-bit
+  program: long games stop running out of memory and turns are quicker. It is a beta by
+  separate developers and not part of Vox Populi, so 32-bit is pre-selected, and a settings
+  file from an older installer stays on 32-bit. Its options are on the page, also before it
+  is installed. Uninstall, or an install without it, switches it off first.
+- **Compile the DLL myself, with 64-bit**: the 64-bit DLL is compiled from the source of the
+  patch, with the compiler of the patch (LLVM 19.1.7) and the optimisation profile its release
+  publishes, which makes it as fast as the DLL of the release (measured on the same seeded
+  game). The first build downloads about 1.6 GB of build tools (0.8 GB on Windows). If the
+  DLL cannot be compiled - the patch has not published its source or build tools, or the
+  compile fails - the DLL of the release is installed and the result says why.
+- **As a modpack**, a choice on the card beside "Through the Mods menu", with its folder a
+  click away. "Neither" builds a modpack of only your own mods. Another modpack already in the
+  DLC folder of the game is said on the card.
+- **Linux: set up Proton.** One button writes the two launch options the game needs to keep
+  its 4 GB to itself and puts a small `msimg32.dll` beside the game; Undo takes both out. The
+  page says what each does and what the setup gains.
 - **Add to the app menu** (Linux) / **Add to the Start menu** (Windows), under More options
-  and offered on a first run: the installer keeps a copy of itself in its own folder and puts
+  and offered on a first run: the installer keeps a copy of itself in its data folder and puts
   that in your menu, so the file you downloaded can go once you have seen the new entry work.
-  A newer installer you run later replaces the kept copy. **Remove** takes both out.
+  A newer installer you run later replaces the kept copy. **Remove** takes both out. On the
+  first run, "Nah" puts the offer away for good.
+- **Check this checkout**, in Dev mode: the data check of the game (what
+  `ValidateGameDatabase` would report) and each `.modinfo` against its `.civ5proj`, without
+  installing. An install from a checkout shows the same findings under its result.
 - **About and licences**, at the foot of the page: the installer's licence, what it installs
   and under which licence, and the licences of the libraries it is built from. A first run
   opens with three sentences on what the installer is and what it changes. There is no
@@ -48,6 +80,11 @@ publishes binaries for.
 
 ### Changed
 
+- **One page, in the look of the Vox Populi Civilopedia.** One card holds what to install,
+  how, the main button and the mod list; versions, options, storage and Dev mode fold away
+  under it. The typeface is Populi, the checks are round, tooltips show at once, and rays run
+  out from the main button. While the game is on, gold lines are drawn over the rays and over
+  the button; they run back when the game closes.
 - The installer is about half the size: 27 MB on Linux instead of 50, and smaller by more
   still on Windows, which carried the larger intro. Whole-program optimisation for the
   published builds, no symbol table on Linux, one HTTP client instead of two (git now runs
