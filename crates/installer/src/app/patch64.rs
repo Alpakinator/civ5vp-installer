@@ -136,9 +136,15 @@ impl InstallerApp {
                 .tip(if not_offered {
                     reason
                 } else {
-                    "The Vox Populi 64-bit patch: the game logic and the map run in a separate \
-                     64-bit program beside Civilization V. Long games no longer run out of memory, \
-                     and turns are faster."
+                    // From the patch's own README (64bit/README.md, "Mission Statement"): what it
+                    // fixes, how much faster, and - the point beyond either - that the world is
+                    // now drawn by code that can change, which its options already use.
+                    "The patch runs the game logic and draws the map in its own 64-bit program \
+                     beside Civilization V. Long games no longer crash out of memory, and turns \
+                     are 35-55% faster. Since the map is drawn by the patch's own code, its art \
+                     is no longer stuck in the 2010 engine: old bugs like grey tiles are fixed, \
+                     and the world can be redrawn and improved - the first such changes are in \
+                     options."
                         .to_owned()
                 });
             });
@@ -151,38 +157,26 @@ impl InstallerApp {
                 deco::ChoiceIcon::CommunityPatchInstaller,
             )
             .tip(
-                "Vox Populi as it ships: its DLL runs inside Civilization V's own 32-bit program, \
-                 with the 4 GB of memory that gives.",
+                "Vox Populi as it ships: the game logic runs inside Civilization V's own 32-bit \
+                 program, as it always has, with the 4 GB of memory that gives. Saves load either \
+                 way.",
             );
         });
-        // The same words while the lookup runs as once it lands: the card must not change
-        // height under the pointer a moment after it is drawn. Which patch goes in is said
-        // under More options, and by the line on what is installed.
-        let says = match (&offer, shown) {
-            (Patch64Offer::NotOffered(reason), _) => format!("32-bit: {reason}"),
-            // From the patch's own README (64bit/README.md, "Mission Statement"): what it fixes,
-            // how much faster, and - the point beyond either -
-            // that the world is now drawn by code that can change, which its options already use.
-            (_, true) => "The patch runs the game logic and draws the map in its own 64-bit \
-                          program beside Civilization V. Long games no longer crash out of \
-                          memory, and turns are 35-55% faster. Since the map is drawn by the \
-                          patch's own code, its art is no longer stuck in the 2010 engine: old \
-                          bugs like grey tiles are fixed, and the world can be redrawn and \
-                          improved - the first such changes are in options."
-                .to_owned(),
-            (_, false) => {
-                "The game logic runs inside Civilization V, which is 32-bit, as it always \
-                 has. Saves load either way."
-                    .to_owned()
-            }
+        // What either is, is said by its tooltip (owner, 2026-11-30): the card holds only why
+        // the choice is not the player's, when it is not.
+        let says = match &offer {
+            Patch64Offer::NotOffered(reason) => Some(format!("32-bit: {reason}")),
+            _ => None,
         };
-        crate::motion::morph(ui, "bitness-says", |ui| {
-            deco::centered_note(
-                ui,
-                egui::RichText::new(says)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
+        crate::motion::reveal(ui, "bitness-says", says.is_some(), |ui| {
+            if let Some(says) = &says {
+                deco::centered_note(
+                    ui,
+                    egui::RichText::new(says)
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+            }
         });
         let changed = shown != shown_before;
         if changed {

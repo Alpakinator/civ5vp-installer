@@ -21,7 +21,7 @@ use civ5vp_core::{
 };
 
 use crate::browse::{Browsing, FileSystemChoice};
-use crate::deco::Tip as _;
+use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
 mod patch64;
@@ -1067,6 +1067,8 @@ impl InstallerApp {
         // The card wears the game's crest on its top rim: room for it above.
         ui.add_space(deco::crest_rise(ui.ctx()));
         deco::panel(ui, None, |ui| {
+            // Under everything on the card: the rays, painted once the card is laid out.
+            let rays = deco::ray_field(ui);
             deco::crest(ui);
             // One dropdown rather than four radios: the Civilopedia search's cards, each with
             // the selection's emblem. "Mods to install" names it to a screen reader.
@@ -1108,6 +1110,12 @@ impl InstallerApp {
             })
             .unwrap_or(false);
             let state = self.deployment_state();
+            // Room for the rays to leave the button and turn aside under what is above it.
+            ui.add_space(44.0);
+            self.main_button(ui, &state);
+            // The button stands on the rule that divides the card: what is installed, and what
+            // the last run said, come under it.
+            ui.add_space(4.0);
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
                 deco::centered_note(
@@ -1118,15 +1126,15 @@ impl InstallerApp {
                 );
                 self.patch64_status_line(ui);
             });
-            ui.add_space(8.0);
-            self.main_button(ui, &state);
-            // The button stands on the rule that divides the card: what it said comes under it.
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
             ui.add_space(4.0);
             // Again, after the dropdown: a Flavor picked this frame changes what a pack can
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
-            chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
+            chosen |= crate::motion::morph(ui, "own-mods", |ui| {
+                deco::blocking_rays(ui, |ui| self.own_mods_list(ui))
+            });
+            rays.paint(ui);
         });
         if chosen && self.resolved.is_ok() {
             self.remember();
@@ -1134,8 +1142,7 @@ impl InstallerApp {
     }
 
     /// How the selection reaches the game: through the Mods menu, or as a Modpack - two tiles
-    /// side by side, each said in a line under them, so a modpack maker finds the word and a
-    /// player knows what either means without hovering.
+    /// side by side, each said by its tooltip.
     fn how_it_reaches_the_game(&mut self, ui: &mut egui::Ui) -> bool {
         let before = self.install_mode;
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
@@ -1167,18 +1174,12 @@ impl InstallerApp {
                 );
             });
         });
-        // Through the Mods menu needs no words; a modpack's difference does.
-        let says = match self.install_mode {
-            InstallMode::Mods => None,
-            InstallMode::Modpack if forced => Some(
-                "Your own mods, built into one package the game loads by itself - only a \
-                 modpack can hold them without Vox Populi.",
-            ),
-            InstallMode::Modpack => Some(
-                "Built into one package the game loads by itself: no Mods menu, works in \
-                 multiplayer, ready to share. Your MODS folder stays as it is.",
-            ),
-        };
+        // What either means is said by its tooltip; the card says only why a modpack is the one
+        // way, when it is.
+        let says = (forced && self.install_mode == InstallMode::Modpack).then_some(
+            "Your own mods, built into one package the game loads by itself - only a modpack can \
+             hold them without Vox Populi.",
+        );
         crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
             if let Some(says) = says {
                 deco::centered_note(
@@ -1297,11 +1298,13 @@ impl InstallerApp {
                     .clicked();
                 if removes_the_pack {
                     ui.add_space(2.0);
-                    ui.label(
-                        egui::RichText::new(REMOVES_THE_MODPACK)
-                            .small()
-                            .color(theme::EMBER),
-                    );
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(REMOVES_THE_MODPACK)
+                                .small()
+                                .color(theme::EMBER),
+                        )
+                        .blocks_rays(ui);
                 }
                 clicked
             })
@@ -1335,7 +1338,8 @@ impl InstallerApp {
                     true,
                     egui::Button::new(egui::RichText::new(OPEN_THE_MODPACK).small()),
                 )
-                .tip(pack.display().to_string());
+                .tip(pack.display().to_string())
+                .blocks_rays(ui);
                 if open.clicked() {
                     crate::reveal::folder(pack);
                 }
@@ -1352,16 +1356,21 @@ impl InstallerApp {
                 } else {
                     "Start the game with what is in it now, without installing the choices above \
                      first."
-                });
+                })
+                .blocks_rays(ui);
                 if quiet.clicked() {
                     self.start_launch();
                 }
             }
             if self.game_running {
-                ui.label(egui::RichText::new("The game is running.").color(theme::PARCHMENT_DIM));
+                let _ = ui
+                    .label(egui::RichText::new("The game is running.").color(theme::PARCHMENT_DIM))
+                    .blocks_rays(ui);
             } else if let Some((note, failed)) = &self.launch_note {
                 let colour = if *failed { theme::EMBER } else { theme::LAUREL };
-                ui.label(egui::RichText::new(note.as_str()).color(colour));
+                let _ = ui
+                    .label(egui::RichText::new(note.as_str()).color(colour))
+                    .blocks_rays(ui);
             }
         });
     }
@@ -1375,13 +1384,12 @@ impl InstallerApp {
             && let Some(note) = &self.first_run_note
         {
             ui.add_space(4.0);
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(note.as_str())
-                        .small()
-                        .color(theme::PARCHMENT_DIM),
-                );
-            });
+            deco::centered_note(
+                ui,
+                egui::RichText::new(note.as_str())
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
         }
         let line = self.status_line();
         match &self.status {
@@ -1389,7 +1397,7 @@ impl InstallerApp {
             Status::Ready => {}
             Status::Installing | Status::Checking => {
                 ui.add_space(4.0);
-                deco::progress(ui, None);
+                deco::blocking_rays(ui, |ui| deco::progress(ui, None));
                 ui.add_space(2.0);
                 // The time the run has taken so far. Linking the DLL is minutes with nothing
                 // to report, and the bar never moves, so a clock still counting is what says
@@ -1399,7 +1407,7 @@ impl InstallerApp {
                     .as_ref()
                     .map(|run| run.started.elapsed())
                     .or(self.preview_elapsed);
-                deco::plate_row(ui, |ui| {
+                deco::blocking_rays(ui, |ui| deco::plate_row(ui, |ui| {
                     ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
                     if let Some(elapsed) = elapsed {
                         ui.add_space(6.0);
@@ -1407,16 +1415,14 @@ impl InstallerApp {
                             egui::RichText::new(elapsed_label(elapsed)).color(theme::PARCHMENT_DIM),
                         );
                     }
-                });
+                }));
             }
             Status::Installed { validation, .. } => {
                 ui.add_space(4.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(line).color(theme::LAUREL));
-                });
+                deco::centered_note(ui, egui::RichText::new(line).color(theme::LAUREL));
                 if !validation.is_empty() {
                     ui.add_space(4.0);
-                    validation_notice(ui, validation);
+                    deco::blocking_rays(ui, |ui| validation_notice(ui, validation));
                 }
             }
             // A developer's report, with the developer's controls (`developer_section`): the
@@ -1424,11 +1430,13 @@ impl InstallerApp {
             Status::Checked(_) => {}
             Status::Failed { .. } => {
                 ui.add_space(4.0);
-                deco::notice(ui, theme::EMBER, |ui| {
-                    ui.label(line.clone());
-                    // The full detail is in the log file; these put it in
-                    // reach without raw compiler output ever entering the panel.
-                    self.support_buttons(ui, &line);
+                deco::blocking_rays(ui, |ui| {
+                    deco::notice(ui, theme::EMBER, |ui| {
+                        ui.label(line.clone());
+                        // The full detail is in the log file; these put it in
+                        // reach without raw compiler output ever entering the panel.
+                        self.support_buttons(ui, &line);
+                    });
                 });
             }
         }

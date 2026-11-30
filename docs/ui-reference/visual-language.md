@@ -204,21 +204,31 @@ window's centre - the tile, not the middle of the whole wordmark - and under it 
 card's dropdown, its choice rows and their short notes (centred lines, wrapping at 660 px), and
 the main button. Lists, folds and their contents stay left-aligned.
 
-**Main button.** Install, Update or Play, as the throne of Eddy Loukil's "Distance - Act I: The
-Peacock and the Sphinx", the owner's reference with Prey's Talos I and the game's own Deco art
-(2026-11-30). A compact plaque - 62 px tall, 128 to 208 px wide, the buttons' shaded fill and
-rounded corners in the Panel rim - seated at the foot of a **pyramid** of round-topped slabs: 20 px
-wide, each showing 12 px past the one in front, the middle one 106 px tall over the plaque and
-sixteen either side stepping down to 15 px; each slab navy, lighter at its head, its arch and
-sides a 1 px gold line with one fainter rib 4 px inside, quieter the further out it stands. Nine
-thin **rays** stand off each flank, long and short by turns (26 and 14 px), fading outward. The
-pyramid stands on a **rule from rim to rim** of its panel, which is the card's divider: button
-and panel are one piece. Inside the plaque: a second gold line 5 px in, a sunrise of alternate
-wedges from the middle of its foot (gold at 7%, 16% under the pointer), a gold diamond where the
-inner line crosses the middle top and bottom, and the label in spaced capitals (18 px, 2.5 px
-tracking) over a dark drop, broken into two even lines when it is long. Under the pointer the
-fill lifts and the gold brightens outward from the apex, slab by slab. Drawn in code, so it is
-the same without the game's art.
+**Main button.** Install, Update or Play: a plaque of one constant shape (owner, 2026-11-30) -
+208 x 62 px, the buttons' shaded fill and rounded corners in the Panel rim - centred on a **rule
+from rim to rim** of its panel, which is the card's divider: button and panel are one piece.
+Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top and
+bottom, and the label in spaced capitals (18 px, 2.5 px tracking) over a dark drop, broken into
+two even lines when it is long. What is installed and what the last run said come under the rule.
+
+**The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
+Columbia Building (owner, 2026-11-30). Twenty gold rays leave the very centre of the button,
+behind it, all the way round: 18 degrees from one to the next, the first 9 degrees off straight
+up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
+it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Gold bright
+at 10% (20% under the pointer), falling to 45% of that 560 px out. They lie under everything on
+the card and **flow round what is on it**: every centred row and note, the button's own notes,
+the list of mods. A ray that meets one turns aside, slides along it with its edge 8 px clear, and
+once past its end curves outward to **join the next ray that passes there freely** - it meets
+that ray and becomes it, never running beside it; rays turned aside by the same thing run as one.
+Where rays lie over each other they are **no brighter**: the field is one picture, each point as
+bright as the brightest ray over it. Something that reaches both sides of the panel (a progress
+bar, a notice) is a wall the field ends at. The paths are worked out from where things are laid
+out, and again whenever that changes, so they follow every change of layout, text and width.
+44 px are left clear above the button. Drawn in code, so it is the same without the game's art.
+
+**Words on the card.** What a choice means is said by its tooltip, not under it: the card holds
+only what is the case - why a choice is not the player's, what is installed, what a run said.
 
 **Button.** Raised navy in the Panel rim, Button-style label. Hovered or pressed: Raised hover in
 the Lit rim. Keyboard focus: the Focus rim. Disabled: Panel navy in the Quiet rim, label

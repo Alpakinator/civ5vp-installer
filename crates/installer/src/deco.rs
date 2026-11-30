@@ -575,7 +575,11 @@ pub fn centered_row<R>(
             ui.add_space(indent);
             let start = ui.cursor().left();
             let inner = contents(ui);
-            (inner, ui.min_rect().right() - start)
+            let rect = Rect::from_min_max(pos2(start, ui.min_rect().top()), ui.min_rect().max);
+            if known.is_some() {
+                ray_obstacle(ui.ctx(), rect);
+            }
+            (inner, rect.width())
         })
         .inner;
     if known.is_none_or(|known| (known - width).abs() > 0.5) {
@@ -596,7 +600,9 @@ pub fn centered_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response 
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.set_width(width);
-                ui.label(text)
+                let label = ui.label(text);
+                ray_obstacle(ui.ctx(), label.rect);
+                label
             },
         )
         .inner
@@ -1316,137 +1322,62 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Re
     sized_primary_button(ui, enabled, label, vec2(150.0, 30.0))
 }
 
-/// The page's one big button - Install, Update or Play - as the throne of Eddy Loukil's
-/// "Distance" (owner, 2026-11-30): a compact plaque seated at the foot of a pyramid of
-/// round-topped slabs, each overlapping the one behind it and stepping down from the apex
-/// over the plaque to the sides, thin rays standing off the pyramid's flanks. The pyramid
-/// stands on a rule that runs from one rim of its panel to the other, so button and panel are
-/// one piece. Inside the plaque a sunrise fans up behind the label, within a second gold
-/// line; its corners are rounded as every box's are. Drawn in code, in the installer's navy
-/// and gold, so it never waits on the game's art. A screen reader reads a button with its
-/// label; the capitals are only drawn.
+/// The page's one big button - Install, Update or Play: a plaque of one constant shape, the
+/// buttons' shaded fill and rounded corners in the panel's rim, a second gold line inside it
+/// with a diamond where it crosses the middle, the label in spaced capitals. It stands on a
+/// rule that runs from one rim of its panel to the other, and is the sun of the card's
+/// [`RayField`]. A screen reader reads a button with its label; the capitals are only drawn.
 pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label)).inner
 }
 
-/// The plaque: its height, the least and most width it has, and the room around its label.
-const PLAQUE_HEIGHT: f32 = 62.0;
-const PLAQUE_MIN_WIDTH: f32 = 128.0;
-const PLAQUE_MAX_WIDTH: f32 = 208.0;
+/// The plaque's size, whatever it says.
+const PLAQUE_SIZE: egui::Vec2 = vec2(208.0, 62.0);
 const PLAQUE_PADDING: f32 = 22.0;
 /// Its inner line, drawn in from its outer edge.
 const PLAQUE_INLAY: f32 = 5.0;
 /// The label: its size, and the room added between its capitals.
 const PLAQUE_TEXT: f32 = 18.0;
 const PLAQUE_TRACKING: f32 = 2.5;
-/// The pyramid: how high its apex stands over the rule, how many slabs step down either side
-/// of the middle one, how wide each is, how much of each shows past the one in front, and how
-/// tall the last is.
-const PYRAMID_APEX: f32 = 106.0;
-const SLABS: usize = 16;
-const SLAB_WIDTH: f32 = 20.0;
-const SLAB_SHOWS: f32 = 12.0;
-const SLAB_LAST: f32 = 15.0;
-/// The rib inside each slab's arch: how far in, and how strongly it shows.
-const SLAB_RIB: f32 = 4.0;
-const SLAB_RIB_ALPHA: f32 = 0.38;
-/// The rays off the pyramid's flanks: how many either side, how far off the slabs they start,
-/// and their lengths, long and short by turns.
-const FLANK_RAYS: usize = 9;
-const FLANK_RAY_GAP: f32 = 5.0;
-const FLANK_RAY_LENGTHS: [f32; 2] = [26.0, 14.0];
-/// The sunrise's rays inside the plaque, and how strongly they show at rest and under the
-/// pointer.
-const RAYS: usize = 15;
-const RAYS_AT_REST: f32 = 0.07;
-const RAYS_LIT: f32 = 0.16;
 
-/// A slab's height, `index` places out from the middle one.
-fn slab_height(index: usize) -> f32 {
-    PYRAMID_APEX - (PYRAMID_APEX - SLAB_LAST) * index as f32 / SLABS as f32
+/// Where the plaque stood this frame, how lit it is and whether it can be pressed: what the
+/// rays start from.
+fn plaque_id() -> egui::Id {
+    egui::Id::new("civ5vp-plaque")
 }
 
 fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let enabled = ui.is_enabled();
-    let text_room = PLAQUE_MAX_WIDTH - 2.0 * PLAQUE_PADDING;
+    let text_room = PLAQUE_SIZE.x - 2.0 * PLAQUE_PADDING;
     let caps = balanced(ui, &label.to_uppercase(), text_room);
-    let width = (plaque_label(ui, &caps, theme::PARCHMENT_BRIGHT, text_room).size().x
-        + 2.0 * PLAQUE_PADDING)
-        .clamp(PLAQUE_MIN_WIDTH, PLAQUE_MAX_WIDTH);
-    // The whole row is the plaque's: the pyramid, its rays and the rule stand in it.
-    let rise = PYRAMID_APEX + FLANK_RAY_GAP + FLANK_RAY_LENGTHS[0] * 0.75;
-    let (row, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), rise.ceil()), egui::Sense::hover());
+    let (row, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), PLAQUE_SIZE.y),
+        egui::Sense::hover(),
+    );
     let ppp = ui.ctx().pixels_per_point();
     let pixel = pixel_of(ui);
-    let rect = Rect::from_min_max(
-        pos2(row.center().x - width / 2.0, row.bottom() - PLAQUE_HEIGHT),
-        pos2(row.center().x + width / 2.0, row.bottom()),
-    )
-    .round_to_pixels(ppp);
+    let rect = Rect::from_center_size(row.center(), PLAQUE_SIZE).round_to_pixels(ppp);
     let response = ui.interact(rect, ui.id().with("plaque"), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    if !ui.is_rect_visible(row) {
-        return response;
-    }
     let lit = ui.ctx().animate_bool_with_time(
         response.id.with("lit"),
         enabled && (response.hovered() || response.has_focus()),
         crate::motion::GLIDE * 2.5,
     );
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(plaque_id(), (rect, lit, enabled)));
+    if !ui.is_rect_visible(row) {
+        return response;
+    }
     let pressed = response.is_pointer_button_down_on();
     let tones = tones_for(&response);
     let mut shapes = Vec::new();
 
-    // The ground: the rule, from rim to rim of the panel, under the plaque's foot.
+    // The horizon: the rule, from rim to rim of the panel, under the plaque's foot.
     let ground = rect.bottom() - 2.0 * pixel.max(1.0);
     let reach = f32::from(PANEL_PADDING) - RIM;
     let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
     rule(ui.painter(), left - reach..=right + reach, ground, 1.0, pixel);
-    let centre = rect.center().x;
-    // The light runs out from the apex as the pointer comes to rest.
-    let wave = |index: usize| (lit * (1.0 + 0.06 * SLABS as f32) - 0.06 * index as f32).clamp(0.0, 1.0);
-
-    // The rays, standing off the pyramid's flanks, long and short by turns.
-    let apex = pos2(centre, ground - PYRAMID_APEX);
-    let half_base = SLAB_SHOWS * SLABS as f32 + SLAB_WIDTH / 2.0;
-    for side in [-1.0_f32, 1.0] {
-        let foot = pos2(centre + side * half_base, ground - SLAB_LAST);
-        let flank = foot - apex;
-        let outward = vec2(side * flank.y.abs(), -flank.x.abs()).normalized();
-        for index in 0..FLANK_RAYS {
-            let along = (index as f32 + 0.35) / FLANK_RAYS as f32;
-            let from = apex + flank * along + outward * FLANK_RAY_GAP;
-            // Fanned a little: the rays near the apex stand steeper than the flank's normal.
-            let lean = vec2(0.0, -0.55 * (1.0 - along));
-            let direction = (outward + lean).normalized();
-            let length = FLANK_RAY_LENGTHS[index % 2] * (0.8 + 0.2 * lit);
-            let strength = if enabled { 0.5 + 0.5 * wave((along * SLABS as f32) as usize) } else { 0.3 };
-            let colour = lerp(tones_or_quiet(enabled).side, theme::GOLD_BRIGHT, lit * 0.7)
-                .gamma_multiply(strength);
-            shapes.push(ray_line(from, from + direction * length, colour, pixel));
-        }
-    }
-
-    // The pyramid, the furthest slabs first, so each nearer one overlaps it, the middle last.
-    for index in (0..=SLABS).rev() {
-        for side in [-1.0_f32, 1.0] {
-            if index == 0 && side > 0.0 {
-                continue;
-            }
-            let middle = centre + side * SLAB_SHOWS * index as f32;
-            if middle - SLAB_WIDTH / 2.0 < left || middle + SLAB_WIDTH / 2.0 > right {
-                continue;
-            }
-            let slab = Rect::from_min_max(
-                pos2(middle - SLAB_WIDTH / 2.0, ground - slab_height(index)),
-                pos2(middle + SLAB_WIDTH / 2.0, ground),
-            )
-            .round_to_pixels(ppp);
-            let distance = index as f32 / SLABS as f32;
-            shapes.push(slab_shape(slab, distance, wave(index), enabled, ppp));
-        }
-    }
 
     // The plaque: the buttons' shaded fill, lighter under the pointer, sunk while pressed.
     let fill = if !enabled {
@@ -1457,33 +1388,11 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     };
     shapes.push(shaded_fill(rect, [RADIUS; 4], fill, true, ppp));
 
-    // The sunrise: alternate wedges from the middle of its foot, up to the inner line.
-    let inlay = rounded(rect.shrink(PLAQUE_INLAY), (RADIUS - 2.0).max(1.0), ppp);
-    if enabled {
-        let origin = pos2(centre, rect.bottom() - PLAQUE_INLAY - 1.0);
-        let strength = RAYS_AT_REST + (RAYS_LIT - RAYS_AT_REST) * lit;
-        let ray = theme::GOLD_BRIGHT.gamma_multiply(strength);
-        let step = std::f32::consts::PI / RAYS as f32;
-        for index in (0..RAYS).step_by(2) {
-            let from = std::f32::consts::PI - step * index as f32;
-            if let (Some(a), Some(b)) = (
-                ray_to(&inlay, origin, from),
-                ray_to(&inlay, origin, from - step),
-            ) {
-                let mut mesh = egui::Mesh::default();
-                mesh.colored_vertex(origin, ray);
-                mesh.colored_vertex(a, ray);
-                mesh.colored_vertex(b, ray);
-                mesh.add_triangle(0, 1, 2);
-                shapes.push(Shape::mesh(mesh));
-            }
-        }
-    }
-
     // The rim, the inner line, and a jewel where the inner line crosses the middle.
     shapes.push(rim(&rounded(rect, RADIUS, ppp), tones, pixel));
-    let line = tones_or_quiet(enabled).side;
-    let line = line.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
+    let inlay = rounded(rect.shrink(PLAQUE_INLAY), (RADIUS - 2.0).max(1.0), ppp);
+    let quiet = if enabled { Tones::PANEL } else { Tones::QUIET };
+    let line = quiet.side.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
     shapes.push(Shape::closed_line(inlay, Stroke::new(1.0, line)));
     for y in [rect.top() + PLAQUE_INLAY, rect.bottom() - PLAQUE_INLAY] {
         let colour = if enabled {
@@ -1491,7 +1400,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         } else {
             Tones::QUIET.top
         };
-        shapes.push(jewel(pos2(centre, y), 3.5, colour));
+        shapes.push(jewel(pos2(rect.center().x, y), 3.5, colour));
     }
 
     // The label, in spaced capitals over a dark drop, a pixel lower while pressed.
@@ -1504,7 +1413,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let drop = plaque_label(ui, &caps, Color32::from_black_alpha(200), text_room);
     // Centred lines: the galley hangs from the middle of its top edge.
     let at = pos2(
-        centre,
+        rect.center().x,
         rect.center().y - galley.size().y / 2.0 + if pressed { 1.0 } else { 0.0 },
     )
     .round_to_pixels(ppp);
@@ -1514,72 +1423,481 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     response
 }
 
-/// The panel's rim tones, or the quiet ones for something that cannot be used.
-fn tones_or_quiet(enabled: bool) -> Tones {
-    if enabled { Tones::PANEL } else { Tones::QUIET }
+// ── The rays ─────────────────────────────────────────────────────────────────
+
+/// How many rays leave the plaque either side of straight up, and the angle from one to the
+/// next: all the way round. The first stands half that angle off straight up, so no ray has
+/// to choose a side of what is over the button.
+const RAYS_A_SIDE: usize = 10;
+const RAY_PITCH_ANGLE: f32 = 18.0;
+/// The length of one step of a ray's path.
+const RAY_STEP: f32 = 3.0;
+/// How far a ray keeps from what it flows round.
+const RAY_STANDOFF: f32 = 8.0;
+/// How hard a ray turns toward the ray it is to join - radians of turn per radian still
+/// between them - and the most it turns.
+const RAY_STEER: f32 = 6.0;
+const RAY_STEER_MOST: f32 = 0.7;
+/// How strongly a ray shows at rest and under the pointer, and the share of that left where
+/// it is [`RAY_REACH`] from the button.
+const RAY_ALPHA: [f32; 2] = [0.10, 0.20];
+const RAY_REACH: f32 = 560.0;
+const RAY_FAR: f32 = 0.45;
+/// How many points either side each point of a path is averaged with, twice, to round its
+/// turns.
+const RAY_SMOOTH: usize = 7;
+/// Something that reaches within this of both sides of the panel is a wall: the rays end at
+/// it, since there is no way round.
+const RAY_WALL: f32 = 60.0;
+
+/// What a ray does at something on the card. Both are kept while the owner chooses between
+/// them (2026-11-30): [`RAY_STYLE`] is the one drawn.
+#[allow(dead_code, reason = "one of the two styles is not the one drawn")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RayStyle {
+    /// Turns aside, slides along it and joins the next free ray.
+    Flowing,
+    /// Stops at it, flat against its edge, as light stops at a thing: what lies behind it
+    /// from the button is in its shadow.
+    Stopping,
 }
 
-/// A thin ray: `colour` at `from`, fading to nothing at `to`.
-fn ray_line(from: Pos2, to: Pos2, colour: Color32, pixel: f32) -> Shape {
-    let along = (to - from).normalized();
-    let half = vec2(-along.y, along.x) * 0.75_f32.max(pixel * 0.75);
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(from - half, colour);
-    mesh.colored_vertex(from + half, colour);
-    mesh.colored_vertex(to, Color32::TRANSPARENT);
-    mesh.add_triangle(0, 1, 2);
-    Shape::mesh(mesh)
+const RAY_STYLE: RayStyle = RayStyle::Flowing;
+
+/// A ray's half-width, as far from the plaque's centre as `distance`: half the angle to the
+/// next ray, so rays and the gaps between them are as wide as each other.
+fn ray_half_width(distance: f32) -> f32 {
+    distance * (RAY_PITCH_ANGLE / 4.0).to_radians().tan()
 }
 
-/// One slab of the colonnade in `slab`: a round-topped standing stone, navy shaded as the
-/// buttons are, its arch and sides drawn in the rim's gold with one rib inside the arch.
-/// `distance` is how far along the colonnade it stands (0 beside the plaque, towards 1 at the
-/// end): the further, the quieter. `lit` brightens its gold.
-fn slab_shape(slab: Rect, distance: f32, lit: f32, enabled: bool, ppp: f32) -> Shape {
-    let radius = slab.width() / 2.0;
-    let arch = |inset: f32| -> Vec<Pos2> {
-        let radius = radius - inset;
-        let centre = pos2(slab.center().x, slab.top() + inset + radius);
-        let steps = ((radius * ppp).ceil() as usize).clamp(6, 32);
-        let mut points = vec![pos2(centre.x - radius, slab.bottom())];
-        points.extend((0..=steps).map(|step| {
-            let angle = std::f32::consts::PI * (1.0 - step as f32 / steps as f32);
-            centre + radius * vec2(angle.cos(), -angle.sin())
-        }));
-        points.push(pos2(centre.x + radius, slab.bottom()));
-        points
+#[derive(Clone, Default)]
+struct RayObstacles(Vec<Rect>);
+
+fn obstacles_id() -> egui::Id {
+    egui::Id::new("civ5vp-ray-obstacles")
+}
+
+/// Something the rays flow round: a line of text, a row of buttons.
+pub fn ray_obstacle(ctx: &egui::Context, rect: Rect) {
+    if rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<RayObstacles>(obstacles_id())
+            .0
+            .push(rect);
+    });
+}
+
+/// What `contents` draws, as one thing the rays flow round.
+pub fn blocking_rays<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let scope = ui.scope(contents);
+    ray_obstacle(ui.ctx(), scope.response.rect);
+    scope.inner
+}
+
+/// A widget the rays flow round.
+pub trait BlocksRays {
+    #[must_use]
+    fn blocks_rays(self, ui: &egui::Ui) -> Self;
+}
+
+impl BlocksRays for egui::Response {
+    fn blocks_rays(self, ui: &egui::Ui) -> Self {
+        ray_obstacle(ui.ctx(), self.rect);
+        self
+    }
+}
+
+/// The rays of the card (owner, 2026-11-30, after the sunburst over the door of the Eastern
+/// Columbia Building): gold rays from the very centre of the main button, behind it, all the
+/// way round, each as wide as the gap to the next - so at the panel's rim, where they end, gold
+/// and navy are one to one.
+///
+/// A ray that meets something on the card - a line of text, a row of buttons - turns aside,
+/// runs along it, and once it is clear curves outward to join the next ray that passes there
+/// freely: it meets that ray and becomes it, never running beside it. Where rays lie over each
+/// other they are no brighter: the field is one picture, each point as bright as the brightest
+/// ray on it.
+///
+/// Reserved before the card's contents, so it lies under them; painted once they are laid out.
+#[must_use = "rays never painted leave nothing on the card"]
+pub struct RayField(egui::layers::ShapeIdx);
+
+/// Reserve the rays' place under what `ui` holds next, and forget last frame's obstacles.
+pub fn ray_field(ui: &egui::Ui) -> RayField {
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(obstacles_id(), RayObstacles::default()));
+    RayField(ui.painter().add(Shape::Noop))
+}
+
+/// The rays as last drawn, and what they were drawn for.
+#[derive(Clone)]
+struct RayPicture {
+    key: Vec<i32>,
+    texture: egui::TextureHandle,
+    rect: Rect,
+}
+
+impl RayField {
+    /// Paint the rays, from the plaque laid out this frame round the obstacles noted since
+    /// [`ray_field`]. `ui` is the panel's, with all its contents laid out.
+    pub fn paint(self, ui: &egui::Ui) {
+        let plaque: Option<(Rect, f32, bool)> = ui.ctx().data(|data| data.get_temp(plaque_id()));
+        let Some((plaque, lit, enabled)) = plaque else {
+            return;
+        };
+        let ppp = ui.ctx().pixels_per_point();
+        let reach = f32::from(PANEL_PADDING) - RIM;
+        // The panel inside its rim.
+        let mut bounds = Rect::from_min_max(
+            pos2(ui.max_rect().left() - reach, ui.max_rect().top() - reach),
+            pos2(ui.max_rect().right() + reach, ui.min_rect().bottom() + reach),
+        )
+        .round_to_pixels(ppp);
+        let origin = plaque.center();
+        let mut obstacles = ui
+            .ctx()
+            .data(|data| data.get_temp::<RayObstacles>(obstacles_id()))
+            .unwrap_or_default()
+            .0;
+        // A wall across the panel ends the field: the rays stop at it.
+        let (left, right) = (bounds.left() + RAY_WALL, bounds.right() - RAY_WALL);
+        for wall in obstacles
+            .iter()
+            .filter(|rect| rect.left() < left && rect.right() > right)
+        {
+            if wall.center().y > origin.y {
+                bounds.max.y = bounds.max.y.min(wall.top());
+            } else {
+                bounds.min.y = bounds.min.y.max(wall.bottom());
+            }
+        }
+        let obstacles: Vec<Rect> = obstacles
+            .drain(..)
+            .filter(|rect| rect.intersects(bounds) && !rect.expand(RAY_STANDOFF).contains(origin))
+            .collect();
+        if !bounds.is_positive() || !bounds.contains(origin) {
+            return;
+        }
+        let scale = ppp.min(2.0);
+        let key: Vec<i32> = [bounds, plaque]
+            .iter()
+            .chain(&obstacles)
+            .flat_map(|rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y])
+            .chain([scale, f32::from(RAY_STYLE as u8)])
+            .map(|value| (value * 8.0).round() as i32)
+            .collect();
+        let id = egui::Id::new("civ5vp-ray-picture");
+        let known: Option<RayPicture> = ui.ctx().data(|data| data.get_temp(id));
+        let picture = match known.filter(|picture| picture.key == key) {
+            Some(picture) => picture,
+            None => {
+                let image = match RAY_STYLE {
+                    RayStyle::Flowing => {
+                        let mut paths = Vec::with_capacity(2 * RAYS_A_SIDE);
+                        for index in 0..RAYS_A_SIDE {
+                            let angle = (RAY_PITCH_ANGLE * (index as f32 + 0.5)).to_radians();
+                            for side in [-1.0_f32, 1.0] {
+                                let path = trace_ray(origin, angle, side, &obstacles, bounds);
+                                paths.push(smoothed(&smoothed(&path)));
+                            }
+                        }
+                        ray_picture(&paths, origin, bounds, plaque, scale)
+                    }
+                    RayStyle::Stopping => stopped_picture(origin, bounds, &obstacles, scale),
+                };
+                let Some(image) = image else {
+                    return;
+                };
+                let rect = Rect::from_min_size(
+                    bounds.min,
+                    vec2(image.size[0] as f32, image.size[1] as f32) / scale,
+                );
+                let picture = RayPicture {
+                    key,
+                    texture: ui
+                        .ctx()
+                        .load_texture("rays", image, egui::TextureOptions::LINEAR),
+                    rect,
+                };
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(id, picture.clone()));
+                picture
+            }
+        };
+        let strength = if enabled {
+            RAY_ALPHA[0] + (RAY_ALPHA[1] - RAY_ALPHA[0]) * lit
+        } else {
+            RAY_ALPHA[0] * 0.45
+        };
+        let colour = if enabled { theme::GOLD_BRIGHT } else { theme::QUIET_TOP };
+        ui.painter().set(
+            self.0,
+            Shape::image(
+                picture.texture.id(),
+                picture.rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                colour.gamma_multiply(strength),
+            ),
+        );
+    }
+}
+
+/// The face of an obstacle a ray slides along.
+#[derive(Clone, Copy)]
+enum Face {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// One ray's path, the ray that leaves `origin` at `angle` from straight up on `side` (-1 left,
+/// 1 right): straight out, sliding along each of `obstacles` it meets and, once clear, curving
+/// outward onto the line of the next ray, until it is out of `bounds`. Its edge, not its
+/// middle, keeps [`RAY_STANDOFF`] from what it flows round.
+fn trace_ray(origin: Pos2, angle: f32, side: f32, obstacles: &[Rect], bounds: Rect) -> Vec<Pos2> {
+    let pitch = RAY_PITCH_ANGLE.to_radians();
+    // How far the ray's middle keeps from an obstacle, at `point`.
+    let clear = |point: Pos2| RAY_STANDOFF + ray_half_width((point - origin).length());
+    let blocked = |point: Pos2| {
+        let clear = clear(point) - 0.01;
+        obstacles
+            .iter()
+            .position(|rect| rect.expand(clear).contains(point))
     };
+    // `point` put on `face` of an obstacle, as far off it as a ray keeps there.
+    let on_face = |rect: Rect, face: Face, point: Pos2| {
+        let clear = clear(point);
+        match face {
+            Face::Top => pos2(point.x, rect.top() - clear),
+            Face::Bottom => pos2(point.x, rect.bottom() + clear),
+            Face::Left => pos2(rect.left() - clear, point.y),
+            Face::Right => pos2(rect.right() + clear, point.y),
+        }
+    };
+    // The ray whose line this one is on, or is curving onto.
+    let mut joins = angle;
+    let mut at = origin + vec2(side * angle.sin(), -angle.cos()) * RAY_STEP;
+    let mut path = vec![origin, at];
+    // Sliding along an obstacle: which, on which face, and which way.
+    let mut slide: Option<(usize, Face, egui::Vec2)> = None;
+    for _ in 0..1500 {
+        let out = at - origin;
+        let radial = out.normalized();
+        // Where it is, as an angle from straight up.
+        let here = (side * out.x).atan2(-out.y).abs();
+        if here > joins + 1e-4 {
+            joins = ((here / pitch - 0.5).ceil() + 0.5) * pitch;
+        }
+        let turn = ((joins - here) * RAY_STEER).clamp(0.0, RAY_STEER_MOST);
+        let around = vec2(side * here.cos(), here.sin());
+        let wanted = radial * turn.cos() + around * turn.sin();
+        let next = at + wanted * RAY_STEP;
+        match blocked(next) {
+            None => {
+                slide = None;
+                at = next;
+            }
+            Some(met) => {
+                let on = slide
+                    .map(|(index, face, tangent)| {
+                        on_face(obstacles[index], face, at + tangent * RAY_STEP)
+                    })
+                    .filter(|point| blocked(*point).is_none());
+                if let Some(on) = on {
+                    at = on;
+                } else {
+                    let rect = obstacles[met].expand(clear(at));
+                    let (face, tangent) = slide_along(rect, at, wanted, side, origin);
+                    let on = on_face(obstacles[met], face, at + tangent * RAY_STEP);
+                    // Boxed in: the ray ends here.
+                    if blocked(on).is_some() {
+                        break;
+                    }
+                    path.push(on_face(obstacles[met], face, at));
+                    at = on;
+                    slide = Some((met, face, tangent));
+                }
+            }
+        }
+        path.push(at);
+        if !bounds.expand(4.0 * RAY_STEP).contains(at) {
+            break;
+        }
+    }
+    path
+}
 
-    // The stone: lighter at its head, sinking to the panel at its foot, quieter with distance.
-    let outline = arch(0.0);
-    let head = lerp(theme::RAISED_NAVY, theme::PANEL_NAVY, if enabled { distance * 0.7 } else { 1.0 });
-    let foot = lerp(theme::PANEL_NAVY, theme::WELL_NAVY, 0.55);
-    let tone = |y: f32| lerp(head, foot, ((y - slab.top()) / slab.height().max(1.0)).clamp(0.0, 1.0));
-    let mut mesh = egui::Mesh::default();
-    let middle = slab.center();
-    mesh.colored_vertex(middle, tone(middle.y));
-    for point in &outline {
-        mesh.colored_vertex(*point, tone(point.y));
+/// A ray at `at`, wanting to go `wanted`, has met `obstacle`: the face it met, and the way it
+/// slides along that face - the way `wanted` leans, and outward if it leans neither.
+fn slide_along(
+    obstacle: Rect,
+    at: Pos2,
+    wanted: egui::Vec2,
+    side: f32,
+    origin: Pos2,
+) -> (Face, egui::Vec2) {
+    let lean = |along: f32, otherwise: f32| {
+        if along.abs() > 0.08 {
+            along.signum()
+        } else {
+            otherwise
+        }
+    };
+    if at.y >= obstacle.bottom() - 0.5 {
+        (Face::Bottom, vec2(lean(wanted.x, side), 0.0))
+    } else if at.y <= obstacle.top() + 0.5 {
+        (Face::Top, vec2(lean(wanted.x, side), 0.0))
+    } else {
+        let face = if at.x <= obstacle.center().x {
+            Face::Left
+        } else {
+            Face::Right
+        };
+        let outward = if at.y < origin.y { -1.0 } else { 1.0 };
+        (face, vec2(0.0, lean(wanted.y, outward)))
     }
-    let count = outline.len() as u32;
-    for index in 0..count {
-        mesh.add_triangle(0, 1 + index, 1 + (index + 1) % count);
-    }
+}
 
-    let tones = if enabled { Tones::PANEL } else { Tones::QUIET };
-    let gold = lerp(lerp(tones.top, tones.side, 0.35 + 0.5 * distance), theme::GOLD_BRIGHT, lit * 0.8);
-    let gold = gold.gamma_multiply(1.0 - 0.45 * distance * (1.0 - lit));
-    let half = 0.5 / ppp.max(1.0);
-    let rim_line: Vec<Pos2> = arch(half);
-    let mut shapes = vec![
-        Shape::mesh(mesh),
-        Shape::line(rim_line, Stroke::new(1.0, gold)),
-    ];
-    if radius - SLAB_RIB > 2.0 && slab.height() > radius + SLAB_RIB + 2.0 {
-        let rib = gold.gamma_multiply(SLAB_RIB_ALPHA + 0.3 * lit);
-        shapes.push(Shape::line(arch(SLAB_RIB), Stroke::new(1.0, rib)));
+/// `path` with every point but its ends averaged with [`RAY_SMOOTH`] either side: its turns
+/// rounded.
+fn smoothed(path: &[Pos2]) -> Vec<Pos2> {
+    let last = path.len().saturating_sub(1);
+    (0..path.len())
+        .map(|index| {
+            // Fewer neighbours near either end, so the ray still starts and ends where it did.
+            let radius = RAY_SMOOTH.min(index).min(last - index);
+            let window = &path[index - radius..=index + radius];
+            let sum = window
+                .iter()
+                .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2());
+            (sum / window.len() as f32).to_pos2()
+        })
+        .collect()
+}
+
+/// The rays along `paths` as one picture of `bounds`, `scale` pixels to the point: white, as
+/// clear at each pixel as the brightest ray over it is - so rays that meet are one ray, no
+/// brighter. Each ray is as wide as [`ray_half_width`] makes it at its distance from `origin`,
+/// soft over one pixel at its edges. Nothing is drawn of what `hidden` covers.
+fn ray_picture(
+    paths: &[Vec<Pos2>],
+    origin: Pos2,
+    bounds: Rect,
+    hidden: Rect,
+    scale: f32,
+) -> Option<egui::ColorImage> {
+    let width = (bounds.width() * scale).ceil() as usize;
+    let height = (bounds.height() * scale).ceil() as usize;
+    if width == 0 || height == 0 || width * height > 1 << 24 {
+        return None;
     }
-    Shape::Vec(shapes)
+    let mut picture = vec![0_u8; width * height];
+    let hidden = hidden.shrink(4.0);
+    for path in paths {
+        // Every other point: the turns are rounded already.
+        let points: Vec<Pos2> = path.iter().step_by(2).chain(path.last()).copied().collect();
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if hidden.contains(a) && hidden.contains(b) {
+                continue;
+            }
+            let (far_a, far_b) = ((a - origin).length(), (b - origin).length());
+            let (half_a, half_b) = (ray_half_width(far_a) * scale, ray_half_width(far_b) * scale);
+            let (a, b) = ((a - bounds.min) * scale, (b - bounds.min) * scale);
+            let along = b - a;
+            let length_sq = along.length_sq().max(1e-6);
+            let reach = half_a.max(half_b) + 1.0;
+            let left = (a.x.min(b.x) - reach).floor().max(0.0) as usize;
+            let top = (a.y.min(b.y) - reach).floor().max(0.0) as usize;
+            let right = ((a.x.max(b.x) + reach).ceil().max(0.0) as usize).min(width);
+            let bottom = ((a.y.max(b.y) + reach).ceil().max(0.0) as usize).min(height);
+            for y in top..bottom {
+                for x in left..right {
+                    let pixel = vec2(x as f32 + 0.5, y as f32 + 0.5);
+                    let t = ((pixel - a).dot(along) / length_sq).clamp(0.0, 1.0);
+                    let off = (pixel - (a + along * t)).length();
+                    let cover = (half_a + (half_b - half_a) * t + 0.5 - off).clamp(0.0, 1.0);
+                    if cover > 0.0 {
+                        let far = far_a + (far_b - far_a) * t;
+                        let fade = 1.0 - (1.0 - RAY_FAR) * (far / RAY_REACH).min(1.0);
+                        let value = (cover * fade * 255.0) as u8;
+                        let cell = &mut picture[y * width + x];
+                        *cell = (*cell).max(value);
+                    }
+                }
+            }
+        }
+    }
+    Some(egui::ColorImage::new(
+        [width, height],
+        picture.into_iter().map(Color32::from_white_alpha).collect(),
+    ))
+}
+
+/// The rays as straight wedges from `origin` that stop at `obstacles`, as one picture of
+/// `bounds`, `scale` pixels to the point: a pixel is lit if it lies in a ray and the straight
+/// line to it from `origin` crosses no obstacle - so a ray ends flat against the edge of what
+/// it meets, and a ray half met goes on half as wide.
+fn stopped_picture(
+    origin: Pos2,
+    bounds: Rect,
+    obstacles: &[Rect],
+    scale: f32,
+) -> Option<egui::ColorImage> {
+    let width = (bounds.width() * scale).ceil() as usize;
+    let height = (bounds.height() * scale).ceil() as usize;
+    if width == 0 || height == 0 || width * height > 1 << 24 {
+        return None;
+    }
+    let pitch = RAY_PITCH_ANGLE.to_radians();
+    // Whether the line from the origin to `point` is clear of every obstacle.
+    let seen = |point: Pos2| {
+        let along = point - origin;
+        obstacles.iter().all(|rect| {
+            // Where along the line it is inside the obstacle's width, and its height.
+            let span = |from: f32, by: f32, low: f32, high: f32| {
+                if by.abs() < 1e-6 {
+                    if from > low && from < high { (0.0, 1.0) } else { (1.0, 0.0) }
+                } else {
+                    let (a, b) = ((low - from) / by, (high - from) / by);
+                    (a.min(b), a.max(b))
+                }
+            };
+            let across = span(origin.x, along.x, rect.left(), rect.right());
+            let down = span(origin.y, along.y, rect.top(), rect.bottom());
+            across.0.max(down.0).max(0.0) >= across.1.min(down.1).min(1.0)
+        })
+    };
+    let mut pixels = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            let point = bounds.min + vec2(x as f32 + 0.5, y as f32 + 0.5) / scale;
+            let out = point - origin;
+            let far = out.length();
+            // How far it is, across the ray, from the middle of the nearest ray.
+            let angle = out.x.abs().atan2(-out.y);
+            let off = ((angle / pitch - 0.5).round() + 0.5) * pitch - angle;
+            let cover = ((ray_half_width(far) - off.abs() * far) * scale + 0.5).clamp(0.0, 1.0);
+            let value = if cover > 0.0 {
+                // The shadow's edge softened: four looks to a pixel.
+                let quarter = 0.25 / scale;
+                let lit = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+                    .iter()
+                    .filter(|(dx, dy)| seen(point + vec2(*dx, *dy) * quarter))
+                    .count() as f32
+                    / 4.0;
+                let fade = 1.0 - (1.0 - RAY_FAR) * (far / RAY_REACH).min(1.0);
+                (cover * lit * fade * 255.0) as u8
+            } else {
+                0
+            };
+            pixels.push(Color32::from_white_alpha(value));
+        }
+    }
+    Some(egui::ColorImage::new([width, height], pixels))
 }
 
 /// A gold diamond, `size` from its centre to each point, set off by a navy edge: the jewel Art
@@ -1631,27 +1949,6 @@ fn plaque_label(ui: &egui::Ui, caps: &str, colour: Color32, room: f32) -> Arc<eg
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-/// Where a ray from `origin` at `angle` (0 to the right, counterclockwise, up the screen) leaves
-/// the convex `outline`.
-fn ray_to(outline: &[Pos2], origin: Pos2, angle: f32) -> Option<Pos2> {
-    let direction = vec2(angle.cos(), -angle.sin());
-    let mut nearest: Option<f32> = None;
-    for (index, a) in outline.iter().enumerate() {
-        let b = outline[(index + 1) % outline.len()];
-        let edge = b - *a;
-        let denominator = direction.x * edge.y - direction.y * edge.x;
-        if denominator.abs() < 1e-6 {
-            continue;
-        }
-        let to_a = *a - origin;
-        let t = (to_a.x * edge.y - to_a.y * edge.x) / denominator;
-        let u = (to_a.x * direction.y - to_a.y * direction.x) / denominator;
-        if t > 0.0 && (0.0..=1.0).contains(&u) {
-            nearest = Some(nearest.map_or(t, |best: f32| best.min(t)));
-        }
-    }
-    nearest.map(|t| origin + direction * t)
-}
 
 fn sized_primary_button(
     ui: &mut egui::Ui,

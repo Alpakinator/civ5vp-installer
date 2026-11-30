@@ -158,6 +158,23 @@ fn wait_for_label(harness: &mut Harness<'_, InstallerApp>, text: &str) {
     );
 }
 
+/// As [`wait_for_label`], for a label that is exactly `text`: "Play", not "Play what is
+/// installed".
+fn wait_for_exact_label(harness: &mut Harness<'_, InstallerApp>, text: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        harness.step();
+        if harness.query_all_by_label(text).next().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "the shell never showed exactly {text:?}; visible: {:?}",
+        visible_labels(harness)
+    );
+}
+
 /// Every label currently in the accessibility tree - the timeout panics print this, so a
 /// flaky CI failure carries its own screenshot-in-words.
 fn visible_labels(harness: &mut Harness<'_, InstallerApp>) -> Vec<String> {
@@ -2085,6 +2102,7 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
         is_ticked(&mut harness, "Base Mod"),
         "a tick brings what it needs"
     );
+    wait_for_exact_label(&mut harness, "Play");
     harness.get_by_label("Play").click_accesskit();
     harness.step();
 
@@ -2237,7 +2255,7 @@ fn an_install_ticks_what_it_installed() {
 fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "in its own 64-bit program");
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
     assert!(is_ticked(
         &mut harness,
         civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
@@ -2257,7 +2275,7 @@ fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
     );
 
     let mut next = harness_over(game.launch(&game.nowhere()));
-    wait_for_label(&mut next, "runs inside Civilization V, which is 32-bit");
+    wait_for_label(&mut next, civ5vp_installer::THIRTY_TWO_BIT_CHOICE);
     assert!(is_ticked(
         &mut next,
         civ5vp_installer::THIRTY_TWO_BIT_CHOICE
@@ -2271,7 +2289,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
     use egui_kittest::kittest::NodeT as _;
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "in its own 64-bit program");
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     wait_for_label(
         &mut harness,
@@ -2300,7 +2318,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
 fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    wait_for_label(&mut harness, "in its own 64-bit program");
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
     harness
         .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
         .click_accesskit();
@@ -2473,7 +2491,7 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
     harness.step();
     assert!(
         harness
-            .query_by_label_contains("The Vox Populi 64-bit patch: the game logic")
+            .query_by_label_contains("The patch runs the game logic and draws the map")
             .is_some(),
         "the tooltip shows on the first frame of the hover"
     );
@@ -2493,7 +2511,7 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
     );
     assert!(
         harness
-            .query_by_label_contains("The Vox Populi 64-bit patch: the game logic")
+            .query_by_label_contains("The patch runs the game logic and draws the map")
             .is_none(),
         "the one before goes once the pointer leaves"
     );
