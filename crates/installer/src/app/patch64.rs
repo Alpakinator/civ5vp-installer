@@ -120,7 +120,7 @@ impl InstallerApp {
         // settles it, while the player's own preference stays for a Version that has one.
         let shown_before = self.patch64.is_sixty_four_bit() && !not_offered;
         let mut shown = shown_before;
-        ui.horizontal(|ui| {
+        deco::centered_row(ui, "bitness", |ui| {
             let reason = match &offer {
                 Patch64Offer::NotOffered(reason) => reason.clone(),
                 _ => String::new(),
@@ -177,7 +177,8 @@ impl InstallerApp {
             }
         };
         crate::motion::morph(ui, "bitness-says", |ui| {
-            ui.label(
+            deco::centered_note(
+                ui,
                 egui::RichText::new(says)
                     .small()
                     .color(theme::PARCHMENT_DIM),
@@ -247,7 +248,7 @@ impl InstallerApp {
                 Some("Try the 64-bit patch again"),
             ),
         };
-        ui.label(egui::RichText::new(says).small().color(theme::EMBER));
+        deco::centered_note(ui, egui::RichText::new(says).small().color(theme::EMBER));
         let Some(action) = action else {
             return;
         };

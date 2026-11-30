@@ -25,8 +25,9 @@ const PANEL_PADDING: i8 = 10;
 pub const RIM: f32 = 2.0;
 /// How far down a rim passes from its top tone to its side tone, and up from its bottom tone.
 pub const RIM_PASS: f32 = 10.0;
-/// A corner fan's size, from the rim's outer corner.
-pub const FAN: f32 = 24.0;
+/// A corner fan's size, from the rim's outer corner: the Civilopedia's `--civ5-fan`, 36 px
+/// since it grew them (24 px before 2026-11-30).
+pub const FAN: f32 = 36.0;
 /// The corner radius of every box: panels, buttons, fields.
 const RADIUS: f32 = 6.0;
 /// The top bar's height, its rule included.
@@ -45,6 +46,8 @@ struct Art {
     emblem: Option<[egui::TextureHandle; 2]>,
     /// The Mods menu's round check, its eight states (`ROUND_CHECK_ROWS`).
     check: Option<[egui::TextureHandle; 8]>,
+    /// The game's crest, for the top edge of the card.
+    crest: Option<egui::TextureHandle>,
 }
 
 fn art_id() -> egui::Id {
@@ -81,6 +84,9 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
             ctx.load_texture(format!("round-check-{k}"), state, small)
         })
     });
+    let crest = art
+        .crest
+        .map(|picture| ctx.load_texture("crest", picture, small));
     ctx.data_mut(|data| {
         data.insert_temp(
             art_id(),
@@ -89,6 +95,7 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
                 fans,
                 emblem,
                 check,
+                crest,
             },
         );
     });
@@ -498,6 +505,103 @@ fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tone
         filled(&outline, fill),
         rim(&outline, tones, pixel_of(ui)),
     ])
+}
+
+// ── The crest ────────────────────────────────────────────────────────────────
+
+/// The share of its own size the game's crest is drawn at.
+const CREST_SCALE: f32 = 0.75;
+/// How far its foot sinks over the panel's top rim, so it stands on the rim, not above it.
+const CREST_FOOT: f32 = 3.0;
+
+/// The room to leave above a panel that wears the crest: nothing without the game's art.
+pub fn crest_rise(ctx: &egui::Context) -> f32 {
+    art(ctx)
+        .and_then(|art| art.crest)
+        .map_or(0.0, |crest| (crest.size_vec2().y * CREST_SCALE - CREST_FOOT).round())
+}
+
+/// The game's Art Deco crest (`TopFrame.dds`) on the middle of the top rim of the panel being
+/// filled, as the game sets it on its own frames. Called first inside the panel, with
+/// [`crest_rise`] left clear above it. Nothing without the game's art.
+pub fn crest(ui: &egui::Ui) {
+    let Some(crest) = art(ui.ctx()).and_then(|art| art.crest) else {
+        return;
+    };
+    let ppp = ui.ctx().pixels_per_point();
+    let size = crest.size_vec2() * CREST_SCALE;
+    let rim_top = ui.max_rect().top() - f32::from(PANEL_PADDING);
+    let rect = Rect::from_min_size(
+        pos2(
+            ui.max_rect().center().x - size.x / 2.0,
+            rim_top + CREST_FOOT - size.y,
+        ),
+        size,
+    )
+    .round_to_pixels(ppp);
+    ui.painter().image(
+        crest.id(),
+        rect,
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+// ── The centre line ──────────────────────────────────────────────────────────
+
+/// How wide a centred note grows before it wraps: a comfortable line, not the panel's width.
+const NOTE_WIDTH: f32 = 660.0;
+
+/// A row of things on the panel's centre line, as the plaque is (2026-11-30): the card's choices
+/// stand on one axis, under the wordmark. The row's width is known only once it is laid out, so
+/// it is remembered from the frame before, and a frame that finds it changed is drawn again.
+pub fn centered_row<R>(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let id = ui.id().with(("centered-row", id_salt));
+    let known: Option<f32> = ui.ctx().data(|data| data.get_temp(id));
+    let ppp = ui.ctx().pixels_per_point();
+    let indent = known.map_or(0.0, |width| ((ui.available_width() - width) / 2.0).max(0.0));
+    let indent = (indent * ppp).round() / ppp;
+    let (inner, width) = ui
+        .horizontal(|ui| {
+            // Never laid out before: measured this frame without being drawn, so it is not
+            // seen jumping to the centre.
+            if known.is_none() {
+                ui.set_invisible();
+            }
+            ui.add_space(indent);
+            let start = ui.cursor().left();
+            let inner = contents(ui);
+            (inner, ui.min_rect().right() - start)
+        })
+        .inner;
+    if known.is_none_or(|known| (known - width).abs() > 0.5) {
+        ui.ctx().data_mut(|data| data.insert_temp(id, width));
+        ui.ctx().request_repaint();
+    }
+    inner
+}
+
+/// A short explanation on the centre line: its lines centred, wrapping at a comfortable width.
+pub fn centered_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+    let width = ui.available_width().min(NOTE_WIDTH);
+    let side = ((ui.available_width() - width) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(side);
+        ui.allocate_ui_with_layout(
+            vec2(width, 0.0),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.label(text)
+            },
+        )
+        .inner
+    })
+    .inner
 }
 
 // ── Tooltips ─────────────────────────────────────────────────────────────────
@@ -1115,20 +1219,18 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
         let at = pos2(x, middle - galley.size().y / 2.0 + TEXT_DROP).round_to_pixels(ppp);
         painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
     };
-    // The whole wordmark on the window's centre.
-    let width = before.size().x + 2.0 * (TILE_GAP + tile_half_width) + after.size().x;
-    let mut x = (bar.center().x - width / 2.0).round_to_pixels(ppp);
-    word(&before, x);
-    x += before.size().x + TILE_GAP;
-    let centre = pos2(x + tile_half_width, middle).round_to_pixels(ppp);
+    // The tile on the window's centre line, the words set out from it either side (owner,
+    // 2026-11-30): the page's axis runs through the tile, the crest and the plaque, though
+    // "CIVILIZATION 5" is longer than "INSTALLER".
+    let centre = pos2(bar.center().x, middle).round_to_pixels(ppp);
+    word(&before, centre.x - tile_half_width - TILE_GAP - before.size().x);
     // The tile is the Civilopedia logo's badge: flat enamel in a faceted gold frame.
     painter.add(logo_badge(centre, tile_radius, ppp));
     // The letters fit the circle the enamel's flat sides touch, so a wide emblem clears the
     // frame at the sides as a narrow one does.
     let flat = tile_radius * BADGE_RINGS[2] * HEX_WIDTH_RATIO;
     engrave(ui, centre, flat, &[emblem]);
-    x = centre.x + tile_half_width + TILE_GAP;
-    word(&after, x);
+    word(&after, centre.x + tile_half_width + TILE_GAP);
 
     if let Some(corner) = corner {
         let font = egui::TextStyle::Small.resolve(ui.style());
@@ -1214,10 +1316,341 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Re
     sized_primary_button(ui, enabled, label, vec2(150.0, 30.0))
 }
 
-/// The page's one big button - Install, Update or Play - sized to be the obvious thing to
-/// press, the way an app store's is.
+/// The page's one big button - Install, Update or Play - as the throne of Eddy Loukil's
+/// "Distance" (owner, 2026-11-30): a compact plaque seated at the foot of a pyramid of
+/// round-topped slabs, each overlapping the one behind it and stepping down from the apex
+/// over the plaque to the sides, thin rays standing off the pyramid's flanks. The pyramid
+/// stands on a rule that runs from one rim of its panel to the other, so button and panel are
+/// one piece. Inside the plaque a sunrise fans up behind the label, within a second gold
+/// line; its corners are rounded as every box's are. Drawn in code, in the installer's navy
+/// and gold, so it never waits on the game's art. A screen reader reads a button with its
+/// label; the capitals are only drawn.
 pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
-    sized_primary_button(ui, enabled, label, vec2(260.0, 44.0))
+    ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label)).inner
+}
+
+/// The plaque: its height, the least and most width it has, and the room around its label.
+const PLAQUE_HEIGHT: f32 = 62.0;
+const PLAQUE_MIN_WIDTH: f32 = 128.0;
+const PLAQUE_MAX_WIDTH: f32 = 208.0;
+const PLAQUE_PADDING: f32 = 22.0;
+/// Its inner line, drawn in from its outer edge.
+const PLAQUE_INLAY: f32 = 5.0;
+/// The label: its size, and the room added between its capitals.
+const PLAQUE_TEXT: f32 = 18.0;
+const PLAQUE_TRACKING: f32 = 2.5;
+/// The pyramid: how high its apex stands over the rule, how many slabs step down either side
+/// of the middle one, how wide each is, how much of each shows past the one in front, and how
+/// tall the last is.
+const PYRAMID_APEX: f32 = 106.0;
+const SLABS: usize = 16;
+const SLAB_WIDTH: f32 = 20.0;
+const SLAB_SHOWS: f32 = 12.0;
+const SLAB_LAST: f32 = 15.0;
+/// The rib inside each slab's arch: how far in, and how strongly it shows.
+const SLAB_RIB: f32 = 4.0;
+const SLAB_RIB_ALPHA: f32 = 0.38;
+/// The rays off the pyramid's flanks: how many either side, how far off the slabs they start,
+/// and their lengths, long and short by turns.
+const FLANK_RAYS: usize = 9;
+const FLANK_RAY_GAP: f32 = 5.0;
+const FLANK_RAY_LENGTHS: [f32; 2] = [26.0, 14.0];
+/// The sunrise's rays inside the plaque, and how strongly they show at rest and under the
+/// pointer.
+const RAYS: usize = 15;
+const RAYS_AT_REST: f32 = 0.07;
+const RAYS_LIT: f32 = 0.16;
+
+/// A slab's height, `index` places out from the middle one.
+fn slab_height(index: usize) -> f32 {
+    PYRAMID_APEX - (PYRAMID_APEX - SLAB_LAST) * index as f32 / SLABS as f32
+}
+
+fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let text_room = PLAQUE_MAX_WIDTH - 2.0 * PLAQUE_PADDING;
+    let caps = balanced(ui, &label.to_uppercase(), text_room);
+    let width = (plaque_label(ui, &caps, theme::PARCHMENT_BRIGHT, text_room).size().x
+        + 2.0 * PLAQUE_PADDING)
+        .clamp(PLAQUE_MIN_WIDTH, PLAQUE_MAX_WIDTH);
+    // The whole row is the plaque's: the pyramid, its rays and the rule stand in it.
+    let rise = PYRAMID_APEX + FLANK_RAY_GAP + FLANK_RAY_LENGTHS[0] * 0.75;
+    let (row, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), rise.ceil()), egui::Sense::hover());
+    let ppp = ui.ctx().pixels_per_point();
+    let pixel = pixel_of(ui);
+    let rect = Rect::from_min_max(
+        pos2(row.center().x - width / 2.0, row.bottom() - PLAQUE_HEIGHT),
+        pos2(row.center().x + width / 2.0, row.bottom()),
+    )
+    .round_to_pixels(ppp);
+    let response = ui.interact(rect, ui.id().with("plaque"), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if !ui.is_rect_visible(row) {
+        return response;
+    }
+    let lit = ui.ctx().animate_bool_with_time(
+        response.id.with("lit"),
+        enabled && (response.hovered() || response.has_focus()),
+        crate::motion::GLIDE * 2.5,
+    );
+    let pressed = response.is_pointer_button_down_on();
+    let tones = tones_for(&response);
+    let mut shapes = Vec::new();
+
+    // The ground: the rule, from rim to rim of the panel, under the plaque's foot.
+    let ground = rect.bottom() - 2.0 * pixel.max(1.0);
+    let reach = f32::from(PANEL_PADDING) - RIM;
+    let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+    rule(ui.painter(), left - reach..=right + reach, ground, 1.0, pixel);
+    let centre = rect.center().x;
+    // The light runs out from the apex as the pointer comes to rest.
+    let wave = |index: usize| (lit * (1.0 + 0.06 * SLABS as f32) - 0.06 * index as f32).clamp(0.0, 1.0);
+
+    // The rays, standing off the pyramid's flanks, long and short by turns.
+    let apex = pos2(centre, ground - PYRAMID_APEX);
+    let half_base = SLAB_SHOWS * SLABS as f32 + SLAB_WIDTH / 2.0;
+    for side in [-1.0_f32, 1.0] {
+        let foot = pos2(centre + side * half_base, ground - SLAB_LAST);
+        let flank = foot - apex;
+        let outward = vec2(side * flank.y.abs(), -flank.x.abs()).normalized();
+        for index in 0..FLANK_RAYS {
+            let along = (index as f32 + 0.35) / FLANK_RAYS as f32;
+            let from = apex + flank * along + outward * FLANK_RAY_GAP;
+            // Fanned a little: the rays near the apex stand steeper than the flank's normal.
+            let lean = vec2(0.0, -0.55 * (1.0 - along));
+            let direction = (outward + lean).normalized();
+            let length = FLANK_RAY_LENGTHS[index % 2] * (0.8 + 0.2 * lit);
+            let strength = if enabled { 0.5 + 0.5 * wave((along * SLABS as f32) as usize) } else { 0.3 };
+            let colour = lerp(tones_or_quiet(enabled).side, theme::GOLD_BRIGHT, lit * 0.7)
+                .gamma_multiply(strength);
+            shapes.push(ray_line(from, from + direction * length, colour, pixel));
+        }
+    }
+
+    // The pyramid, the furthest slabs first, so each nearer one overlaps it, the middle last.
+    for index in (0..=SLABS).rev() {
+        for side in [-1.0_f32, 1.0] {
+            if index == 0 && side > 0.0 {
+                continue;
+            }
+            let middle = centre + side * SLAB_SHOWS * index as f32;
+            if middle - SLAB_WIDTH / 2.0 < left || middle + SLAB_WIDTH / 2.0 > right {
+                continue;
+            }
+            let slab = Rect::from_min_max(
+                pos2(middle - SLAB_WIDTH / 2.0, ground - slab_height(index)),
+                pos2(middle + SLAB_WIDTH / 2.0, ground),
+            )
+            .round_to_pixels(ppp);
+            let distance = index as f32 / SLABS as f32;
+            shapes.push(slab_shape(slab, distance, wave(index), enabled, ppp));
+        }
+    }
+
+    // The plaque: the buttons' shaded fill, lighter under the pointer, sunk while pressed.
+    let fill = if !enabled {
+        theme::PANEL_NAVY
+    } else {
+        let base = lerp(theme::RAISED_NAVY, theme::RAISED_HOVER, lit);
+        if pressed { lerp(base, theme::PANEL_NAVY, 0.5) } else { base }
+    };
+    shapes.push(shaded_fill(rect, [RADIUS; 4], fill, true, ppp));
+
+    // The sunrise: alternate wedges from the middle of its foot, up to the inner line.
+    let inlay = rounded(rect.shrink(PLAQUE_INLAY), (RADIUS - 2.0).max(1.0), ppp);
+    if enabled {
+        let origin = pos2(centre, rect.bottom() - PLAQUE_INLAY - 1.0);
+        let strength = RAYS_AT_REST + (RAYS_LIT - RAYS_AT_REST) * lit;
+        let ray = theme::GOLD_BRIGHT.gamma_multiply(strength);
+        let step = std::f32::consts::PI / RAYS as f32;
+        for index in (0..RAYS).step_by(2) {
+            let from = std::f32::consts::PI - step * index as f32;
+            if let (Some(a), Some(b)) = (
+                ray_to(&inlay, origin, from),
+                ray_to(&inlay, origin, from - step),
+            ) {
+                let mut mesh = egui::Mesh::default();
+                mesh.colored_vertex(origin, ray);
+                mesh.colored_vertex(a, ray);
+                mesh.colored_vertex(b, ray);
+                mesh.add_triangle(0, 1, 2);
+                shapes.push(Shape::mesh(mesh));
+            }
+        }
+    }
+
+    // The rim, the inner line, and a jewel where the inner line crosses the middle.
+    shapes.push(rim(&rounded(rect, RADIUS, ppp), tones, pixel));
+    let line = tones_or_quiet(enabled).side;
+    let line = line.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
+    shapes.push(Shape::closed_line(inlay, Stroke::new(1.0, line)));
+    for y in [rect.top() + PLAQUE_INLAY, rect.bottom() - PLAQUE_INLAY] {
+        let colour = if enabled {
+            lerp(tones.top, theme::GOLD_BRIGHT, lit)
+        } else {
+            Tones::QUIET.top
+        };
+        shapes.push(jewel(pos2(centre, y), 3.5, colour));
+    }
+
+    // The label, in spaced capitals over a dark drop, a pixel lower while pressed.
+    let colour = if enabled {
+        lerp(theme::PARCHMENT_BRIGHT, theme::HEADING, lit)
+    } else {
+        theme::PARCHMENT_DIM
+    };
+    let galley = plaque_label(ui, &caps, colour, text_room);
+    let drop = plaque_label(ui, &caps, Color32::from_black_alpha(200), text_room);
+    // Centred lines: the galley hangs from the middle of its top edge.
+    let at = pos2(
+        centre,
+        rect.center().y - galley.size().y / 2.0 + if pressed { 1.0 } else { 0.0 },
+    )
+    .round_to_pixels(ppp);
+    shapes.push(Shape::galley(at + vec2(0.0, 1.0), drop, Color32::BLACK));
+    shapes.push(Shape::galley(at, galley, colour));
+    ui.painter().extend(shapes);
+    response
+}
+
+/// The panel's rim tones, or the quiet ones for something that cannot be used.
+fn tones_or_quiet(enabled: bool) -> Tones {
+    if enabled { Tones::PANEL } else { Tones::QUIET }
+}
+
+/// A thin ray: `colour` at `from`, fading to nothing at `to`.
+fn ray_line(from: Pos2, to: Pos2, colour: Color32, pixel: f32) -> Shape {
+    let along = (to - from).normalized();
+    let half = vec2(-along.y, along.x) * 0.75_f32.max(pixel * 0.75);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(from - half, colour);
+    mesh.colored_vertex(from + half, colour);
+    mesh.colored_vertex(to, Color32::TRANSPARENT);
+    mesh.add_triangle(0, 1, 2);
+    Shape::mesh(mesh)
+}
+
+/// One slab of the colonnade in `slab`: a round-topped standing stone, navy shaded as the
+/// buttons are, its arch and sides drawn in the rim's gold with one rib inside the arch.
+/// `distance` is how far along the colonnade it stands (0 beside the plaque, towards 1 at the
+/// end): the further, the quieter. `lit` brightens its gold.
+fn slab_shape(slab: Rect, distance: f32, lit: f32, enabled: bool, ppp: f32) -> Shape {
+    let radius = slab.width() / 2.0;
+    let arch = |inset: f32| -> Vec<Pos2> {
+        let radius = radius - inset;
+        let centre = pos2(slab.center().x, slab.top() + inset + radius);
+        let steps = ((radius * ppp).ceil() as usize).clamp(6, 32);
+        let mut points = vec![pos2(centre.x - radius, slab.bottom())];
+        points.extend((0..=steps).map(|step| {
+            let angle = std::f32::consts::PI * (1.0 - step as f32 / steps as f32);
+            centre + radius * vec2(angle.cos(), -angle.sin())
+        }));
+        points.push(pos2(centre.x + radius, slab.bottom()));
+        points
+    };
+
+    // The stone: lighter at its head, sinking to the panel at its foot, quieter with distance.
+    let outline = arch(0.0);
+    let head = lerp(theme::RAISED_NAVY, theme::PANEL_NAVY, if enabled { distance * 0.7 } else { 1.0 });
+    let foot = lerp(theme::PANEL_NAVY, theme::WELL_NAVY, 0.55);
+    let tone = |y: f32| lerp(head, foot, ((y - slab.top()) / slab.height().max(1.0)).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    let middle = slab.center();
+    mesh.colored_vertex(middle, tone(middle.y));
+    for point in &outline {
+        mesh.colored_vertex(*point, tone(point.y));
+    }
+    let count = outline.len() as u32;
+    for index in 0..count {
+        mesh.add_triangle(0, 1 + index, 1 + (index + 1) % count);
+    }
+
+    let tones = if enabled { Tones::PANEL } else { Tones::QUIET };
+    let gold = lerp(lerp(tones.top, tones.side, 0.35 + 0.5 * distance), theme::GOLD_BRIGHT, lit * 0.8);
+    let gold = gold.gamma_multiply(1.0 - 0.45 * distance * (1.0 - lit));
+    let half = 0.5 / ppp.max(1.0);
+    let rim_line: Vec<Pos2> = arch(half);
+    let mut shapes = vec![
+        Shape::mesh(mesh),
+        Shape::line(rim_line, Stroke::new(1.0, gold)),
+    ];
+    if radius - SLAB_RIB > 2.0 && slab.height() > radius + SLAB_RIB + 2.0 {
+        let rib = gold.gamma_multiply(SLAB_RIB_ALPHA + 0.3 * lit);
+        shapes.push(Shape::line(arch(SLAB_RIB), Stroke::new(1.0, rib)));
+    }
+    Shape::Vec(shapes)
+}
+
+/// A gold diamond, `size` from its centre to each point, set off by a navy edge: the jewel Art
+/// Deco sets where its lines cross.
+fn jewel(centre: Pos2, size: f32, colour: Color32) -> Shape {
+    Shape::convex_polygon(
+        vec![
+            centre + vec2(0.0, -size),
+            centre + vec2(size, 0.0),
+            centre + vec2(0.0, size),
+            centre + vec2(-size, 0.0),
+        ],
+        colour,
+        Stroke::new(1.0, theme::PANEL_NAVY),
+    )
+}
+
+/// `caps` broken into two lines of as even a width as its words allow, if it is wider than
+/// `room`: "INSTALL / VOX POPULI", not "INSTALL VOX / POPULI".
+fn balanced(ui: &egui::Ui, caps: &str, room: f32) -> String {
+    let width = |text: &str| plaque_label(ui, text, Color32::WHITE, f32::INFINITY).size().x;
+    if width(caps) <= room {
+        return caps.to_owned();
+    }
+    caps.match_indices(' ')
+        .map(|(at, _)| (&caps[..at], &caps[at + 1..]))
+        .map(|(first, second)| (width(first).max(width(second)), first, second))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or_else(|| caps.to_owned(), |(_, first, second)| format!("{first}\n{second}"))
+}
+
+/// The plaque's label in spaced capitals, its lines centred, wrapping at `room`.
+fn plaque_label(ui: &egui::Ui, caps: &str, colour: Color32, room: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob {
+        halign: egui::Align::Center,
+        ..Default::default()
+    };
+    job.wrap.max_width = room;
+    job.append(
+        caps,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::proportional(PLAQUE_TEXT),
+            color: colour,
+            extra_letter_spacing: PLAQUE_TRACKING,
+            ..Default::default()
+        },
+    );
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// Where a ray from `origin` at `angle` (0 to the right, counterclockwise, up the screen) leaves
+/// the convex `outline`.
+fn ray_to(outline: &[Pos2], origin: Pos2, angle: f32) -> Option<Pos2> {
+    let direction = vec2(angle.cos(), -angle.sin());
+    let mut nearest: Option<f32> = None;
+    for (index, a) in outline.iter().enumerate() {
+        let b = outline[(index + 1) % outline.len()];
+        let edge = b - *a;
+        let denominator = direction.x * edge.y - direction.y * edge.x;
+        if denominator.abs() < 1e-6 {
+            continue;
+        }
+        let to_a = *a - origin;
+        let t = (to_a.x * edge.y - to_a.y * edge.x) / denominator;
+        let u = (to_a.x * direction.y - to_a.y * direction.x) / denominator;
+        if t > 0.0 && (0.0..=1.0).contains(&u) {
+            nearest = Some(nearest.map_or(t, |best: f32| best.min(t)));
+        }
+    }
+    nearest.map(|t| origin + direction * t)
 }
 
 fn sized_primary_button(
@@ -1381,6 +1814,14 @@ pub fn choice_value<T: PartialEq>(
     };
     ui.painter()
         .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
+    if selected {
+        // The chosen one wears the plaque's jewels, where its rim crosses its middle.
+        let rect = response.rect;
+        let colour = if enabled { theme::GOLD_BRIGHT } else { theme::GOLD };
+        for y in [rect.top() + RIM / 2.0, rect.bottom() - RIM / 2.0] {
+            ui.painter().add(jewel(pos2(rect.center().x, y), 3.0, colour));
+        }
+    }
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
     });

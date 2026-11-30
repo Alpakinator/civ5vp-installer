@@ -1204,7 +1204,7 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     harness.step();
     harness.get_by_label(note);
 
-    harness.get_by_label("Use the LuaJIT engine").click();
+    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label(note).is_none(), "LuaJIT cleared");
@@ -1426,7 +1426,7 @@ fn the_version_picker_defaults_to_the_newest_release_and_the_pick_is_remembered(
         1,
         "the newest release must not be listed twice"
     );
-    harness.get_by_label("Release-5.1").click();
+    harness.get_by_label("Release-5.1").click_accesskit();
     harness.step();
     harness.step();
 
@@ -1603,7 +1603,7 @@ fn the_unofficial_toggle_lists_the_changes_since_the_newest_release() {
         "the Release commit that ended that range is offered as a Release, not as a build"
     );
 
-    harness.get_by_label_contains("5.2.01").click();
+    harness.get_by_label_contains("5.2.01").click_accesskit();
     harness.step();
     harness.step();
     wait_for_combo_value(&mut harness, "5.2.01");
@@ -1770,9 +1770,10 @@ fn browsing_for_the_game_folder_opens_a_file_browser() {
         "nothing should have been browsing before the click",
     );
 
+    // Below the fold since the card grew its pyramid: pressed as a screen reader presses it.
     harness
         .get_by_label("Choose the Civilization V game folder")
-        .click();
+        .click_accesskit();
     harness.step();
     harness.step();
 

@@ -18,7 +18,7 @@ gold is a line colour, not a fill.
 
 ## Game art
 
-Five pieces of the skin are the game's, read at runtime from the player's own installation and
+Six pieces of the skin are the game's, read at runtime from the player's own installation and
 never shipped (`game_art.rs`, ADR-0012):
 
 - **The backdrop**: the base game's main-menu painting, `CivilzationVAtlas.dds` in
@@ -37,6 +37,12 @@ never shipped (`game_art.rs`, ADR-0012):
   highlighted, pressed, disabled - with the normal ones from the 64 px copies
   (`IconFrame64CheckOff.dds`, `IconFrame64Check.dds`). Every state is cut to its circle, as the
   Civilopedia's `check.png` is.
+
+- **The crest**: `TopFrame.dds`, the game's Art Deco crest - a winged figure before a sunburst of
+  blue glass, on stepped lines - which it sets on the top edge of its own frames. Cut to what is
+  drawn of it, drawn at three quarters of its size on the middle of the card's top rim, its foot
+  3 px over the rim so it stands on it; the card moves down by its height. From the latest layer
+  that has it (Brave New World's is gold).
 
 The ring, the glass and the round check come from the latest layer that has them (Brave New World's, then Gods &
 Kings', then the base game's), and only at their own size: their geometry is measured once, below.
@@ -154,7 +160,7 @@ behind it; on plain navy it needs none.
 staying put while the page scrolls under it. A rule (below) runs whole across it at the top and
 at the foot, the top one turned over so each has its bright row toward the bar, and its
 contents sit centred between them (the Civilopedia, 2026-11-24 and 25: the rule no longer fades
-out, and the bar has a rule at its top too). On the window's centre, the wordmark:
+out, and the bar has a rule at its top too). The tile on the window's centre, the wordmark set out from it either side:
 "CIVILIZATION 5", the hex tile with the emblem, "INSTALLER", 7 px between word and tile - set
 the way the Civilopedia's logo sets its VP inside the word. The tile is the Civilopedia logo's
 badge (`civpedia-logo.svg`, owner, 2026-11-27), flat as it is, scaled from its 52.464 units
@@ -177,7 +183,7 @@ MOD). The version sits at the right,
 20 px in, in Small.
 
 **Panel.** Panel navy at 92% in the Panel rim, 10 px padding, full content width. A fan in each
-top corner, 24 px square from the rim's outer corner, cut to the panel's rounded inner box, so
+top corner, 36 px square (the Civilopedia's `--civ5-fan`; 24 px before 2026-11-30) from the rim's outer corner, cut to the panel's rounded inner box, so
 the rim lies over its outer edge. An optional section heading at the top.
 
 **Section heading.** The name in Heading style, then a rule running on from it, 0.6 em after the
@@ -192,6 +198,27 @@ glow belongs to titles). To a screen reader it is a collapsing header, expanded 
 
 **Rule.** Two 1 px rows: the Panel rim's top tone over its side tone. The heading's rule, the
 divider inside a panel, and the top bar's foot.
+
+**The centre line.** The page has one axis (owner, 2026-11-30): the top bar's tile stands on the
+window's centre - the tile, not the middle of the whole wordmark - and under it the crest, the
+card's dropdown, its choice rows and their short notes (centred lines, wrapping at 660 px), and
+the main button. Lists, folds and their contents stay left-aligned.
+
+**Main button.** Install, Update or Play, as the throne of Eddy Loukil's "Distance - Act I: The
+Peacock and the Sphinx", the owner's reference with Prey's Talos I and the game's own Deco art
+(2026-11-30). A compact plaque - 62 px tall, 128 to 208 px wide, the buttons' shaded fill and
+rounded corners in the Panel rim - seated at the foot of a **pyramid** of round-topped slabs: 20 px
+wide, each showing 12 px past the one in front, the middle one 106 px tall over the plaque and
+sixteen either side stepping down to 15 px; each slab navy, lighter at its head, its arch and
+sides a 1 px gold line with one fainter rib 4 px inside, quieter the further out it stands. Nine
+thin **rays** stand off each flank, long and short by turns (26 and 14 px), fading outward. The
+pyramid stands on a **rule from rim to rim** of its panel, which is the card's divider: button
+and panel are one piece. Inside the plaque: a second gold line 5 px in, a sunrise of alternate
+wedges from the middle of its foot (gold at 7%, 16% under the pointer), a gold diamond where the
+inner line crosses the middle top and bottom, and the label in spaced capitals (18 px, 2.5 px
+tracking) over a dark drop, broken into two even lines when it is long. Under the pointer the
+fill lifts and the gold brightens outward from the apex, slab by slab. Drawn in code, so it is
+the same without the game's art.
 
 **Button.** Raised navy in the Panel rim, Button-style label. Hovered or pressed: Raised hover in
 the Lit rim. Keyboard focus: the Focus rim. Disabled: Panel navy in the Quiet rim, label
@@ -223,6 +250,9 @@ side 6 px apart, 30 px tall to sit level with a checkbox. The one made is lit, R
 its name in Gold bright, as a dropdown's chosen line; while the choice cannot be changed, every
 one sinks as a disabled button does and the one made keeps its name in Gold. To a screen reader
 each is a radio button, checked or not.
+
+The chosen one of a row of choice buttons wears the main button's diamond, 3 px, where its rim
+crosses its middle top and bottom.
 
 **Emblem choice.** A choice button with a picture - 64-bit with the patch's logo, 32-bit with
 the Community Patch badge of Vox Populi's own release installers - is a **card** (Emblem dropdown,

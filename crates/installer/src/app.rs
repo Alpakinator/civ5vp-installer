@@ -1064,19 +1064,24 @@ impl InstallerApp {
         // option changes what can be baked in.
         self.settle_extra_mods();
         let mut chosen = false;
+        // The card wears the game's crest on its top rim: room for it above.
+        ui.add_space(deco::crest_rise(ui.ctx()));
         deco::panel(ui, None, |ui| {
+            deco::crest(ui);
             // One dropdown rather than four radios: the Civilopedia search's cards, each with
             // the selection's emblem. "Mods to install" names it to a screen reader.
             if std::mem::take(&mut self.open_flavor_list) {
                 deco::open_emblem_dropdown(ui, "flavor");
             }
-            let picked = deco::emblem_dropdown(
-                ui,
-                "flavor",
-                "Mods to install",
-                &mut self.flavor,
-                &flavor_choices(),
-            )
+            let picked = deco::centered_row(ui, "flavor", |ui| {
+                deco::emblem_dropdown(
+                    ui,
+                    "flavor",
+                    "Mods to install",
+                    &mut self.flavor,
+                    &flavor_choices(),
+                )
+            })
             .tip(
                 "What goes into the game: Vox Populi with or without EUI, its interface; the \
                  Community Patch alone; or only your own mods, as a modpack.",
@@ -1105,7 +1110,8 @@ impl InstallerApp {
             let state = self.deployment_state();
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
-                ui.label(
+                deco::centered_note(
+                    ui,
                     egui::RichText::new(installed)
                         .small()
                         .color(theme::PARCHMENT_DIM),
@@ -1114,9 +1120,8 @@ impl InstallerApp {
             });
             ui.add_space(8.0);
             self.main_button(ui, &state);
+            // The button stands on the rule that divides the card: what it said comes under it.
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
-            ui.add_space(6.0);
-            deco::hairline(ui);
             ui.add_space(4.0);
             // Again, after the dropdown: a Flavor picked this frame changes what a pack can
             // carry, and the list below must say so in the same frame.
@@ -1135,7 +1140,7 @@ impl InstallerApp {
         let before = self.install_mode;
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
         ui.add_enabled_ui(!forced, |ui| {
-            ui.horizontal(|ui| {
+            deco::centered_row(ui, "install-mode", |ui| {
                 deco::choice_value(
                     ui,
                     &mut self.install_mode,
@@ -1176,7 +1181,8 @@ impl InstallerApp {
         };
         crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
             if let Some(says) = says {
-                ui.label(
+                deco::centered_note(
+                    ui,
                     egui::RichText::new(says)
                         .small()
                         .color(theme::PARCHMENT_DIM),
