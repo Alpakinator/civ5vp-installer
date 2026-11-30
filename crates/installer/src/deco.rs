@@ -500,6 +500,84 @@ fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tone
     ])
 }
 
+// ── Tooltips ─────────────────────────────────────────────────────────────────
+
+/// How wide a tooltip grows before its text wraps.
+const TIP_WIDTH: f32 = 380.0;
+/// The game's tooltip, and the Civilopedia's: black, letting a tenth of the page through.
+const TIP_FILL: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 230);
+/// Between the thing explained and its tooltip.
+const TIP_GAP: f32 = 4.0;
+
+/// A tooltip, as the Civilopedia's previews and the game's own: black and see-through inside
+/// the panels' rim, the text in bright parchment, just under the thing it explains.
+///
+/// Shown while the pointer is over it, at once and whether or not it can be used - as the
+/// Civilopedia's appear, on hover. egui's own wait for the pointer to rest half a second, show
+/// nothing after a click until the pointer moves, and nothing on a greyed-out control unless
+/// it is given a second text, so a player who moved, clicked or met a disabled button never
+/// saw why.
+pub trait Tip: Sized {
+    /// Explain this under the pointer, enabled or not.
+    fn tip(self, text: impl Into<egui::WidgetText>) -> Self;
+    /// Explain this only while it cannot be used: why not.
+    fn tip_when_disabled(self, text: impl Into<egui::WidgetText>) -> Self;
+}
+
+impl Tip for egui::Response {
+    fn tip(self, text: impl Into<egui::WidgetText>) -> Self {
+        if tip_shown(&self) {
+            show_tip(&self, text.into());
+        }
+        self
+    }
+
+    fn tip_when_disabled(self, text: impl Into<egui::WidgetText>) -> Self {
+        if self.enabled() {
+            return self;
+        }
+        self.tip(text)
+    }
+}
+
+/// Under the pointer - its own layer's, so a dropdown or window over it hides it - and no
+/// button held, so a press or a drag is not covered by its own explanation.
+fn tip_shown(response: &egui::Response) -> bool {
+    let ctx = &response.ctx;
+    ctx.rect_contains_pointer(response.layer_id, response.interact_rect)
+        && !ctx.input(|input| input.pointer.any_down())
+}
+
+fn show_tip(response: &egui::Response, text: egui::WidgetText) {
+    let mut tooltip = egui::Tooltip::for_widget(response);
+    tooltip.popup = tooltip
+        .popup
+        .frame(egui::Frame::NONE)
+        .gap(TIP_GAP)
+        .width(TIP_WIDTH);
+    tooltip.show(|ui| {
+        let ground = ui.painter().add(Shape::Noop);
+        let inner = egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(9, 6))
+            .show(ui, |ui| {
+                ui.set_max_width(TIP_WIDTH);
+                ui.add(
+                    egui::Label::new(text.color(theme::PARCHMENT_BRIGHT))
+                        .wrap_mode(egui::TextWrapMode::Wrap),
+                );
+            });
+        let rect = inner.response.rect;
+        let shadow = ui.visuals().popup_shadow.as_shape(rect, RADIUS);
+        ui.painter().set(
+            ground,
+            Shape::Vec(vec![
+                shadow.into(),
+                rimmed_box(ui, rect, RADIUS, TIP_FILL, Tones::PANEL),
+            ]),
+        );
+    });
+}
+
 // ── Text on the page ─────────────────────────────────────────────────────────
 
 /// A label laid straight on the page rather than in a panel: on its plate, in its own colour.

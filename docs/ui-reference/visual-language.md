@@ -294,6 +294,16 @@ letters engraved on the glass as the Civilopedia engraves its link buttons' logo
   foot - each glyph cut at those heights so the gradient is exact - over the Civilopedia's soft
   shadow: black at 80%, cast 0.45 right and 0.9 down and blurred 0.7, in the glass's pixels.
 
+**Tooltip.** The game's and the Civilopedia's (its previews, `--tooltip-alpha`): black at 90%,
+so a tenth of the page shows through, inside the Panel rim, 6 px corners, the dropdown's shadow;
+the text Bright parchment, 9 px in from the sides and 6 px from top and bottom, wrapping at
+380 px. Just under the thing it explains, 4 px clear of it. It shows the frame the pointer is
+over its control, enabled or greyed out - as the Civilopedia's do on hover - and goes when the
+pointer leaves or a button is held (`deco::Tip`; egui's own tooltips are not used: they wait for
+the pointer to rest, hide after a click, and need a second text for a disabled control). What
+needs explaining gets one: each choice, and any button whose words do not say all it does; a
+greyed-out button says why it cannot be used.
+
 **Dropdown list, file browser.** egui's own: opaque Panel navy, a 2 px border in the rim's side
 tone, 6 px corners. Shadows `#0A1420` at 70%, cast down and to the right: 6 px offset and 5 px
 blur for a dropdown, 12 px and 16 px for a window.

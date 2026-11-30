@@ -7,6 +7,7 @@ use std::time::Instant;
 use civ5vp_core::{ProtonSetup, ProtonSetupError, ShimState};
 
 use super::{GAME_POLL, InstallerApp};
+use crate::deco::Tip as _;
 use crate::{deco, theme};
 
 pub const PROTON_CAPTION: &str = "Linux: set up Proton";
@@ -142,7 +143,17 @@ impl InstallerApp {
                 .is_ok_and(|after| *after != setup.launch_options);
         ui.horizontal(|ui| {
             let can_set_up = !busy && !setup.is_set_up() && setup.launch_options_after.is_ok();
+            let set_up_why = if setup.is_set_up() {
+                "Already set up.".to_owned()
+            } else if busy {
+                "Wait for the install to finish, and close the game.".to_owned()
+            } else if steam_blocks {
+                ProtonSetupError::SteamRunning.user_message()
+            } else {
+                "Makes the two changes above.".to_owned()
+            };
             if deco::button(ui, can_set_up && !steam_blocks, egui::Button::new(SET_UP_PROTON))
+                .tip(set_up_why)
                 .clicked()
             {
                 let result = self.resolved.as_ref().map_err(Clone::clone).and_then(|folders| {
@@ -157,6 +168,10 @@ impl InstallerApp {
                 self.proton_done(result, "Proton is set up. Start the game from Steam as usual.");
             }
             if deco::button(ui, !busy && setup.is_partly_set_up(), egui::Button::new(UNDO_PROTON))
+                .tip(
+                    "Puts the launch options back as they were, and removes the installer's \
+                     msimg32.dll.",
+                )
                 .clicked()
             {
                 let result = self.resolved.as_ref().map_err(Clone::clone).and_then(|folders| {
@@ -171,7 +186,9 @@ impl InstallerApp {
                 self.proton_done(result, "Proton is back as it was.");
             }
             if self.proton.steam_running
-                && deco::button(ui, true, egui::Button::new(CLOSE_STEAM)).clicked()
+                && deco::button(ui, true, egui::Button::new(CLOSE_STEAM))
+                    .tip("Asks Steam to close, as its own Exit does. Start it again afterwards.")
+                    .clicked()
             {
                 (self.launcher.close_steam)();
                 self.proton.checked = None;

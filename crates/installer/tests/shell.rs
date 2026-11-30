@@ -2450,3 +2450,50 @@ fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out()
     assert!(!shim.exists());
     wait_for_label(&mut harness, "Proton is back as it was.");
 }
+
+/// A tooltip shows on the next frame the pointer is over its control - with no rest, as the
+/// Civilopedia's do - over a greyed-out button as over one that works, and goes when the
+/// pointer leaves.
+#[test]
+fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
+    let game = TempGame::new();
+    plant_steam_account(&game, "%command%");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Linux: set up Proton");
+
+    let sixty_four = harness.get_by_label("64-bit").rect();
+    harness.hover_at(sixty_four.center());
+    harness.step();
+    assert!(
+        harness
+            .query_by_label_contains("The Vox Populi 64-bit patch: the game logic")
+            .is_some(),
+        "the tooltip shows on the first frame of the hover"
+    );
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("tooltip", &options);
+
+    // Undo cannot be used before anything is set up; it still says what it does.
+    let undo = harness.get_by_label("Undo").rect();
+    harness.hover_at(undo.center());
+    harness.step();
+    assert!(
+        harness
+            .query_by_label_contains("Puts the launch options back")
+            .is_some(),
+        "a greyed-out button's tooltip shows too"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("The Vox Populi 64-bit patch: the game logic")
+            .is_none(),
+        "the one before goes once the pointer leaves"
+    );
+}

@@ -246,9 +246,10 @@ fn visuals() -> egui::Visuals {
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, PARCHMENT_BRIGHT);
     visuals.widgets.open.corner_radius = corner;
 
-    // The frames egui draws for itself: windows (the file browser is one), dropdown lists and
-    // tooltips. Opaque panel navy, as what floats over the page is on the Civilopedia, in the
-    // rim's side tone. Their shadows fall down and to the right, the way the game's do.
+    // The frames egui draws for itself: windows (the file browser is one) and dropdown lists.
+    // Opaque panel navy, as what floats over the page is on the Civilopedia, in the rim's side
+    // tone. Their shadows fall down and to the right, the way the game's do. Tooltips are drawn
+    // by `deco::Tip`, black and see-through as the game's, and borrow the popup shadow.
     visuals.window_fill = PANEL_NAVY;
     visuals.window_stroke = Stroke::new(2.0, RIM_SIDE);
     visuals.window_corner_radius = corner;

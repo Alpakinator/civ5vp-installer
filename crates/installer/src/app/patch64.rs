@@ -13,6 +13,7 @@ use civ5vp_core::{
 };
 
 use super::{GAME_POLL, InstallerApp};
+use crate::deco::Tip as _;
 use crate::{deco, theme};
 
 pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
@@ -120,6 +121,10 @@ impl InstallerApp {
         let shown_before = self.patch64.is_sixty_four_bit() && !not_offered;
         let mut shown = shown_before;
         ui.horizontal(|ui| {
+            let reason = match &offer {
+                Patch64Offer::NotOffered(reason) => reason.clone(),
+                _ => String::new(),
+            };
             ui.add_enabled_ui(!not_offered, |ui| {
                 deco::emblem_choice(
                     ui,
@@ -127,7 +132,15 @@ impl InstallerApp {
                     true,
                     SIXTY_FOUR_BIT_CHOICE,
                     deco::ChoiceIcon::Patch64,
-                );
+                )
+                .tip(if not_offered {
+                    reason
+                } else {
+                    "The Vox Populi 64-bit patch: the game logic and the map run in a separate \
+                     64-bit program beside Civilization V. Long games no longer run out of memory, \
+                     and turns are faster."
+                        .to_owned()
+                });
             });
             ui.add_space(6.0);
             deco::emblem_choice(
@@ -136,6 +149,10 @@ impl InstallerApp {
                 false,
                 THIRTY_TWO_BIT_CHOICE,
                 deco::ChoiceIcon::CommunityPatchInstaller,
+            )
+            .tip(
+                "Vox Populi as it ships: its DLL runs inside Civilization V's own 32-bit program, \
+                 with the 4 GB of memory that gives.",
             );
         });
         // The same words while the lookup runs as once it lands: the card must not change
@@ -269,7 +286,7 @@ impl InstallerApp {
                         true,
                         egui::Button::new(egui::RichText::new("Open its reports").small()),
                     )
-                    .on_hover_text(reports.display().to_string())
+                    .tip(reports.display().to_string())
                     .clicked()
                 {
                     crate::reveal::folder(&reports);
@@ -344,7 +361,7 @@ impl InstallerApp {
                                         },
                                         caption,
                                     )
-                                    .on_hover_text(format!("Published {}", release.published))
+                                    .tip(format!("Published {}", release.published))
                                     .changed();
                             }
                         })
@@ -550,7 +567,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
         ui.horizontal(|ui| {
             ui.add_space(18.0 * f32::from(option.depth.saturating_sub(1)));
             let mut on = state.value != 0;
-            deco::checkbox(ui, &mut on, &option.title).on_hover_text(format!(
+            deco::checkbox(ui, &mut on, &option.title).tip(format!(
                 "{} Set by the patch's switch: on while the patch is on.",
                 option.help
             ));
@@ -565,8 +582,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
             Patch64OptionKind::Switch | Patch64OptionKind::Text { .. } => {
                 let mut on = state.value != 0;
                 if deco::checkbox(ui, &mut on, &option.title)
-                    .on_hover_text(option.help.as_str())
-                    .on_disabled_hover_text(option.help.as_str())
+                    .tip(option.help.as_str())
                     .changed()
                 {
                     changed = Some(i32::from(on));
@@ -574,7 +590,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
             }
             Patch64OptionKind::Choice(choices) => {
                 ui.label(egui::RichText::new(option.title.as_str()))
-                    .on_hover_text(option.help.as_str());
+                    .tip(option.help.as_str());
                 let current = choices
                     .iter()
                     .find(|choice| (choice.low..=choice.high).contains(&state.value));
@@ -597,7 +613,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
                         }
                     })
                     .response
-                    .on_hover_text(option.help.as_str());
+                    .tip(option.help.as_str());
                 // A range ("0 to 128 = ...") takes its number here.
                 if let Some(range) = choices.iter().find(|choice| {
                     choice.low != choice.high && (choice.low..=choice.high).contains(&picked)

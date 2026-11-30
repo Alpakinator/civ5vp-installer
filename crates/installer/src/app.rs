@@ -21,6 +21,7 @@ use civ5vp_core::{
 };
 
 use crate::browse::{Browsing, FileSystemChoice};
+use crate::deco::Tip as _;
 use crate::{deco, placeholder, theme};
 
 mod patch64;
@@ -1075,6 +1076,10 @@ impl InstallerApp {
                 "Mods to install",
                 &mut self.flavor,
                 &flavor_choices(),
+            )
+            .tip(
+                "What goes into the game: Vox Populi with or without EUI, its interface; the \
+                 Community Patch alone; or only your own mods, as a modpack.",
             );
             if picked.changed() {
                 // Only your own mods exist only as a modpack.
@@ -1136,13 +1141,24 @@ impl InstallerApp {
                     &mut self.install_mode,
                     InstallMode::Mods,
                     MODS_MENU_CHOICE,
-                );
+                )
+                .tip(if forced {
+                    "Your own mods without Vox Populi can only go in as a modpack."
+                } else {
+                    "The mods go into your MODS folder. Play ticks them in the game's Mods menu; \
+                     there you press Next, and can tick or untick them yourself."
+                });
                 ui.add_space(6.0);
                 deco::choice_value(
                     ui,
                     &mut self.install_mode,
                     InstallMode::Modpack,
                     MODPACK_CHOICE,
+                )
+                .tip(
+                    "The mods and the game's data they change, built into one package the game \
+                     loads by itself at startup: no Mods menu, works in multiplayer, and can be \
+                     shared as one folder.",
                 );
             });
         });
@@ -1271,7 +1287,7 @@ impl InstallerApp {
         let clicked = ui
             .vertical_centered(|ui| {
                 let clicked = deco::main_button(ui, enabled, &label)
-                    .on_disabled_hover_text(why)
+                    .tip_when_disabled(why)
                     .clicked();
                 if removes_the_pack {
                     ui.add_space(2.0);
@@ -1313,7 +1329,7 @@ impl InstallerApp {
                     true,
                     egui::Button::new(egui::RichText::new(OPEN_THE_MODPACK).small()),
                 )
-                .on_hover_text(pack.display().to_string());
+                .tip(pack.display().to_string());
                 if open.clicked() {
                     crate::reveal::folder(pack);
                 }
@@ -1324,7 +1340,13 @@ impl InstallerApp {
                     ui,
                     !self.game_running,
                     egui::Button::new(egui::RichText::new("Play what is installed").small()),
-                );
+                )
+                .tip(if self.game_running {
+                    "The game is already running."
+                } else {
+                    "Start the game with what is in it now, without installing the choices above \
+                     first."
+                });
                 if quiet.clicked() {
                     self.start_launch();
                 }
@@ -1456,7 +1478,7 @@ impl InstallerApp {
                     deco::checkbox(ui, &mut ticked, &listed.name)
                 })
                 .inner
-                .on_hover_text(format!("{} (version {})", listed.folder, listed.version));
+                .tip(format!("{} (version {})", listed.folder, listed.version));
             if response.changed() {
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.
@@ -1513,13 +1535,13 @@ impl InstallerApp {
             let busy = self.busy();
             ui.horizontal(|ui| {
                 if deco::button(ui, self.can_install(), egui::Button::new("Install again"))
-                    .on_hover_text("Installs the choices above again, as they are.")
+                    .tip("Installs the choices above again, as they are.")
                     .clicked()
                 {
                     self.start_install();
                 }
                 if deco::button(ui, !busy, egui::Button::new("Uninstall"))
-                    .on_hover_text("Removes everything the installer put in the game.")
+                    .tip("Removes everything the installer put in the game.")
                     .clicked()
                 {
                     self.start_uninstall();
@@ -1554,6 +1576,10 @@ impl InstallerApp {
                     &mut enabled,
                     "43 Civs - room for 43 civilizations on a map",
                 )
+                .tip(
+                    "Installs the 43-civ build of the game's DLL, and the setup screen with \
+                     room to pick them. Needs the Community Patch.",
+                )
             })
             .inner;
         if forty_three.changed() {
@@ -1569,7 +1595,7 @@ impl InstallerApp {
         // *not* do: ADR-0006 measured the claim, and Vox Populi's AI turn time is native
         // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
         // the player only finds out about after a two-hour game.
-        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine").on_hover_text(
+        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine").tip(
             "Replaces the game's Lua engine with LuaJIT. Map generation and the \
                  interface get faster; AI turn times are decided by the mod's C++ code \
                  and will not change. Your original file is saved, and put back if you \
@@ -1598,7 +1624,7 @@ impl InstallerApp {
         // because "the main menu music" is four different files in this game and silencing
         // the wrong one would look like the option did nothing.
         let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
-            .on_hover_text(
+            .tip(
                 "Replaces Brave New World's main menu theme with silence. Only that one \
                  theme, which is the one that plays with Vox Populi. Your original file is saved, \
                  and put back if you clear this box or uninstall.",
@@ -1616,7 +1642,7 @@ impl InstallerApp {
                     &mut self.vp_intro,
                     "Swap the intro for the Vox Populi one",
                 )
-                .on_hover_text(
+                .tip(
                     "Replaces Brave New World's opening movie with a short Vox Populi \
                      intro ending on the Civilization V logo. Your original file is saved, \
                      and put back if you clear this box or uninstall.",
@@ -1667,7 +1693,7 @@ impl InstallerApp {
                                 .small()
                                 .color(theme::PARCHMENT_DIM),
                         )
-                        .on_hover_text(&full);
+                        .tip(&full);
                     ui.ctx().accesskit_node_builder(line.id, |node| {
                         node.set_label(full.clone());
                     });
@@ -1706,6 +1732,11 @@ impl InstallerApp {
                 &mut own,
                 "Install from my own Community-Patch-DLL checkout",
             )
+            .tip(
+                "Install from a Community-Patch-DLL folder on this computer, exactly as it is - \
+                 uncommitted changes too - instead of downloading a version. The DLL is built \
+                 from it.",
+            )
             .changed()
             {
                 self.source_choice = if own {
@@ -1728,6 +1759,10 @@ impl InstallerApp {
                 if self.dev_mode() {
                     let mut debug = self.build_configuration == BuildConfiguration::Debug;
                     if deco::checkbox(ui, &mut debug, "Debug build - for stepping through the DLL")
+                        .tip(
+                            "Builds the DLL unoptimised, with full debug information, to step \
+                             through in a debugger. The game runs slower with it.",
+                        )
                         .changed()
                     {
                         self.build_configuration = if debug {
@@ -1751,13 +1786,13 @@ impl InstallerApp {
                         enabled && self.can_install(),
                         egui::Button::new("Install from the checkout"),
                     )
-                    .on_disabled_hover_text(why)
+                    .tip_when_disabled(why)
                     .clicked()
                     {
                         self.start_install();
                     }
                     if deco::button(ui, enabled, egui::Button::new("Check this checkout"))
-                        .on_disabled_hover_text(why)
+                        .tip_when_disabled(why)
                         .clicked()
                     {
                         check = true;
@@ -2496,7 +2531,7 @@ impl InstallerApp {
                                                     truncated(&build.summary, 44)
                                                 ),
                                             )
-                                            .on_hover_text(format!(
+                                            .tip(format!(
                                                 "{}\n{}",
                                                 build.summary,
                                                 &build.commit[..build.commit.len().min(12)]
@@ -2570,13 +2605,18 @@ impl InstallerApp {
                          which takes a while."
                     };
                     changed |= deco::checkbox(ui, &mut self.compile_dll, "Compile the DLL myself")
-                        .on_hover_text(hover)
+                        .tip(hover)
                         .changed();
                 }
                 deco::checkbox(
                     ui,
                     &mut self.show_unofficial,
                     "Unofficial versions - every change since the release before last",
+                )
+                .tip(
+                    "Also lists each change merged since the release before last, named by its \
+                     place after a release: 5.4.3.07 is the seventh after Release-5.4.3. Newer than \
+                     the release, and less tested.",
                 );
                 if self.show_unofficial
                     && let UnofficialState::Ready(list) = &self.unofficial
@@ -2673,7 +2713,13 @@ impl InstallerApp {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let busy = self.busy();
-                if deco::button(ui, !busy, egui::Button::new("Clear stored data")).clicked() {
+                if deco::button(ui, !busy, egui::Button::new("Clear stored data"))
+                    .tip(
+                        "Deletes the installer's downloads, build tools and caches. The next \
+                         install downloads them again.",
+                    )
+                    .clicked()
+                {
                     match self.store.clear() {
                         Ok(()) => {
                             self.store_size = None;
@@ -2720,10 +2766,16 @@ impl InstallerApp {
     fn support_buttons(&self, ui: &mut egui::Ui, headline: &str) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if deco::button(ui, true, egui::Button::new("Copy details")).clicked() {
+            if deco::button(ui, true, egui::Button::new("Copy details"))
+                .tip("Copies this message and the end of the log, to paste into a bug report.")
+                .clicked()
+            {
                 ui.ctx().copy_text(self.log_text_for_report(headline));
             }
-            if deco::button(ui, true, egui::Button::new("Open log")).clicked() {
+            if deco::button(ui, true, egui::Button::new("Open log"))
+                .tip("Opens the installer's log, which records everything it did.")
+                .clicked()
+            {
                 self.open_log();
             }
             if let Some(path) = crate::log_file() {
