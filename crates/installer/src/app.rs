@@ -1127,12 +1127,11 @@ impl InstallerApp {
             })
             .unwrap_or(false);
             let state = self.deployment_state();
-            // Room for the rays to leave the button and turn aside under what is above it.
-            ui.add_space(44.0);
+            // Room for the rays to leave the medallion under what is above it.
+            ui.add_space(26.0);
             self.main_button(ui, &state);
-            // The button stands on the rule that divides the card: what is installed, and what
-            // the last run said, come under it.
-            ui.add_space(4.0);
+            // What is installed, and what the last run said, come under it.
+            ui.add_space(10.0);
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
                 deco::centered_note(

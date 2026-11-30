@@ -198,19 +198,25 @@ window's centre - the tile, not the middle of the whole wordmark - and under it 
 card's dropdown, its choice rows and their short notes (centred lines, wrapping at 660 px), and
 the main button. Lists, folds and their contents stay left-aligned.
 
-**Main button.** Install, Update or Play: a plaque of one constant shape (owner, 2026-11-30) -
-232 x 56 px, the buttons' shaded fill and rounded corners in the Panel rim - on the card's centre
-line. Its height follows its width so that its corners lie on the outer edges of the two rays
-that leave it level either side (13.5 degrees off the level). Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top
-and bottom, and the label in spaced capitals (18 px, 2.5 px tracking) over a dark drop, broken
-into two even lines when it is long. **A rule runs out from it either side**, at the middle of
-its height - the Art Deco separator - starting 16 px from the plaque and ending 22 px short of
-the panel's edge, touching neither, plain at both ends. What is installed and what the last run
-said come under the button.
+**Main button.** Install, Update or Play: a medallion on the card's centre line, 168 px across,
+after the round crest of the game's new-technology screen (owner, 2026-11-30; earlier the same
+day it was a plaque). **Two frames of one make, one inside the other**: each a 9 px band, sunk
+(black at 38%), between the Panel rim's 2 px gold line outside and a 1 px gold line inside, with
+3 px between the two frames. Across each band stand **the rays' outlines as marks** - one 2 px
+gold mark for each edge of each ray, forty round, 9 degrees apart - and a gold diamond at the two
+ends of one diameter. Inside the inner frame the face, 126 px across, in the buttons' shaded
+fill, and on it the label in spaced capitals over a dark drop: in one to three centred lines,
+at the largest of 20, 18, 16, 15, 14 and 13 px at which every line lies inside the face.
+**At rest the frames stand out of line**: the outer one turned 20.25 degrees clockwise, the
+inner one as far the other way, so that their marks stand half a step apart and their diamonds
+lean apart. It is round to the pointer: the corners of the square it stands in are not it.
+**A rule runs out from it either side**, at the middle of its height - the Art Deco separator -
+starting 16 px from it and ending 22 px short of the panel's edge, touching neither, plain at
+both ends. What is installed and what the last run said come under it.
 
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
 Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very centre of the
-button, each drawn from the button's edge outward - the button is see-through while it cannot be
+button, each drawn from the medallion's outer frame outward - the button is see-through while it cannot be
 pressed, and no ray shows through it - all the way round: 18 degrees from one to the next, the first 9 degrees off straight
 up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
 it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Gold bright
@@ -233,9 +239,11 @@ game's art.
 gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an Art Deco
 skylight): Gold bright at 62%, only where a ray shows; 2 px along a ray's edges and 0.5 px
 within it, a frame round finer leading.
-1. A line along each edge of each ray, out from the button, all at one speed (1300 px a second).
-   Meanwhile bright gold runs round the button's inner line from its two diamonds, both ways, to
-   meet at the middle of its sides.
+0. **The medallion's two frames turn into line**, each its own way by the same 20.25 degrees,
+   eased, in 0.7 s: their marks come to stand on the rays' edges, their diamonds upright, and
+   light in the tracery's gold as they arrive. Nothing else is drawn until they have.
+1. A line along each edge of each ray, out from the medallion, all at one speed (1300 px a
+   second): the marks on the frames, carried on.
 2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
    second). As it passes each ring - 24 px from the button's centre, then each 9% further and no
    less than 7 px, the same on every ray - a chevron is drawn back from it. From 70 px out, where

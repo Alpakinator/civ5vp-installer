@@ -2261,6 +2261,46 @@ fn another_modpack_in_the_dlc_folder_is_said_on_the_card() {
     harness.snapshot_options("other_pack", &options);
 }
 
+/// The main button is round, and round to the pointer: a click in a corner of the square it
+/// stands in is not a click on it, and one on its face is.
+#[test]
+fn the_round_button_is_round_to_the_pointer() {
+    let game = TempGame::new();
+    let (launcher, starts, _) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    harness.get_by_label("Play").scroll_to_me();
+    harness.run();
+
+    let square = harness.get_by_label("Play").rect();
+    let click_at = |harness: &mut Harness<'_, InstallerApp>, at: egui::Pos2| {
+        harness.event(egui::Event::PointerMoved(at));
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.step();
+    };
+    click_at(&mut harness, square.left_top() + egui::vec2(8.0, 8.0));
+    assert_eq!(
+        starts.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a corner of its square is not the button"
+    );
+    click_at(&mut harness, square.center());
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 /// Play starts the game once. From the click the button is off, though the game takes its
 /// seconds to show as running: Steam takes a second start in that time as a second copy and
 /// says the game is already running. It comes back when the game has run and closed.
