@@ -18,7 +18,7 @@ gold is a line colour, not a fill.
 
 ## Game art
 
-Six pieces of the skin are the game's, read at runtime from the player's own installation and
+Five pieces of the skin are the game's, read at runtime from the player's own installation and
 never shipped (`game_art.rs`, ADR-0012):
 
 - **The backdrop**: the base game's main-menu painting, `CivilzationVAtlas.dds` in
@@ -37,12 +37,6 @@ never shipped (`game_art.rs`, ADR-0012):
   highlighted, pressed, disabled - with the normal ones from the 64 px copies
   (`IconFrame64CheckOff.dds`, `IconFrame64Check.dds`). Every state is cut to its circle, as the
   Civilopedia's `check.png` is.
-
-- **The crest**: `TopFrame.dds`, the game's Art Deco crest - a winged figure before a sunburst of
-  blue glass, on stepped lines - which it sets on the top edge of its own frames. Cut to what is
-  drawn of it, drawn at three quarters of its size on the middle of the card's top rim, its foot
-  3 px over the rim so it stands on it; the card moves down by its height. From the latest layer
-  that has it (Brave New World's is gold).
 
 The ring, the glass and the round check come from the latest layer that has them (Brave New World's, then Gods &
 Kings', then the base game's), and only at their own size: their geometry is measured once, below.
@@ -200,16 +194,18 @@ glow belongs to titles). To a screen reader it is a collapsing header, expanded 
 divider inside a panel, and the top bar's foot.
 
 **The centre line.** The page has one axis (owner, 2026-11-30): the top bar's tile stands on the
-window's centre - the tile, not the middle of the whole wordmark - and under it the crest, the
+window's centre - the tile, not the middle of the whole wordmark - and under it the
 card's dropdown, its choice rows and their short notes (centred lines, wrapping at 660 px), and
 the main button. Lists, folds and their contents stay left-aligned.
 
 **Main button.** Install, Update or Play: a plaque of one constant shape (owner, 2026-11-30) -
-208 x 62 px, the buttons' shaded fill and rounded corners in the Panel rim - centred on a **rule
-from rim to rim** of its panel, which is the card's divider: button and panel are one piece.
-Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top and
-bottom, and the label in spaced capitals (18 px, 2.5 px tracking) over a dark drop, broken into
-two even lines when it is long. What is installed and what the last run said come under the rule.
+208 x 62 px, the buttons' shaded fill and rounded corners in the Panel rim - on the card's centre
+line. Inside it a second gold line 5 px in, a gold diamond where that line crosses the middle top
+and bottom, and the label in spaced capitals (18 px, 2.5 px tracking) over a dark drop, broken
+into two even lines when it is long. **A rule runs out from it either side**, at the middle of
+its height - the Art Deco separator - starting 16 px from the plaque and ending 22 px short of
+the panel's edge, touching neither, plain at both ends. What is installed and what the last run
+said come under the button.
 
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
 Columbia Building (owner, 2026-11-30). Twenty gold rays leave the very centre of the button,
@@ -224,9 +220,12 @@ rounded box, an emblem card's ring as a disc with its box rounded at the right, 
 as a disc, text one line at a time with 4 px either side. Buttons, cards and checks say their
 own shapes where they are drawn; only what is on the card's own layer counts, so a tooltip or an
 open dropdown casts no shadow. Something that reaches both sides of the panel (a progress bar,
-a notice) is a wall the field ends at. The picture is worked out from where things are laid out,
-and again whenever that changes. 44 px are left clear above the button. Drawn in code, so it is
-the same without the game's art.
+a notice) is a wall the field ends at. The rays are geometry worked out anew every frame - each a
+fan of slices under a pixel wide, as long as its direction is clear, soft over one pixel along
+its sides and its shadows - so they follow the layout in the frame it changes, sharp at any
+scale. The two rays that leave the button level leave a gap between them, and the button's rules
+lie in it. 44 px are left clear above the button. Drawn in code, so it is the same without the
+game's art.
 
 **Words on the card.** What a choice means is said by its tooltip, not under it: the card holds
 only what is the case - why a choice is not the player's, what is installed, what a run said.

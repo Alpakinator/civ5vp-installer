@@ -37,10 +37,6 @@ pub struct GameArt {
     /// The Mods menu's round check (`InstalledPanel.xml`), each state cut to its circle:
     /// unticked at rest, hovered, pressed and disabled, then the same ticked.
     pub round_check: Option<[egui::ColorImage; 8]>,
-    /// `TopFrame.dds`: the game's Art Deco crest - a winged figure before a sunburst of blue
-    /// glass, on stepped lines - which it sets on the top edge of its own frames. Cut to what
-    /// is drawn of it.
-    pub crest: Option<egui::ColorImage>,
 }
 
 /// The interface archives, latest layer first: Brave New World's, which Vox Populi requires,
@@ -97,10 +93,6 @@ impl GameArt {
             round_check: LAYERS
                 .iter()
                 .find_map(|archive| round_check(&dx9.join(archive))),
-            crest: LAYERS
-                .iter()
-                .find_map(|archive| picture(&dx9.join(archive), "TopFrame.dds").ok())
-                .and_then(|picture| trimmed(&picture)),
         }
     }
 }
@@ -145,21 +137,6 @@ fn circle(image: &egui::ColorImage, [x, y, width, height]: [usize; 4]) -> Option
     let pixels = (top..bottom)
         .flat_map(|py| (left..right).map(move |px| (px, py)))
         .map(|(px, py)| at(px, py))
-        .collect();
-    Some(egui::ColorImage::new([right - left, bottom - top], pixels))
-}
-
-/// `image` cut to the box of its pixels that are not clear; nothing if all of it is clear.
-fn trimmed(image: &egui::ColorImage) -> Option<egui::ColorImage> {
-    let [width, height] = image.size;
-    let seen = |x: usize, y: usize| image.pixels[y * width + x].a() > 8;
-    let rows: Vec<usize> = (0..height).filter(|&y| (0..width).any(|x| seen(x, y))).collect();
-    let columns: Vec<usize> = (0..width).filter(|&x| (0..height).any(|y| seen(x, y))).collect();
-    let (top, bottom) = (*rows.first()?, *rows.last()? + 1);
-    let (left, right) = (*columns.first()?, *columns.last()? + 1);
-    let pixels = (top..bottom)
-        .flat_map(|y| (left..right).map(move |x| (x, y)))
-        .map(|(x, y)| image.pixels[y * width + x])
         .collect();
     Some(egui::ColorImage::new([right - left, bottom - top], pixels))
 }

@@ -1064,12 +1064,9 @@ impl InstallerApp {
         // option changes what can be baked in.
         self.settle_extra_mods();
         let mut chosen = false;
-        // The card wears the game's crest on its top rim: room for it above.
-        ui.add_space(deco::crest_rise(ui.ctx()));
         deco::panel(ui, None, |ui| {
             // Under everything on the card: the rays, painted once the card is laid out.
             let rays = deco::ray_field(ui);
-            deco::crest(ui);
             // One dropdown rather than four radios: the Civilopedia search's cards, each with
             // the selection's emblem. "Mods to install" names it to a screen reader.
             if std::mem::take(&mut self.open_flavor_list) {

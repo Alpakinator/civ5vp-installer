@@ -46,8 +46,6 @@ struct Art {
     emblem: Option<[egui::TextureHandle; 2]>,
     /// The Mods menu's round check, its eight states (`ROUND_CHECK_ROWS`).
     check: Option<[egui::TextureHandle; 8]>,
-    /// The game's crest, for the top edge of the card.
-    crest: Option<egui::TextureHandle>,
 }
 
 fn art_id() -> egui::Id {
@@ -84,9 +82,6 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
             ctx.load_texture(format!("round-check-{k}"), state, small)
         })
     });
-    let crest = art
-        .crest
-        .map(|picture| ctx.load_texture("crest", picture, small));
     ctx.data_mut(|data| {
         data.insert_temp(
             art_id(),
@@ -95,7 +90,6 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
                 fans,
                 emblem,
                 check,
-                crest,
             },
         );
     });
@@ -505,46 +499,6 @@ fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tone
         filled(&outline, fill),
         rim(&outline, tones, pixel_of(ui)),
     ])
-}
-
-// ── The crest ────────────────────────────────────────────────────────────────
-
-/// The share of its own size the game's crest is drawn at.
-const CREST_SCALE: f32 = 0.75;
-/// How far its foot sinks over the panel's top rim, so it stands on the rim, not above it.
-const CREST_FOOT: f32 = 3.0;
-
-/// The room to leave above a panel that wears the crest: nothing without the game's art.
-pub fn crest_rise(ctx: &egui::Context) -> f32 {
-    art(ctx)
-        .and_then(|art| art.crest)
-        .map_or(0.0, |crest| (crest.size_vec2().y * CREST_SCALE - CREST_FOOT).round())
-}
-
-/// The game's Art Deco crest (`TopFrame.dds`) on the middle of the top rim of the panel being
-/// filled, as the game sets it on its own frames. Called first inside the panel, with
-/// [`crest_rise`] left clear above it. Nothing without the game's art.
-pub fn crest(ui: &egui::Ui) {
-    let Some(crest) = art(ui.ctx()).and_then(|art| art.crest) else {
-        return;
-    };
-    let ppp = ui.ctx().pixels_per_point();
-    let size = crest.size_vec2() * CREST_SCALE;
-    let rim_top = ui.max_rect().top() - f32::from(PANEL_PADDING);
-    let rect = Rect::from_min_size(
-        pos2(
-            ui.max_rect().center().x - size.x / 2.0,
-            rim_top + CREST_FOOT - size.y,
-        ),
-        size,
-    )
-    .round_to_pixels(ppp);
-    ui.painter().image(
-        crest.id(),
-        rect,
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-        Color32::WHITE,
-    );
 }
 
 // ── The centre line ──────────────────────────────────────────────────────────
@@ -1232,7 +1186,7 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
         painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
     };
     // The tile on the window's centre line, the words set out from it either side (owner,
-    // 2026-11-30): the page's axis runs through the tile, the crest and the plaque, though
+    // 2026-11-30): the page's axis runs through the tile and the plaque, though
     // "CIVILIZATION 5" is longer than "INSTALLER".
     let centre = pos2(bar.center().x, middle).round_to_pixels(ppp);
     word(&before, centre.x - tile_half_width - TILE_GAP - before.size().x);
@@ -1330,8 +1284,8 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Re
 
 /// The page's one big button - Install, Update or Play: a plaque of one constant shape, the
 /// buttons' shaded fill and rounded corners in the panel's rim, a second gold line inside it
-/// with a diamond where it crosses the middle, the label in spaced capitals. It stands on a
-/// rule that runs from one rim of its panel to the other, and is the sun of the card's
+/// with a diamond where it crosses the middle, the label in spaced capitals. A rule runs out
+/// from it either side, at the middle of its height, and it is the sun of the card's
 /// [`RayField`]. A screen reader reads a button with its label; the capitals are only drawn.
 pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label)).inner
@@ -1342,6 +1296,8 @@ const PLAQUE_SIZE: egui::Vec2 = vec2(208.0, 62.0);
 const PLAQUE_PADDING: f32 = 22.0;
 /// Its inner line, drawn in from its outer edge.
 const PLAQUE_INLAY: f32 = 5.0;
+/// The rules either side of it: how far each keeps from the plaque, and from the panel's edge.
+const PLAQUE_RULE_ENDS: [f32; 2] = [16.0, 22.0];
 /// The label: its size, and the room added between its capitals.
 const PLAQUE_TEXT: f32 = 18.0;
 const PLAQUE_TRACKING: f32 = 2.5;
@@ -1379,12 +1335,19 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let tones = tones_for(&response);
     let mut shapes = Vec::new();
 
-    // The horizon: the rule, from rim to rim of the panel, under the plaque's foot.
-    let ground = rect.bottom() - 2.0 * pixel.max(1.0);
-    let reach = f32::from(PANEL_PADDING) - RIM;
+    // A rule either side, at the middle of its height, touching neither it nor the panel's
+    // rim, plain at both ends: they lie in the gap between the two rays that leave the plaque
+    // level.
+    let middle = (rect.center().y - pixel.max(1.0)).round_to_pixels(ppp);
     let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
-    rule(ui.painter(), left - reach..=right + reach, ground, 1.0, pixel);
-
+    for (from, to) in [
+        (left + PLAQUE_RULE_ENDS[1], rect.left() - PLAQUE_RULE_ENDS[0]),
+        (rect.right() + PLAQUE_RULE_ENDS[0], right - PLAQUE_RULE_ENDS[1]),
+    ] {
+        if to - from > 12.0 {
+            rule(ui.painter(), from..=to, middle, 1.0, pixel);
+        }
+    }
     // The plaque: the buttons' shaded fill, lighter under the pointer, sunk while pressed.
     let fill = if !enabled {
         theme::PANEL_NAVY
@@ -1445,12 +1408,6 @@ const RAY_FAR: f32 = 0.45;
 const RAY_WALL: f32 = 60.0;
 /// The room a line of text keeps to its left and right, where it has no edge of its own.
 const RAY_TEXT_ROOM: f32 = 4.0;
-
-/// A ray's half-width, as far from the plaque's centre as `distance`: half the angle to the
-/// next ray, so rays and the gaps between them are as wide as each other.
-fn ray_half_width(distance: f32) -> f32 {
-    distance * (RAY_PITCH_ANGLE / 4.0).to_radians().tan()
-}
 
 /// A simple shape a ray stops at.
 #[derive(Clone, Copy)]
@@ -1541,34 +1498,41 @@ impl RayBlock {
         self
     }
 
-    /// Whether the straight line from `from` along `along` to its end crosses it.
-    fn stops(&self, from: Pos2, along: egui::Vec2) -> bool {
-        line_meets_box(from, along, self.bounds)
-            && self.pieces.iter().any(|piece| match *piece {
-                RayPiece::Box(rect) => line_meets_box(from, along, rect),
+    /// How far from `from`, going `towards` (a unit vector), a ray meets it, if it does.
+    fn met(&self, from: Pos2, towards: egui::Vec2) -> Option<f32> {
+        self.pieces
+            .iter()
+            .filter_map(|piece| match *piece {
+                RayPiece::Box(rect) => {
+                    // The stretch of the ray inside the box's width, or its height.
+                    let span = |from: f32, by: f32, low: f32, high: f32| {
+                        if by.abs() < 1e-6 {
+                            if from > low && from < high {
+                                (f32::NEG_INFINITY, f32::INFINITY)
+                            } else {
+                                (f32::INFINITY, f32::NEG_INFINITY)
+                            }
+                        } else {
+                            let (a, b) = ((low - from) / by, (high - from) / by);
+                            (a.min(b), a.max(b))
+                        }
+                    };
+                    let across = span(from.x, towards.x, rect.left(), rect.right());
+                    let down = span(from.y, towards.y, rect.top(), rect.bottom());
+                    let (enters, leaves) = (across.0.max(down.0), across.1.min(down.1));
+                    (leaves > enters.max(0.0)).then(|| enters.max(0.0))
+                }
                 RayPiece::Disc(centre, radius) => {
-                    let t = ((centre - from).dot(along) / along.length_sq().max(1e-6))
-                        .clamp(0.0, 1.0);
-                    (from + along * t - centre).length_sq() < radius * radius
+                    let to = centre - from;
+                    let along = to.dot(towards);
+                    let half_chord_sq = radius * radius - (to.length_sq() - along * along);
+                    let leaves = along + half_chord_sq.max(0.0).sqrt();
+                    (half_chord_sq > 0.0 && leaves > 0.0)
+                        .then(|| (along - half_chord_sq.sqrt()).max(0.0))
                 }
             })
+            .min_by(f32::total_cmp)
     }
-}
-
-/// Whether the straight line from `from` along `along` to its end passes through `rect`.
-fn line_meets_box(from: Pos2, along: egui::Vec2, rect: Rect) -> bool {
-    // The stretch of the line inside the box's width, or its height.
-    let span = |from: f32, by: f32, low: f32, high: f32| {
-        if by.abs() < 1e-6 {
-            if from > low && from < high { (0.0, 1.0) } else { (1.0, 0.0) }
-        } else {
-            let (a, b) = ((low - from) / by, (high - from) / by);
-            (a.min(b), a.max(b))
-        }
-    };
-    let across = span(from.x, along.x, rect.left(), rect.right());
-    let down = span(from.y, along.y, rect.top(), rect.bottom());
-    across.0.max(down.0).max(0.0) < across.1.min(down.1).min(1.0)
 }
 
 /// What the rays stop at this frame, noted while the card they are on is being laid out.
@@ -1645,14 +1609,6 @@ pub fn ray_field(ui: &egui::Ui) -> RayField {
     RayField(ui.painter().add(Shape::Noop))
 }
 
-/// The rays as last drawn, and what they were drawn for.
-#[derive(Clone)]
-struct RayPicture {
-    key: Vec<i32>,
-    texture: egui::TextureHandle,
-    rect: Rect,
-}
-
 impl RayField {
     /// Paint the rays, from the plaque laid out this frame to what was noted since
     /// [`ray_field`]. `ui` is the panel's, with all its contents laid out.
@@ -1695,103 +1651,194 @@ impl RayField {
             .into_iter()
             .filter(|block| block.bounds.intersects(bounds) && !block.bounds.contains(origin))
             .collect();
-        let scale = ppp.min(2.0);
-        let key: Vec<i32> = [bounds, plaque]
-            .into_iter()
-            .map(RayPiece::Box)
-            .chain(blocks.iter().flat_map(|block| block.pieces.iter().copied()))
-            .flat_map(|piece| match piece {
-                RayPiece::Box(rect) => [rect.min.x, rect.min.y, rect.max.x, rect.max.y],
-                RayPiece::Disc(centre, radius) => [centre.x, centre.y, radius, -1.0],
-            })
-            .chain([scale])
-            .map(|value| (value * 8.0).round() as i32)
-            .collect();
-        let id = egui::Id::new("civ5vp-ray-picture");
-        let known: Option<RayPicture> = ui.ctx().data(|data| data.get_temp(id));
-        let picture = match known.filter(|picture| picture.key == key) {
-            Some(picture) => picture,
-            None => {
-                let Some(image) = ray_picture(origin, bounds, &blocks, scale) else {
-                    return;
-                };
-                let rect = Rect::from_min_size(
-                    bounds.min,
-                    vec2(image.size[0] as f32, image.size[1] as f32) / scale,
-                );
-                let picture = RayPicture {
-                    key,
-                    texture: ui
-                        .ctx()
-                        .load_texture("rays", image, egui::TextureOptions::LINEAR),
-                    rect,
-                };
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(id, picture.clone()));
-                picture
-            }
-        };
         let strength = if enabled {
             RAY_ALPHA[0] + (RAY_ALPHA[1] - RAY_ALPHA[0]) * lit
         } else {
             RAY_ALPHA[0] * 0.45
         };
         let colour = if enabled { theme::GOLD_BRIGHT } else { theme::QUIET_TOP };
-        ui.painter().set(
-            self.0,
-            Shape::image(
-                picture.texture.id(),
-                picture.rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                colour.gamma_multiply(strength),
-            ),
+        let rays = ray_mesh(
+            origin,
+            bounds,
+            &blocks,
+            colour.gamma_multiply(strength),
+            1.0 / ppp,
         );
+        ui.painter()
+            .with_clip_rect(bounds.intersect(ui.clip_rect()))
+            .set(self.0, Shape::mesh(rays));
     }
 }
 
-/// The rays as one picture of `bounds`, `scale` pixels to the point, white where a ray shows:
-/// a pixel is lit if it lies in a ray and the straight line to it from `origin` crosses none
-/// of `blocks` - so a ray ends flat against the edge of what it meets.
-fn ray_picture(
+/// Where a [`RayBlock`] lies as seen from the button's centre: the middle and the half-width
+/// of the cone that holds it, as angles clockwise from straight up.
+struct Shadow<'a> {
+    block: &'a RayBlock,
+    middle: f32,
+    half: f32,
+}
+
+/// `angle` turned the short way round to within half a turn of nothing.
+fn short_way(angle: f32) -> f32 {
+    angle - (angle / std::f32::consts::TAU).round() * std::f32::consts::TAU
+}
+
+impl<'a> Shadow<'a> {
+    fn of(block: &'a RayBlock, origin: Pos2) -> Self {
+        let rect = block.bounds;
+        let towards = rect.center() - origin;
+        let middle = towards.x.atan2(-towards.y);
+        // How far each corner stands off the middle.
+        let (low, high) = [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ]
+        .iter()
+        .map(|corner| {
+            let out = *corner - origin;
+            short_way(out.x.atan2(-out.y) - middle)
+        })
+        .fold((0.0_f32, 0.0_f32), |(low, high), off| (low.min(off), high.max(off)));
+        Self {
+            block,
+            middle: middle + (low + high) / 2.0,
+            half: (high - low) / 2.0,
+        }
+    }
+}
+
+/// `colour` as a ray shows it `distance` from the button.
+fn ray_tone(colour: Color32, distance: f32) -> Color32 {
+    colour.linear_multiply(1.0 - (1.0 - RAY_FAR) * (distance / RAY_REACH).min(1.0))
+}
+
+/// A soft edge for the rays: along `towards` from `origin`, from `near` to `far` out, `colour`
+/// fading to nothing over `pixel` to the side `aside`.
+fn ray_feather(
+    mesh: &mut egui::Mesh,
+    origin: Pos2,
+    towards: egui::Vec2,
+    (near, far): (f32, f32),
+    aside: egui::Vec2,
+    colour: Color32,
+    pixel: f32,
+) {
+    // The tone changes its slope where the fade ends.
+    let stops = [near, RAY_REACH.clamp(near, far), far];
+    let base = mesh.vertices.len() as u32;
+    for distance in stops {
+        let at = origin + towards * distance;
+        mesh.colored_vertex(at, ray_tone(colour, distance));
+        mesh.colored_vertex(at + aside * pixel, Color32::TRANSPARENT);
+    }
+    for stop in 0..2 {
+        let a = base + 2 * stop;
+        mesh.add_triangle(a, a + 1, a + 3);
+        mesh.add_triangle(a, a + 3, a + 2);
+    }
+}
+
+/// The rays from `origin` over `bounds`, each stopping where it meets one of `blocks`: every
+/// ray a fan of thin slices from `origin`, each slice as long as its direction is clear, so a
+/// ray ends flat against the edge of what it meets. `colour` is a ray at the button; `pixel` is
+/// a screen pixel, the width of the soft edge along a ray's sides and its shadows.
+///
+/// Worked out anew every frame - a few thousand slices - so the rays follow the layout in the
+/// frame it changes, at any scale.
+fn ray_mesh(
     origin: Pos2,
     bounds: Rect,
     blocks: &[RayBlock],
-    scale: f32,
-) -> Option<egui::ColorImage> {
-    let width = (bounds.width() * scale).ceil() as usize;
-    let height = (bounds.height() * scale).ceil() as usize;
-    if width == 0 || height == 0 || width * height > 1 << 24 {
-        return None;
-    }
+    colour: Color32,
+    pixel: f32,
+) -> egui::Mesh {
     let pitch = RAY_PITCH_ANGLE.to_radians();
-    let seen = |point: Pos2| {
-        let along = point - origin;
-        !blocks.iter().any(|block| block.stops(origin, along))
-    };
-    // Four looks to a pixel, so a shadow's edge is soft.
-    let looks = [(-1.0, -3.0), (3.0, -1.0), (1.0, 3.0), (-3.0, 1.0)].map(|(x, y)| vec2(x, y) / (8.0 * scale));
-    let mut pixels = Vec::with_capacity(width * height);
-    for y in 0..height {
-        for x in 0..width {
-            let point = bounds.min + vec2(x as f32 + 0.5, y as f32 + 0.5) / scale;
-            let out = point - origin;
-            let far = out.length();
-            // How far it is, across the ray, from the middle of the nearest ray.
-            let angle = out.x.abs().atan2(-out.y);
-            let nearest = ((angle / pitch - 0.5).round().min(RAYS_A_SIDE as f32 - 1.0) + 0.5) * pitch;
-            let off = (nearest - angle).abs() * far;
-            let cover = ((ray_half_width(far) - off) * scale + 0.5).clamp(0.0, 1.0);
-            let value = if cover > 0.0 {
-                let lit = looks.iter().filter(|look| seen(point + **look)).count() as f32 / 4.0;
-                let fade = 1.0 - (1.0 - RAY_FAR) * (far / RAY_REACH).min(1.0);
-                (cover * lit * fade * 255.0) as u8
+    let half = pitch / 4.0;
+    // Past every corner of the panel.
+    let far = [
+        bounds.left_top(),
+        bounds.right_top(),
+        bounds.right_bottom(),
+        bounds.left_bottom(),
+    ]
+    .iter()
+    .map(|corner| (*corner - origin).length())
+    .fold(0.0, f32::max)
+        + 2.0;
+    // Slices no wider than a good half pixel at their far end.
+    let slice = 0.6 * pixel / far;
+    let shadows: Vec<Shadow<'_>> = blocks
+        .iter()
+        .map(|block| Shadow::of(block, origin))
+        .collect();
+    let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
+    // The way a direction turns as its angle grows: clockwise.
+    let clockwise = |angle: f32| vec2(angle.cos(), angle.sin());
+    let mut mesh = egui::Mesh::default();
+    for index in 0..RAYS_A_SIDE {
+        for side in [-1.0_f32, 1.0] {
+            let angle = side * pitch * (index as f32 + 0.5);
+            let (from, to) = (angle - half, angle + half);
+            // The blocks any of this ray could meet.
+            let near: Vec<&Shadow<'_>> = shadows
+                .iter()
+                .filter(|shadow| short_way(shadow.middle - angle).abs() <= shadow.half + half)
+                .collect();
+            let slices = if near.is_empty() {
+                1
             } else {
-                0
+                ((to - from) / slice).ceil().max(1.0) as usize
             };
-            pixels.push(Color32::from_white_alpha(value));
+            // Each slice's edge: its angle, and how far it is clear.
+            let edges: Vec<(f32, f32)> = (0..=slices)
+                .map(|k| {
+                    let at = from + (to - from) * k as f32 / slices as f32;
+                    let clear = near
+                        .iter()
+                        .filter_map(|shadow| shadow.block.met(origin, direction(at)))
+                        .fold(far, f32::min);
+                    (at, clear)
+                })
+                .collect();
+            let centre = mesh.vertices.len() as u32;
+            mesh.colored_vertex(origin, colour);
+            for (k, (at, clear)) in edges.iter().enumerate() {
+                // The tone changes its slope where the fade ends: a vertex there too.
+                let knee = clear.min(RAY_REACH);
+                mesh.colored_vertex(origin + direction(*at) * knee, ray_tone(colour, knee));
+                mesh.colored_vertex(origin + direction(*at) * *clear, ray_tone(colour, *clear));
+                if k > 0 {
+                    let (a, b) = (centre + 2 * k as u32 - 1, centre + 2 * k as u32 + 1);
+                    mesh.add_triangle(centre, a, b);
+                    mesh.add_triangle(a, a + 1, b + 1);
+                    mesh.add_triangle(a, b + 1, b);
+                }
+            }
+            // Soft along its two sides, and along each shadow's edge: where one slice is
+            // clear further than the next, the longer one's side shows.
+            if let (Some(first), Some(last)) = (edges.first(), edges.last()) {
+                let sides = [(first, -clockwise(first.0)), (last, clockwise(last.0))];
+                for ((at, clear), aside) in sides {
+                    ray_feather(&mut mesh, origin, direction(*at), (0.0, *clear), aside, colour, pixel);
+                }
+            }
+            for pair in edges.windows(2) {
+                let ((a, clear_a), (b, clear_b)) = (pair[0], pair[1]);
+                if (clear_a - clear_b).abs() <= 2.0 * pixel {
+                    continue;
+                }
+                let (at, aside, span) = if clear_a > clear_b {
+                    (a, clockwise(a), (clear_b, clear_a))
+                } else {
+                    (b, -clockwise(b), (clear_a, clear_b))
+                };
+                ray_feather(&mut mesh, origin, direction(at), span, aside, colour, pixel);
+            }
         }
     }
-    Some(egui::ColorImage::new([width, height], pixels))
+    mesh
 }
 
 /// A gold diamond, `size` from its centre to each point, set off by a navy edge: the jewel Art

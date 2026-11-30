@@ -2144,6 +2144,7 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     wait_for_label(&mut harness, "Play");
     harness.get_by_label("Base Mod").click_accesskit();
     harness.step();
+    wait_for_exact_label(&mut harness, "Play");
     harness.get_by_label("Play").click_accesskit();
     harness.step();
     running.store(true, std::sync::atomic::Ordering::SeqCst);
