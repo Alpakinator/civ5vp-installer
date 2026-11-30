@@ -34,7 +34,10 @@ impl InstallerApp {
         let Some(Ok(setup)) = self.proton.setup.clone() else {
             return false;
         };
-        let mut open = self.proton.open.unwrap_or(!setup.is_set_up());
+        let mut open = self
+            .proton
+            .open
+            .unwrap_or(!setup.is_set_up() || setup.proton_too_old());
         let before = open;
         deco::fold(ui, PROTON_CAPTION, &mut open, |ui| {
             crate::motion::morph(ui, "proton", |ui| self.proton_body(ui, &setup));
@@ -62,7 +65,9 @@ impl InstallerApp {
     }
 
     fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {
-        let (state, colour) = if setup.is_set_up() {
+        let (state, colour) = if setup.is_set_up() && setup.proton_too_old() {
+            ("Set up, but the game's Proton is too old to use it.", theme::GOLD_BRIGHT)
+        } else if setup.is_set_up() {
             ("Proton is set up: the game has its 4 GB of memory to itself.", theme::LAUREL)
         } else if setup.is_partly_set_up() {
             ("Only half set up: press Set up Proton to finish, or Undo.", theme::GOLD_BRIGHT)
@@ -73,6 +78,20 @@ impl InstallerApp {
             )
         };
         ui.label(egui::RichText::new(state).color(colour));
+        if let Some(version) = setup.proton_version.as_deref().filter(|_| setup.proton_too_old()) {
+            // A warning, not a stop: the version is the one of the game's last run, and the
+            // setup is as right for the newer Proton the player picks next.
+            ui.label(
+                egui::RichText::new(format!(
+                    "The game last ran under Proton {version}, which does not read \
+                     PROTON_USE_WOW64: there the setup changes nothing. It needs Proton {} or \
+                     newer. In Steam, open the Properties of the game, then Compatibility, \
+                     choose a newer Proton, and start the game once.",
+                    civ5vp_core::WOW64_SINCE_PROTON
+                ))
+                .color(theme::EMBER),
+            );
+        }
         ui.add_space(4.0);
         // The same squeeze either way; what it costs differs (ADR-0024, the measurements).
         let squeeze = if self.patch64.is_sixty_four_bit() {
@@ -171,7 +190,12 @@ impl InstallerApp {
                     )
                     .map_err(|error| error.user_message())
                 });
-                self.proton_done(result, "Proton is set up. Start the game from Steam as usual.");
+                let done = if setup.proton_too_old() {
+                    "Both changes are made. They work once the game runs under a newer Proton."
+                } else {
+                    "Proton is set up. Start the game from Steam as usual."
+                };
+                self.proton_done(result, done);
             }
             if deco::button(ui, !busy && setup.is_partly_set_up(), egui::Button::new(UNDO_PROTON))
                 .tip(

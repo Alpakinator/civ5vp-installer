@@ -3282,6 +3282,42 @@ fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out()
     wait_for_label(&mut harness, "Proton is back as it was.");
 }
 
+/// A game last run under a Proton from before the launch option existed is told so, with what
+/// to choose in Steam; under a Proton that reads it, nothing is said.
+#[test]
+fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
+    let game = TempGame::new();
+    plant_steam_account(&game, "%command%");
+    let version = game.library().join("steamapps/compatdata/8930/version");
+    fs::write(&version, "9.0-203\n").unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Linux: set up Proton");
+    wait_for_label(&mut harness, "The game last ran under Proton 9.0-203");
+    wait_for_label(&mut harness, "It needs Proton 10 or newer");
+
+    harness.get_by_label("Set up Proton").click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Set up, but the game's Proton is too old to use it.");
+    wait_for_label(&mut harness, "They work once the game runs under a newer Proton.");
+
+    // The player picks a newer Proton and runs the game: the card is read again.
+    fs::write(&version, "11.0-100\n").unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "Proton is set up: the game has its 4 GB");
+    assert!(
+        harness
+            .query_all_by_label_contains("The game last ran under Proton")
+            .next()
+            .is_none()
+    );
+}
+
 /// A tooltip shows on the next frame the pointer is over its control - with no rest, as the
 /// Civilopedia's do - over a greyed-out button as over one that works, and goes when the
 /// pointer leaves.

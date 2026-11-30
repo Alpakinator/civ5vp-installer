@@ -104,3 +104,11 @@ without, and the patch wrote no report. The game's own setting is left alone.
   Installation. Steam's "Verify integrity" leaves the shim alone: it is not a game file.
 - The shim is a binary in the repository, beside its source; it changes only with the source.
 - Nothing on Windows: the fold needs the Documents Folder inside a Proton prefix.
+- The setup needs Proton 10 or newer (owner, 2026-11-30: say so). Valve's `proton` launch script
+  reads `PROTON_USE_WOW64` from its `proton_10.0` branch on; `proton_9.0` and `experimental_9.0`
+  do not have it, and an older Proton ignores the launch option without a word. The card reads
+  the Proton of the game's last run from the `version` file beside the prefix
+  (`compatdata/8930/version`: "11.0-100", "9.0-203", GE's older "GE-Proton9-20"; the first number
+  is the version) and, when it is under 10, says the setup changes nothing there and where in
+  Steam to choose a newer one. A warning, not a stop: the file tells of the last run, and the
+  setup is right for the Proton chosen next. No file, or one without a number, says nothing.

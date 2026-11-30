@@ -102,7 +102,8 @@ pub use patch64::{
 };
 pub use plan::Plan;
 pub use proton::{
-    ProtonSetup, ProtonSetupError, SHIM_FILE_NAME, ShimState, proton_setup, set_up_proton,
+    ProtonSetup, ProtonSetupError, SHIM_FILE_NAME, ShimState, WOW64_SINCE_PROTON, proton_setup,
+    set_up_proton,
     undo_proton_setup,
 };
 pub use progress::{ProgressEvent, ProgressReporter, Stage};

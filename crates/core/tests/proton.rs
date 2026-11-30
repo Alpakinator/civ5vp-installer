@@ -232,3 +232,32 @@ fn a_game_steam_does_not_run_gets_no_setup() {
         Err(ProtonSetupError::NotProton)
     );
 }
+
+/// The Proton the game last ran under is read from the file beside its prefix, and one from
+/// before the launch option existed is said to be too old - in each spelling the file has had.
+#[test]
+fn a_proton_older_than_10_is_said_to_ignore_the_setup() {
+    let machine = machine(None);
+    let version = machine.steam.join("steamapps/compatdata/8930/version");
+    let read = || proton_setup(&machine.folders, &machine.locations()).unwrap();
+
+    // Before the game's first run there is no file: nothing is known, nothing is said.
+    assert_eq!(read().proton_version, None);
+    assert!(!read().proton_too_old());
+
+    for (text, too_old) in [
+        ("11.0-100\n", false),
+        ("10.1000-105\n", false),
+        ("10.0-2\n", false),
+        ("9.0-203\n", true),
+        ("8.0-5\n", true),
+        ("GE-Proton9-20\n", true),
+        ("GE-Proton10-4\n", false),
+        ("something else\n", false),
+    ] {
+        fs::write(&version, text).unwrap();
+        let setup = read();
+        assert_eq!(setup.proton_version.as_deref(), Some(text.trim()));
+        assert_eq!(setup.proton_too_old(), too_old, "{text}");
+    }
+}

@@ -35,7 +35,8 @@ publishes binaries for.
   DLC folder of the game is said on the card.
 - **Linux: set up Proton.** One button writes the two launch options the game needs to keep
   its 4 GB to itself and puts a small `msimg32.dll` beside the game; Undo takes both out. The
-  page says what each does and what the setup gains.
+  page says what each does and what the setup gains, and warns when the game last ran under
+  a Proton older than 10, which ignores the setup.
 - **Add to the app menu** (Linux) / **Add to the Start menu** (Windows), under More options
   and offered on a first run: the installer keeps a copy of itself in its data folder and puts
   that in your menu, so the file you downloaded can go once you have seen the new entry work.

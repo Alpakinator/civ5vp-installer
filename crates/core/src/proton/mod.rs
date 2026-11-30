@@ -39,6 +39,11 @@ const ADDITIONS: options::Additions<'static> = options::Additions {
     overrides: &[("msimg32", "n,b")],
 };
 
+/// The first Proton that reads `PROTON_USE_WOW64`: Valve's `proton` launch script has the
+/// variable from its `proton_10.0` branch on, and not in `proton_9.0` or `experimental_9.0`
+/// (read 2026-11-30). An older Proton ignores the launch option and the game keeps its squeeze.
+pub const WOW64_SINCE_PROTON: u32 = 10;
+
 /// The record Undo reads: the launch options before, and the ones written.
 const RECORD_FILE_NAME: &str = "proton-setup.txt";
 
@@ -54,6 +59,9 @@ pub struct ProtonSetup {
     /// The launch options already hold everything the setup puts there.
     pub launch_options_set: bool,
     pub shim: ShimState,
+    /// The Proton the game last ran under, as the `version` file beside its prefix says
+    /// ("11.0-100", "GE-Proton9-20"); none before the game's first run.
+    pub proton_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +82,23 @@ impl ProtonSetup {
     /// Something of the setup is in place.
     pub fn is_partly_set_up(&self) -> bool {
         self.launch_options_set || self.shim == ShimState::Ours
+    }
+
+    /// The Proton the game last ran under is known and older than [`WOW64_SINCE_PROTON`]: the
+    /// setup would change nothing for the game. The version is the first number in the file,
+    /// which holds for Valve's ("9.0-203", Experimental's "10.1000-105") and for GE's older
+    /// spelling ("GE-Proton9-20"); a file that names none says nothing.
+    pub fn proton_too_old(&self) -> bool {
+        self.proton_version
+            .as_deref()
+            .and_then(|version| {
+                version
+                    .split(|character: char| !character.is_ascii_digit())
+                    .find(|digits| !digits.is_empty())?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .is_some_and(|major| major < WOW64_SINCE_PROTON)
     }
 }
 
@@ -135,9 +160,11 @@ pub fn proton_setup(
     folders: &GameFolders,
     locations: &SearchLocations,
 ) -> Result<ProtonSetup, ProtonSetupError> {
-    if crate::launch::wine_spelling(&folders.mods).is_none() || !in_steams_prefix(&folders.mods) {
+    let Some(prefix_home) = steams_prefix_home(&folders.mods)
+        .filter(|_| crate::launch::wine_spelling(&folders.mods).is_some())
+    else {
         return Err(ProtonSetupError::NotProton);
-    }
+    };
     let steam = detect::steam_client_for(&folders.game_root, &locations.steam_roots)
         .ok_or(ProtonSetupError::NoSteam)?;
     let launch_config =
@@ -151,21 +178,26 @@ pub fn proton_setup(
         launch_options,
         launch_config,
         shim: shim_state(&folders.game_root),
+        proton_version: std::fs::read_to_string(prefix_home.join("version"))
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|version| !version.is_empty()),
     })
 }
 
-/// Whether `path` is inside the prefix Steam keeps for the game:
-/// `steamapps/compatdata/<app id>/pfx`. Another launcher's Wine prefix - Heroic's for the Epic
+/// The folder Steam keeps for the game's prefix, when `path` is inside that prefix:
+/// `steamapps/compatdata/<app id>`, which holds `pfx` and Proton's `version` file. Another launcher's Wine prefix - Heroic's for the Epic
 /// copy, Lutris's - has a `drive_c` too, but Steam's launch options are not what starts that
 /// game: setting them would say "Set up." over a game that never sees them.
-fn in_steams_prefix(path: &Path) -> bool {
+fn steams_prefix_home(path: &Path) -> Option<PathBuf> {
     let parts: Vec<&std::ffi::OsStr> = path.components().map(|part| part.as_os_str()).collect();
     let app = detect::STEAM_APP_ID.to_string();
-    parts.windows(3).any(|three| {
+    let at = parts.windows(3).position(|three| {
         three[0].eq_ignore_ascii_case("compatdata")
             && three[1] == app.as_str()
             && three[2].eq_ignore_ascii_case("pfx")
-    })
+    })?;
+    Some(parts.iter().take(at + 2).collect())
 }
 
 /// Another `msimg32.dll` the setup replaced, kept in the App Data Store for Undo.
