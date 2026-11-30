@@ -1345,10 +1345,6 @@ fn medal_face() -> f32 {
 struct PlaqueDrawn {
     /// The square it stands in.
     rect: Rect,
-    /// How lit it is by the pointer.
-    lit: f32,
-    /// Whether it can be pressed.
-    enabled: bool,
     /// The place kept over its face and its label for the tracery inside it, which runs in
     /// to its very middle, over the label; nothing while it is out of sight.
     within: Option<egui::layers::ShapeIdx>,
@@ -1390,12 +1386,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         enabled && ((response.hovered() && over) || response.has_focus()),
         crate::motion::GLIDE * 2.5,
     );
-    let drawn = |within| PlaqueDrawn {
-        rect,
-        lit,
-        enabled,
-        within,
-    };
+    let drawn = |within| PlaqueDrawn { rect, within };
     if !ui.is_rect_visible(row) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(plaque_id(), drawn(None)));
@@ -1881,9 +1872,9 @@ fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
 /// next: all the way round. The first stands half that angle off straight up.
 const RAYS_A_SIDE: usize = 10;
 const RAY_PITCH_ANGLE: f32 = 18.0;
-/// How strongly a ray shows at rest and under the pointer, and the share of that left where
-/// it is [`RAY_REACH`] from the button.
-const RAY_ALPHA: [f32; 2] = [0.10, 0.20];
+/// How strongly a ray would show in gold - it is drawn in the quiet tone at 45% of this - and
+/// the share of that left where it is [`RAY_REACH`] from the button.
+const RAY_ALPHA: f32 = 0.10;
 const RAY_REACH: f32 = 560.0;
 const RAY_FAR: f32 = 0.45;
 /// Something that reaches within this of both sides of the panel is a wall: the field ends
@@ -2119,9 +2110,8 @@ impl RayField {
         let drawn: Option<PlaqueDrawn> = ui.ctx().data(|data| data.get_temp(plaque_id()));
         let Some(PlaqueDrawn {
             rect: plaque,
-            lit,
-            enabled,
             within,
+            ..
         }) = drawn
         else {
             return;
@@ -2155,12 +2145,11 @@ impl RayField {
             .into_iter()
             .filter(|block| block.bounds.intersects(bounds) && !block.bounds.contains(origin))
             .collect();
-        let strength = if enabled {
-            RAY_ALPHA[0] + (RAY_ALPHA[1] - RAY_ALPHA[0]) * lit
-        } else {
-            RAY_ALPHA[0] * 0.45
-        };
-        let colour = if enabled { theme::GOLD_BRIGHT } else { theme::QUIET_TOP };
+        // Always the faint tone (owner, 2026-11-30): the same while the game is on, when the
+        // button is dimmed, and while they run back after it has closed and the button is
+        // lit again - never gold, and not brighter under the pointer.
+        let strength = RAY_ALPHA * 0.45;
+        let colour = theme::QUIET_TOP;
         // No rays while the game is off (owner, 2026-11-30): they grow out of the button
         // with the lines along their edges when Play starts the game, so the whole show is a
         // surprise, and run back into it with them when the game closes.
