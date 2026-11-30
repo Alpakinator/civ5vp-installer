@@ -210,6 +210,35 @@ fn a_changed_modinfo_is_written_whole_again() {
     );
 }
 
+/// A mod updated in place - a newer version under the same `.modinfo` - takes the older one's
+/// place, as in the game's own scan, which drops what it read from a file before reading it
+/// again. Left in, the older version stays in the Mods menu's data beside the newer.
+#[test]
+fn a_newer_version_under_the_same_modinfo_replaces_the_older() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let older = registration(CP, 152, "(1) Community Patch");
+    assembler
+        .write_mod_ticks(&database, std::slice::from_ref(&older))
+        .unwrap();
+    let mut newer = registration(CP, 153, "(1) Community Patch");
+    newer.modinfo.clone_from(&older.modinfo);
+    newer.files[1].path.clone_from(&older.modinfo);
+    newer.modinfo_time += 10_000_000;
+
+    assembler.write_mod_ticks(&database, &[newer]).unwrap();
+
+    assert_eq!(
+        query::<String>(&database, "SELECT Version FROM Mods"),
+        ["153"]
+    );
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM ScannedFiles"),
+        [1]
+    );
+}
+
 /// The game compares paths exactly, and on Windows its spelling of the MODS folder can differ
 /// in case from the installer's. Where the game has written one, its spelling is used.
 #[test]

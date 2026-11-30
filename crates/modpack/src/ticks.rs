@@ -184,6 +184,13 @@ fn register(
     mod_: &ModRegistration,
     root: &str,
 ) -> Result<(), rusqlite::Error> {
+    // As the game's scan does with a `.modinfo` that changed: what was read from it goes
+    // first - by the game's own trigger on this row, an older version of the mod under the
+    // same file included, which would otherwise stay in the Mods menu's data beside this one.
+    connection.execute(
+        "DELETE FROM ScannedFiles WHERE FileName = ?1",
+        params![scanned_file(mod_, root)],
+    )?;
     // The game's own trigger takes the child rows along.
     connection.execute(
         "DELETE FROM Mods WHERE lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",

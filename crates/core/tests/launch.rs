@@ -581,3 +581,32 @@ fn a_mod_brings_what_its_modinfo_says_of_it() {
     // A mod that says nothing of itself has nothing to show.
     assert_eq!(details("Plain"), Some(ModDetails::default()));
 }
+
+/// A mod kept as a link in MODS - a developer's checkout, a mod on another drive - is a mod
+/// like any other: the game follows the link, so the list does too, and a Play does not
+/// untick it for not being seen.
+#[cfg(unix)]
+#[test]
+fn a_linked_mod_folder_is_listed_and_ticked() {
+    let game = game_with_mods();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let linked = elsewhere.path().join("Linked Mod");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(
+        linked.join("Linked Mod.modinfo"),
+        modinfo(BASE_RIVAL, 7, "Linked Mod", &[], &[]),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(game.game_root().join("MODS/Base Rival")).unwrap();
+    std::os::unix::fs::symlink(&linked, game.game_root().join("MODS/Linked Mod")).unwrap();
+    // A link back up the tree must not send the scan round for ever.
+    std::os::unix::fs::symlink(
+        game.game_root().join("MODS"),
+        linked.join("back to MODS"),
+    )
+    .unwrap();
+
+    let list = LaunchList::of(&game.folders());
+    let found = list.mods().iter().find(|listed| listed.name == "Linked Mod");
+    assert_eq!(found.map(|listed| listed.folder.as_str()), Some("Linked Mod"));
+}

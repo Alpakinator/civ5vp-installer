@@ -1502,11 +1502,27 @@ impl InstallerApp {
             let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
             // In a pack, the pack's own rules: what it needs is what the pack holds.
             let why = if modpack {
+                let left_out: Vec<&str> = self
+                    .launch_list
+                    .folder_mates(&listed.id)
+                    .into_iter()
+                    .filter(|mate| !picks.contains(&mate.id))
+                    .map(|mate| mate.name.as_str())
+                    .collect();
                 self.extra_mods
                     .refused
                     .iter()
                     .find(|refused| refused.name == folder)
                     .map(|refused| refused.reason.clone())
+                    .or_else(|| {
+                        (ticked && !left_out.is_empty()).then(|| {
+                            format!(
+                                "Not in the pack: a pack takes a MODS folder whole, and \"{folder}\" \
+                                 also holds {}. Tick that too, or give this mod a folder of its own.",
+                                left_out.join(", ")
+                            )
+                        })
+                    })
             } else {
                 self.launch_list.why_not(&picks, &listed.id)
             };
@@ -2297,10 +2313,17 @@ impl InstallerApp {
     fn settle_extra_mods(&mut self) {
         // One list of ticks: what the pack would bake in is the top-level MODS folder of each
         // of the player's ticked mods that the pack can carry.
-        let mut candidates: Vec<String> = self
-            .launch_picks
+        // A pack takes a folder whole: one that holds several of the player's mods goes in
+        // only with all of them ticked, never with one the player left out.
+        let picks: &[String] = self.launch_picks.as_deref().unwrap_or_default();
+        let mut candidates: Vec<String> = picks
             .iter()
-            .flatten()
+            .filter(|id| {
+                self.launch_list
+                    .folder_mates(id)
+                    .iter()
+                    .all(|mate| picks.contains(&mate.id))
+            })
             .filter_map(|id| self.launch_list.top_folder(id))
             .map(str::to_owned)
             .collect();

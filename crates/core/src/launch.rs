@@ -133,6 +133,17 @@ impl LaunchList {
         listed.folder.split('/').next()
     }
 
+    /// The player's other mods in `id`'s top-level MODS folder. A Modpack bakes a folder
+    /// whole, so these go into a pack with `id` or `id` stays out of it.
+    pub fn folder_mates(&self, id: &str) -> Vec<&LaunchMod> {
+        let Some(top) = self.top_folder(id) else {
+            return Vec::new();
+        };
+        self.own_mods()
+            .filter(|listed| listed.id != id && listed.folder.split('/').next() == Some(top))
+            .collect()
+    }
+
     /// The picks as a Launch sees them: the player's, and every installed mod of the
     /// installer's own, which are always ticked.
     fn with_managed(&self, picks: &[String]) -> Vec<String> {
@@ -370,17 +381,27 @@ fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
 /// Every mod under `folder`, at any depth, as the game finds them: each `.modinfo` is one.
 /// Where one ID is there in several versions, the newest, which is the one the Mods menu
 /// ticks. Unreadable and malformed modinfos are skipped: the game skips them too.
+///
+/// Links are followed, as the game follows them - on Windows a junction, under Proton a
+/// symlink: a mod kept as a link is listed, or every Play would untick it for not being seen.
+/// Each real folder is read once, so a link back up the tree ends there.
 fn read_mods(folder: &Path) -> Vec<LaunchMod> {
     let mut found: Vec<LaunchMod> = Vec::new();
     let mut stack = vec![folder.to_path_buf()];
+    let mut read: BTreeSet<PathBuf> = BTreeSet::new();
     while let Some(dir) = stack.pop() {
+        if let Ok(real) = std::fs::canonicalize(&dir)
+            && !read.insert(real)
+        {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
         paths.sort_unstable();
         for path in paths {
-            let Ok(kind) = std::fs::symlink_metadata(&path).map(|meta| meta.file_type()) else {
+            let Ok(kind) = std::fs::metadata(&path).map(|meta| meta.file_type()) else {
                 continue;
             };
             if kind.is_dir() {

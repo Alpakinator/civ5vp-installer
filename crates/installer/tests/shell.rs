@@ -2196,6 +2196,51 @@ fn a_running_game_holds_install_and_uninstall_back_except_from_a_checkout() {
     );
 }
 
+/// A pack takes a MODS folder whole. A folder holding two of the player's mods goes in only
+/// with both ticked: ticking one alone says so under it, and does not bake the other in
+/// behind the player's back.
+#[test]
+fn a_pack_does_not_take_a_folder_mate_the_player_left_out() {
+    let game = TempGame::new();
+    for (name, id) in [("First Mod", BASE), ("Second Mod", ADDON)] {
+        let folder = game.mods_folder().join("Collection").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(format!("{name}.modinfo")),
+            format!(
+                "<Mod id=\"{id}\" version=\"1\"><Properties><Name>{name}</Name></Properties>\
+                 <Actions><OnModActivated><UpdateDatabase>Data.sql</UpdateDatabase>\
+                 </OnModActivated></Actions></Mod>"
+            ),
+        )
+        .unwrap();
+        fs::write(folder.join("Data.sql"), "-- fixture").unwrap();
+    }
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    wait_for_label(&mut harness, "First Mod");
+
+    harness.get_by_label("First Mod").click_accesskit();
+    harness.step();
+    wait_for_label(&mut harness, "also holds Second Mod");
+    assert!(
+        !is_ticked(&mut harness, "First Mod"),
+        "shown as what it is for this pack: not in it"
+    );
+
+    harness.get_by_label("Second Mod").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(
+        harness.query_by_label_contains("also holds").is_none(),
+        "with both ticked the folder goes in whole: {:?}",
+        visible_labels(&mut harness)
+    );
+    assert!(is_ticked(&mut harness, "First Mod"));
+    assert!(is_ticked(&mut harness, "Second Mod"));
+}
+
 /// Play starts the game once. From the click the button is off, though the game takes its
 /// seconds to show as running: Steam takes a second start in that time as a second copy and
 /// says the game is already running. It comes back when the game has run and closed.
