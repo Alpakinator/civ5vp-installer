@@ -54,10 +54,19 @@ contributed.
 
 `assets/THIRD-PARTY-LICENSES.txt`, written by `scripts/third-party-licenses.py` from
 `cargo metadata`: every library the binary links on the two platforms a release is built for,
-with its licence, then each licence file those packages carry, identical texts once. It is
-compiled into the binary and shown in a box that scrolls. Its first line records a checksum of
-`Cargo.lock`, and a test fails when that is not this `Cargo.lock`'s: a changed dependency means
-running the script again.
+with its licence, then the licence files those packages carry. There are 474 libraries, and
+most carry the same few licences, each copy with its own copyright line: printed whole, 44
+copies of the Apache licence and 176 of the MIT one made a text of 16,756 lines. So texts that
+are the same but for their copyright lines, their white space, `http`/`https`, the blank for a
+name, or the Apache licence's appendix are one text, printed once, with each library's
+copyright lines above it; a text only one library carries, or that differs in any other word,
+is printed whole. That is 63 texts in 6,369 lines, with every copyright line of the long form
+still in it (the owner found the long form too long to scroll, 2026-11-30).
+
+It is compiled into the binary and shown in a box that scrolls, as tall as the window lets it
+be: the longer its scroll bar, the finer it moves through so long a text. Its first line
+records a checksum of `Cargo.lock`, and a test fails when that is not this `Cargo.lock`'s: a
+changed dependency means running the script again.
 
 ## Not settled here
 

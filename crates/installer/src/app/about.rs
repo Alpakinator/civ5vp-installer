@@ -49,8 +49,12 @@ const BUILD_TOOLS_QUESTION: &str = "This install compiles, and the first compile
 /// Cargo.lock they were written for, then the text shown.
 const LIBRARIES: &str = include_str!("../../../../assets/THIRD-PARTY-LICENSES.txt");
 
-/// How tall the libraries' licences stand on the page; they scroll within it.
+/// How tall the libraries' licences stand at the least; they scroll within their box.
 const LIBRARIES_HEIGHT: f32 = 280.0;
+
+/// What of the window's height is not the libraries' licences' when the page is scrolled to
+/// its foot: the top bar above them, and below them the rims of the two folds they are in.
+const AROUND_LIBRARIES: f32 = deco::TOP_BAR + deco::BELOW_TOP_BAR + 64.0;
 
 /// What the player has been told and asked, and what of this part of the page is open.
 #[derive(Default)]
@@ -198,7 +202,7 @@ impl InstallerApp {
             for line in [
                 "The page's typeface, Populi, after Jost - SIL Open Font License 1.1.",
                 "msimg32.dll for Proton, with its source - part of the installer, Apache-2.0.",
-                "The Rust libraries it is built from - each under its own licence, below.",
+                "The Rust libraries it is built from - each under its own licence, below:",
             ] {
                 ui.label(small(line));
             }
@@ -216,14 +220,17 @@ fn library_lines() -> &'static [&'static str] {
     LINES.get_or_init(|| LIBRARIES.lines().skip(2).collect())
 }
 
-/// The libraries' licences in a box that scrolls: 16,000 lines, of which only those in view
-/// are laid out.
+/// The libraries' licences in a box that scrolls: thousands of lines, of which only those in
+/// view are laid out. The box is as tall as the window lets it be (owner, 2026-11-30): the
+/// longer its scroll bar, the finer it moves through so long a text, and the more is read at
+/// once.
 fn libraries(ui: &mut egui::Ui) {
     let lines = library_lines();
     let font = egui::TextStyle::Small.resolve(ui.style());
     let row = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let window = ui.ctx().content_rect().height();
     egui::ScrollArea::both()
-        .max_height(LIBRARIES_HEIGHT)
+        .max_height((window - AROUND_LIBRARIES).max(LIBRARIES_HEIGHT))
         .auto_shrink([false, false])
         .show_rows(ui, row, lines.len(), |ui, range| {
             ui.spacing_mut().item_spacing.y = 0.0;

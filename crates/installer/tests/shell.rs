@@ -2392,6 +2392,36 @@ fn about_says_the_licences() {
     );
 }
 
+/// The libraries' licences stand as tall as the window lets them: a taller window shows more
+/// of their lines at once, and gives their scroll bar more length to move through them.
+#[test]
+fn the_libraries_licences_are_as_tall_as_the_window() {
+    // Lines of the libraries' list, "name version - licence": its first lines are all such.
+    // "About and licences" has a few lines with a dash of their own, the same few at any size.
+    fn lines_shown(height: f32) -> usize {
+        let game = TempGame::new();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(WINDOW[0], height))
+            .build_ui_state(
+                |ui, app: &mut InstallerApp| app.show(ui),
+                game.launch(&game.locations()),
+            );
+        settle(&mut harness);
+        harness.get_by_label("About and licences").click_accesskit();
+        settle(&mut harness);
+        harness
+            .get_by_label("The libraries' licences")
+            .click_accesskit();
+        settle(&mut harness);
+        harness.query_all_by_label_contains(" - ").count()
+    }
+    let short = lines_shown(700.0);
+    let tall = lines_shown(1400.0);
+    assert!(short >= 10, "{short} lines in a 700-point window");
+    // 700 points more window is 29 lines more of this type.
+    assert!(tall >= short + 25, "{tall} lines in a 1400-point window, {short} in a 700-point one");
+}
+
 /// The installer puts itself in the player's app menu when asked, from a copy it keeps, and
 /// takes itself out again. The button says, on hover, that the downloaded file can go - once
 /// the new entry has been seen to work.
