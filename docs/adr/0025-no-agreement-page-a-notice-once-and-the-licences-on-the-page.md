@@ -25,7 +25,7 @@ itself. A wall of text nobody reads would cost the first impression and add noth
 
 What a player is owed is said plainly instead, in three places:
 
-1. **"Before you start"**, heading the page on a first run, three sentences and one button - "OK, now shoo shoo",
+1. **"Before you start"**, heading the page on a first run, three sentences and one button - "OK, now go away",
    the owner's wording, since a short notice need not be solemn: that
    this is a fan project, not Firaxis's or 2K's, and that Vox Populi and the 64-bit patch are
    their authors'; what it changes, and that Uninstall and Undo put it back; that it is free
