@@ -26,6 +26,14 @@ use civ5vp_core::{
 };
 use civ5vp_installer::wiring;
 
+/// Where this file's throwaway stores and game folders go: the build's own temporary folder,
+/// or `CIV5VP_TEST_ROOT` when set - for a test built on one system and run on another (a
+/// Windows build under Wine), where the folder cargo compiled in is not a path of that system.
+fn test_root() -> PathBuf {
+    std::env::var_os("CIV5VP_TEST_ROOT")
+        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
+}
+
 fn printing_progress() -> (ProgressReporter, std::thread::JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel::<civ5vp_core::ProgressEvent>();
     let printer = std::thread::spawn(move || {
@@ -42,7 +50,7 @@ fn the_newest_release_installs_with_the_64_bit_patch_and_leaves_without_it() {
     let Some(real_game) = std::env::var_os("CIV5VP_GAME_ROOT").map(PathBuf::from) else {
         panic!("set CIV5VP_GAME_ROOT to a Civilization V folder to copy the DX11 EXE from");
     };
-    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("real-patch64");
+    let base = test_root().join("real-patch64");
     let store_root = base.join("store");
     let game = base.join("game");
     let _ = fs::remove_dir_all(&game);

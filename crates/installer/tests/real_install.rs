@@ -26,6 +26,14 @@ use civ5vp_core::{
 };
 use civ5vp_installer::wiring;
 
+/// Where this file's throwaway stores and game folders go: the build's own temporary folder,
+/// or `CIV5VP_TEST_ROOT` when set - for a test built on one system and run on another (a
+/// Windows build under Wine), where the folder cargo compiled in is not a path of that system.
+fn test_root() -> PathBuf {
+    std::env::var_os("CIV5VP_TEST_ROOT")
+        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
+}
+
 /// Point this store's Toolchain Cache at a prepared one, when `CIV5VP_TOOLCHAIN_CACHE` names
 /// it, so a real run does not fetch 2.4 GB from archive.org again - that download path has its
 /// own proof in `real_bootstrap.rs`.
@@ -65,11 +73,11 @@ fn link_toolchain_cache(store_root: &Path) {
 #[test]
 #[ignore = "fetches ~600 MB from GitHub; slow"]
 fn a_fresh_machine_installs_the_newest_release_from_github() {
-    let store_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fresh-machine-store");
+    let store_root = test_root().join("fresh-machine-store");
     let _ = fs::remove_dir_all(&store_root);
     fs::create_dir_all(&store_root).unwrap();
     link_toolchain_cache(&store_root);
-    let game_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fresh-machine-game");
+    let game_root = test_root().join("fresh-machine-game");
     let _ = fs::remove_dir_all(&game_root);
     let folders = GameFolders {
         mods: game_root.join("Documents/MODS"),
@@ -159,7 +167,7 @@ fn a_fresh_machine_installs_the_newest_release_from_github() {
 #[ignore = "fetches five old Releases from GitHub; slow"]
 fn old_releases_install_from_github() {
     use civ5vp_core::{Eui, Version};
-    let store_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("old-releases-store");
+    let store_root = test_root().join("old-releases-store");
     fs::create_dir_all(&store_root).unwrap();
     link_toolchain_cache(&store_root);
     let core = wiring::core_at(&store_root);
@@ -290,7 +298,7 @@ fn old_releases_install_from_github() {
     for (index, (release, flavor, civs, mods, dlc)) in cases.into_iter().enumerate() {
         println!("\n=== {release}, {flavor:?}, {civs:?}");
         let game_root =
-            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("old-releases-game-{index}"));
+            test_root().join(format!("old-releases-game-{index}"));
         let _ = fs::remove_dir_all(&game_root);
         let folders = GameFolders {
             mods: game_root.join("Documents/MODS"),
@@ -454,12 +462,12 @@ fn a_real_version_installs_end_to_end_with_a_genuinely_built_dll() {
     // The store persists across runs on purpose: the object cache inside it is what makes a
     // re-run of this test cheap, and persisting it is exactly how the shipped installer uses
     // its App Data Store.
-    let store_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("real-install-store");
+    let store_root = test_root().join("real-install-store");
     link_toolchain_cache(&store_root);
 
     // Throwaway game folders with the real layout: MODS and Text as siblings in a Documents
     // folder, DLC under the game's Assets.
-    let game_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("real-install-game");
+    let game_root = test_root().join("real-install-game");
     let _ = fs::remove_dir_all(&game_root);
     let folders = GameFolders {
         mods: game_root.join("Documents/MODS"),
@@ -626,10 +634,10 @@ fn luajit_is_built_deployed_and_restored() {
         return;
     };
 
-    let store_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("luajit-store");
+    let store_root = test_root().join("luajit-store");
     link_toolchain_cache(&store_root);
 
-    let game_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("luajit-game");
+    let game_root = test_root().join("luajit-game");
     let _ = fs::remove_dir_all(&game_root);
     let folders = GameFolders {
         mods: game_root.join("Documents/MODS"),
