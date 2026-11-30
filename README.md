@@ -14,9 +14,11 @@ that's the whole process.
   unofficial version, a branch, your own checkout - is compiled on your machine by the
   installer itself. Either way you never install a compiler.
 - **Modpack mode.** Instead of ordinary mods, it can bake everything into a *modpack* the
-  game loads automatically - no Mods menu, works in multiplayer. Your own mods from the
-  MODS folder can be baked in too, with a checkbox each - or on their own, without Vox
-  Populi at all.
+  game loads automatically. It is more pleasant to play with - no Mods menu to go through
+  and wait in at every start - and it works in multiplayer. Your own mods from the MODS
+  folder can be baked in too, with a checkbox each - or on their own, without Vox Populi
+  at all. Making a modpack by hand was long and complicated; here it is one button, and
+  you can rebuild it whenever you change your mods.
 - **Clean installs, clean exits.** Every install replaces the mod folders completely, so
   leftovers from an old version can never corrupt a new one. The **Uninstall** button puts
   your game back exactly the way it was.
