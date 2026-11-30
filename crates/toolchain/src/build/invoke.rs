@@ -157,7 +157,9 @@ impl ToolInvoker for ProcessInvoker {
     }
 }
 
-#[cfg(test)]
+// With `/bin/sleep` and `/bin/sh` for the tools: what is tested is the watching, which is the
+// same code on Windows.
+#[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
@@ -165,7 +167,6 @@ mod tests {
 
     /// A tool that would run for a minute is ended by a cancel, at once; and one asked for
     /// after the cancel is never started.
-    #[cfg(unix)]
     #[test]
     fn a_cancel_ends_a_running_tool() {
         let command = ToolCommand::new(
@@ -191,7 +192,6 @@ mod tests {
     }
 
     /// Watched rather than waited for, a tool still hands back everything it printed.
-    #[cfg(unix)]
     #[test]
     fn a_tool_that_ends_by_itself_gives_its_output() {
         let command = ToolCommand::new(

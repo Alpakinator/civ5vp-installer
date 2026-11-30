@@ -537,6 +537,12 @@ mod tests {
         assert_eq!(without, plain);
     }
 
+    /// A command line as the reference's log, written on Linux, has it: a folder joined to
+    /// another on Windows has the separator of Windows, which the compiler reads as the same.
+    fn slashed(args: &[String]) -> Vec<String> {
+        args.iter().map(|arg| arg.replace('\\', "/")).collect()
+    }
+
     /// The reference's own command line for C++14, as its compile log has it, with the paths
     /// shortened.
     #[test]
@@ -560,7 +566,7 @@ mod tests {
             -fno-diagnostics-use-presumed-location /imsvc/sys/msvc/include /imsvc/b/case \
             -fms-compatibility-version=19.43.34808";
         let expected: Vec<&str> = expected.split_whitespace().collect();
-        assert_eq!(compile_args(CppStandard::Cpp14, None), expected);
+        assert_eq!(slashed(&compile_args(CppStandard::Cpp14, None)), expected);
     }
 
     #[test]
@@ -628,7 +634,7 @@ mod tests {
             -Wno-comment -Wno-c++11-narrowing -Wno-microsoft-include -Wno-pragma-pack \
             -Wno-unused-function";
         let expected: Vec<&str> = expected.split_whitespace().collect();
-        assert_eq!(args, expected);
+        assert_eq!(slashed(&args), expected);
         let imp = imp_pointer_args(&[]);
         assert_eq!(&imp[imp.len() - 3..], ["/TC", "/W3", "/WX"]);
     }

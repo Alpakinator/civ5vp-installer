@@ -532,13 +532,22 @@ mod tests {
              'CvGameCoreDLL_Expansion2\\\\CvUnit.cpp',\n]\nOTHER = ['x.cpp']\n",
         );
 
-        assert_eq!(
-            source_list(root).unwrap(),
-            [
-                "CvGameCoreDLL_Expansion2/Lua/CvLuaArea.cpp",
-                "CvGameCoreDLL_Expansion2/CvUnit.cpp"
-            ]
-        );
+        // The list's `lua` is the disk's `Lua`: put right where the two are different folders.
+        // On a disk that takes either for the other - Windows - the list's spelling stands.
+        let listed = source_list(root).unwrap();
+        let on_disk = [
+            "CvGameCoreDLL_Expansion2/Lua/CvLuaArea.cpp",
+            "CvGameCoreDLL_Expansion2/CvUnit.cpp",
+        ];
+        if cfg!(windows) {
+            assert!(
+                listed.len() == on_disk.len()
+                    && listed.iter().zip(on_disk).all(|(a, b)| a.eq_ignore_ascii_case(b)),
+                "{listed:?}"
+            );
+        } else {
+            assert_eq!(listed, on_disk);
+        }
     }
 
     #[test]

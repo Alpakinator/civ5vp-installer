@@ -46,6 +46,10 @@ fn read(path: &Path) -> String {
 
 /// Adding keeps a copy of the installer in its own folder and writes an entry that opens
 /// that copy, with its icon: the downloaded file is no longer needed.
+///
+/// The entry here is the Linux one, a `.desktop` file, read for what it says of a Linux path:
+/// on Windows the entry is a shortcut, and a Windows path in a `.desktop` file is nobody's.
+#[cfg(unix)]
 #[test]
 fn adding_keeps_a_copy_and_writes_an_entry_that_opens_it() {
     let home = Home::new();
@@ -168,7 +172,9 @@ fn clearing_the_store_keeps_the_kept_copy() {
     assert_eq!(places.state(), MenuEntryState::Present);
 }
 
-/// A folder name with a space, a quote or a percent sign reaches the menu whole.
+/// A folder name with a space, a quote or a percent sign reaches the menu whole. On Linux:
+/// Windows allows no quote in a folder's name.
+#[cfg(unix)]
 #[test]
 fn an_awkward_folder_name_is_written_so_the_menu_reads_it_back() {
     let temp = tempfile::tempdir().unwrap();
