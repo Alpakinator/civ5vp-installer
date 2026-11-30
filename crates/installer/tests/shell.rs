@@ -2159,6 +2159,43 @@ fn install_comes_on_without_more_options_ever_opened() {
     }
 }
 
+/// Nothing is installed or taken out under a running game: it holds the files an install
+/// replaces (on Windows a loaded DLL cannot be removed, and the install stops halfway), and
+/// the databases the install clears. A developer's own checkout is the exception the spec
+/// keeps (story 32): redeploying Lua and SQL into a running game is what it is for.
+#[test]
+fn a_running_game_holds_install_and_uninstall_back_except_from_a_checkout() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let (launcher, _, running) = recording_launcher();
+    running.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    wait_for_label(&mut harness, "The game is running.");
+    for label in ["Install Vox Populi", "Install again", "Uninstall"] {
+        assert!(
+            harness.get_by_label(label).accesskit_node().is_disabled(),
+            "{label} waits for the game to close"
+        );
+    }
+    harness.get_by_label("Install Vox Populi").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(
+        !game.mods_folder().join("(1) Community Patch").exists(),
+        "nothing was installed under the running game"
+    );
+
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    harness.step();
+    assert!(
+        !harness
+            .get_by_label("Install from the checkout")
+            .accesskit_node()
+            .is_disabled(),
+        "a checkout may be redeployed into a running game"
+    );
+}
+
 /// Play starts the game once. From the click the button is off, though the game takes its
 /// seconds to show as running: Steam takes a second start in that time as a second copy and
 /// says the game is already running. It comes back when the game has run and closed.

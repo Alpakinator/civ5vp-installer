@@ -62,6 +62,9 @@ const RUNNING_POLL: Duration = Duration::from_millis(100);
 /// (Steam's launch choices closed, say) and Play comes back.
 const LAUNCH_WAIT: Duration = Duration::from_secs(90);
 
+/// Why an install or an uninstall waits while the game runs.
+const GAME_IN_THE_WAY: &str = "Close the game first: it is using the files this changes.";
+
 /// How often the Play panel looks for a running game. Launch is refused while it runs, and
 /// the button has to come back on its own once the player quits.
 const GAME_POLL: Duration = Duration::from_secs(2);
@@ -1287,6 +1290,8 @@ impl InstallerApp {
             (false, "The game is already running.".to_owned())
         } else if play && self.game_starting() {
             (false, "The game is starting.".to_owned())
+        } else if !play && self.game_in_the_way() {
+            (false, GAME_IN_THE_WAY.to_owned())
         } else if !play && !self.can_install() {
             // A lookup that failed is not one still out: say so, and where to try again.
             match &self.versions {
@@ -1573,14 +1578,29 @@ impl InstallerApp {
             }
             let busy = self.busy();
             ui.horizontal(|ui| {
-                if deco::button(ui, self.can_install(), egui::Button::new("Install again"))
-                    .tip("Installs the choices above again, as they are.")
-                    .clicked()
+                let in_the_way = self.game_in_the_way();
+                if deco::button(
+                    ui,
+                    self.can_install() && !in_the_way,
+                    egui::Button::new("Install again"),
+                )
+                .tip(if in_the_way {
+                    GAME_IN_THE_WAY
+                } else {
+                    "Installs the choices above again, as they are."
+                })
+                .clicked()
                 {
                     self.start_install();
                 }
-                if deco::button(ui, !busy, egui::Button::new("Uninstall"))
-                    .tip("Removes everything the installer put in the game.")
+                // Uninstall, from a checkout too: there is nothing to hot-reload in it.
+                let game_up = self.game_running || self.game_starting();
+                if deco::button(ui, !busy && !game_up, egui::Button::new("Uninstall"))
+                    .tip(if game_up {
+                        GAME_IN_THE_WAY
+                    } else {
+                        "Removes everything the installer put in the game."
+                    })
                     .clicked()
                 {
                     self.start_uninstall();
@@ -2051,8 +2071,15 @@ impl InstallerApp {
             .is_none_or(|checked| checked.elapsed() >= GAME_POLL)
         {
             let was_running = self.game_running;
+            let first_look = self.game_checked.is_none();
             self.game_running = (self.launcher.is_running)();
             self.game_checked = Some(Instant::now());
+            if first_look && !self.game_running {
+                // A game first started from Steam, the installer closed, has its config.ini
+                // now and not the 64-bit patch's settings in it: put in at this start, not
+                // only at the next Play from here.
+                self.settle_patch64_switch();
+            }
             if self.game_running {
                 // It is up: from here on the process list says whether it runs.
                 self.launch_started = None;
@@ -2123,6 +2150,22 @@ impl InstallerApp {
     fn game_starting(&self) -> bool {
         self.launch_started
             .is_some_and(|started| started.elapsed() < LAUNCH_WAIT)
+    }
+
+    /// Whether an install must wait for the game to close. The running game holds what an
+    /// install replaces: on Windows its loaded DLL cannot be removed, and the Sync stops with
+    /// the mods half taken out; anywhere, the install clears the databases it has open. Not
+    /// from a developer's own checkout: redeploying Lua and SQL into a running game is what
+    /// that is for (spec, story 32).
+    fn game_in_the_way(&self) -> bool {
+        (self.game_running || self.game_starting()) && !self.dev_mode()
+    }
+
+    /// Look for the game now, not as of the last poll: before something that must not run
+    /// under it.
+    fn look_for_the_game(&mut self) {
+        self.game_running = (self.launcher.is_running)();
+        self.game_checked = Some(Instant::now());
     }
 
     /// Write the Launch ticks into the game's Mods menu, then ask Steam to start the game.
@@ -2941,6 +2984,10 @@ impl InstallerApp {
     }
 
     fn start_install(&mut self) {
+        self.look_for_the_game();
+        if self.game_in_the_way() {
+            return;
+        }
         // The folders are judged before anything is fetched, built, or written, and the
         // judgement is the Core's.
         let folders = match &self.resolved {
@@ -3051,6 +3098,10 @@ impl InstallerApp {
     /// Back to an unmodded game in one click. Same worker shape as an
     /// install; what gets removed is the Core's ruling.
     fn start_uninstall(&mut self) {
+        self.look_for_the_game();
+        if self.game_running || self.game_starting() {
+            return;
+        }
         let folders = match &self.resolved {
             Ok(folders) => folders.clone(),
             Err(explanation) => {

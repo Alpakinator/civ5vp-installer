@@ -52,11 +52,22 @@ pub(crate) fn switch_files(folders: &GameFolders) -> Option<SwitchFiles> {
 
 /// Where the patch is installed now, if it is: the folder of the DLL it sits beside, in MODS
 /// or inside the Modpack.
+///
+/// A Modpack that holds the Community Patch is what the game runs, at every start: the patch
+/// is installed if it is in there, and not if it is not - whatever an earlier install
+/// through the Mods menu left in MODS, which a Modpack install keeps (`Plan::removed_folders`)
+/// and the game no longer loads.
 pub(crate) fn installed_home(folders: &GameFolders) -> Option<(InstallMode, PathBuf)> {
-    [InstallMode::Mods, InstallMode::Modpack]
-        .into_iter()
-        .map(|mode| (mode, crate::install::deployed_dll_home(folders, mode)))
-        .find(|(_, home)| layer::is_in(home))
+    let in_the_pack = crate::install::deployed_dll_home(folders, InstallMode::Modpack);
+    let (mode, home) = if in_the_pack.is_dir() {
+        (InstallMode::Modpack, in_the_pack)
+    } else {
+        (
+            InstallMode::Mods,
+            crate::install::deployed_dll_home(folders, InstallMode::Mods),
+        )
+    };
+    layer::is_in(&home).then_some((mode, home))
 }
 
 fn refusal(message: String, detail: impl Into<String>) -> InstallError {
@@ -243,9 +254,12 @@ impl Core {
             Some(ProxyMode::Failed) => return Patch64Status::Failed { label },
             Some(ProxyMode::On) | None => {}
         }
+        // On once its settings are in: a game first started from Steam has its config.ini
+        // and not the patch's settings in it, until the switch is settled.
         match switch_files(folders) {
             Some(files)
-                if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile =>
+                if switch::config_status(&files.config_ini) != switch::SwitchState::On
+                    || switch::renderer_status(&files.options_ini) != switch::SwitchState::On =>
             {
                 Patch64Status::WaitingForTheGame { label }
             }
@@ -575,8 +589,15 @@ impl Core {
         if !switch::switch_was_turned_on(&files.config_ini, &files.options_ini) {
             return Ok(());
         }
-        let report = switch::switch_off(&files.config_ini, None, &files.options_ini)
-            .map_err(switch_failure)?;
+        // Without a config.ini - deleted, the usual first step when the game misbehaves -
+        // there is nothing to put the game's settings back into, and no reason to refuse an
+        // Uninstall for it.
+        let report = if files.config_ini.exists() {
+            switch::switch_off(&files.config_ini, None, &files.options_ini)
+        } else {
+            switch::switch_off_without_config(&files.config_ini, &files.options_ini)
+        }
+        .map_err(switch_failure)?;
         progress.report(
             Stage::Sync,
             "Put the game's own settings back in config.ini - the 64-bit patch's are gone.",

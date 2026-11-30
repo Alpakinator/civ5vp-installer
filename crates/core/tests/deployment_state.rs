@@ -115,3 +115,45 @@ fn removed_by_hand_is_not_installed() {
         DeploymentState::NotInstalled
     );
 }
+
+/// An install that stops partway through writing the game leaves it neither as it was nor as
+/// chosen: the page must not go on saying Play over it, whatever was installed before.
+#[cfg(unix)]
+#[test]
+fn an_install_that_fails_partway_is_not_current() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    let chosen = community_patch();
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+
+    // A folder the Sync cannot empty: the stand-in for a file the game or an antivirus holds.
+    let held = std::fs::read_dir(game.folders().mods.join("(1) Community Patch"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .expect("the Community Patch has a folder in it");
+    let mode = |bits| std::fs::set_permissions(&held, std::fs::Permissions::from_mode(bits));
+    mode(0o555).unwrap();
+    let plan = core.plan(&chosen, &game.folders()).unwrap();
+    let outcome = core.execute(&plan, &ProgressReporter::silent());
+    mode(0o755).unwrap();
+    assert!(outcome.is_err(), "the Sync could not empty the held folder");
+
+    assert_ne!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "a half-written game is not offered for Play"
+    );
+    // The next install finishes the job.
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+}

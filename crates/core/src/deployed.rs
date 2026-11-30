@@ -49,6 +49,36 @@ pub(crate) fn forget(work_dir: &Path) {
     let _ = std::fs::remove_file(record_path(work_dir));
 }
 
+/// The record of a Sync or an Uninstall that has begun writing the game and not finished.
+const UNFINISHED: &str = "sync = unfinished";
+
+/// Note that the game in `folders` is about to be written: from here until [`record`] or
+/// [`forget`], it is neither what was installed nor what is chosen. A run that stops in
+/// between - a file the game or an antivirus holds, a full disk, the power - leaves this
+/// behind, and the page does not say Play over a half-written game.
+pub(crate) fn begin(work_dir: &Path, folders: &GameFolders) {
+    let Some(mods) = folders.mods.to_str() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(work_dir);
+    let _ = std::fs::write(
+        record_path(work_dir),
+        format!("{UNFINISHED}\nmods-folder = {mods}\n"),
+    );
+}
+
+/// Whether the last write of the game in `folders` began and did not finish.
+fn unfinished(work_dir: &Path, folders: &GameFolders) -> bool {
+    let Ok(text) = std::fs::read_to_string(record_path(work_dir)) else {
+        return false;
+    };
+    text.lines().any(|line| line.trim() == UNFINISHED)
+        && text
+            .lines()
+            .find_map(|line| line.strip_prefix("mods-folder = "))
+            .is_some_and(|mods| Path::new(mods.trim()) == folders.mods)
+}
+
 /// The recorded configuration, when it was installed into these folders.
 fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
     let text = std::fs::read_to_string(record_path(work_dir)).ok()?;
@@ -183,6 +213,10 @@ fn state_without_newer_patch(
     folders: &GameFolders,
     sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
 ) -> DeploymentState {
+    // Not Play, and not "Play what is installed": the next install makes it whole.
+    if unfinished(work_dir, folders) {
+        return DeploymentState::NotInstalled;
+    }
     if let Some(mut installed) = recorded(work_dir, folders) {
         installed.patch64 = patch64_on_disk(folders);
         if !present(&installed, folders) {

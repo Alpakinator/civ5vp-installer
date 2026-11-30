@@ -557,10 +557,7 @@ fn payload_file_lists(literals: &[String]) -> Vec<(String, Vec<(String, String)>
             continue;
         }
         let path = path.replace('\\', "/");
-        if path
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if path.split('/').any(leaves_the_folder) {
             continue;
         }
         let entry = (path, sha.to_ascii_lowercase());
@@ -975,14 +972,17 @@ fn pack_path(destination: &str) -> Option<(String, String)> {
         .unwrap_or(destination)
         .strip_prefix("payload/")?;
     let (pack, path) = rest.split_once('/')?;
-    if !PACKS.iter().any(|(name, _)| *name == pack)
-        || path
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    if !PACKS.iter().any(|(name, _)| *name == pack) || path.split('/').any(leaves_the_folder) {
         return None;
     }
     Some((pack.to_owned(), path.to_owned()))
+}
+
+/// Whether a part of a path inside the installer could take the path out of the folder it is
+/// unpacked into: empty (a leading `/`), `.` and `..`, and anything with a `:` - on Windows
+/// `C:` or `C:name` joined to a folder replaces it.
+fn leaves_the_folder(part: &str) -> bool {
+    part.is_empty() || part == "." || part == ".." || part.contains(':')
 }
 
 /// One unpacked pack, with what its manifest and option set say.
@@ -1456,6 +1456,8 @@ inline bool VpExeBuildProductReady(int id)
             Some("m43".to_owned())
         );
         assert_eq!(pack_path("payload/std/../x"), None);
+        assert_eq!(pack_path("payload/std/C:/Users/x/a.exe"), None);
+        assert_eq!(pack_path("payload/std/VP64/C:a.exe"), None);
         assert_eq!(pack_path("app/readme.txt"), None);
     }
 }

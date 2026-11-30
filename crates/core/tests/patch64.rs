@@ -490,3 +490,102 @@ fn the_switch_off_is_the_first_thing_an_install_without_the_patch_does() {
     assert!(refusal.is_err());
     assert_eq!(setup.game.files(), before);
 }
+
+/// A Modpack is what the game runs once it is in. Going from 64-bit through the Mods menu to
+/// a 32-bit Modpack leaves the old MODS folders, the patch in them: that copy is not the
+/// installed patch, and nothing turns its settings back on for a game that no longer has it.
+#[test]
+fn a_32_bit_modpack_is_32_bit_whatever_is_left_in_mods() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let pack = InstallConfiguration {
+        install_mode: InstallMode::Modpack,
+        ..release_2_0(Patch64Choice::ThirtyTwoBit)
+    };
+    // What a pack is built from: the game's own interface files and data.
+    for (file, text) in [
+        ("DLC/Expansion2/UI/InGame/InGame.lua", "-- base\n"),
+        ("DLC/Expansion2/UI/InGame/CityView/CityView.lua", "-- base\n"),
+        ("DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua", "-- base\n"),
+        (
+            "DLC/Expansion2/Gameplay/CIV5Fixture.xml",
+            "<?xml version=\"1.0\"?>\n<GameData>\n</GameData>\n",
+        ),
+    ] {
+        setup.game.plant(file, text);
+    }
+    let snapshot = setup.game.work_dir().join("modpack-base");
+    fs::create_dir_all(&snapshot).unwrap();
+    fs::write(snapshot.join("Civ5DebugDatabase.db"), "pristine base").unwrap();
+    fs::write(snapshot.join("Localization-Merged.db"), "pristine text").unwrap();
+    install(&setup, &pack).unwrap();
+    let game = &setup.game;
+    let folders = game.folders();
+    assert!(
+        game.game_root().join(KEPT).exists(),
+        "the MODS copy, patch and all, is left as a Modpack install leaves it"
+    );
+
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+    assert_eq!(
+        setup.core.patch64_status(&folders),
+        Patch64Status::NotInstalled
+    );
+    assert_eq!(setup.core.settle_patch64_switch(&folders), None);
+    assert_eq!(
+        game.read("config.ini"),
+        CONFIG_INI,
+        "the patch's settings stay out of a game without the patch"
+    );
+    assert_eq!(
+        setup.core.deployment_state(&pack, &folders),
+        civ5vp_core::DeploymentState::Current
+    );
+}
+
+/// A player who deletes config.ini - the usual first step when the game misbehaves - can
+/// still uninstall: there is nothing left in it to put back.
+#[test]
+fn uninstall_works_with_config_ini_gone() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let game = &setup.game;
+    fs::remove_file(game.game_root().join("config.ini")).unwrap();
+
+    setup
+        .core
+        .uninstall(&game.folders(), &ProgressReporter::silent())
+        .unwrap();
+    assert!(!game.game_root().join("MODS/(1) Community Patch").exists());
+    assert!(!game.game_root().join("vp64-config-side.ini").exists());
+    // And a 32-bit install over it likewise.
+    game.plant("config.ini", CONFIG_INI);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    fs::remove_file(game.game_root().join("config.ini")).unwrap();
+    install(&setup, &release_2_0(Patch64Choice::ThirtyTwoBit)).unwrap();
+}
+
+/// A game first started from Steam, the installer closed: its config.ini is there, the
+/// patch's settings are not in it. That is not "on" - it still waits to be settled.
+#[test]
+fn a_patch_whose_settings_are_not_in_yet_is_not_on() {
+    let setup = setup();
+    fs::remove_file(setup.game.game_root().join("config.ini")).unwrap();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let folders = setup.game.folders();
+    setup.game.plant("config.ini", CONFIG_INI);
+
+    assert!(
+        matches!(
+            setup.core.patch64_status(&folders),
+            Patch64Status::WaitingForTheGame { .. }
+        ),
+        "{:?}",
+        setup.core.patch64_status(&folders)
+    );
+    assert!(setup.core.settle_patch64_switch(&folders).is_some());
+    assert!(matches!(
+        setup.core.patch64_status(&folders),
+        Patch64Status::On { .. }
+    ));
+}

@@ -122,3 +122,20 @@ Version is `NewerPatch64`: the button reads "Update the 64-bit patch".
   fails, linked from the card).
 - The patch's releases come from its developers' fork; `PATCH64_REPOSITORY` is one edit when
   they move.
+
+## Found before 1.0 (2026-11-30)
+
+- **Which copy is the installed patch.** A Modpack that holds the Community Patch is what the
+  game runs; a copy an earlier Mods install left in MODS (a Modpack install keeps the MODS
+  folders) is not the installed patch. Read the other way, the switch was turned back on for a
+  32-bit Modpack game, which then drew no forests or fog.
+- **On means its settings are in.** With a `config.ini` that does not hold the patch's settings -
+  a game first started from Steam, the installer closed - the patch still waits; the installer
+  settles the switch when it starts, as well as before a Play and when the game closes.
+- **Uninstall works without a `config.ini`.** Deleted by the player, it has nothing to be put
+  back into: its record goes and the Uninstall goes on.
+- **An empty value** in `[DisableSystems]` is recorded as the 0 it means; a record with an empty
+  value cannot be read back, and lost all eight.
+- **A `:` in a path inside the patch's installer** is refused with `..`: on Windows `C:` joined to
+  the unpack folder replaces it.
+

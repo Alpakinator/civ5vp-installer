@@ -727,7 +727,12 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
         if side_existed && config.holds_ours(index) {
             continue;
         }
-        let value = config.recorded_value(index);
+        // An empty value (`Decal =`) reads as 0 to the game, and is recorded as 0: the record
+        // cannot hold an empty one, and one it cannot read back loses all eight.
+        let value = match config.recorded_value(index) {
+            value if value.is_empty() => b"0".to_vec(),
+            value => value,
+        };
         if player.as_ref() != Some(&value) {
             *player = Some(value);
             side_changed = true;
@@ -1559,6 +1564,28 @@ pub(crate) fn switch_off(
     Ok(report)
 }
 
+/// The switch off where `config.ini` itself is gone. The settings it held went with it, and
+/// the game writes a fresh file at its next start: the record of the player's values has
+/// nothing to be put back into, and goes. `VP64Options.ini` is put back as ever.
+pub(crate) fn switch_off_without_config(
+    config_ini: &Path,
+    options_ini: &Path,
+) -> Result<SwitchReport, SwitchError> {
+    let mut report = renderer_off(options_ini)?;
+    let side = config_side_path(config_ini);
+    if side.exists() {
+        let said = match remove_if_present(&side) {
+            Ok(()) => format!(
+                "no config.ini: its record {} removed, the game writes a fresh config.ini",
+                side.display()
+            ),
+            Err(cause) => format!("no config.ini; its record {}: {cause}", side.display()),
+        };
+        join_note(&mut report.note, Some(said));
+    }
+    Ok(report)
+}
+
 /// Whether either side file is beside `config.ini` / `VP64Options.ini`: the switch was turned
 /// on and not off again.
 pub(crate) fn switch_was_turned_on(config_ini: &Path, options_ini: &Path) -> bool {
@@ -1763,6 +1790,21 @@ OverlayDebug = 1\r\n; a comment\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nRiver =
             assert!(!side(&files).exists());
             assert_eq!(config_status(&files.config), SwitchState::Off);
         }
+    }
+
+    #[test]
+    fn an_empty_value_is_recorded_and_put_back_as_the_0_it_means() {
+        let files = files();
+        std::fs::write(&files.config, b"[DisableSystems]\r\nDecal =\r\nFOW = 0\r\n").unwrap();
+        config_on(&files.config).unwrap();
+        assert_eq!(config_status(&files.config), SwitchState::On);
+        let off = config_off(&files.config).unwrap();
+        assert_eq!(off.note, None, "the record is read back");
+        assert_eq!(
+            lossy(&read(&files.config)),
+            "[DisableSystems]\r\nDecal =0\r\nFOW = 0\r\n"
+        );
+        assert!(!side(&files).exists());
     }
 
     #[test]

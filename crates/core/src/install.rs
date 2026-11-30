@@ -361,6 +361,9 @@ impl Core {
                 );
             }
         }
+        // From here the game is written: until the record below, it is not what the last
+        // record says.
+        crate::deployed::begin(&self.work_dir, &plan.folders);
         let mut outcome = self.sync(
             plan,
             &Built {
@@ -1307,7 +1310,9 @@ impl Core {
         // Before anything goes: the game's own settings back in config.ini, which only the
         // patch's switch can tell from its own.
         self.switch_patch64_off(folders, progress)?;
-        crate::deployed::forget(&self.work_dir);
+        // Forgotten only once everything is out: an Uninstall that stops partway leaves a
+        // game that is not to be played either.
+        crate::deployed::begin(&self.work_dir, folders);
 
         let mut removed = Vec::new();
         for folder in ClaimedFolder::ALL {
@@ -1363,6 +1368,7 @@ impl Core {
         }
 
         clear_game_cache(folders, progress)?;
+        crate::deployed::forget(&self.work_dir);
         progress.report(Stage::Sync, "Your game is back to how it was.");
 
         Ok(UninstallOutcome {
