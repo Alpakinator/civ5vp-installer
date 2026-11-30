@@ -85,6 +85,7 @@ the menu once first, to check that it works.
 [Apache-2.0](LICENSE). Provided as is, without warranty of any kind - see the license for
 the full disclaimer. A fan project: not made or endorsed by Firaxis Games or 2K. Vox Populi and
 the 64-bit patch are their own authors' work under the GPL, downloaded when you install them.
+GitHub's and Discord's marks are theirs, and only mark the links to them.
 
 The installer writes to the mod folders it manages and the game's cache, and - only when you
 choose them - a few files in the game folder (the 64-bit patch, the LuaJIT engine, the intro)

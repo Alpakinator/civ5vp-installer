@@ -451,12 +451,12 @@ impl ModFacts {
         self.dll.as_ref()?;
         match selection.dll_owner.as_ref()? {
             DllOwner::CommunityPatch => Some(
-                "it brings its own game core DLL, and a pack with the Community Patch runs the \
+                "it brings a game core DLL, and a pack with the Community Patch runs the \
                  Community Patch's"
                     .to_owned(),
             ),
             DllOwner::Mod(owner) if owner != name => Some(format!(
-                "it brings its own game core DLL, and so does {owner}: only one can load"
+                "it brings a game core DLL, and so does {owner}: only one can load"
             )),
             DllOwner::Mod(_) => None,
         }
@@ -1371,7 +1371,7 @@ pub(crate) fn check_data(
             Ok(checked)
         }
         Err(InstallError::ModpackBaseUnavailable { .. }) => Err(
-            "Skipped the game's database check: it needs a copy of the game's own data, \
+            "Skipped the game's database check: it needs a copy of the data of the game, \
              which is saved the first time the game's cache holds an unmodded one. Start \
              Civilization V with no mods active, quit at the main menu, and try again."
                 .to_owned(),
@@ -1723,7 +1723,7 @@ fn ensure_base_snapshot(
     let deployed = ClaimedFolder::Modpack.path_in(folders);
     if deployed.is_dir() {
         return Err(InstallError::UnsupportedConfiguration {
-            message: "Building a Modpack needs a fresh copy of the game's own data, and with a \
+            message: "Building a Modpack needs a fresh copy of the data of the game, and with a \
                       Modpack installed the game no longer has one. Click Uninstall, start \
                       Civilization V, wait for the main menu, quit the game, and try again. \
                       Your game is unchanged."
@@ -1762,7 +1762,7 @@ fn ensure_base_snapshot(
             tree::copy_file(&cached_text, &text)?;
             progress.report(
                 stage,
-                "Saved a copy of the game's own data - future Modpack builds and data checks \
+                "Saved a copy of the data of the game - future Modpack builds and data checks \
                  reuse it.",
             );
             Ok((gameplay, text))

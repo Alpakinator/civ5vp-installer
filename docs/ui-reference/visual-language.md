@@ -32,6 +32,10 @@ never shipped (`game_art.rs`, ADR-0012):
   Civilopedia's cards draw their icons in (its `frame-64.png`).
 - **The glass**: `45x45BaseFrame.dds`, the main menu's round button with nothing on it, whose
   glass disc the Civilopedia's link buttons engrave their logos on.
+- **The torch**: `ideology_freedom_80.dds`, the Freedom ideology's icon, with
+  `ideology_order_80.dds` and `ideology_autocracy_80.dds`, whose disc is the same, to tell the
+  torch from the disc it lies on - the Civilopedia's Forum button, and the CivFanatics link's
+  mark here (Link card).
 - **The round check**: the Mods menu's enable toggle (`InstalledPanel.xml`),
   `IconFrame32CheckOff.dds` and `IconFrame32Check.dds`, each four 32 px rows - normal,
   highlighted, pressed, disabled - with the normal ones from the 64 px copies
@@ -284,13 +288,20 @@ within it, a frame round finer leading.
    quarter arch springs, leaving along the halfway line and meeting the ray's edge square on,
    80% of the way to the next ring. Nearer, the arms run straight to the ray's edges.
 3. With the insides, **the same pattern fills the button**: the same lines on the same rays and
-   rings, drawn back from the button's edge toward its middle and stopping at its label (9 px
-   either side of each line of it), between the button's ground and its words. It takes as long
+   rings, drawn back from the button's edge all the way to its middle, **over its words**
+   (owner, 2026-11-30: at first it stopped at the label): the lines meet in the centre and cover
+   the label, which says the button is not one to press while the game is on. It takes as long
    as the rays outside take to reach the panel's rim, so both are done together.
 
-The tracery stays while the game is on - also when the installer is opened beside a running game
-- and fades over 0.7 s when the game is closed. The button itself is dimmed then, as it cannot
-be pressed; its tracery is not.
+The tracery stays while the game is on - also when the installer is opened beside a running
+game. When the game is closed, all of it is played in reverse at the speed it was drawn (owner,
+2026-11-30): the pattern in the button and the insides of the rays run back, chevron by chevron,
+to their middle lines, and those into the button; after the 0.12 s, the lines along the rays'
+edges run back into the frames' marks; and last the two frames turn back out of line, to a rest,
+their gold going out as they part. It runs back from where the drawing stood, so a game closed
+before the tracery was whole undoes only what was drawn; a game started again meanwhile draws on
+from there. The button itself is dimmed while the game is on, as it cannot be pressed; its
+tracery is not.
 
 **A mod's tooltip.** Over one of the player's mods, what its `.modinfo` says of it, as the
 game's Mods menu shows beside its list (owner, 2026-11-30): its name in Gold bright with its
@@ -337,8 +348,9 @@ each is a radio button, checked or not.
 The chosen one of a row of choice buttons wears a gold diamond, 3 px, where its rim
 crosses its middle top and bottom.
 
-**Emblem choice.** A choice button with a picture - 64-bit with the patch's logo, 32-bit with
-the Community Patch badge of Vox Populi's own release installers - is a **card** (Emblem dropdown,
+**Emblem choice.** A choice button with a picture - 32-bit with the Community Patch badge of
+Vox Populi's own release installers, then 64-bit with the patch's logo: the pre-selected one on
+the left - is a **card** (Emblem dropdown,
 below), never a button with an icon inside it: the picture in the emblem's ring as the card's
 left edge, the box from under the ring's centre, the name 7 px after the ring, 10 px of box
 after it. Side by side 6 px apart, as choice buttons. States as a choice button's: the one made
@@ -356,6 +368,31 @@ the emblem's ring as a card's left edge, the box running from under the ring's c
 the Civilopedia draws its cards. A picture is never put loose on a page or inside a button's
 rectangle, and no other frame is drawn round it. The picture lies over the ring, fills it with no
 black between, and what of it lies beyond its main outline may reach over the gold.
+
+**Link card.** A link out of the installer - to more mods, to where Vox Populi and the 64-bit
+patch are made, to the Discord - is a **card** too (Emblem dropdown, below), with its place's
+mark engraved on the emblem's glass as the Civilopedia's top bar engraves its link buttons: the
+engraving's gradient, cream to gold, over the soft shadow cast down and a little right. The
+marks: CivFanatics, the game's Freedom torch (`[ICON_IDEOLOGY_FREEDOM]`), lifted off its disc at
+runtime as the Civilopedia traces it at build time, lighter on its lit faces, 1.3 of the glass's
+radius long; GitHub's mark, 1.42; Discord's, 1.36 (`assets/icon/link_*.png`, white pictures from
+the two brand kits' paths; the marks are their owners', used only to link to them). A mark is
+never stretched by the graphics card, which shows steps along its edges (owner, 2026-11-30): it
+is made anew at the very screen pixels it covers, each pixel the average of what of the full
+picture lies under it, as the Civilopedia shrinks its logos to each width it serves, and laid on
+whole pixels. Vox Populi's Mods Repository carries "VP" with its torch, at the torch's lower
+right, the torch moved to the upper left; the two repositories both carry GitHub's mark whole,
+their words telling them apart - letters under it left the mark too small to be drawn cleanly.
+Without the game's art the torch is the letters "CF". States as a line of the open dropdown: Raised navy, name in
+Parchment, ring at 85%; under the pointer or the keyboard Raised hover in the Lit rim, name
+Parchment bright, ring at full brightness, the pointer a hand. The link's address is its
+tooltip. To a screen reader it is a link.
+
+- *Beside the mod list's heading*, after "Open the MODS folder": "Vox Populi mods on
+  CivFanatics" while what is chosen has the Community Patch in it, "Civ 5 mods on CivFanatics"
+  (the plain torch) with only the player's own mods.
+- *Under the card*, one centred row 6 px apart: "Vox Populi on GitHub", "64-bit patch on
+  GitHub", "Vox Populi on Discord".
 
 **Emblem dropdown.** The "What to install" choice, after the Civilopedia's dropdown and its search
 results. Every line is a **card**: the emblem's ring, 36 px across, as its left edge, and a box

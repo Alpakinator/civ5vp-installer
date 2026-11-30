@@ -746,7 +746,7 @@ fn a_second_game_dll_comes_back_when_the_first_is_unticked() {
         .unwrap();
         fs::write(mods.join(name).join("CvGameCore_Expansion2.dll"), "MZ").unwrap();
     }
-    let reason = "It brings its own game core DLL, and so does Alpha: only one can load";
+    let reason = "It brings a game core DLL, and so does Alpha: only one can load";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
@@ -981,6 +981,73 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     // The pack maker's next step, a click from the card: its folder.
     harness.step();
     harness.get_by_label("Open the modpack folder");
+}
+
+/// The community's places are a click from the page: beside the mod list, the mods made for
+/// Vox Populi while the Community Patch is in what is chosen, and the game's mods at large
+/// with only the player's own; under the card, the two repositories and the Discord. A click
+/// asks the desktop to open the link.
+#[test]
+fn the_links_follow_what_is_chosen_and_open_their_place() {
+    use civ5vp_installer::links;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, links::VOX_POPULI_MODS_LABEL);
+    assert!(harness.query_by_label(links::CIV5_MODS_LABEL).is_none());
+    for label in [
+        links::VOX_POPULI_GITHUB_LABEL,
+        links::PATCH64_GITHUB_LABEL,
+        links::DISCORD_LABEL,
+    ] {
+        harness.get_by_label(label);
+    }
+
+    harness
+        .get_by_label(links::PATCH64_GITHUB_LABEL)
+        .click_accesskit();
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["https://github.com/artemigkh/Community-Patch-DLL"]);
+
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    wait_for_label(&mut harness, links::CIV5_MODS_LABEL);
+    assert!(
+        harness
+            .query_by_label(links::VOX_POPULI_MODS_LABEL)
+            .is_none()
+    );
+}
+
+/// The folder the mod list is read from opens from beside the list's heading, with More
+/// options still folded: a player adds, removes and updates mods there.
+#[test]
+fn the_mods_folder_opens_from_beside_the_mod_list() {
+    let game = TempGame::new();
+    fs::create_dir_all(game.mods_folder()).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    wait_for_label(&mut harness, "Your mods");
+    let button = harness.get_by_label(civ5vp_installer::OPEN_THE_MODS_FOLDER);
+    let heading = harness.get_by_label("Your mods");
+    assert!(
+        (button.rect().center().y - heading.rect().center().y).abs() < 12.0,
+        "the button sits on the heading's line"
+    );
 }
 
 /// The Modpack mode radio drives a Modpack Deployment - the pack lands in the
@@ -2318,7 +2385,7 @@ fn build_tools_are_asked_about_before_their_first_download() {
     harness.step();
     assert!(
         harness
-            .query_by_label_contains("Microsoft's own licence terms")
+            .query_by_label_contains("the licence terms of Microsoft")
             .is_some()
     );
     assert!(!game.mods_folder().join("(1) Community Patch").exists());
@@ -2359,7 +2426,7 @@ fn an_install_that_downloads_no_build_tools_asks_nothing() {
     harness.step();
     assert!(
         harness
-            .query_by_label_contains("Microsoft's own licence terms")
+            .query_by_label_contains("the licence terms of Microsoft")
             .is_none()
     );
 }
@@ -2489,14 +2556,65 @@ fn the_first_run_notice_offers_the_menu_entry() {
         game.first_launch(&game.locations())
             .with_menu_entry(places, game.temp_path().join("civ5vp-installer")),
     );
-    assert!(harness.query_by_label_contains("You will open this each time you play").is_some());
+    assert!(harness.query_by_label_contains("To find the installer again later").is_some());
     // In the notice and under More options.
     assert_eq!(harness.query_all_by_label("Add to the app menu").count(), 2);
 
     let mut without = harness_over(game.first_launch(&game.locations()));
     without.step();
     assert!(without.query_by_label("Add to the app menu").is_none());
-    assert!(without.query_by_label_contains("You will open this each time you play").is_none());
+    assert!(without.query_by_label_contains("To find the installer again later").is_none());
+}
+
+/// "Nah" beside the notice's offer puts the offer away - not the notice - and adds nothing;
+/// it is remembered, and the button under More options stays for a change of mind.
+#[test]
+fn nah_puts_the_menu_offer_away_and_adds_nothing() {
+    let game = TempGame::new();
+    let places = || {
+        civ5vp_core::MenuPlaces::desktop(
+            game.store().root().join("app"),
+            &game.temp_path().join("share/applications"),
+        )
+    };
+    let running = game.temp_path().join("civ5vp-installer");
+    let mut harness = harness_over(
+        game.first_launch(&game.locations())
+            .with_menu_entry(places(), running.clone()),
+    );
+    // The one that adds it is the default, so it stands left of the no.
+    let add = harness
+        .query_all_by_label("Add to the app menu")
+        .map(|node| node.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    let nah = harness.get_by_label("Nah").rect();
+    assert!(add.right() <= nah.left(), "{add:?} {nah:?}");
+    assert!((add.center().y - nah.center().y).abs() < 1.0);
+
+    harness.get_by_label("Nah").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Nah").is_none());
+    assert!(harness.query_by_label_contains("To find the installer again later").is_none());
+    assert!(harness.query_by_label("Before you start").is_some(), "the notice stays");
+    assert_eq!(harness.query_all_by_label("Add to the app menu").count(), 1, "More options'");
+    assert_eq!(places().state(), civ5vp_core::MenuEntryState::Absent);
+    assert!(!game.store().root().join("app").exists());
+    assert!(
+        game.store()
+            .load()
+            .is_ok_and(|settings| settings.menu_offer_declined && !settings.notice_read)
+    );
+
+    let mut again = harness_over(
+        game.first_launch(&game.locations())
+            .with_menu_entry(places(), running),
+    );
+    again.step();
+    assert!(again.query_by_label("Before you start").is_some());
+    assert!(again.query_by_label("Nah").is_none());
+    assert!(again.query_by_label_contains("To find the installer again later").is_none());
 }
 
 /// The main button is round, and round to the pointer: a click in a corner of the square it
@@ -2679,6 +2797,58 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     assert!(!is_ticked(&mut next, "Base Mod"));
 }
 
+/// The installer need not be open to follow the game: a mod unticked in the game's Mods menu
+/// while the installer was closed - the game started from Steam - is unticked here at the next
+/// start, and one ticked there is ticked here.
+#[test]
+fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_start() {
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    plant_mod(&game, "Solo Mod", SOLO, None);
+    {
+        let (launcher, _, _) = recording_launcher();
+        let mut harness =
+            harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+        enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+        pick_flavor(&mut harness, "Community Patch only");
+        click_install(&mut harness);
+        wait_for_the_install_to_finish(&mut harness);
+        wait_for_label(&mut harness, "Play");
+        harness.get_by_label("Base Mod").click_accesskit();
+        harness.step();
+        wait_for_exact_label(&mut harness, "Play");
+        harness.get_by_label("Play").click_accesskit();
+        harness.step();
+        // The installer is closed here, the game still to be played.
+    }
+
+    // In the game: Base Mod unticked, Solo Mod ticked, saved in place. The Community Patch
+    // stays ticked, as a player leaves it.
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    let text = fs::read_to_string(&database).unwrap();
+    assert!(text.lines().any(|line| line.starts_with(BASE) && line.ends_with(" 1")), "{text}");
+    let unticked: String = text
+        .lines()
+        .map(|line| {
+            let mut fields: Vec<&str> = line.split(' ').collect();
+            if fields.first() == Some(&BASE) {
+                fields[2] = "0";
+            }
+            format!("{}\n", fields.join(" "))
+        })
+        .collect();
+    fs::write(&database, format!("{unticked}{SOLO} 3 1\n")).unwrap();
+
+    let (launcher, _, _) = recording_launcher();
+    let mut next = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    wait_for_label(
+        &mut next,
+        "Your mods follow what you ticked in the game's Mods menu.",
+    );
+    assert!(!is_ticked(&mut next, "Base Mod"));
+    assert!(is_ticked(&mut next, "Solo Mod"));
+}
+
 /// A game started with what is installed, from the quieter button, is the main button's too
 /// while it is on: the main button reads Play, off, in place of what it offered, and offers
 /// that again once the game has closed.
@@ -2791,37 +2961,37 @@ fn an_install_ticks_what_it_installed() {
     );
 }
 
-/// 64-bit is the default where the patch exists, 32-bit is one click, and the choice is
-/// remembered (ADR-0022).
+/// 32-bit is what a new player starts on - the patch is a beta of its own project, never put
+/// in unasked - 64-bit is one click, and the choice is remembered (ADR-0022).
 #[test]
-fn the_64_bit_patch_is_the_default_and_32_bit_is_one_click() {
+fn thirty_two_bit_is_pre_selected_and_the_64_bit_patch_is_one_click() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
     assert!(is_ticked(
         &mut harness,
-        civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
-    ));
-
-    harness
-        .get_by_label(civ5vp_installer::THIRTY_TWO_BIT_CHOICE)
-        .click_accesskit();
-    harness.step();
-    assert!(is_ticked(
-        &mut harness,
         civ5vp_installer::THIRTY_TWO_BIT_CHOICE
     ));
+
+    choose_64_bit(&mut harness);
     assert_eq!(
         remembered_configuration(&game).patch64,
-        civ5vp_core::Patch64Choice::ThirtyTwoBit
+        civ5vp_core::Patch64Choice::newest()
     );
 
     let mut next = harness_over(game.launch(&game.nowhere()));
-    wait_for_label(&mut next, civ5vp_installer::THIRTY_TWO_BIT_CHOICE);
-    assert!(is_ticked(
-        &mut next,
-        civ5vp_installer::THIRTY_TWO_BIT_CHOICE
-    ));
+    wait_for_label(&mut next, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    assert!(is_ticked(&mut next, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE));
+}
+
+/// One click on the card's 64-bit choice, as a player who wants the patch makes it.
+#[track_caller]
+fn choose_64_bit(harness: &mut Harness<'_, InstallerApp>) {
+    harness
+        .get_by_label(civ5vp_installer::SIXTY_FOUR_BIT_CHOICE)
+        .click_accesskit();
+    harness.step();
+    assert!(is_ticked(harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE));
 }
 
 /// A checkout's DLL is compiled here, and the patch runs only a release's own: the page says
@@ -2832,6 +3002,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     wait_for_label(
         &mut harness,
@@ -2861,6 +3032,7 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
     harness
         .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
         .click_accesskit();
@@ -2891,6 +3063,81 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
             || written.contains("EnableVisualAdditions=1"),
         "the click is in the patch's options file: {written}"
     );
+}
+
+/// When the game is closed, the Play animation is played in reverse: the tracery runs back
+/// from where all of it stood - not from however long the game was on - at the speed it was
+/// drawn, down to nothing. `CIV5VP_TRACERY_FRAMES=<folder>` writes a picture every quarter
+/// second of it.
+#[test]
+fn the_play_animation_runs_back_when_the_game_closes() {
+    use civ5vp_installer::deco::tracery_stands;
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let (launcher, _, running) = recording_launcher();
+    // The game already on as the installer opens: its tracery is drawn from the first look.
+    running.store(true, Ordering::SeqCst);
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()).with_game_launcher(launcher),
+        );
+    // Twenty seconds of it on: drawn whole long before.
+    for _ in 0..1200 {
+        harness.step();
+    }
+    let on_for = tracery_stands(&harness.ctx).expect("the tracery is on with the game");
+    assert!(on_for > 15.0, "{on_for}");
+
+    running.store(false, Ordering::SeqCst);
+    // The launcher is looked at every two seconds.
+    std::thread::sleep(Duration::from_millis(2100));
+    let frames = std::env::var_os("CIV5VP_TRACERY_FRAMES").map(PathBuf::from);
+    if let Some(folder) = &frames {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let mut stood: Vec<f32> = Vec::new();
+    for frame in 0..1200 {
+        harness.step();
+        let Some(stands) = tracery_stands(&harness.ctx) else {
+            if stood.is_empty() {
+                continue;
+            }
+            break;
+        };
+        if stands >= on_for {
+            // Not yet seen closed.
+            continue;
+        }
+        if let Some(folder) = &frames
+            && stood.len().is_multiple_of(15)
+        {
+            let picture = harness.render().unwrap();
+            picture
+                .save(folder.join(format!("back-{frame:04}-{stands:.2}s.png")))
+                .unwrap();
+        }
+        stood.push(stands);
+    }
+    let first = *stood.first().expect("the tracery runs back once the game is closed");
+    assert!(
+        first < 10.0,
+        "it runs back from where all of it stood, not from {on_for} s: {first}"
+    );
+    assert!(first > 1.5, "all of it was drawn: {first}");
+    assert!(
+        stood.windows(2).all(|pair| pair[1] < pair[0]),
+        "back, frame by frame: {stood:?}"
+    );
+    // At the speed it was drawn: a sixtieth of a second a frame.
+    let frames_taken = stood.len() as f32;
+    assert!(
+        (frames_taken / 60.0 - first).abs() < 0.2,
+        "{frames_taken} frames for {first} s"
+    );
+    assert!(tracery_stands(&harness.ctx).is_none(), "and then it is gone");
 }
 
 /// A click's control stays on its pixel while what the click changed glides into place above it
@@ -3040,6 +3287,12 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
             .query_by_label_contains("The patch runs the game logic and draws the map")
             .is_some(),
         "the tooltip shows on the first frame of the hover"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("It is a beta, made by separate developers")
+            .is_some(),
+        "and says what a player choosing the patch must know"
     );
     harness.run();
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);

@@ -1,4 +1,4 @@
-# The 64-bit patch is the default where it exists
+# The 64-bit patch is offered where it exists
 
 The Vox Populi 64-bit patch ("VP64", `artemigkh/Community-Patch-DLL`, `64bit/`) runs the
 Community Patch's game DLL that Vox Populi ships, and the parts of the world renderer that grow with a game, in a separate
@@ -8,17 +8,30 @@ out of memory, and AI turns are faster. Saves are the same either way.
 
 The patch ships as an Inno Setup installer per release - an add-on to an installed Vox Populi
 Release, made for that Release's own DLL - and its notes say to run it again after every Vox
-Populi install. The owner wants every feature of that installer in this one, with 64-bit and all
-of the patch's releases as the default, and 32-bit kept (2026-11-29): nearly every download
-from now on will want it.
+Populi install. The owner wants every feature of that installer in this one, with all of the
+patch's releases, and 32-bit kept (2026-11-29).
+
+64-bit was the pre-selected choice for a day. Then the patch was offered to Vox Populi
+(LoneGazebo/Community-Patch-DLL#13708) and its collaborators did not take it as it stood: no one
+has checked it, no one yet answers for it, and its own developer keeps it opt-in as a hedge
+against a serious bug. It is a beta (0.1b5, three hotfixes in three days), tested on NVIDIA
+cards, hardly in multiplayer. An installer that put it in unasked would decide for Vox Populi
+what Vox Populi has not decided, and send the beta's problems to Vox Populi's tracker. So the
+owner made 32-bit the pre-selected choice (2026-11-30), until the patch leaves beta or Vox
+Populi takes it in.
 
 ## The decision
 
 **The patch is part of the Install Configuration.** `Patch64Choice`: 32-bit, or the 64-bit patch
 - the newest made for the Version installed, or one named. The default, for a new player and for
-a settings file older than the choice, is the newest patch. The page's card offers it beside
-"Through the Mods menu" and "As a modpack" as a second pair of choices, **64-bit** and **32-bit**;
-which release goes in is under More options.
+a settings file older than the choice, is 32-bit: the patch goes in only where a player chose it.
+The page's card offers it beside "Through the Mods menu" and "As a modpack" as a second pair of
+choices, **32-bit** and **64-bit**, one click apart, 32-bit on the left as the one pre-selected; which release goes in is under More options.
+
+**The choice says what the patch is.** The 64-bit choice's tooltip ends with three sentences: it
+is a beta, made by its own developers and not part of Vox Populi; multiplayer is hardly tested;
+its problems are reported to the patch (`PATCH64_ISSUES_PAGE`, its own project's tracker), not to
+Vox Populi. A patch that failed at a start has that link beside its reports.
 
 **Where there is no patch, it installs 32-bit and says why.** The proxy hands the game to the one
 DLL it was built against and to no other, so the patch is offered only for a Release the patch
@@ -112,8 +125,8 @@ Version is `NewerPatch64`: the button reads "Update the 64-bit patch".
   only by the switch and the options: `config.ini` (its `[DisableSystems]` keys of the patch,
   nothing else), `VP64Options.ini`, `vp64-config-side.ini` and `vp64-options-side.ini`.
 - A Version with no patch yet - a Vox Populi Release out before the patch for it - installs
-  32-bit until the patch's developers publish one; the page says so, and the default follows on
-  its own.
+  32-bit until the patch's developers publish one; the page says so, and a player's 64-bit
+  choice follows on its own.
 - An update of the game's EXE that the patch does not know refuses 64-bit until a patch release
   knows it; 32-bit installs meanwhile.
 - Not carried over from the patch's installer: Vox Populi 5.4.8's own Lua crash fixes (5.5 has

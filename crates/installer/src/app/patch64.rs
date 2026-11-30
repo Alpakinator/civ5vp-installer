@@ -19,6 +19,8 @@ use crate::{deco, theme};
 pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
+/// The link beside a failed patch's reports: they go to the patch's developers.
+pub const PATCH64_REPORT_LINK: &str = "Report it to the patch's developers";
 
 /// Where the lookup of the patch's releases is.
 pub(super) enum Patch64Releases {
@@ -125,6 +127,21 @@ impl InstallerApp {
                 Patch64Offer::NotOffered(reason) => reason.clone(),
                 _ => String::new(),
             };
+            // 32-bit first: it is the one a new player starts on, and the leftmost of a
+            // row is its default (owner, 2026-11-30).
+            deco::emblem_choice(
+                ui,
+                &mut shown,
+                false,
+                THIRTY_TWO_BIT_CHOICE,
+                deco::ChoiceIcon::CommunityPatchInstaller,
+            )
+            .tip(
+                "Vox Populi as it ships: the game logic runs inside the 32-bit program of \
+                 Civilization V, as it always has, with the 4 GB of memory that gives. Saves load either \
+                 way.",
+            );
+            ui.add_space(6.0);
             ui.add_enabled_ui(!not_offered, |ui| {
                 deco::emblem_choice(
                     ui,
@@ -138,29 +155,20 @@ impl InstallerApp {
                 } else {
                     // From the patch's own README (64bit/README.md, "Mission Statement"): what it
                     // fixes, how much faster, and - the point beyond either - that the world is
-                    // now drawn by code that can change, which its options already use.
-                    "The patch runs the game logic and draws the map in its own 64-bit program \
+                    // now drawn by code that can change, which its options already use. Then
+                    // what a player choosing it must know (owner, 2026-11-30): it is a beta, it
+                    // is not Vox Populi's, and its problems are not Vox Populi's to answer.
+                    "The patch runs the game logic and draws the map in a separate 64-bit program \
                      beside Civilization V. Long games no longer crash out of memory, and turns \
-                     are 35-55% faster. Since the map is drawn by the patch's own code, its art \
+                     are 35-55% faster. Since the map is drawn by the code of the patch, its art \
                      is no longer stuck in the 2010 engine: old bugs like grey tiles are fixed, \
                      and the world can be redrawn and improved - the first such changes are in \
-                     options."
+                     options.\n\nIt is a beta, made by separate developers and not part of Vox \
+                     Populi. Multiplayer is hardly tested. Report its problems to the patch, not \
+                     to Vox Populi."
                         .to_owned()
                 });
             });
-            ui.add_space(6.0);
-            deco::emblem_choice(
-                ui,
-                &mut shown,
-                false,
-                THIRTY_TWO_BIT_CHOICE,
-                deco::ChoiceIcon::CommunityPatchInstaller,
-            )
-            .tip(
-                "Vox Populi as it ships: the game logic runs inside Civilization V's own 32-bit \
-                 program, as it always has, with the 4 GB of memory that gives. Saves load either \
-                 way.",
-            );
         });
         // What either is, is said by its tooltip (owner, 2026-11-30): the card holds only why
         // the choice is not the player's, when it is not.
@@ -286,6 +294,12 @@ impl InstallerApp {
                 {
                     crate::reveal::folder(&reports);
                 }
+            }
+            if matches!(status, Patch64Status::Failed { .. }) {
+                ui.hyperlink_to(
+                    egui::RichText::new(PATCH64_REPORT_LINK).small(),
+                    civ5vp_core::PATCH64_ISSUES_PAGE,
+                );
             }
         });
     }

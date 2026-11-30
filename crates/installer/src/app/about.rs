@@ -19,6 +19,8 @@ pub const NOTICE_CAPTION: &str = "Before you start";
 /// The owner's wording (2026-11-30): the notice is short and should not be solemn - in words
 /// a player with little English knows ("shoo shoo" was the first idea).
 pub const NOTICE_OK: &str = "OK, now go away";
+/// The no to the notice's offer of a place in the app menu: the owner's word (2026-11-30).
+pub const NOTICE_MENU_NO: &str = "Nah";
 pub const ABOUT_CAPTION: &str = "About and licences";
 pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
@@ -27,23 +29,24 @@ pub const BUILD_TOOLS_DECLINE: &str = "Not now";
 /// The first-run notice, a paragraph a line.
 const NOTICE: [&str; 3] = [
     "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K, and \
-     Vox Populi and the 64-bit patch are their own authors' work.",
+     Vox Populi and the 64-bit patch are the work of their authors.",
     "It changes your Civilization V: files in the game folder and in its Documents folder, \
      and on Linux the game's launch options in Steam if you set up Proton. Uninstall removes \
      what it installed, and Undo removes the Proton setup.",
     "It is free software under the Apache-2.0 licence and comes as it is, without warranty. \
-     What it installs has licences of its own: see About and licences at the foot of the page.",
+     What it installs has separate licences: see About and licences at the foot of the page.",
 ];
 
 /// The offer of a Menu Entry under the notice, where there is a menu to add to.
-const NOTICE_MENU: &str = "You will open this each time you play, so it is worth a place where \
-     you can find it:";
+/// An offer, said as one: what the button is for, and nothing about what the player will or
+/// should do (owner, 2026-11-30: the first wording pressed itself on the player).
+const NOTICE_MENU: &str = "To find the installer again later:";
 
 /// What is asked before the first download of build tools.
 const BUILD_TOOLS_QUESTION: &str = "This install compiles, and the first compile downloads \
      build tools: the LLVM compiler, and Microsoft's Windows SDK and Visual C++ headers and \
-     libraries. Microsoft's files come under Microsoft's own licence terms, which downloading \
-     them accepts. They are kept in the installer's own folder and used only to compile.";
+     libraries. Microsoft's files come under the licence terms of Microsoft, which downloading \
+     them accepts. They are kept in the folder of the installer and used only to compile.";
 
 /// The libraries' licences (`scripts/third-party-licenses.py`): a first line recording the
 /// Cargo.lock they were written for, then the text shown.
@@ -63,6 +66,9 @@ pub(super) struct Notices {
     pub read: bool,
     /// The build tools' download was agreed to (`Settings::build_tools_agreed`).
     pub build_tools_agreed: bool,
+    /// The notice's offer of a place in the app menu was turned down
+    /// (`Settings::menu_offer_declined`).
+    pub menu_offer_declined: bool,
     /// The question about the build tools is on the card, waiting for an answer.
     pub asking_about_build_tools: bool,
     about_open: bool,
@@ -74,6 +80,7 @@ impl Notices {
         Self {
             read: startup.notice_read,
             build_tools_agreed: startup.build_tools_agreed,
+            menu_offer_declined: startup.menu_offer_declined,
             ..Self::default()
         }
     }
@@ -102,16 +109,21 @@ impl InstallerApp {
             let ok = deco::button(ui, true, egui::Button::new(NOTICE_OK)).clicked();
             // It is opened every time the player plays: offered a place in the menu here,
             // where a new player reads, as well as under More options.
-            if self.menu_entry_is_on_offer() {
+            // "Nah" puts the offer away for good and adds nothing; the button under More
+            // options stays for a change of mind.
+            let mut declined = false;
+            if self.menu_entry_is_on_offer() && !self.notices.menu_offer_declined {
                 ui.add_space(6.0);
                 ui.label(NOTICE_MENU);
                 ui.add_space(2.0);
-                self.menu_entry_row(ui);
+                declined = self.menu_entry_row(ui, true);
             }
-            ok
+            (ok, declined)
         });
-        if ok {
-            self.notices.read = true;
+        let (ok, declined) = ok;
+        if ok || declined {
+            self.notices.read |= ok;
+            self.notices.menu_offer_declined |= declined;
             self.remember();
         }
         true
@@ -202,7 +214,7 @@ impl InstallerApp {
             for line in [
                 "The page's typeface, Populi, after Jost - SIL Open Font License 1.1.",
                 "msimg32.dll for Proton, with its source - part of the installer, Apache-2.0.",
-                "The Rust libraries it is built from - each under its own licence, below:",
+                "The Rust libraries it is built from - the licence of each is below:",
             ] {
                 ui.label(small(line));
             }

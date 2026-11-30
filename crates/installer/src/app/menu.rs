@@ -49,24 +49,36 @@ impl InstallerApp {
     }
 
     /// The Menu Entry's line: the button for how it stands, and what the last one said.
-    /// Nothing where there is no menu to add to.
-    pub(super) fn menu_entry_row(&mut self, ui: &mut egui::Ui) {
+    /// Nothing where there is no menu to add to. With `with_no`, the first-run notice's, a
+    /// "Nah" stands beside the button that adds it; returns whether that was pressed.
+    pub(super) fn menu_entry_row(&mut self, ui: &mut egui::Ui, with_no: bool) -> bool {
         let Some(menu) = &self.menu else {
-            return;
+            return false;
         };
         let name = menu.places.menu_name();
         let state = menu.places.state();
         let mut pressed = false;
+        let mut declined = false;
         ui.horizontal_wrapped(|ui| match state {
             MenuEntryState::Absent => {
                 pressed = deco::button(ui, true, egui::Button::new(add_caption(name)))
                     .tip(format!(
-                        "Keeps a copy of the installer in its own folder and puts it in your \
+                        "Keeps a copy of the installer in the data folder of the installer and puts it in your \
                          {name}, with its icon. After that you can delete the file you \
                          downloaded - but first open the installer from the {name} once, to \
                          check that it works."
                     ))
                     .clicked();
+                if with_no {
+                    declined =
+                        deco::button(ui, true, egui::Button::new(super::about::NOTICE_MENU_NO))
+                            .tip(format!(
+                                "Adds nothing and stops asking. If you change your mind, \
+                                 \"{}\" is under More options.",
+                                add_caption(name)
+                            ))
+                            .clicked();
+                }
             }
             MenuEntryState::Present => {
                 ui.label(
@@ -99,6 +111,7 @@ impl InstallerApp {
                 theme::LAUREL
             }));
         }
+        declined
     }
 
     fn menu_entry_pressed(&mut self, state: MenuEntryState) {

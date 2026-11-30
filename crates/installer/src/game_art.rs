@@ -40,6 +40,10 @@ pub struct GameArt {
     /// This release's wonder ([`RELEASE_WONDER`]), cut to the square the main button's face
     /// shows a circle of.
     pub wonder: Option<egui::ColorImage>,
+    /// The Freedom ideology's torch, the art of `[ICON_IDEOLOGY_FREEDOM]`, lifted off its disc
+    /// ([`torch`]): the mark the Civilopedia's Forum button carries, and the CivFanatics link's
+    /// here.
+    pub torch: Option<egui::ColorImage>,
 }
 
 /// A wonder's painting, the one the game's Wonder Completed popup shows: the texture's name
@@ -135,9 +139,23 @@ impl GameArt {
             }
             found
         };
+        // The three ideology icons, Brave New World's, which share their disc.
+        let ideology = |name: &str| {
+            LAYERS
+                .iter()
+                .find_map(|archive| picture(&dx9.join(archive), name).ok())
+        };
+        let torch = ideology("ideology_freedom_80.dds")
+            .zip(ideology("ideology_order_80.dds"))
+            .zip(ideology("ideology_autocracy_80.dds"))
+            .and_then(|((freedom, order), autocracy)| torch(&freedom, &order, &autocracy));
+        if torch.is_none() {
+            crate::log_detail("Game art: no torch in the game's ideology icons.");
+        }
         Self {
             backdrop: backdrop.ok(),
             fans,
+            torch,
             icon_frame: sized("IconFrame64.dds", 64),
             bare_disc: sized("45x45BaseFrame.dds", 45),
             round_check: LAYERS
@@ -179,6 +197,133 @@ fn square(image: &egui::ColorImage, focus: f32) -> Option<egui::ColorImage> {
         })
         .collect();
     Some(egui::ColorImage::new([side, side], pixels))
+}
+
+/// The Freedom icon's torch without the disc it lies on, as the Civilopedia traces it for its
+/// Forum button (`tools/link_buttons.py`): a white picture, opaque where the torch is and lighter
+/// on the faces the light falls on, cut to the torch's own box. The three ideology icons share
+/// their disc, so where Order's and Autocracy's agree, that is the bare disc; under their hammer
+/// and sword it is filled in from around them. The torch is lighter than the disc in some
+/// channel everywhere, its shadow nowhere; of what stands out, only the largest shape is the
+/// torch. `None` when the icons differ in size, or show nothing like one.
+fn torch(
+    freedom: &egui::ColorImage,
+    order: &egui::ColorImage,
+    autocracy: &egui::ColorImage,
+) -> Option<egui::ColorImage> {
+    let [side, height] = freedom.size;
+    if side != height || side < 16 || order.size != freedom.size || autocracy.size != freedom.size
+    {
+        return None;
+    }
+    let count = side * side;
+    let rgb = |colour: egui::Color32| {
+        [
+            f32::from(colour.r()),
+            f32::from(colour.g()),
+            f32::from(colour.b()),
+        ]
+    };
+    let around = |i: usize| {
+        let (y, x) = (i / side, i % side);
+        [
+            (x > 0).then(|| i - 1),
+            (x + 1 < side).then(|| i + 1),
+            (y > 0).then(|| i - side),
+            (y + 1 < side).then(|| i + side),
+        ]
+        .into_iter()
+        .flatten()
+    };
+    let mut disc: Vec<Option<[f32; 3]>> = (0..count)
+        .map(|i| {
+            let (one, two) = (rgb(order.pixels[i]), rgb(autocracy.pixels[i]));
+            let apart = (0..3).map(|c| (one[c] - two[c]).abs()).fold(0.0, f32::max);
+            (apart <= 24.0).then(|| [0, 1, 2].map(|c| f32::midpoint(one[c], two[c])))
+        })
+        .collect();
+    while disc.iter().any(Option::is_none) {
+        let mut filled = disc.clone();
+        let mut progress = false;
+        for i in (0..count).filter(|i| disc[*i].is_none()) {
+            let known: Vec<[f32; 3]> = around(i).filter_map(|j| disc[j]).collect();
+            if !known.is_empty() {
+                let n = known.len() as f32;
+                filled[i] = Some([0, 1, 2].map(|c| known.iter().map(|k| k[c]).sum::<f32>() / n));
+                progress = true;
+            }
+        }
+        if !progress {
+            return None;
+        }
+        disc = filled;
+    }
+    let contrast: Vec<f32> = (0..count)
+        .map(|i| {
+            let (own, bare) = (rgb(freedom.pixels[i]), disc[i].unwrap_or_default());
+            let above = (0..3).map(|c| own[c] - bare[c]).fold(f32::MIN, f32::max);
+            (2.0 * above).clamp(0.0, 255.0)
+        })
+        .collect();
+    // The largest connected shape that stands out: the torch, without the disc's stray glints.
+    const FLOOR: f32 = 40.0;
+    let mut seen = vec![false; count];
+    let mut best: Vec<usize> = Vec::new();
+    for start in 0..count {
+        if seen[start] || contrast[start] < FLOOR {
+            continue;
+        }
+        seen[start] = true;
+        let (mut shape, mut stack) = (vec![start], vec![start]);
+        while let Some(i) = stack.pop() {
+            for j in around(i) {
+                if !seen[j] && contrast[j] >= FLOOR {
+                    seen[j] = true;
+                    shape.push(j);
+                    stack.push(j);
+                }
+            }
+        }
+        if shape.len() > best.len() {
+            best = shape;
+        }
+    }
+    if best.len() < side {
+        return None;
+    }
+    // With its faint edge, so the outline is its true one.
+    let mut near = vec![false; count];
+    for &i in &best {
+        let (y, x) = (i / side, i % side);
+        for (ny, nx) in (y.saturating_sub(1)..=(y + 1).min(side - 1))
+            .flat_map(|ny| (x.saturating_sub(1)..=(x + 1).min(side - 1)).map(move |nx| (ny, nx)))
+        {
+            near[ny * side + nx] = true;
+        }
+    }
+    let (xs, ys) = (
+        best.iter().map(|i| i % side),
+        best.iter().map(|i| i / side),
+    );
+    let (left, right) = (xs.clone().min()?.saturating_sub(1), (xs.max()? + 2).min(side));
+    let (top, bottom) = (ys.clone().min()?.saturating_sub(1), (ys.max()? + 2).min(side));
+    let pixels = (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| y * side + x))
+        .map(|i| {
+            if !near[i] {
+                return egui::Color32::TRANSPARENT;
+            }
+            // Opaque from three tenths of the way up, the Civilopedia's silhouette level; the
+            // lit faces, where the icon itself is light, in the full tone and the rest shaded.
+            let alpha = ((contrast[i] / 255.0 - 0.2) / 0.2).clamp(0.0, 1.0);
+            let [r, g, b] = rgb(freedom.pixels[i]);
+            let light = (0.3 * r + 0.59 * g + 0.11 * b) / 255.0;
+            let tone = 0.72 + 0.28 * ((light - 0.5) / 0.25).clamp(0.0, 1.0);
+            let grey = (255.0 * tone).round() as u8;
+            egui::Color32::from_rgba_unmultiplied(grey, grey, grey, (255.0 * alpha).round() as u8)
+        })
+        .collect();
+    Some(egui::ColorImage::new([right - left, bottom - top], pixels))
 }
 
 /// The round check from one archive, as the Civilopedia cuts it (`civ5_theme_art.py`): each

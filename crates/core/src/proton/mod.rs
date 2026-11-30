@@ -102,7 +102,7 @@ impl ProtonSetupError {
                                so it cannot change the game's launch options."
                 .into(),
             Self::SteamRunning => {
-                "Close Steam first: it keeps its own copy of the launch options and would write \
+                "Close Steam first: it keeps a copy of the launch options and would write \
                  it back over the new ones when it closes."
                     .into()
             }

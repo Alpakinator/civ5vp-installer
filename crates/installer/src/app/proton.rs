@@ -77,14 +77,14 @@ impl InstallerApp {
         // The same squeeze either way; what it costs differs (ADR-0024, the measurements).
         let squeeze = if self.patch64.is_sixty_four_bit() {
             "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
-             Proton's default, Wine's own Linux side and the graphics driver live in those \
+             Proton's default, the Linux side of Wine and the graphics driver live in those \
              4 GB too, and take about 1 GB of them from the game. That is still a problem \
              with the 64-bit patch: it moves the game's data out of the 4 GB, but the game's \
              window and graphics stay in them, short of memory and slower for it. Setting up \
              Proton changes two things:"
         } else {
             "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
-             Proton's default, Wine's own Linux side and the graphics driver live in those \
+             Proton's default, the Linux side of Wine and the graphics driver live in those \
              4 GB too, and take about 1 GB of them from the game - memory a long Vox Populi \
              game runs out of. Setting up Proton changes two things:"
         };
@@ -127,7 +127,7 @@ impl InstallerApp {
                 "With 64-bit memory the game crashes at startup: its memory reaches the very top \
                  of the 4 GB, where a pointer wraps around. This 2.5 KB file reserves that top \
                  64 KB and passes the one drawing function the game takes from Windows' \
-                 msimg32.dll on to Wine's own. Its source is in the installer's repository.",
+                 msimg32.dll on to the one of Wine. Its source is in the installer's repository.",
             )
             .small(),
         );
@@ -193,7 +193,7 @@ impl InstallerApp {
             }
             if self.proton.steam_running
                 && deco::button(ui, true, egui::Button::new(CLOSE_STEAM))
-                    .tip("Asks Steam to close, as its own Exit does. Start it again afterwards.")
+                    .tip("Asks Steam to close, as the Exit of Steam does. Start it again afterwards.")
                     .clicked()
             {
                 (self.launcher.close_steam)();

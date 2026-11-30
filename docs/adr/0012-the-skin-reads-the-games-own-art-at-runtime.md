@@ -39,3 +39,13 @@ with the painting on it tells the player the game folder was found.
 
 A release changes one constant. Nothing of the painting is in the repository or the binary;
 screenshots in the repository show it as they show the menu painting.
+
+## Addition (the link cards)
+
+The CivFanatics link carries the torch of the Civilopedia's Forum button, the Freedom ideology's
+icon. The Civilopedia traces it when the site is built, so that nothing traced from the game is
+tracked; here it is lifted off its disc at runtime, by the same rule - where the Order and
+Autocracy icons agree is the bare disc, and what of the Freedom icon stands above it, in its
+largest shape, is the torch (`game_art::torch`). Three more textures read, none shipped. Without
+them the link's emblem carries the letters "CF". GitHub's and Discord's marks are not the
+game's: they are in the binary, from the two brand kits, as the Civilopedia has them.

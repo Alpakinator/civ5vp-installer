@@ -46,8 +46,8 @@ impl SettingsError {
     /// The sentence shown in the UI.
     pub fn user_message(&self) -> String {
         match self {
-            Self::NoAppDataLocation { .. } => "Could not work out where to keep the installer's \
-                 own files. Your settings will not be remembered between runs."
+            Self::NoAppDataLocation { .. } => "Could not work out where to keep the files of \
+                 the installer. Your settings will not be remembered between runs."
                 .to_owned(),
             Self::Io { path, .. } => format!(
                 "Could not use {}, so your settings will not be remembered. Check that the \
@@ -245,6 +245,9 @@ pub struct Settings {
     /// The player has agreed to the build tools' download (Microsoft's files come under
     /// Microsoft's terms). Asked once, before the first install that compiles.
     pub build_tools_agreed: bool,
+    /// The player said no to the first-run notice's offer of a place in the app menu
+    /// (ADR-0026): the notice stops offering it. The button under More options stays.
+    pub menu_offer_declined: bool,
 }
 
 impl Settings {
@@ -271,6 +274,9 @@ impl Settings {
         }
         if self.build_tools_agreed {
             write_line(&mut text, "build-tools-agreed", on_off(true));
+        }
+        if self.menu_offer_declined {
+            write_line(&mut text, "menu-offer-declined", on_off(true));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -353,6 +359,7 @@ impl Settings {
             }),
             notice_read: values.get("notice-read") == Some("on"),
             build_tools_agreed: values.get("build-tools-agreed") == Some("on"),
+            menu_offer_declined: values.get("menu-offer-declined") == Some("on"),
         }
     }
 }
@@ -394,6 +401,8 @@ pub struct Startup {
     pub notice_read: bool,
     /// See [`Settings::build_tools_agreed`].
     pub build_tools_agreed: bool,
+    /// See [`Settings::menu_offer_declined`].
+    pub menu_offer_declined: bool,
 }
 
 impl Startup {
@@ -428,6 +437,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     let dev_checkout = settings.dev_checkout.clone();
     let launch_picks = settings.launch_picks.clone();
     let (notice_read, build_tools_agreed) = (settings.notice_read, settings.build_tools_agreed);
+    let menu_offer_declined = settings.menu_offer_declined;
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -448,6 +458,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     launch_picks: launch_picks.clone(),
                     notice_read,
                     build_tools_agreed,
+                    menu_offer_declined,
                 };
             }
             Err(rejected) => {
@@ -471,6 +482,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             launch_picks: launch_picks.clone(),
             notice_read,
             build_tools_agreed,
+            menu_offer_declined,
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -485,6 +497,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             launch_picks: launch_picks.clone(),
             notice_read,
             build_tools_agreed,
+            menu_offer_declined,
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -502,6 +515,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             launch_picks: launch_picks.clone(),
             notice_read,
             build_tools_agreed,
+            menu_offer_declined,
         },
     }
 }
@@ -621,8 +635,8 @@ fn read_configuration(values: &Values) -> Option<InstallConfiguration> {
     } else {
         DllSource::ShippedWhenCurrent
     };
-    // Absent means the newest 64-bit patch: the default for every player (ADR-0022), and a
-    // settings file from before the choice existed is a player who has not made it. What
+    // Absent means 32-bit: a settings file from before the choice existed is a player who has
+    // not made it, and the patch goes in only where it was chosen (ADR-0022). What
     // is *installed* is not read from here - a Deployment's record says that, and a record
     // without the line was a 32-bit install (`deployed.rs`).
     let patch64 = values
@@ -726,6 +740,7 @@ const KNOWN_KEYS: &[&str] = &[
     "launch-picks",
     "notice-read",
     "build-tools-agreed",
+    "menu-offer-declined",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be

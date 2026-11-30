@@ -64,7 +64,7 @@ A single-file executable - **Civ 5 VP Installer** - for Windows and Linux, style
 42. As a player who knows a phone better than a PC, I want one page with one obvious button - Install, Update, Apply changes or Play, whichever my game needs - and my own mods in one list, so that I never have to work out which part of the window does what (ADR-0020).
 43. As a modpack maker, I want "As a modpack" on the first screen and the built pack's folder a click away, so that I can build a pack and zip it for others without hunting through options (ADR-0020).
 44. As a player, I want what I tick or untick in the game's own Mods menu to be ticked or unticked in the installer too, while a cleared cache or the game's own rescans never erase my selection there, so that the installer is the safe copy of my mods (ADR-0021).
-45. As a player, I want Vox Populi installed with the 64-bit patch by default, the newest for my version, so that long games stop crashing out of memory and AI turns are faster without a second installer to run after every update (ADR-0022).
+45. As a player, I want the 64-bit patch one click away on the card, the newest for my version, and never put in unasked while it is a beta, so that long games stop crashing out of memory and AI turns are faster without a second installer to run after every update (ADR-0022).
 46. As a player, I want 32-bit to stay one click away, and the page to say plainly why a version or a choice cannot have the 64-bit patch, so that I am never left with a broken game or a silent downgrade (ADR-0022).
 47. As a player, I want the 64-bit patch's own options on the page, read from and written to its options file, so that I can change them without editing an ini file (ADR-0022).
 

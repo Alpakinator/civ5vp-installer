@@ -48,6 +48,9 @@ struct Art {
     check: Option<[egui::TextureHandle; 8]>,
     /// This release's wonder, a square: the main button's face shows the circle in it.
     wonder: Option<egui::TextureHandle>,
+    /// The Freedom ideology's torch, the CivFanatics link's mark: its pixels, from which it is
+    /// drawn at each size it is shown ([`LinkMark::sized`]).
+    torch: Option<Arc<egui::ColorImage>>,
 }
 
 fn art_id() -> egui::Id {
@@ -88,6 +91,7 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
     let wonder = art
         .wonder
         .map(|picture| ctx.load_texture("wonder", picture, small));
+    let torch = art.torch.map(Arc::new);
     ctx.data_mut(|data| {
         data.insert_temp(
             art_id(),
@@ -97,6 +101,7 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
                 emblem,
                 check,
                 wonder,
+                torch,
             },
         );
     });
@@ -1344,9 +1349,9 @@ struct PlaqueDrawn {
     lit: f32,
     /// Whether it can be pressed.
     enabled: bool,
-    /// The place kept between its face and its label for the tracery inside it, and what of
-    /// it the label takes; nothing while it is out of sight.
-    within: Option<(egui::layers::ShapeIdx, RayBlock)>,
+    /// The place kept over its face and its label for the tracery inside it, which runs in
+    /// to its very middle, over the label; nothing while it is out of sight.
+    within: Option<egui::layers::ShapeIdx>,
 }
 
 fn plaque_id() -> egui::Id {
@@ -1459,24 +1464,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         centre.y - galley.size().y / 2.0 + if pressed { 1.0 } else { 0.0 },
     )
     .round_to_pixels(ppp);
-    // Between the face and the label: the tracery's place inside the medallion, which stops
-    // at the label's lines.
     ui.painter().extend(shapes);
-    let within = ui.painter().add(Shape::Noop);
-    let label = galley
-        .rows
-        .iter()
-        .map(|row| {
-            RayBlock::rect(
-                row.rect()
-                    .translate(at.to_vec2())
-                    .expand2(PLAQUE_LABEL_ROOM),
-            )
-        })
-        .reduce(RayBlock::with)
-        .unwrap_or_else(|| RayBlock::rect(Rect::from_center_size(centre, vec2(2.0, 2.0))));
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(plaque_id(), drawn(Some((within, label)))));
     // Over a painting, which may be as light as the label, the drop is a black shadow down
     // and to the right, three pixels deep, and a thin black edge on the other sides.
     let drops: &[egui::Vec2] = if wonder.is_some() {
@@ -1499,6 +1487,12 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
             .add(Shape::galley(at + by, Arc::clone(&drop), Color32::BLACK));
     }
     ui.painter().add(Shape::galley(at, galley, colour));
+    // Over the label: the tracery's place inside the medallion. It runs in to the very
+    // middle and covers the word (owner, 2026-11-30): while the game is on the button is not
+    // one to press, and the lines over it say so.
+    let within = ui.painter().add(Shape::Noop);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(plaque_id(), drawn(Some(within))));
     medal_tracery(ui, centre);
     response
 }
@@ -1547,9 +1541,6 @@ fn painted_disc(
     Shape::mesh(mesh)
 }
 
-/// The room the tracery inside the medallion leaves round each line of its label.
-const PLAQUE_LABEL_ROOM: egui::Vec2 = vec2(9.0, 2.0);
-
 /// The two frames: each one's outer radius, and how far it is turned - the outer one
 /// anticlockwise by `turn`, the inner one as far the other way.
 fn medal_frames(turn: f32) -> [(f32, f32); 2] {
@@ -1558,16 +1549,13 @@ fn medal_frames(turn: f32) -> [(f32, f32); 2] {
 
 /// How far the medallion's frames have turned into line with the rays: 0 at rest, 1 in line.
 /// When the game is started they turn - from rest, gathering speed, to a dead stop as the
-/// pieces they carry fit into each other - and they turn back as the tracery fades.
+/// pieces they carry fit into each other - and when it is closed they turn back the same way
+/// in reverse, last of all, once the tracery has run back into them.
 fn medal_aligned(ctx: &egui::Context) -> f32 {
-    let Some((elapsed, shown, _)) = tracery_now(ctx) else {
+    let Some((elapsed, _, _)) = tracery_now(ctx) else {
         return 0.0;
     };
-    let share = if elapsed.is_finite() {
-        (elapsed / MEDAL_TURN_TIME).clamp(0.0, 1.0)
-    } else {
-        shown.clamp(0.0, 1.0)
-    };
+    let share = (elapsed / MEDAL_TURN_TIME).clamp(0.0, 1.0);
     share * share * (1.5 - 0.5 * share * share)
 }
 
@@ -2193,36 +2181,37 @@ impl RayField {
             .map(|(leaves, clear)| clear - leaves)
             .fold(0.0, f32::max);
         let inside_from = longest / TRACERY_EDGE_SPEED + TRACERY_PAUSE;
+        // No later than this is all of it drawn: the frames' turn, the edges, and the longest
+        // way out with room for its last chevron. Only for a tracery never seen whole.
+        let whole_by = MEDAL_TURN_TIME
+            + inside_from
+            + (bounds.size().length() + TRACERY_LAST_CHEVRON) / TRACERY_SPEED;
         ui.ctx().data_mut(|data| {
-            data.get_temp_mut_or_default::<Tracery>(tracery_id()).inside_from = inside_from;
+            let tracery = data.get_temp_mut_or_default::<Tracery>(tracery_id());
+            tracery.inside_from = inside_from;
+            tracery.whole_by = whole_by;
         });
-        if let Some((elapsed, shown, _)) = tracery_now(ui.ctx()) {
+        if let Some((since_on, shown, _)) = tracery_now(ui.ctx()) {
             // Once the medallion's frames have turned into line and their pieces have met.
-            let elapsed = elapsed - MEDAL_TURN_TIME;
+            let elapsed = since_on - MEDAL_TURN_TIME;
             let (lines, drawn) =
                 ray_tracery(origin, &rays, elapsed, shown, inside_from, TraceryWay::Outward);
             painter.set(self.1, Shape::Vec(lines));
             // Inside the medallion the same lines, on the same rays, back from its edge to its
-            // label.
+            // very middle, over its label.
             let mut drawn_within = true;
-            if let Some((slot, label)) = within {
+            if let Some(slot) = within {
                 let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
                 let inward: Vec<RayDrawn> = rays
                     .iter()
                     .map(|ray| {
-                        let last = ray.edges.len().saturating_sub(1).max(1) as f32;
-                        // From the face's edge, inside the two frames, in to the label.
+                        // From the face's edge, inside the two frames, in to the middle.
                         let face = medal_face();
                         RayDrawn {
                             from: ray.from,
                             to: ray.to,
                             leaves: vec![face; ray.leaves.len()],
-                            edges: (0..ray.leaves.len())
-                                .map(|k| {
-                                    let at = ray.from + (ray.to - ray.from) * k as f32 / last;
-                                    (label.left(origin, direction(at)).min(face), face)
-                                })
-                                .collect(),
+                            edges: vec![(0.0, face); ray.leaves.len()],
                         }
                     })
                     .collect();
@@ -2255,7 +2244,16 @@ impl RayField {
                 ui.painter().set(slot, Shape::Vec(lines));
                 drawn_within = all;
             }
-            if !drawn || !drawn_within || shown < 1.0 {
+            let whole = drawn && drawn_within;
+            let running_back = ui.ctx().data_mut(|data| {
+                let tracery = data.get_temp_mut_or_default::<Tracery>(tracery_id());
+                // The first moment all of it stood: where its running back begins.
+                if whole && tracery.on && tracery.whole_at.is_none() {
+                    tracery.whole_at = Some(since_on);
+                }
+                !tracery.on
+            });
+            if !whole || running_back || shown < 1.0 {
                 ui.ctx().request_repaint();
             }
         }
@@ -2269,10 +2267,11 @@ impl RayField {
 const TRACERY_SPEED: f32 = 370.0;
 /// The edges at the insides' speed (owner, 2026-11-30; they ran at 1300).
 const TRACERY_EDGE_SPEED: f32 = TRACERY_SPEED;
-/// The pause between the edges being drawn and the insides beginning, and how long the
-/// tracery takes to fade once the game is closed.
+/// The pause between the edges being drawn and the insides beginning.
 const TRACERY_PAUSE: f32 = 0.12;
-const TRACERY_FADE: f32 = 0.7;
+/// How much longer than the way out to the panel's far corner the last chevron may take: its
+/// arm, its run back and its arch.
+const TRACERY_LAST_CHEVRON: f32 = 150.0;
 /// How far from the button's centre the first chevron's point stands, how much further each
 /// next one is than the one before, and the least it is further: the same on every ray, so the
 /// chevrons stand in rings.
@@ -2301,6 +2300,12 @@ struct Tracery {
     /// How long after it comes on the lines inside the rays begin: once the lines along the
     /// rays' edges have run out, as the last frame found them.
     inside_from: f32,
+    /// How long after coming on all of it was first seen drawn, this time on; and no later
+    /// than when it must be, as the last frame worked it out.
+    whole_at: Option<f32>,
+    whole_by: f32,
+    /// While it runs back, the game closed: how far into its drawing it was when that began.
+    back_from: f32,
 }
 
 fn tracery_id() -> egui::Id {
@@ -2312,23 +2317,46 @@ fn tracery_id() -> egui::Id {
 /// edge of each ray, out from the button, all at one speed; when they have arrived, a line up
 /// the middle of each ray, and as it passes each ring two arms sweep back from it to halfway
 /// to the ray's edges and run back along that halfway line to the arms before, a quarter
-/// arch springing from each arm's turn, out and over to meet the ray's edge square on. The tracery stays while the game is on,
-/// and fades when it is closed.
+/// arch springing from each arm's turn, out and over to meet the ray's edge square on. The tracery stays while the game is on.
+/// When the game is closed all of it is played in reverse (owner, 2026-11-30), at the speed it
+/// was drawn: the insides run back to the middle lines and those into the button, then the
+/// edges, and last the medallion's frames turn back out of line.
 pub fn ray_tracery_on(ctx: &egui::Context, on: bool) {
     let now = ctx.input(|input| input.time);
     ctx.data_mut(|data| {
         let tracery = data.get_temp_mut_or_default::<Tracery>(tracery_id());
-        if tracery.on != on {
-            // Never on before: nothing to fade.
-            tracery.since = if on || tracery.since > 0.0 { now.max(1e-6) } else { 0.0 };
-            tracery.on = on;
+        if tracery.on == on {
+            return;
         }
+        // How far into its drawing it stands: while on, as long as it has been; while running
+        // back, what is left of that.
+        let since = (now - tracery.since) as f32;
+        let stands = if tracery.since <= 0.0 {
+            0.0
+        } else if tracery.on {
+            since
+        } else {
+            (tracery.back_from - since).max(0.0)
+        };
+        if on {
+            // Drawn on from where it stands: a game started again while the last one's tracery
+            // is still running back.
+            tracery.since = (now - f64::from(stands)).max(1e-6);
+            tracery.whole_at = None;
+        } else {
+            // Back from where it stands, and no further out than where all of it is drawn -
+            // past that nothing more was drawn, so nothing would be seen to move.
+            tracery.back_from = stands.min(tracery.whole_at.unwrap_or(tracery.whole_by));
+            // Never on before: nothing to run back.
+            tracery.since = if tracery.since > 0.0 { now.max(1e-6) } else { 0.0 };
+        }
+        tracery.on = on;
     });
 }
 
-/// How long the tracery has been on, in seconds, how much of its strength it shows - less
-/// while it fades, once the game is closed - and how long after coming on its insides begin.
-/// Nothing while there is no tracery.
+/// How far into its drawing the tracery stands, in seconds - as long as it has been on, or,
+/// once the game is closed, running back from there to nothing - how much of its strength it
+/// shows, and how long after coming on its insides begin. Nothing while there is no tracery.
 fn tracery_now(ctx: &egui::Context) -> Option<(f32, f32, f32)> {
     let now = ctx.input(|input| input.time);
     let tracery: Tracery = ctx.data(|data| data.get_temp(tracery_id()))?;
@@ -2336,12 +2364,18 @@ fn tracery_now(ctx: &egui::Context) -> Option<(f32, f32, f32)> {
         return None;
     }
     let since = (now - tracery.since) as f32;
-    let (elapsed, shown) = if tracery.on {
-        (since, 1.0)
+    let elapsed = if tracery.on {
+        since
     } else {
-        (f32::INFINITY, 1.0 - since / TRACERY_FADE)
+        tracery.back_from - since
     };
-    (shown > 0.0).then_some((elapsed, shown, tracery.inside_from))
+    (elapsed > 0.0).then_some((elapsed, 1.0, tracery.inside_from))
+}
+
+/// How far into its drawing the tracery stands, in seconds; nothing while there is none. For
+/// the tests, which cannot see a line being drawn.
+pub fn tracery_stands(ctx: &egui::Context) -> Option<f32> {
+    tracery_now(ctx).map(|(elapsed, _, _)| elapsed)
 }
 
 /// One ray as it was drawn: the angles of its two edges, and across it, at even steps, where
@@ -3077,6 +3111,281 @@ impl ChoiceIcon {
 
 /// A choice button's height: a checkbox's, so the two sit level.
 const CHOICE_HEIGHT: f32 = 30.0;
+
+/// The mark a link's emblem carries, engraved on the glass as the Civilopedia's link buttons
+/// carry theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMark {
+    /// CivFanatics: the game's Freedom torch, read from the player's game. Without the game's
+    /// art the emblem carries the letters "CF".
+    Torch,
+    /// GitHub's mark, from its brand kit.
+    GitHub,
+    /// Discord's mark, from its brand kit.
+    Discord,
+}
+
+/// A link's emblem: its place's mark and, for Vox Populi's own part of CivFanatics, that part's
+/// letters beside the mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkEmblem {
+    pub mark: LinkMark,
+    pub letters: Option<&'static str>,
+}
+
+impl LinkMark {
+    /// The mark as a white picture, as large as it comes; `None` when it cannot be had.
+    fn picture(self, ctx: &egui::Context) -> Option<Arc<egui::ColorImage>> {
+        let png: &[u8] = match self {
+            Self::Torch => return art(ctx).and_then(|art| art.torch),
+            Self::GitHub => include_bytes!("../../../assets/icon/link_github.png"),
+            Self::Discord => include_bytes!("../../../assets/icon/link_discord.png"),
+        };
+        let id = egui::Id::new(("civ5vp-link-mark", self as u8));
+        if let Some(picture) = ctx.data(|data| data.get_temp::<Arc<egui::ColorImage>>(id)) {
+            return Some(picture);
+        }
+        let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+            .ok()?
+            .into_rgba8();
+        let size = [decoded.width() as usize, decoded.height() as usize];
+        let picture = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+            size,
+            decoded.as_raw(),
+        ));
+        ctx.data_mut(|data| data.insert_temp(id, picture.clone()));
+        Some(picture)
+    }
+
+    /// The mark `size` screen pixels large, each of its pixels the average of what of the
+    /// picture lies under it - as the Civilopedia shrinks its logos to each width it serves,
+    /// where a texture stretched by the graphics card shows steps. Kept for each size asked.
+    fn sized(self, ctx: &egui::Context, size: [usize; 2]) -> Option<egui::TextureId> {
+        // The torch is the game's, and another game folder may bring another.
+        let picture = self.picture(ctx)?;
+        let id = egui::Id::new((
+            "civ5vp-link-mark-sized",
+            self as u8,
+            size,
+            Arc::as_ptr(&picture) as usize,
+        ));
+        if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+            return Some(texture.id());
+        }
+        let texture = ctx.load_texture(
+            format!("link-mark-{}-{}x{}", self as u8, size[0], size[1]),
+            averaged(&picture, size),
+            egui::TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+        Some(texture.id())
+    }
+
+    /// The mark's longer side as a share of the glass's radius: the Civilopedia's logos span
+    /// about seven tenths of the disc, its torch, drawn on the diagonal, a little less.
+    fn span(self) -> f32 {
+        match self {
+            Self::Torch => 1.3,
+            Self::GitHub => 1.42,
+            Self::Discord => 1.36,
+        }
+    }
+}
+
+/// A link out of the installer, as the Civilopedia's card: the place's mark engraved on the
+/// glass in the game's ring as the card's left edge, a box from under the ring's centre holding
+/// the words (visual-language.md, *Link card*). Shaded as a line of the emblem dropdown: quiet
+/// at rest, lit under the pointer. Clicked, the caller opens the link.
+pub fn link_card(ui: &mut egui::Ui, label: &str, emblem: LinkEmblem) -> egui::Response {
+    let words = link_words(ui, label);
+    let size = vec2(CARD_RING + CARD_GAP + words.size().x + CARD_END, CARD_RING);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let tones = tones_for(&response);
+    let lit = tones != Tones::PANEL;
+    let fill = if lit {
+        theme::RAISED_HOVER
+    } else {
+        theme::RAISED_NAVY
+    };
+    let ink = if lit {
+        theme::PARCHMENT_BRIGHT
+    } else {
+        theme::PARCHMENT
+    };
+    let brightness = if lit { 1.0 } else { RING_ACTIVE };
+    let ring = card(ui, rect, fill, tones, true);
+    link_emblem(ui, ring, brightness, emblem);
+    card_words(ui, ring, &words, None, ink);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn link_words(ui: &egui::Ui, label: &str) -> Arc<egui::Galley> {
+    egui::WidgetText::from(egui::RichText::new(label)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    )
+}
+
+/// How wide [`link_card`] draws `label`'s card: for a row of them that must know whether it fits.
+pub fn link_card_width(ui: &egui::Ui, label: &str) -> f32 {
+    CARD_RING + CARD_GAP + link_words(ui, label).size().x + CARD_END
+}
+
+/// `picture` shrunk to `size` pixels: each new pixel the average of the pixels under it, edge
+/// pixels by the share of them it covers - how opaque by itself, the tone by how opaque.
+fn averaged(picture: &egui::ColorImage, size: [usize; 2]) -> egui::ColorImage {
+    let [from_w, from_h] = picture.size;
+    let [w, h] = [size[0].max(1), size[1].max(1)];
+    // The pixels of one row or column a new pixel covers, each with the share covered.
+    let spans = |new: usize, old: usize| -> Vec<Vec<(usize, f32)>> {
+        let step = old as f32 / new as f32;
+        (0..new)
+            .map(|at| {
+                let (start, end) = (at as f32 * step, (at + 1) as f32 * step);
+                (start.floor() as usize..(end.ceil() as usize).min(old))
+                    .map(|k| (k, (end.min(k as f32 + 1.0) - start.max(k as f32)).max(0.0)))
+                    .collect()
+            })
+            .collect()
+    };
+    let (across, down) = (spans(w, from_w), spans(h, from_h));
+    let mut pixels = Vec::with_capacity(w * h);
+    for rows in &down {
+        for columns in &across {
+            let (mut tone, mut opaque, mut area) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for &(y, tall) in rows {
+                for &(x, wide) in columns {
+                    let [r, _, _, a] = picture.pixels[y * from_w + x].to_srgba_unmultiplied();
+                    let share = tall * wide;
+                    tone += f32::from(r) * f32::from(a) * share;
+                    opaque += f32::from(a) * share;
+                    area += share;
+                }
+            }
+            let grey = if opaque > 0.0 { (tone / opaque).round() as u8 } else { 255 };
+            let alpha = if area > 0.0 { (opaque / area).round() as u8 } else { 0 };
+            pixels.push(Color32::from_rgba_unmultiplied(grey, grey, grey, alpha));
+        }
+    }
+    egui::ColorImage::new([w, h], pixels)
+}
+
+/// [`emblem`] with a link's mark engraved on its glass, and its letters under the mark.
+fn link_emblem(ui: &egui::Ui, ring: Rect, brightness: f32, link: LinkEmblem) {
+    let Some(picture) = link.mark.picture(ui.ctx()) else {
+        // No torch without the game's art: the place's initials, over the part's letters.
+        let lines: Vec<&str> = ["CF"].into_iter().chain(link.letters).collect();
+        emblem(ui, ring, brightness, &lines);
+        return;
+    };
+    emblem(ui, ring, brightness, &[]);
+    let k = ring.width() / (2.0 * RING_RADIUS);
+    let centre = ring.center() + (HOLE_CENTRE - RING_CENTRE) * k;
+    let radius = HOLE_RADIUS * k;
+    let span = link.mark.span();
+    let aspect = picture.size[0] as f32 / picture.size[1].max(1) as f32;
+    let mark = link.mark;
+    match link.letters {
+        None => engrave_mark(ui, centre, radius, mark, aspect, radius * span),
+        Some(letters) => {
+            // The mark smaller and higher, the letters under it: together they keep to the
+            // share of the glass a mark alone has.
+            // The torch runs from the lower left to the upper right: moved to the upper left,
+            // it leaves the lower right to the letters. Another mark stands over them.
+            let place = match link.mark {
+                LinkMark::Torch => (vec2(-0.2, -0.16), 0.84, vec2(0.36, 0.48), 0.64),
+                _ => (vec2(0.0, -0.3), 0.64, vec2(0.0, 0.54), 0.6),
+            };
+            let (mark_at, shrink, letters_at, letters_room) = place;
+            engrave_mark(
+                ui,
+                centre + mark_at * radius,
+                radius,
+                mark,
+                aspect,
+                radius * span * shrink,
+            );
+            engrave(
+                ui,
+                centre + letters_at * radius,
+                radius * letters_room,
+                &[letters],
+            );
+        }
+    }
+}
+
+/// A mark engraved on the glass at `centre`, its longer side `side` long, as [`engrave`]
+/// engraves letters: a soft dark shadow cast down and a little right - in the glass's own pixels,
+/// `radius` being the glass's - then the mark in the engraving's gradient, cream at its top
+/// darkening to gold at its foot. The mark is made at the very pixels it is drawn on
+/// ([`LinkMark::sized`]) and laid on whole pixels, so none of it is stretched.
+fn engrave_mark(
+    ui: &egui::Ui,
+    centre: Pos2,
+    radius: f32,
+    mark: LinkMark,
+    aspect: f32,
+    side: f32,
+) {
+    let ppp = ui.ctx().pixels_per_point();
+    let size = if aspect >= 1.0 {
+        vec2(side, side / aspect)
+    } else {
+        vec2(side * aspect, side)
+    };
+    let pixels = [
+        ((size.x * ppp).round() as usize).max(1),
+        ((size.y * ppp).round() as usize).max(1),
+    ];
+    let Some(picture) = mark.sized(ui.ctx(), pixels) else {
+        return;
+    };
+    let size = vec2(pixels[0] as f32, pixels[1] as f32) / ppp;
+    let corner = (centre - size / 2.0).round_to_pixels(ppp);
+    let rect = Rect::from_min_size(corner, size);
+    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    let painter = ui.painter();
+    let unit = radius / DISC_RADIUS;
+    let cast = vec2(0.45, 0.9) * unit;
+    let spread = 0.7 * unit;
+    painter.image(
+        picture,
+        rect.translate(cast),
+        whole,
+        Color32::from_black_alpha(115),
+    );
+    for step in 0..6 {
+        let angle = std::f32::consts::TAU * step as f32 / 6.0;
+        painter.image(
+            picture,
+            rect.translate(cast + spread * vec2(angle.cos(), angle.sin())),
+            whole,
+            Color32::from_black_alpha(30),
+        );
+    }
+    // One band of the picture between each two of the gradient's stops.
+    let mut mesh = egui::Mesh::with_texture(picture);
+    for (t, colour) in ENGRAVING {
+        let y = rect.top() + t * rect.height();
+        let first = mesh.vertices.len() as u32;
+        for (x, u) in [(rect.left(), 0.0), (rect.right(), 1.0)] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: pos2(x, y),
+                uv: pos2(u, t),
+                color: colour,
+            });
+        }
+        if first >= 2 {
+            mesh.add_triangle(first - 2, first - 1, first);
+            mesh.add_triangle(first, first - 1, first + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
 
 /// A checkbox: the game's round check from its Mods menu, as the Civilopedia draws every
 /// checkbox (2026-11-26) - dark glass with a faint tick, bright green with a white one ticked,

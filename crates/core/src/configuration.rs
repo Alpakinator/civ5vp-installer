@@ -239,31 +239,27 @@ pub enum OpeningMovie {
 /// Whether the 64-bit patch goes in over Vox Populi (ADR-0022): the game core DLL then runs
 /// in a separate 64-bit program, so a long game no longer runs the 32-bit game out of memory.
 ///
-/// The default is the patch, and the newest one: that is what nearly every player should
-/// get. It needs a Vox Populi Release the patch is made for, with its own DLL - the patch's
-/// proxy hands the game to the DLL it was built against and to no other - so where there is
-/// none, the page offers 32-bit only and says why ([`crate::Core::patch64_offer`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The default is 32-bit, Vox Populi as it ships: the patch is a beta of its own project, so a
+/// player gets it by choosing it, one click on the card (ADR-0022). It needs a Vox Populi
+/// Release the patch is made for, with its own DLL - the patch's proxy hands the game to the
+/// DLL it was built against and to no other - so where there is none, the page offers 32-bit
+/// only and says why ([`crate::Core::patch64_offer`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Patch64Choice {
     /// The game core DLL runs inside Civilization V's 32-bit EXE, as without the patch.
+    #[default]
     ThirtyTwoBit,
     /// The 64-bit patch over it. `release` is the patch's own version (`0.1b5h2`); empty
     /// means the newest one made for the Version installed.
     SixtyFourBit { release: String },
 }
 
-impl Default for Patch64Choice {
-    fn default() -> Self {
-        Self::SixtyFourBit {
-            release: String::new(),
-        }
-    }
-}
-
 impl Patch64Choice {
     /// The newest patch for whichever Version is installed.
     pub fn newest() -> Self {
-        Self::default()
+        Self::SixtyFourBit {
+            release: String::new(),
+        }
     }
 
     /// Whether this choice puts the patch in.

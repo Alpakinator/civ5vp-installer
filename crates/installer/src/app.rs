@@ -25,11 +25,14 @@ use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
 mod about;
+pub mod links;
 pub mod menu;
 mod mod_tip;
 mod patch64;
 mod proton;
-pub use patch64::{PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE};
+pub use patch64::{
+    PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE,
+};
 use patch64::{Patch64Options, Patch64Releases};
 
 /// The page's scroll area, by name: the held click reads and sets its offset.
@@ -588,7 +591,7 @@ impl InstallerApp {
                 false,
                 InstallMode::Mods,
                 Vec::new(),
-                Patch64Choice::newest(),
+                Patch64Choice::default(),
             ),
         };
         let game_folder = startup
@@ -735,7 +738,7 @@ impl InstallerApp {
             // A picture of the ordinary case: a Release install takes the DLL it ships.
             compile_dll: false,
             install_mode: InstallMode::Mods,
-            patch64: Patch64Choice::newest(),
+            patch64: Patch64Choice::default(),
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             other_packs: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
@@ -850,6 +853,8 @@ impl InstallerApp {
                 app.developer_open = true;
             }
             Screen::Patch64Options => {
+                // A player who chose the patch: it is never there unasked (ADR-0022).
+                app.patch64 = Patch64Choice::newest();
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 let catalog = placeholder::fixture_patch64_catalog();
                 let installed = catalog.releases().first().cloned();
@@ -1065,6 +1070,8 @@ impl InstallerApp {
                         ui.add_space(6.0);
                     }
                     self.main_card(ui);
+                    ui.add_space(6.0);
+                    self.community_links(ui);
                     ui.add_space(6.0);
                     if self.proton_section(ui) {
                         ui.add_space(6.0);
@@ -1554,9 +1561,35 @@ impl InstallerApp {
         } else {
             "Your mods"
         };
-        let _ = ui
-            .label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT))
-            .blocks_rays(ui);
+        // Where the list comes from, a click from the list: a player adds, removes and updates
+        // mods there, and the list follows (owner, 2026-11-30).
+        let mods_folder = self
+            .resolved
+            .as_ref()
+            .ok()
+            .map(|folders| folders.mods.clone())
+            .filter(|folder| folder.is_dir());
+        // Wrapped: on a narrow window the link goes under the heading.
+        ui.horizontal_wrapped(|ui| {
+            let _ = ui
+                .label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT))
+                .blocks_rays(ui);
+            if let Some(folder) = &mods_folder {
+                ui.add_space(6.0);
+                let open = deco::button(
+                    ui,
+                    true,
+                    egui::Button::new(egui::RichText::new(OPEN_THE_MODS_FOLDER).small()),
+                )
+                .tip(folder.display().to_string());
+                if open.clicked() {
+                    crate::reveal::folder(folder);
+                }
+            }
+            // And where more of them are.
+            ui.add_space(6.0);
+            self.mods_forum_link(ui);
+        });
         if mods.is_empty() {
             let _ = ui
                 .label(
@@ -1592,7 +1625,7 @@ impl InstallerApp {
                         (ticked && !left_out.is_empty()).then(|| {
                             format!(
                                 "Not in the pack: a pack takes a MODS folder whole, and \"{folder}\" \
-                                 also holds {}. Tick that too, or give this mod a folder of its own.",
+                                 also holds {}. Tick that too, or give this mod a separate folder.",
                                 left_out.join(", ")
                             )
                         })
@@ -1697,7 +1730,7 @@ impl InstallerApp {
                 }
             });
             ui.add_space(6.0);
-            self.menu_entry_row(ui);
+            self.menu_entry_row(ui, false);
             ui.add_space(6.0);
             self.storage_section(ui);
         });
@@ -2448,6 +2481,7 @@ impl InstallerApp {
             launch_picks: self.launch_picks.clone(),
             notice_read: self.notices.read,
             build_tools_agreed: self.notices.build_tools_agreed,
+            menu_offer_declined: self.notices.menu_offer_declined,
         };
         if let Err(problem) = self.store.save(&settings) {
             // Not being able to remember is not worth interrupting anything over: it goes in
@@ -2817,13 +2851,15 @@ impl InstallerApp {
                     // it says so rather than describing the 32-bit build.
                     let hover = if self.patch64.is_sixty_four_bit() {
                         "The 64-bit patch's release ships its 64-bit DLL. Tick this to compile \
-                         it here from the patch's own source instead, with LLVM 23; the 32-bit \
-                         DLL it falls back to stays the release's. The first build downloads \
-                         about 1.3 GB of build tools (0.4 GB on Windows), among them \
-                         Microsoft's C++ runtime and Windows SDK files, which come under \
-                         Microsoft's licence terms. A DLL compiled here plays the same game as \
-                         the release's, but runs slower: the release's is tuned with a speed \
-                         profile that is not published."
+                         it here from the source of the patch instead, with the compiler of the \
+                         patch (LLVM 19.1.7) and, where the release publishes it, the \
+                         optimisation profile the release's DLL is tuned with; the 32-bit DLL it \
+                         falls back to stays the release's. The first build downloads about \
+                         1.6 GB of build tools (0.8 GB on Windows), among them Microsoft's C++ \
+                         runtime and Windows SDK files, which come under Microsoft's licence \
+                         terms. A DLL compiled here plays the same game as the release's. If it \
+                         cannot be compiled, the DLL of the release is installed and the \
+                         result says why."
                     } else {
                         "A release ships the DLL it was built from, so the installer \
                          deploys that one and has nothing to compile. Tick this to build \
@@ -2971,8 +3007,8 @@ impl InstallerApp {
             });
             ui.label(
                 egui::RichText::new(
-                    "Clearing never touches the game or its mods - only the installer's \
-                         own folder.",
+                    "Clearing never touches the game or its mods - only the folder of the \
+                         installer.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3595,6 +3631,8 @@ const OPEN_LABEL: &str = "Open";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
+/// Beside the mod list's heading: the folder the list is read from.
+pub const OPEN_THE_MODS_FOLDER: &str = "Open the MODS folder";
 /// Under the button when installing through the Mods menu would take a built pack out.
 const REMOVES_THE_MODPACK: &str =
     "This takes the modpack out of the game - zip it first if you want to keep it.";

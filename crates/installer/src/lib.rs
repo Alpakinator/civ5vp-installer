@@ -35,8 +35,10 @@ pub mod theme;
 pub mod update;
 pub mod wiring;
 
+pub use app::links;
 pub use app::{
-    InstallerApp, PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, Screen, THIRTY_TWO_BIT_CHOICE,
+    InstallerApp, OPEN_THE_MODS_FOLDER, PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK,
+    SIXTY_FOUR_BIT_CHOICE, Screen, THIRTY_TWO_BIT_CHOICE,
 };
 
 /// Where the log file lives once [`init_log_file`] has run - inside the App Data Store.

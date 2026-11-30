@@ -146,7 +146,7 @@ impl InstallError {
             },
             Self::UnsupportedConfiguration { message, .. } => message.clone(),
             Self::ModpackBaseUnavailable { .. } => {
-                "Building a Modpack needs a fresh copy of the game's own data first. Start \
+                "Building a Modpack needs a fresh copy of the data of the game first. Start \
                  Civilization V, wait for the main menu, quit the game, and try again. \
                  (Don't activate any mods on the way.)"
                     .to_owned()

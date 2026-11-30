@@ -1417,7 +1417,7 @@ fn a_mod_with_its_own_dll_is_offered_only_without_the_community_patch() {
         assert_eq!(
             refused,
             [
-                "Rebalance: it brings its own game core DLL, and a pack with the Community Patch runs \
+                "Rebalance: it brings a game core DLL, and a pack with the Community Patch runs \
               the Community Patch's"
             ]
         );
@@ -1436,7 +1436,7 @@ fn a_second_dll_is_refused_until_the_first_is_unticked() {
     assert_eq!(offered, ["Beta", "Plain"]);
     assert_eq!(
         refused,
-        ["Alpha: it brings its own game core DLL, and so does Beta: only one can load"]
+        ["Alpha: it brings a game core DLL, and so does Beta: only one can load"]
     );
 
     assert_eq!(
@@ -1456,14 +1456,14 @@ fn of_two_ticked_mods_with_a_dll_the_first_is_kept() {
     assert_eq!(offered, ["Alpha"]);
     assert_eq!(
         refused,
-        ["Beta: it brings its own game core DLL, and so does Alpha: only one can load"]
+        ["Beta: it brings a game core DLL, and so does Alpha: only one can load"]
     );
 
     let (offered, refused) = offer_for(&game, &neither(&["Beta", "Alpha"]));
     assert_eq!(offered, ["Beta"]);
     assert_eq!(
         refused,
-        ["Alpha: it brings its own game core DLL, and so does Beta: only one can load"]
+        ["Alpha: it brings a game core DLL, and so does Beta: only one can load"]
     );
 }
 
@@ -1492,7 +1492,7 @@ fn the_dll_rule_settles_with_the_other_rules() {
         refused,
         [
             "Aardvark: it needs Nowhere",
-            "Beta: it brings its own game core DLL, and so does Alpha: only one can load",
+            "Beta: it brings a game core DLL, and so does Alpha: only one can load",
             "Beta Addon: it needs Beta",
         ]
     );
@@ -1617,12 +1617,12 @@ fn the_build_will_not_bake_a_second_dll() {
     for (configuration, words) in [
         (
             neither(&["Alpha", "Beta"]),
-            "\"Beta\" cannot be baked into the Modpack: it brings its own game core DLL, and so does \
+            "\"Beta\" cannot be baked into the Modpack: it brings a game core DLL, and so does \
              Alpha: only one can load",
         ),
         (
             with_flavor(Flavor::VoxPopuli { eui: Eui::Disabled }, &["Alpha"]),
-            "\"Alpha\" cannot be baked into the Modpack: it brings its own game core DLL, and a pack \
+            "\"Alpha\" cannot be baked into the Modpack: it brings a game core DLL, and a pack \
              with the Community Patch runs the Community Patch's",
         ),
     ] {

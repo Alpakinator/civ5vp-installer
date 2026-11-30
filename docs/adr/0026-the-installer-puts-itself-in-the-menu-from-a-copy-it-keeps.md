@@ -10,7 +10,9 @@ shortcut" in the Start menu that finds the installer wherever it is (2026-11-30)
 
 A **Menu Entry**, made when the player asks: one button, "Add to the app menu" on Linux, "Add
 to the Start menu" on Windows, under More options and, for a new player, under the first-run
-notice.
+notice. In the notice a "Nah" stands to its right (owner, 2026-11-30): it adds nothing and puts
+the offer away for good (`menu-offer-declined` in the settings file); the notice itself stays
+until its OK, and the button under More options stays for a change of mind.
 
 A shortcut cannot follow a file: Windows repairs a moved link only sometimes, and a Linux
 desktop entry never. So it is the other way round. The installer **copies itself into the App

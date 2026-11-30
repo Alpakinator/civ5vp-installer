@@ -587,7 +587,7 @@ fn read_config_side(path: &Path) -> Result<Vec<Option<Vec<u8>>>, SideProblem> {
 }
 
 fn config_side_text(values: &[Option<Vec<u8>>]) -> Vec<u8> {
-    let mut text = b"; vp64-config-side.ini: the player's own values of the config.ini keys the Vox \
+    let mut text = b"; vp64-config-side.ini: the values of the player for the config.ini keys the Vox \
 Populi 64-bit\r\n; patch sets while it is on. Written by the Civ 5 VP Installer, the patch's \
 switch; read by \"vp64helper off\".\r\n; Do not edit. <absent> = the key was not in config.ini.\r\n"
         .to_vec();
@@ -819,7 +819,7 @@ pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError>
             };
             if !left.is_empty() {
                 note.push_str(&format!(
-                    "; keys at 1 left as they are: {} (the player's own values, or the patch's if \
+                    "; keys at 1 left as they are: {} (the values of the player, or the patch's if \
                      its side file was lost)",
                     left.join(",")
                 ));
@@ -1356,7 +1356,7 @@ pub(crate) fn renderer_off(options_ini: &Path) -> Result<SwitchReport, SwitchErr
             if one {
                 report.keys.push(format!("left:{RENDERER_KEY}"));
                 note.push_str(
-                    "; ServerRenderer = 1 left as it is (the player's own value, or the patch's if \
+                    "; ServerRenderer = 1 left as it is (the value of the player, or the patch's if \
                      its side file was lost)",
                 );
             }

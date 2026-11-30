@@ -681,7 +681,7 @@ impl Core {
         }
         InstallError::UnsupportedConfiguration {
             message: format!(
-                "{} {} ships its own DLL, though: untick \"Compile the DLL myself\" and it \
+                "{} {} ships a DLL, though: untick \"Compile the DLL myself\" and it \
                  installs with that one.",
                 failure.message(),
                 plan.configuration.source.version_label()
@@ -919,7 +919,7 @@ impl Core {
                 progress.report(
                     Stage::Sync,
                     "This version's UI_bc1 has no EUI packages, so the installer adds them, as \
-                     its own installer did.",
+                     the installer of that version did.",
                 );
             }
             if let Some(source) = from_source {
@@ -1151,7 +1151,7 @@ impl Core {
                 progress.report(
                     Stage::Sync,
                     format!(
-                        "The saved {what} is the installer's own, not the game's, so it was \
+                        "The saved {what} belongs to the installer, not to the game, so it was \
                          not put back. Verify the game's files in Steam to restore it."
                     ),
                 );
@@ -1179,7 +1179,7 @@ impl Core {
             progress.report(
                 Stage::Sync,
                 format!(
-                    "Discarded a saved {what} that was really the installer's own. Verify the \
+                    "Discarded a saved {what} that really belonged to the installer. Verify the \
                      game's files in Steam and install again to save the real one."
                 ),
             );
@@ -1213,7 +1213,7 @@ impl Core {
             if backups.holds_a_replacement(ReplacedFile::LuaEngine) {
                 progress.report(
                     Stage::Sync,
-                    "The saved Lua engine is a LuaJIT, not the game's own, so it was not put \
+                    "The saved Lua engine is a LuaJIT, not the one of the game, so it was not put \
                      back. Verify the game's files in Steam to restore the original.",
                 );
             }
@@ -1240,7 +1240,7 @@ impl Core {
         if backups.discard_replacement(ReplacedFile::LuaEngine)? {
             progress.report(
                 Stage::Sync,
-                "Discarded a saved Lua engine that was really a LuaJIT, not the game's own. \
+                "Discarded a saved Lua engine that was really a LuaJIT, not the one of the game. \
                  Verify the game's files in Steam and install again to save the real one.",
             );
         }

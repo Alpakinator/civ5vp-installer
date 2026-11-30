@@ -120,15 +120,16 @@ fn what_was_read_and_agreed_is_remembered() {
         .save(&Settings {
             notice_read: true,
             build_tools_agreed: true,
+            menu_offer_declined: true,
             ..Settings::default()
         })
         .expect("the store takes settings");
     let settings = store.load().expect("what was saved reads back");
-    assert!(settings.notice_read && settings.build_tools_agreed);
+    assert!(settings.notice_read && settings.build_tools_agreed && settings.menu_offer_declined);
 
     store.save(&Settings::default()).expect("the store takes settings");
     let settings = store.load().expect("what was saved reads back");
-    assert!(!settings.notice_read && !settings.build_tools_agreed);
+    assert!(!settings.notice_read && !settings.build_tools_agreed && !settings.menu_offer_declined);
 }
 
 /// Every field of the remembered state survives the round trip, for every shape an Install
@@ -653,6 +654,44 @@ fn a_setting_this_build_does_not_understand_survives_being_rewritten() {
         !written.contains("/somewhere"),
         "the old value of a known key must not survive, got:\n{written}"
     );
+}
+
+/// A settings file from before the 64-bit choice existed has no line for it: that player never
+/// chose the patch, so the next install is 32-bit, as theirs always was (ADR-0022).
+#[test]
+fn a_settings_file_older_than_the_64_bit_choice_stays_32_bit() {
+    let temp = temp();
+    let store = store(&temp);
+    store
+        .save(&Settings {
+            configuration: Some(InstallConfiguration {
+                source: InstallationSource::unchosen(),
+                flavor: Flavor::VoxPopuli { eui: Eui::Enabled },
+                forty_three_civs: FortyThreeCivs::Disabled,
+                build_configuration: BuildConfiguration::Release,
+                install_mode: InstallMode::Mods,
+                extra_mods: Vec::new(),
+                luajit: LuaJitEngine::Stock,
+                menu_theme: civ5vp_core::MenuTheme::Stock,
+                opening_movie: civ5vp_core::OpeningMovie::Stock,
+                dll_source: DllSource::ShippedWhenCurrent,
+                patch64: civ5vp_core::Patch64Choice::newest(),
+            }),
+            ..Settings::default()
+        })
+        .unwrap();
+    let path = store.settings_file();
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(written.contains("patch64 = newest"), "{written}");
+    let older: String = written
+        .lines()
+        .filter(|line| !line.starts_with("patch64"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&path, older).unwrap();
+
+    let restored = store.load().unwrap().configuration.unwrap();
+    assert_eq!(restored.patch64, civ5vp_core::Patch64Choice::ThirtyTwoBit);
 }
 
 /// A key this build knows but did not write on this run must not come back from the old
