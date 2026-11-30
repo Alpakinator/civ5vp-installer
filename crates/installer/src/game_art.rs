@@ -37,7 +37,57 @@ pub struct GameArt {
     /// The Mods menu's round check (`InstalledPanel.xml`), each state cut to its circle:
     /// unticked at rest, hovered, pressed and disabled, then the same ticked.
     pub round_check: Option<[egui::ColorImage; 8]>,
+    /// This release's wonder ([`RELEASE_WONDER`]), cut to the square the main button's face
+    /// shows a circle of.
+    pub wonder: Option<egui::ColorImage>,
 }
+
+/// A wonder's painting, the one the game's Wonder Completed popup shows: the texture's name
+/// (`Buildings.WonderSplashImage`), and where across it the middle of the cut lies, 0 its
+/// left edge and 1 its right.
+pub struct WonderPainting {
+    pub texture: &'static str,
+    pub focus: f32,
+}
+
+/// The wonder on the main button's face (owner, 2026-11-30): a circle cut from its painting
+/// at the painting's whole height. **Each release shows the next wonder**, in the order of
+/// Vox Populi's technology tree - column by column from the oldest, and within a column from
+/// the bottom technology to the top:
+///
+/// 1. the Pyramids - `WonderConceptPyramids.dds` (this release)
+/// 2. Stonehenge - `WonderConceptStonehedge.dds`
+/// 3. the Statue of Zeus - `WonderConceptTempleZues.dds`
+/// 4. the Mausoleum of Halicarnassus - `WonderMosuleumHalicarnassus.dds`
+/// 5. the Temple of Artemis - `WonderTempleArtemis.dds`
+/// 6. Petra - `WonderConceptPetra.dds`
+/// 7. the Colossus - `WonderConceptColossus.dds`
+/// 8. the Terracotta Army - `WonderConceptTerracottaArmy.dds`
+/// 9. the Hanging Gardens - `WonderConceptHangingGardens.dds`
+/// 10. the Roman Forum - `WonderForum.dds`, the first of Vox Populi's own
+///
+/// The order is the game's database with Vox Populi loaded: world wonders
+/// (`BuildingClasses.MaxGlobalInstances = 1`) by their technology's `GridX`, then `GridY` from
+/// the largest. The first nine are in the game's archives ([`WONDER_ARCHIVES`]), plain DXT1
+/// textures. Vox Populi's own are loose DXT1 files in the installed mod
+/// (`Assets/Images/WonderSplash`), which nothing here looks in yet: the tenth release adds
+/// that.
+///
+/// Like the rest of the game's art it is read from the player's game and never shipped
+/// (ADR-0012) - so a face with the painting on it also says the game folder was found.
+pub const RELEASE_WONDER: WonderPainting = WonderPainting {
+    texture: "WonderConceptPyramids.dds",
+    focus: 0.56,
+};
+
+/// The archives the wonders' paintings are in, latest layer first: the two expansions', the
+/// base game's, and the Wonders of the Ancient World pack's.
+const WONDER_ARCHIVES: [&str; 4] = [
+    "Expansion2UITextures.fpk",
+    "Expansion1UITextures.fpk",
+    "UITextures.fpk",
+    "AncientWondersTextures.fpk",
+];
 
 /// The interface archives, latest layer first: Brave New World's, which Vox Populi requires,
 /// then Gods & Kings', then the base game's.
@@ -93,8 +143,42 @@ impl GameArt {
             round_check: LAYERS
                 .iter()
                 .find_map(|archive| round_check(&dx9.join(archive))),
+            wonder: wonder(&dx9, &RELEASE_WONDER),
         }
     }
+}
+
+/// `painting` from the first of the game's archives that has it, cut for the main button.
+fn wonder(dx9: &Path, painting: &WonderPainting) -> Option<egui::ColorImage> {
+    let found = WONDER_ARCHIVES
+        .iter()
+        .find_map(|archive| picture(&dx9.join(archive), painting.texture).ok())
+        .and_then(|picture| square(&picture, painting.focus));
+    if found.is_none() {
+        crate::log_detail(&format!(
+            "Game art: no {} in the game's interface archives.",
+            painting.texture
+        ));
+    }
+    found
+}
+
+/// The square of `image` as tall as it is, its middle `focus` of the way across - or as near
+/// to that as keeps it inside the picture. Nothing of a picture taller than it is wide.
+fn square(image: &egui::ColorImage, focus: f32) -> Option<egui::ColorImage> {
+    let [width, side] = image.size;
+    if side == 0 || width < side {
+        return None;
+    }
+    let middle = (focus.clamp(0.0, 1.0) * width as f32).round() as usize;
+    let left = middle.saturating_sub(side / 2).min(width - side);
+    let pixels = (0..side)
+        .flat_map(|row| {
+            let from = row * width + left;
+            image.pixels[from..from + side].iter().copied()
+        })
+        .collect();
+    Some(egui::ColorImage::new([side, side], pixels))
 }
 
 /// The round check from one archive, as the Civilopedia cuts it (`civ5_theme_art.py`): each
@@ -269,11 +353,63 @@ fn rows(data: &[u8], width: usize, height: usize, bytes: usize) -> Result<Vec<u8
         .collect())
 }
 
+/// A plain DXT1 or DXT5 texture's first image, as the wonders' paintings are stored: 4 x 4
+/// pixel blocks, each two 16-bit colours and sixteen 2-bit picks between them and two colours
+/// mixed from them; a DXT5 block has eight bytes of alpha in front. A painting is opaque, so
+/// the alpha is not read and every pixel is.
+fn decode_compressed(texture: &[u8], width: usize, height: usize) -> Result<egui::ColorImage, String> {
+    let alpha_bytes = if &texture[84..88] == b"DXT5" { 8 } else { 0 };
+    let (across, down) = (width.div_ceil(4), height.div_ceil(4));
+    let blocks = texture
+        .get(128..128 + across * down * (alpha_bytes + 8))
+        .ok_or_else(|| "a compressed texture cut short".to_owned())?;
+    // A 5-6-5 colour as 8-bit red, green and blue.
+    let colour = |packed: u16| {
+        let (red, green, blue) = (packed >> 11, (packed >> 5) & 0x3F, packed & 0x1F);
+        [
+            ((red << 3) | (red >> 2)) as u8,
+            ((green << 2) | (green >> 4)) as u8,
+            ((blue << 3) | (blue >> 2)) as u8,
+        ]
+    };
+    let mix = |a: [u8; 3], b: [u8; 3], of_a: u16, parts: u16| {
+        [0, 1, 2].map(|k| ((u16::from(a[k]) * of_a + u16::from(b[k]) * (parts - of_a)) / parts) as u8)
+    };
+    let mut pixels = vec![egui::Color32::BLACK; width * height];
+    for (number, block) in blocks.chunks_exact(alpha_bytes + 8).enumerate() {
+        let block = &block[alpha_bytes..];
+        let (first, second) = (
+            u16::from_le_bytes([block[0], block[1]]),
+            u16::from_le_bytes([block[2], block[3]]),
+        );
+        let (a, b) = (colour(first), colour(second));
+        // DXT1 with the first colour not the larger has one mixed colour and a clear black.
+        let palette = if alpha_bytes > 0 || first > second {
+            [a, b, mix(a, b, 2, 3), mix(a, b, 1, 3)]
+        } else {
+            [a, b, mix(a, b, 1, 2), [0, 0, 0]]
+        };
+        let picks = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+        let (left, top) = (number % across * 4, number / across * 4);
+        for spot in 0..16 {
+            let (x, y) = (left + spot % 4, top + spot / 4);
+            if x < width && y < height {
+                let [red, green, blue] = palette[(picks >> (2 * spot)) as usize & 3];
+                pixels[y * width + x] = egui::Color32::from_rgb(red, green, blue);
+            }
+        }
+    }
+    Ok(egui::ColorImage::new([width, height], pixels))
+}
+
 /// An interface texture put back together: each square block of `texture` placed where
 /// `index` says, or, for a plain texture with no index, its pixels as they are. Only the 32-bit
 /// BGRA kind the art here uses is read.
 fn decode(texture: &[u8], index: Option<&[u8]>) -> Result<egui::ColorImage, String> {
     let (width, height) = dimensions(texture)?;
+    if index.is_none() && matches!(&texture[84..88], b"DXT1" | b"DXT5") {
+        return decode_compressed(texture, width, height);
+    }
     let format = [88, 92, 96, 100, 104].map(|at| u32_at(texture, at));
     if u32_at(texture, 84)? != 0
         || format.iter().any(Result::is_err)
@@ -510,9 +646,54 @@ mod tests {
     #[test]
     fn a_folder_without_the_game_gives_no_art() {
         let art = GameArt::read(Path::new("/nowhere/at/all"));
+        assert!(art.wonder.is_none());
         assert!(art.backdrop.is_none());
         assert!(art.fans.is_none());
         assert!(art.icon_frame.is_none());
         assert!(art.bare_disc.is_none());
+    }
+
+    /// The cut for the main button's face: as tall as the painting, about its focus, and
+    /// never off its edge.
+    #[test]
+    fn a_painting_is_cut_to_a_square_about_its_focus() {
+        let wide = egui::ColorImage::new(
+            [6, 2],
+            (0..12u8).map(|k| egui::Color32::from_gray(k % 6)).collect(),
+        );
+        let greys = |focus: f32| -> Option<Vec<u8>> {
+            square(&wide, focus).map(|cut| cut.pixels.iter().map(|p| p.r()).collect())
+        };
+        assert_eq!(greys(0.5), Some(vec![2, 3, 2, 3]));
+        assert_eq!(greys(0.0), Some(vec![0, 1, 0, 1]));
+        assert_eq!(greys(1.0), Some(vec![4, 5, 4, 5]));
+        assert!(square(&egui::ColorImage::new([1, 2], vec![egui::Color32::WHITE; 2]), 0.5).is_none());
+    }
+
+    /// A DXT1 texture is read block by block: here one block, its top row the first colour,
+    /// the next the second, then the two mixes.
+    #[test]
+    fn a_dxt1_painting_is_decoded() {
+        let mut texture = vec![0u8; 128];
+        texture[..4].copy_from_slice(b"DDS ");
+        texture[4..8].copy_from_slice(&124u32.to_le_bytes());
+        texture[12..16].copy_from_slice(&4u32.to_le_bytes());
+        texture[16..20].copy_from_slice(&4u32.to_le_bytes());
+        texture[84..88].copy_from_slice(b"DXT1");
+        // Pure red, then pure blue; rows of picks 0, 1, 2, 3.
+        texture.extend_from_slice(&0xF800u16.to_le_bytes());
+        texture.extend_from_slice(&0x001Fu16.to_le_bytes());
+        texture.extend_from_slice(&[0b0000_0000, 0b0101_0101, 0b1010_1010, 0b1111_1111]);
+        let Ok(picture) = decode(&texture, None) else {
+            unreachable!("a whole DXT1 block decodes");
+        };
+        assert_eq!(picture.size, [4, 4]);
+        let row = |y: usize| picture.pixels[y * 4].to_array();
+        assert_eq!(row(0), [255, 0, 0, 255]);
+        assert_eq!(row(1), [0, 0, 255, 255]);
+        assert_eq!(row(2), [170, 0, 85, 255]);
+        assert_eq!(row(3), [85, 0, 170, 255]);
+        texture.truncate(130);
+        assert!(decode(&texture, None).is_err());
     }
 }

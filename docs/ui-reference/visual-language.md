@@ -226,6 +226,17 @@ each other. Each piece is fixed to its own frame and lies across both, so the tu
 carry them towards each other, and they fit from that side only: side meets side in all three
 steps at once, and neither frame can turn further.
 
+**The face is this release's wonder** (owner, 2026-11-30): a circle cut from the painting of
+the game's Wonder Completed popup at the painting's whole height, at 82% of its light (100%
+under the pointer, 60% pressed, 30% off). Each release shows the next wonder in the order of Vox
+Populi's technology tree, column by column from the oldest and within a column from the bottom
+technology up: the Pyramids, then Stonehenge, the Statue of Zeus, and so on (the list, and where
+the paintings are, is at `game_art::RELEASE_WONDER`). The painting is read from the player's
+game like the rest of the game's art and never shipped, so it also shows that the game folder
+was found; without a game the face is the buttons' shaded fill. Over a painting the label's drop
+is a black shadow three pixels down and to the right with a black edge on its other sides: a
+painting can be as light as the label.
+
 While the game is starting or running the medallion reads Play, whichever button started it -
 this one, the quieter "Play what is installed" under it, or Steam - and gives its own offer
 again when the game has closed (from a developer's checkout it keeps its offer: nothing holds an
@@ -263,7 +274,7 @@ within it, a frame round finer leading.
    in 0.7 s, from rest, gathering speed, to a dead stop as their two pieces fit: their marks
    come to stand on the rays' edges, one line across both frames, and marks and pieces light in
    the tracery's gold as they arrive. Nothing else is drawn until they have.
-1. A line along each edge of each ray, out from the medallion, all at one speed (1300 px a
+1. A line along each edge of each ray, out from the medallion, all at one speed (370 px a
    second): the marks on the frames, carried on.
 2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
    second). As it passes each ring - 24 px from the button's centre, then each 9% further and no

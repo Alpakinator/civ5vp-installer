@@ -46,6 +46,8 @@ struct Art {
     emblem: Option<[egui::TextureHandle; 2]>,
     /// The Mods menu's round check, its eight states (`ROUND_CHECK_ROWS`).
     check: Option<[egui::TextureHandle; 8]>,
+    /// This release's wonder, a square: the main button's face shows the circle in it.
+    wonder: Option<egui::TextureHandle>,
 }
 
 fn art_id() -> egui::Id {
@@ -82,6 +84,10 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
             ctx.load_texture(format!("round-check-{k}"), state, small)
         })
     });
+    // Drawn at a quarter of its size.
+    let wonder = art
+        .wonder
+        .map(|picture| ctx.load_texture("wonder", picture, small));
     ctx.data_mut(|data| {
         data.insert_temp(
             art_id(),
@@ -90,6 +96,7 @@ pub fn install_art(ctx: &egui::Context, art: crate::game_art::GameArt) {
                 fans,
                 emblem,
                 check,
+                wonder,
             },
         );
     });
@@ -1420,6 +1427,20 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         true,
         ppp,
     ));
+    // On it, with the game's art to hand, this release's wonder: a circle of its painting,
+    // darkened for the label to stand on - less under the pointer, more while pressed or
+    // off.
+    let wonder = art(ui.ctx()).and_then(|art| art.wonder);
+    if let Some(wonder) = &wonder {
+        let light = if !enabled {
+            WONDER_LIGHT[0]
+        } else if pressed {
+            WONDER_LIGHT[1]
+        } else {
+            WONDER_LIGHT[2] + (WONDER_LIGHT[3] - WONDER_LIGHT[2]) * lit
+        };
+        shapes.push(painted_disc(wonder.id(), centre, face + 0.5, light, pixel));
+    }
     // The two frames, each turned its own way by as much as they are out of line.
     let turn = (MEDAL_REST_TURN * (1.0 - medal_aligned(ui.ctx()))).to_radians();
     medal_frames_drawn(&mut shapes, centre, turn, tones, lit, enabled, ppp);
@@ -1456,11 +1477,74 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         .unwrap_or_else(|| RayBlock::rect(Rect::from_center_size(centre, vec2(2.0, 2.0))));
     ui.ctx()
         .data_mut(|data| data.insert_temp(plaque_id(), drawn(Some((within, label)))));
-    ui.painter()
-        .add(Shape::galley(at + vec2(0.0, 1.0), drop, Color32::BLACK));
+    // Over a painting, which may be as light as the label, the drop is a black shadow down
+    // and to the right, three pixels deep, and a thin black edge on the other sides.
+    let drops: &[egui::Vec2] = if wonder.is_some() {
+        &[
+            vec2(-1.0, 0.0),
+            vec2(0.0, -1.0),
+            vec2(3.0, 3.0),
+            vec2(2.0, 3.0),
+            vec2(2.0, 2.0),
+            vec2(1.0, 2.0),
+            vec2(1.0, 1.0),
+            vec2(0.0, 1.0),
+            vec2(1.0, 0.0),
+        ]
+    } else {
+        &[vec2(0.0, 1.0)]
+    };
+    for &by in drops {
+        ui.painter()
+            .add(Shape::galley(at + by, Arc::clone(&drop), Color32::BLACK));
+    }
     ui.painter().add(Shape::galley(at, galley, colour));
     medal_tracery(ui, centre);
     response
+}
+
+/// How much of a wonder's painting's light the face shows, of 1: off, pressed, at rest, and
+/// under the pointer.
+const WONDER_LIGHT: [f32; 4] = [0.3, 0.6, 0.82, 1.0];
+
+/// A disc of `texture`, the circle that fits its square, `radius` round `centre`, at `light`
+/// of its brightness, feathered a pixel at its edge.
+fn painted_disc(
+    texture: egui::TextureId,
+    centre: Pos2,
+    radius: f32,
+    light: f32,
+    pixel: f32,
+) -> Shape {
+    const STEPS: u32 = 96;
+    let tint = Color32::from_gray((255.0 * light.clamp(0.0, 1.0)).round() as u8);
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let middle = pos2(0.5, 0.5);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: centre,
+        uv: middle,
+        color: tint,
+    });
+    // The rim of the picture, and a clear ring a pixel outside it showing the same edge.
+    for (out, colour) in [(0.0, tint), (pixel, Color32::TRANSPARENT)] {
+        for step in 0..STEPS {
+            let angle = std::f32::consts::TAU * step as f32 / STEPS as f32;
+            let reach = vec2(angle.sin(), -angle.cos());
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: centre + reach * (radius - pixel / 2.0 + out),
+                uv: middle + reach * 0.5,
+                color: colour,
+            });
+        }
+    }
+    for step in 0..STEPS {
+        let next = (step + 1) % STEPS;
+        let (a, b) = (1 + step, 1 + next);
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + STEPS, b + STEPS);
+        mesh.add_triangle(a, b + STEPS, b);
+    }
+    Shape::mesh(mesh)
 }
 
 /// The room the tracery inside the medallion leaves round each line of its label.
@@ -2182,8 +2266,9 @@ impl RayField {
 
 /// How fast the lines along the rays' edges run out from the button, in points a second, and
 /// how fast the lines inside the rays are drawn after them.
-const TRACERY_EDGE_SPEED: f32 = 1300.0;
 const TRACERY_SPEED: f32 = 370.0;
+/// The edges at the insides' speed (owner, 2026-11-30; they ran at 1300).
+const TRACERY_EDGE_SPEED: f32 = TRACERY_SPEED;
 /// The pause between the edges being drawn and the insides beginning, and how long the
 /// tracery takes to fade once the game is closed.
 const TRACERY_PAUSE: f32 = 0.12;

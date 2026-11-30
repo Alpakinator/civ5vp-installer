@@ -25,3 +25,17 @@ art, the ring and the glass are drawn in code to the same measure, so the dropdo
 on the art either. Both are fixed-size bitmaps: at 2× they are drawn larger than their own pixels
 and soften a little, as the Civilopedia's do on such screens; the letters and boxes, drawn in
 code, stay sharp at every scale.
+
+## Addition (the wonder on the main button, 2026-11-30)
+
+The main button's face is a circle of one wonder's painting, the next wonder each release
+(`game_art::RELEASE_WONDER` has the order and the list). It is read the same way, from the first
+of four archives that has it: the two expansions' and the base game's interface archives and
+`AncientWondersTextures.fpk`. Unlike the interface textures a painting is a plain DXT1 texture
+(a few are DXT5), which `game_art.rs` now decodes. Vox Populi's own wonders - the tenth in the
+order is the first - are loose DXT1 files in the installed mod, not in the game: finding those
+is added when their turn comes. Without the painting the face is the buttons' fill, and a face
+with the painting on it tells the player the game folder was found.
+
+A release changes one constant. Nothing of the painting is in the repository or the binary;
+screenshots in the repository show it as they show the menu painting.
