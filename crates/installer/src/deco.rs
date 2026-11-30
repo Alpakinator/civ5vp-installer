@@ -1498,11 +1498,11 @@ impl RayBlock {
         self
     }
 
-    /// How far from `from`, going `towards` (a unit vector), a ray meets it, if it does.
-    fn met(&self, from: Pos2, towards: egui::Vec2) -> Option<f32> {
-        self.pieces
-            .iter()
-            .filter_map(|piece| match *piece {
+    /// The stretches of a ray from `from`, going `towards` (a unit vector), that lie inside
+    /// each of its pieces: where it enters and where it leaves, as distances along the ray.
+    fn crossings(&self, from: Pos2, towards: egui::Vec2) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.pieces.iter().filter_map(move |piece| {
+            let (enters, leaves) = match *piece {
                 RayPiece::Box(rect) => {
                     // The stretch of the ray inside the box's width, or its height.
                     let span = |from: f32, by: f32, low: f32, high: f32| {
@@ -1519,19 +1519,34 @@ impl RayBlock {
                     };
                     let across = span(from.x, towards.x, rect.left(), rect.right());
                     let down = span(from.y, towards.y, rect.top(), rect.bottom());
-                    let (enters, leaves) = (across.0.max(down.0), across.1.min(down.1));
-                    (leaves > enters.max(0.0)).then(|| enters.max(0.0))
+                    (across.0.max(down.0), across.1.min(down.1))
                 }
                 RayPiece::Disc(centre, radius) => {
                     let to = centre - from;
                     let along = to.dot(towards);
                     let half_chord_sq = radius * radius - (to.length_sq() - along * along);
-                    let leaves = along + half_chord_sq.max(0.0).sqrt();
-                    (half_chord_sq > 0.0 && leaves > 0.0)
-                        .then(|| (along - half_chord_sq.sqrt()).max(0.0))
+                    if half_chord_sq <= 0.0 {
+                        return None;
+                    }
+                    (along - half_chord_sq.sqrt(), along + half_chord_sq.sqrt())
                 }
-            })
+            };
+            (leaves > enters.max(0.0)).then_some((enters.max(0.0), leaves))
+        })
+    }
+
+    /// How far from `from`, going `towards`, a ray meets it, if it does.
+    fn met(&self, from: Pos2, towards: egui::Vec2) -> Option<f32> {
+        self.crossings(from, towards)
+            .map(|(enters, _)| enters)
             .min_by(f32::total_cmp)
+    }
+
+    /// How far from `from`, a point inside it, a ray going `towards` leaves it.
+    fn left(&self, from: Pos2, towards: egui::Vec2) -> f32 {
+        self.crossings(from, towards)
+            .map(|(_, leaves)| leaves)
+            .fold(0.0, f32::max)
     }
 }
 
@@ -1659,6 +1674,7 @@ impl RayField {
         let colour = if enabled { theme::GOLD_BRIGHT } else { theme::QUIET_TOP };
         let rays = ray_mesh(
             origin,
+            &RayBlock::rounded(plaque, [RADIUS; 4]),
             bounds,
             &blocks,
             colour.gamma_multiply(strength),
@@ -1741,14 +1757,16 @@ fn ray_feather(
 }
 
 /// The rays from `origin` over `bounds`, each stopping where it meets one of `blocks`: every
-/// ray a fan of thin slices from `origin`, each slice as long as its direction is clear, so a
-/// ray ends flat against the edge of what it meets. `colour` is a ray at the button; `pixel` is
+/// ray a fan of thin slices on lines from `origin`, each slice from the edge of `sun` - the
+/// button, which is see-through while it cannot be pressed, and shows no ray through it - as
+/// far as its direction is clear, so a ray ends flat against the edge of what it meets. `colour` is a ray at the button; `pixel` is
 /// a screen pixel, the width of the soft edge along a ray's sides and its shadows.
 ///
 /// Worked out anew every frame - a few thousand slices - so the rays follow the layout in the
 /// frame it changes, at any scale.
 fn ray_mesh(
     origin: Pos2,
+    sun: &RayBlock,
     bounds: Rect,
     blocks: &[RayBlock],
     colour: Color32,
@@ -1786,46 +1804,48 @@ fn ray_mesh(
                 .iter()
                 .filter(|shadow| short_way(shadow.middle - angle).abs() <= shadow.half + half)
                 .collect();
-            let slices = if near.is_empty() {
-                1
-            } else {
-                ((to - from) / slice).ceil().max(1.0) as usize
-            };
-            // Each slice's edge: its angle, and how far it is clear.
-            let edges: Vec<(f32, f32)> = (0..=slices)
+            // Thin even where nothing is in the way: a ray starts along the button's edge,
+            // round its corners.
+            let slices = ((to - from) / slice).ceil().max(1.0) as usize;
+            // Each slice's edge: its angle, where it leaves the button, and how far it is
+            // clear.
+            let edges: Vec<(f32, f32, f32)> = (0..=slices)
                 .map(|k| {
                     let at = from + (to - from) * k as f32 / slices as f32;
+                    let leaves = sun.left(origin, direction(at));
                     let clear = near
                         .iter()
                         .filter_map(|shadow| shadow.block.met(origin, direction(at)))
-                        .fold(far, f32::min);
-                    (at, clear)
+                        .fold(far, f32::min)
+                        .max(leaves);
+                    (at, leaves, clear)
                 })
                 .collect();
-            let centre = mesh.vertices.len() as u32;
-            mesh.colored_vertex(origin, colour);
-            for (k, (at, clear)) in edges.iter().enumerate() {
+            let base = mesh.vertices.len() as u32;
+            for (k, (at, leaves, clear)) in edges.iter().enumerate() {
                 // The tone changes its slope where the fade ends: a vertex there too.
-                let knee = clear.min(RAY_REACH);
-                mesh.colored_vertex(origin + direction(*at) * knee, ray_tone(colour, knee));
-                mesh.colored_vertex(origin + direction(*at) * *clear, ray_tone(colour, *clear));
+                let knee = RAY_REACH.clamp(*leaves, *clear);
+                for distance in [*leaves, knee, *clear] {
+                    mesh.colored_vertex(origin + direction(*at) * distance, ray_tone(colour, distance));
+                }
                 if k > 0 {
-                    let (a, b) = (centre + 2 * k as u32 - 1, centre + 2 * k as u32 + 1);
-                    mesh.add_triangle(centre, a, b);
-                    mesh.add_triangle(a, a + 1, b + 1);
-                    mesh.add_triangle(a, b + 1, b);
+                    let (a, b) = (base + 3 * k as u32 - 3, base + 3 * k as u32);
+                    for step in 0..2 {
+                        mesh.add_triangle(a + step, a + step + 1, b + step + 1);
+                        mesh.add_triangle(a + step, b + step + 1, b + step);
+                    }
                 }
             }
             // Soft along its two sides, and along each shadow's edge: where one slice is
             // clear further than the next, the longer one's side shows.
             if let (Some(first), Some(last)) = (edges.first(), edges.last()) {
                 let sides = [(first, -clockwise(first.0)), (last, clockwise(last.0))];
-                for ((at, clear), aside) in sides {
-                    ray_feather(&mut mesh, origin, direction(*at), (0.0, *clear), aside, colour, pixel);
+                for ((at, leaves, clear), aside) in sides {
+                    ray_feather(&mut mesh, origin, direction(*at), (*leaves, *clear), aside, colour, pixel);
                 }
             }
             for pair in edges.windows(2) {
-                let ((a, clear_a), (b, clear_b)) = (pair[0], pair[1]);
+                let ((a, _, clear_a), (b, _, clear_b)) = (pair[0], pair[1]);
                 if (clear_a - clear_b).abs() <= 2.0 * pixel {
                     continue;
                 }

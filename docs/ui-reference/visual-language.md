@@ -208,8 +208,9 @@ the panel's edge, touching neither, plain at both ends. What is installed and wh
 said come under the button.
 
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
-Columbia Building (owner, 2026-11-30). Twenty gold rays leave the very centre of the button,
-behind it, all the way round: 18 degrees from one to the next, the first 9 degrees off straight
+Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very centre of the
+button, each drawn from the button's edge outward - the button is see-through while it cannot be
+pressed, and no ray shows through it - all the way round: 18 degrees from one to the next, the first 9 degrees off straight
 up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
 it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Gold bright
 at 10% (20% under the pointer), falling to 45% of that 560 px out. They lie under everything on
