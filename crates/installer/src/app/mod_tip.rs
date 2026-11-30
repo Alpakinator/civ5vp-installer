@@ -127,6 +127,7 @@ fn marked_up(text: &str) -> Vec<(String, Option<Color32>)> {
             break;
         };
         let tag = &rest[open + 1..open + close];
+        let before_ends_in_space = rest[..open].ends_with(' ');
         put(&rest[..open], colour);
         // The game's tags are words in capitals: `[1]` and `[x]` are the mod's own brackets.
         let is_tag = tag.starts_with(|c: char| c.is_ascii_uppercase())
@@ -155,6 +156,13 @@ fn marked_up(text: &str) -> Vec<(String, Option<Color32>)> {
             };
         }
         rest = &rest[open + close + 1..];
+        // An icon left out leaves the space either side of it: one is enough.
+        let left_out = is_tag
+            && !matches!(tag, "NEWLINE" | "TAB" | "ICON_BULLET" | "ENDCOLOR")
+            && !tag.starts_with("COLOR_");
+        if left_out && before_ends_in_space && rest.starts_with(' ') {
+            rest = &rest[1..];
+        }
     }
     put(rest, colour);
     tidy(runs)
