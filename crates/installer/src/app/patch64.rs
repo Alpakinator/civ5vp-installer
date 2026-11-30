@@ -516,8 +516,9 @@ impl InstallerApp {
             egui::RichText::new(if self.game_running {
                 "Read at every game start. Close the game to change them."
             } else if pending {
-                "The patch is not installed yet. What you set here is kept in VP64Options.ini, \
-                 in the game's Documents folder, and read at every game start once it is."
+                "The patch is not installed yet: what you have not set shows as the install will \
+                 set it. What you set here is kept in VP64Options.ini, in the game's Documents \
+                 folder, and read at every game start once it is."
             } else {
                 "Read at every game start, from VP64Options.ini in the game's Documents folder."
             })

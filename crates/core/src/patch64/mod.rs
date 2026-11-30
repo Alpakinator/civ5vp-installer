@@ -216,6 +216,10 @@ pub struct Patch64Option {
     pub help: String,
     /// The value the patch takes when the file does not set one.
     pub default: i32,
+    /// The value an install of this release writes into the file when the file does not set
+    /// one: the release's option set, which turns on what its developers ship switched on.
+    /// `None` for an option the set leaves at its default.
+    pub installs_as: Option<i32>,
     pub min: i32,
     pub max: i32,
     pub kind: Patch64OptionKind,

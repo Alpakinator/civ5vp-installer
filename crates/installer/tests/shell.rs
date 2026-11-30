@@ -2336,6 +2336,10 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
                 .is_disabled(),
             "an option under the switch's is open before the install"
         );
+        // Off by the patch's bare default, on in the release's option set: shown as the
+        // install will set it, though no file sets it yet.
+        assert!(is_ticked(&mut harness, "Server draws the units"));
+        assert!(!game.documents_folder().join("VP64Options.ini").exists());
     }
     harness.get_by_label("Visual additions").click_accesskit();
     harness.step();

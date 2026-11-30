@@ -151,7 +151,25 @@ impl Core {
     ) -> Result<Vec<super::Patch64OptionGroup>, InstallError> {
         self.source_provider
             .materialize_patch64(release, progress)
-            .map(|payload| payload.options)
+            .map(|payload| {
+                // What an install writes for each option: the release's option set, the same
+                // in every pack of a release.
+                let set = payload
+                    .packs
+                    .first()
+                    .map(|pack| pack.release_options.clone())
+                    .unwrap_or_default();
+                let mut options = payload.options;
+                for option in options.iter_mut().flat_map(|group| &mut group.options) {
+                    if let Some(setting) = set.iter().find(|setting| {
+                        setting.section.eq_ignore_ascii_case(&option.section)
+                            && setting.key.eq_ignore_ascii_case(&option.key)
+                    }) {
+                        option.installs_as = Some(setting.value);
+                    }
+                }
+                options
+            })
             .map_err(InstallError::Fetch)
     }
 
@@ -163,13 +181,15 @@ impl Core {
     ) -> Vec<super::Patch64OptionSection> {
         // On, or on with the next install; off only where the player or the patch switched it
         // off.
+        let status = self.patch64_status(folders);
         let switch_on = !matches!(
-            self.patch64_status(folders),
+            status,
             Patch64Status::SwitchedOff { .. } | Patch64Status::Failed { .. }
         );
+        let installed = status != Patch64Status::NotInstalled;
         match switch_files(folders) {
-            Some(files) => super::options::read(tree, &files.options_ini, switch_on),
-            None => super::options::read(tree, Path::new(""), switch_on),
+            Some(files) => super::options::read(tree, &files.options_ini, switch_on, installed),
+            None => super::options::read(tree, Path::new(""), switch_on, installed),
         }
     }
 

@@ -81,6 +81,14 @@ may edit it, the patch's own installer writes it. So the page reads it every few
 click writes the one line it changes, never while the game runs. `ServerRenderer` belongs to the
 switch and is shown, not changed.
 
+**Before the patch is in, the page shows what the install will set.** The patch's bare defaults
+have nearly everything off; the release's option set, which an install writes for every key the
+file does not set, turns on what its developers ship switched on (in 0.1b5h2: the server drawing
+units, fights, cities, farm fields and landmarks, and three of the AI-turn speed-ups). Shown as
+bare defaults the page read as "almost everything disabled" beside the patch's own installer
+(owner, 2026-11-30), so until the patch is installed an option the file does not set shows the
+option set's value; once it is installed, the file holds those values and the page reads them.
+
 **What is installed is read from the game.** The Deployment State takes the patch from `(1)` - the
 proxy settings and the kept DLL beside it, its version from the notice - so a patch added by its
 own installer, or removed by Vox Populi's, is seen as it is. A newer patch for the installed

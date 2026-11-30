@@ -31,14 +31,19 @@ pub struct Patch64OptionSection {
     pub options: Vec<Patch64OptionState>,
 }
 
-/// The value the patch takes for `option` from `text`.
-fn value_in(text: &str, option: &Patch64Option) -> (i32, bool) {
+/// The value the patch takes for `option` from `text`. Where `text` does not set it: its
+/// default once the patch is `installed`, and before that what the install will write for it.
+fn value_in(text: &str, option: &Patch64Option, installed: bool) -> (i32, bool) {
+    let unset = match option.installs_as {
+        Some(value) if !installed => value,
+        _ => option.default,
+    };
     match &option.kind {
         Patch64OptionKind::Text { .. } => match switch::text_option_value(text, &option.key) {
             Some(value) => (i32::from(!value.is_empty()), true),
-            None => (option.default, false),
+            None => (unset, false),
         },
-        _ => switch::option_value(text, &option.key, option.min, option.max, option.default),
+        _ => switch::option_value(text, &option.key, option.min, option.max, unset),
     }
 }
 
@@ -48,17 +53,22 @@ fn value_in(text: &str, option: &Patch64Option) -> (i32, bool) {
 /// `switch_on`: the patch's switch is on, or will be with the next install. Its options - the
 /// locked ones, which only the switch sets - then count as on whatever the file says yet, so
 /// what needs them can be set before the install that turns them on.
+///
+/// `installed`: the patch is in the game. Until it is, an option the file does not set shows
+/// as the install will write it - the release's option set - not as the patch's bare default:
+/// the page says what the player gets, as the patch's own installer's page does.
 pub(crate) fn read(
     groups: &[Patch64OptionGroup],
     file: &Path,
     switch_on: bool,
+    installed: bool,
 ) -> Vec<Patch64OptionSection> {
     let text = std::fs::read(file)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
     let every: Vec<&Patch64Option> = groups.iter().flat_map(|group| &group.options).collect();
     let value = |option: &Patch64Option| {
-        let (value, set) = value_in(&text, option);
+        let (value, set) = value_in(&text, option, installed);
         if option.locked && switch_on {
             (option.max.max(1), set)
         } else {

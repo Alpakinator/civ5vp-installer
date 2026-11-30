@@ -792,6 +792,7 @@ fn option_groups(literals: &[String]) -> Result<Vec<Patch64OptionGroup>, String>
                 title: row.title.clone(),
                 help: row.help.clone(),
                 default: row.default,
+                installs_as: None,
                 min: row.min,
                 max: row.max,
                 kind,

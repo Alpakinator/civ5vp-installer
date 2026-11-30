@@ -242,6 +242,7 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
             title: title.to_owned(),
             help: format!("{title}."),
             default,
+            installs_as: None,
             min,
             max,
             kind: Patch64OptionKind::Switch,
@@ -294,6 +295,9 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
                 Patch64Option {
                     depth: 2,
                     needs: Some("ServerRenderer".to_owned()),
+                    // Off by the patch's default, on in the release's option set: what an
+                    // install writes.
+                    installs_as: Some(1),
                     ..option("Renderer", "ServerUnits", "Server draws the units", 0, 0, 1)
                 },
             ],
