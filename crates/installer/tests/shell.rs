@@ -2127,6 +2127,38 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
     assert!(!is_ticked(&mut next, "Addon Mod"));
 }
 
+/// The Install button waits for the newest release to be looked up, and the lookup is the
+/// page's, not the Version picker's: the picker is inside More options, which a player need
+/// never open. Kept folded, the button still comes on.
+#[test]
+fn install_comes_on_without_more_options_ever_opened() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    // Not `harness_over`, which unfolds More options as most tests need it.
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        harness.step();
+        let on = harness
+            .query_by_label("Install Vox Populi")
+            .is_some_and(|button| !button.accesskit_node().is_disabled());
+        if on {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Install never came on; visible: {:?}",
+            visible_labels(&mut harness)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Play starts the game once. From the click the button is off, though the game takes its
 /// seconds to show as running: Steam takes a second start in that time as a second copy and
 /// says the game is already running. It comes back when the game has run and closed.

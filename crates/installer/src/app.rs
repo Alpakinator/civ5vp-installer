@@ -1070,6 +1070,7 @@ impl InstallerApp {
     fn main_card(&mut self, ui: &mut egui::Ui) {
         self.poll_launch(ui);
         self.poll_extra_mods(ui);
+        self.poll_versions(ui);
         self.poll_patch64_releases(ui);
         // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
         // option changes what can be baked in.
@@ -1279,17 +1280,27 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
         };
         let (enabled, why) = if self.resolved.is_err() {
-            (false, "Choose the game's folders first.")
+            (false, "Choose the game's folders first.".to_owned())
         } else if self.busy() {
-            (false, "Wait for this to finish.")
+            (false, "Wait for this to finish.".to_owned())
         } else if play && self.game_running {
-            (false, "The game is already running.")
+            (false, "The game is already running.".to_owned())
         } else if play && self.game_starting() {
-            (false, "The game is starting.")
+            (false, "The game is starting.".to_owned())
         } else if !play && !self.can_install() {
-            (false, "Looking up the newest release and the 64-bit patch…")
+            // A lookup that failed is not one still out: say so, and where to try again.
+            match &self.versions {
+                VersionsState::Failed(message) => (
+                    false,
+                    format!("{message} The button for that is under More options."),
+                ),
+                _ => (
+                    false,
+                    "Looking up the newest release and the 64-bit patch…".to_owned(),
+                ),
+            }
         } else {
-            (true, "")
+            (true, String::new())
         };
         // Installing through the Mods menu takes a built pack out of the game, since a pack
         // left in would load every time: said before the click, not discovered after it.
@@ -2048,6 +2059,8 @@ impl InstallerApp {
             }
             // Closed: what the player ticked there is in its database now.
             if was_running && !self.game_running {
+                // "Starting the game" was said of that run.
+                self.launch_note = None;
                 self.game_changes_due = true;
                 self.refresh_launch_list();
                 // The game may have made its first config.ini, or the patch switched itself
@@ -2389,10 +2402,16 @@ impl InstallerApp {
         });
     }
 
-    /// The Version combo and the states around it. Returns whether the pick changed.
-    fn version_picker(&mut self, ui: &mut egui::Ui) -> bool {
-        // The list is looked up once, lazily, on a thread - one round trip of ref names,
-        // nothing downloaded. Offline it fails into a sentence and a retry button.
+    /// Look the releases up once, on a thread - one round trip of ref names, nothing
+    /// downloaded. Offline it fails into a sentence and a retry button.
+    ///
+    /// The page's, every frame, not the Version picker's: the Install button waits for the
+    /// newest release, and the picker is inside More options, which a player need never open
+    /// (the button waited for ever with it folded; owner, 2026-11-30).
+    fn poll_versions(&mut self, ui: &egui::Ui) {
+        if self.source_choice != SourceChoice::GitHub {
+            return;
+        }
         if matches!(self.versions, VersionsState::NotAsked) {
             let (sender, receiver) = channel();
             let core = Arc::clone(&self.core);
@@ -2426,6 +2445,25 @@ impl InstallerApp {
             }
         }
 
+        // One name for one Version. A pick that names the newest Release *is* the "Latest …"
+        // entry - it is what the settings file records for it, because that is the tag it
+        // resolved to - and leaving it as a bare tag put the same install on screen under two
+        // spellings: "Release-5.4.4" in the closed combo, "Latest Release-5.4.4" in the list
+        // that is supposed to say which row is selected. Folded here rather than at launch
+        // because which Release is newest is not known until the catalog lands.
+        let picks_the_newest = match (&self.versions, &self.picked_version) {
+            (VersionsState::Ready(catalog), PickedVersion::Release(tag)) => {
+                catalog.newest_release() == Some(Version::Release(tag.clone()))
+            }
+            _ => false,
+        };
+        if picks_the_newest {
+            self.picked_version = PickedVersion::NewestRelease;
+        }
+    }
+
+    /// The Version combo and the states around it. Returns whether the pick changed.
+    fn version_picker(&mut self, ui: &mut egui::Ui) -> bool {
         // The unofficial lookup: started once the toggle is on and the catalog has named the
         // Releases to span, polled like the catalog's own lookup. Two of them, so the list
         // covers the changes that became the newest Release as well as the ones since -
@@ -2473,22 +2511,6 @@ impl InstallerApp {
                     );
                 }
             }
-        }
-
-        // One name for one Version. A pick that names the newest Release *is* the "Latest …"
-        // entry - it is what the settings file records for it, because that is the tag it
-        // resolved to - and leaving it as a bare tag put the same install on screen under two
-        // spellings: "Release-5.4.4" in the closed combo, "Latest Release-5.4.4" in the list
-        // that is supposed to say which row is selected. Folded here rather than at launch
-        // because which Release is newest is not known until the catalog lands.
-        let picks_the_newest = match (&self.versions, &self.picked_version) {
-            (VersionsState::Ready(catalog), PickedVersion::Release(tag)) => {
-                catalog.newest_release() == Some(Version::Release(tag.clone()))
-            }
-            _ => false,
-        };
-        if picks_the_newest {
-            self.picked_version = PickedVersion::NewestRelease;
         }
 
         let mut changed = false;
