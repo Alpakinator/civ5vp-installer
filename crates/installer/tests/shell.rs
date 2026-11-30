@@ -2285,7 +2285,7 @@ fn the_first_run_notice_is_read_once() {
     assert!(harness.query_by_label("Mods to install").is_some());
     assert!(harness.query_by_label("About and licences").is_some());
 
-    harness.get_by_label("OK").click_accesskit();
+    harness.get_by_label("OK, now shoo shoo").click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label("Before you start").is_none());

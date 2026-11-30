@@ -16,7 +16,8 @@ use super::InstallerApp;
 use crate::{deco, theme};
 
 pub const NOTICE_CAPTION: &str = "Before you start";
-pub const NOTICE_OK: &str = "OK";
+/// The owner's wording (2026-11-30): the notice is short and should not be solemn.
+pub const NOTICE_OK: &str = "OK, now shoo shoo";
 pub const ABOUT_CAPTION: &str = "About and licences";
 pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
