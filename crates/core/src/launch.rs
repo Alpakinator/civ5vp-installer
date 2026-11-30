@@ -34,12 +34,36 @@ pub struct LaunchMod {
     pub name: String,
     /// Where it is, relative to the MODS folder, with `/`.
     pub folder: String,
+    /// What its `.modinfo` says of it for a player.
+    pub details: ModDetails,
     /// Its `.modinfo`.
     modinfo: PathBuf,
     /// What it cannot run without, as ID and name.
     needs: Vec<(String, String)>,
     /// What it cannot run beside, as ID and name.
     blocks: Vec<(String, String)>,
+}
+
+/// What a mod's `.modinfo` says of it for a player: what the game's Mods menu shows beside a
+/// mod. Empty where the mod does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModDetails {
+    /// Its one line.
+    pub teaser: String,
+    /// Its description, with the game's text markup as the mod wrote it: `[NEWLINE]`,
+    /// `[COLOR_GREEN]`...`[ENDCOLOR]`, `[ICON_...]`.
+    pub description: String,
+    pub authors: String,
+    pub special_thanks: String,
+    /// Whether a saved game made with it needs it from then on.
+    pub affects_saved_games: Option<bool>,
+    pub supports_multiplayer: Option<bool>,
+    /// The mods it cannot run without, by the names it gives them.
+    pub needs: Vec<String>,
+    /// The mods it is made to work with, but runs without.
+    pub works_with: Vec<String>,
+    /// The mods it cannot run beside.
+    pub blocks: Vec<String>,
 }
 
 /// The mods a Launch can tick, read from the MODS folder and the deployed Modpack.
@@ -406,11 +430,34 @@ fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
             .map(|named| (named.id, named.title))
             .collect::<Vec<_>>()
     };
+    let property = |name: &str| modinfo::property(text, name).unwrap_or_default();
+    let flag = |name: &str| match property(name).as_str() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    };
+    let titles = |list: Vec<modinfo::NamedMod>| {
+        list.into_iter()
+            .map(|named| named.title.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let details = ModDetails {
+        teaser: property("Teaser"),
+        description: property("Description"),
+        authors: property("Authors"),
+        special_thanks: property("SpecialThanks"),
+        affects_saved_games: flag("AffectsSavedGames"),
+        supports_multiplayer: flag("SupportsMultiplayer"),
+        needs: titles(modinfo::dependencies(text)),
+        works_with: titles(modinfo::references(text)),
+        blocks: titles(modinfo::blocks(text)),
+    };
     Some(LaunchMod {
         id,
         version,
         name,
         folder: relative,
+        details,
         modinfo: path.to_path_buf(),
         needs: named(modinfo::dependencies(text)),
         blocks: named(modinfo::blocks(text)),

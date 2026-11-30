@@ -24,6 +24,7 @@ use crate::browse::{Browsing, FileSystemChoice};
 use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
+mod mod_tip;
 mod patch64;
 mod proton;
 pub use patch64::{PATCH64_OPTIONS_CAPTION, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE};
@@ -1505,7 +1506,7 @@ impl InstallerApp {
                     deco::checkbox(ui, &mut ticked, &listed.name)
                 })
                 .inner
-                .tip(format!("{} (version {})", listed.folder, listed.version));
+                .tip(mod_tip::job(listed, ui.style()));
             if response.changed() {
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.

@@ -107,6 +107,20 @@ pub(crate) fn mod_name(modinfo: &str) -> Option<String> {
     (!shown.is_empty()).then_some(shown)
 }
 
+/// A `<Properties>` child's text as the mod wrote it, the game's text markup kept
+/// (`[NEWLINE]`, `[COLOR_GREEN]`...`[ENDCOLOR]`, `[ICON_...]`): for a player to read, laid out
+/// by whoever shows it. Nothing when it is missing or empty.
+pub(crate) fn property(modinfo: &str, name: &str) -> Option<String> {
+    let modinfo = without_comments(modinfo);
+    let properties = element_payloads_raw(&modinfo, "Properties")
+        .into_iter()
+        .next()?;
+    let value = element_payloads_raw(properties, name).into_iter().next()?;
+    let value = unescape_xml(value);
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
 /// An `<EntryPoint>` of a modinfo: its addin type and the file it names.
 pub(crate) struct EntryPoint {
     pub(crate) addin_type: String,
@@ -138,9 +152,15 @@ pub(crate) struct NamedMod {
 
 /// Every `<Dependencies><Mod id="..." title="..."/></Dependencies>`, in document order.
 ///
-/// `<References>` are soft and not read at all.
+/// `<References>` are soft: no rule goes by them.
 pub(crate) fn dependencies(modinfo: &str) -> Vec<NamedMod> {
     mods_named_in(modinfo, "Dependencies")
+}
+
+/// Every `<References><Mod id="..." title="..."/></References>`, in document order: the mods
+/// it works with but does not need. Only to tell the player.
+pub(crate) fn references(modinfo: &str) -> Vec<NamedMod> {
+    mods_named_in(modinfo, "References")
 }
 
 /// Every `<Blocks><Mod id="..." title="..."/></Blocks>`, in document order.

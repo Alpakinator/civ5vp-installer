@@ -82,7 +82,7 @@ pub use fingerprint::{
 };
 pub use install::{Core, InstallOutcome, UninstallOutcome};
 pub use launch::{
-    LaunchList, LaunchMod, LaunchOutcome, LaunchTicks, MODS_DATABASE_FILE_NAME,
+    LaunchList, LaunchMod, LaunchOutcome, LaunchTicks, MODS_DATABASE_FILE_NAME, ModDetails,
     registrations_for_every_mod,
 };
 pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};

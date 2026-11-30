@@ -8,7 +8,7 @@ mod support;
 
 use civ5vp_core::{
     BuildConfiguration, Core, DllSource, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
-    InstallationSource, LaunchList, LuaJitEngine, ModTick, ProgressReporter,
+    InstallationSource, LaunchList, LuaJitEngine, ModDetails, ModTick, ProgressReporter,
 };
 use support::{
     FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
@@ -528,4 +528,56 @@ fn with_a_modpack_nothing_is_taken_from_the_menu() {
     let list = LaunchList::of(&game.folders());
 
     assert_eq!(core.picks_from_the_game(&game.folders(), &list, &[]), None);
+}
+
+/// What the Mods menu shows beside a mod comes with it: its line, its description as the mod
+/// wrote it, who made it, what it does to saves, and the mods it names.
+#[test]
+fn a_mod_brings_what_its_modinfo_says_of_it() {
+    let game = GameFixture::in_a_proton_prefix();
+    game.plant(
+        "MODS/Squads/Squads.modinfo",
+        &format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Mod id=\"{ADDON}\" version=\"1\">\n\
+             <Properties>\n<Name>Squads</Name>\n\
+             <Teaser>Control groups &amp; group movement</Teaser>\n\
+             <Description>Moves groups.[NEWLINE][COLOR_GREEN]Management[ENDCOLOR] mode.</Description>\n\
+             <Authors>Vern</Authors>\n<SpecialThanks>Gwennog</SpecialThanks>\n\
+             <AffectsSavedGames>0</AffectsSavedGames>\n\
+             <SupportsMultiplayer>1</SupportsMultiplayer>\n</Properties>\n\
+             <Dependencies><Mod id=\"{CP}\" title=\"(1) Community Patch\" /></Dependencies>\n\
+             <References><Mod id=\"{VP}\" title=\"(2) Vox Populi\" /></References>\n\
+             <Blocks><Mod id=\"{BASE}\" title=\"Old Squads \" /></Blocks>\n</Mod>\n"
+        ),
+    );
+    game.plant(
+        "MODS/Plain/Plain.modinfo",
+        &modinfo(BASE_RIVAL, 1, "Plain", &[], &[]),
+    );
+
+    let list = LaunchList::of(&game.folders());
+    let details = |name: &str| {
+        list.mods()
+            .iter()
+            .find(|listed| listed.name == name)
+            .map(|listed| listed.details.clone())
+    };
+
+    assert_eq!(
+        details("Squads"),
+        Some(ModDetails {
+            teaser: "Control groups & group movement".to_owned(),
+            description: "Moves groups.[NEWLINE][COLOR_GREEN]Management[ENDCOLOR] mode."
+                .to_owned(),
+            authors: "Vern".to_owned(),
+            special_thanks: "Gwennog".to_owned(),
+            affects_saved_games: Some(false),
+            supports_multiplayer: Some(true),
+            needs: vec!["(1) Community Patch".to_owned()],
+            works_with: vec!["(2) Vox Populi".to_owned()],
+            blocks: vec!["Old Squads".to_owned()],
+        })
+    );
+    // A mod that says nothing of itself has nothing to show.
+    assert_eq!(details("Plain"), Some(ModDetails::default()));
 }

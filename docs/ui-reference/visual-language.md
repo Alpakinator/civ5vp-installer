@@ -251,6 +251,14 @@ The tracery stays while the game is on - also when the installer is opened besid
 - and fades over 0.7 s when the game is closed. The button itself is dimmed then, as it cannot
 be pressed; its tracery is not.
 
+**A mod's tooltip.** Over one of the player's mods, what its `.modinfo` says of it, as the
+game's Mods menu shows beside its list (owner, 2026-11-30): its name in Gold bright with its
+version small beside it; its teaser in Parchment bright; its description small, the game's text
+markup laid out - `[NEWLINE]` a line break, `[COLOR_GREEN]` and the like in the installer's own
+Laurel, Gold bright, Ember and a light blue, icons it has no picture for left out - and ended
+with an ellipsis at 700 characters, since a tooltip cannot be scrolled; then a line each, where
+the mod says it: By, Thanks to, Needs, Works with, Cannot run beside, Saved games, Folder.
+
 **Words on the card.** What a choice means is said by its tooltip, not under it: the card holds
 only what is the case - why a choice is not the player's, what is installed, what a run said.
 

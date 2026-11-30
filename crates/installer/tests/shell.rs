@@ -2064,8 +2064,10 @@ fn plant_mod(game: &TempGame, folder: &str, id: &str, needs: Option<&str>) {
             .join(folder)
             .join(format!("{folder}.modinfo")),
         format!(
-            "<Mod id=\"{id}\" version=\"3\"><Properties><Name>{folder}</Name></Properties>\
-             {dependencies}</Mod>"
+            "<Mod id=\"{id}\" version=\"3\"><Properties><Name>{folder}</Name>\
+             <Teaser>What {folder} is for</Teaser>\
+             <Description>It does [COLOR_GREEN]things[ENDCOLOR].[NEWLINE]Truly.</Description>\
+             <Authors>Someone</Authors></Properties>{dependencies}</Mod>"
         ),
     )
     .unwrap();
@@ -2123,6 +2125,37 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
     next.step();
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(!is_ticked(&mut next, "Addon Mod"));
+}
+
+/// The pointer over one of the player's mods says what its `.modinfo` says of it, as the game's
+/// Mods menu does beside its list: its line, its description with the game's markup laid out,
+/// who made it, and the mods it names.
+#[test]
+fn hovering_a_mod_shows_what_its_modinfo_says() {
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    plant_mod(&game, "Addon Mod", ADDON, Some(BASE));
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "Addon Mod");
+
+    let addon = harness.get_by_label("Addon Mod").rect();
+    harness.hover_at(addon.center());
+    harness.step();
+    for said in [
+        "What Addon Mod is for",
+        "It does things.",
+        "By: Someone",
+        "Needs: aaaaaaaa-0000-0000-0000-000000000001",
+    ] {
+        assert!(
+            harness.query_by_label_contains(said).is_some(),
+            "the tooltip says {said:?}; visible: {:?}",
+            visible_labels(&mut harness)
+        );
+    }
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("mod_tooltip", &options);
 }
 
 const SOLO: &str = "aaaaaaaa-0000-0000-0000-000000000009";
