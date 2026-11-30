@@ -29,8 +29,8 @@ const NOTICE: [&str; 3] = [
     "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K, and \
      Vox Populi and the 64-bit patch are their own authors' work.",
     "It changes your Civilization V: files in the game folder and in its Documents folder, \
-     and on Linux the game's launch options in Steam if you set up Proton. Uninstall and Undo \
-     put them back.",
+     and on Linux the game's launch options in Steam if you set up Proton. Uninstall removes \
+     what it installed, and Undo removes the Proton setup.",
     "It is free software under the Apache-2.0 licence and comes as it is, without warranty. \
      What it installs has licences of its own: see About and licences at the foot of the page.",
 ];
