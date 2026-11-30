@@ -231,7 +231,8 @@ game's art.
 
 **The tracery.** From the moment Play starts the game, and for as long as the game is on, thin
 gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an Art Deco
-skylight): 1 px, Gold bright at 62%, only where a ray shows.
+skylight): Gold bright at 62%, only where a ray shows; 2 px along a ray's edges and 0.5 px
+within it, a frame round finer leading.
 1. A line along each edge of each ray, out from the button, all at one speed (1300 px a second).
    Meanwhile bright gold runs round the button's inner line from its two diamonds, both ways, to
    meet at the middle of its sides.

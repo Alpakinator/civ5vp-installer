@@ -1902,7 +1902,10 @@ const TRACERY_SWEEP: f32 = 35.0;
 /// How far an arch reaches outward, as a share of the way to the next arch.
 const TRACERY_ARCH: f32 = 0.8;
 /// The lines: their width, and how strongly their gold shows.
-const TRACERY_LINE: f32 = 1.0;
+/// The lines along a ray's edges, and the lines within it: the edges twice the first drawing's
+/// 1 px and the insides half of it (owner, 2026-11-30), a frame round finer leading.
+const TRACERY_EDGE_LINE: f32 = 2.0;
+const TRACERY_INNER_LINE: f32 = 0.5;
 const TRACERY_ALPHA: f32 = 0.62;
 
 /// Whether the tracery is on, and since when.
@@ -2006,10 +2009,9 @@ fn ray_tracery(
         TraceryWay::Outward => (false, TRACERY_SPEED),
         TraceryWay::Inward(speed) => (true, speed),
     };
-    let stroke = Stroke::new(
-        TRACERY_LINE,
-        theme::GOLD_BRIGHT.gamma_multiply(TRACERY_ALPHA * shown),
-    );
+    let colour = theme::GOLD_BRIGHT.gamma_multiply(TRACERY_ALPHA * shown);
+    // The pen in hand: the edges' first, then the insides'.
+    let pen = std::cell::Cell::new(Stroke::new(TRACERY_EDGE_LINE, colour));
     let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
     let mut shapes = Vec::new();
     let mut drawn = true;
@@ -2024,7 +2026,7 @@ fn ray_tracery(
         let mut left = length;
         let mut flush = |run: &mut Vec<Pos2>| {
             if run.len() > 1 {
-                shapes.push(Shape::line(std::mem::take(run), stroke));
+                shapes.push(Shape::line(std::mem::take(run), pen.get()));
             }
             run.clear();
         };
@@ -2082,6 +2084,7 @@ fn ray_tracery(
     if inside <= 0.0 {
         return (shapes, false);
     }
+    pen.set(Stroke::new(TRACERY_INNER_LINE, colour));
     let half = RAY_PITCH_ANGLE.to_radians() / 4.0;
     let sweep = TRACERY_SWEEP.to_radians().tan();
     // How much further out a chevron's point is than where its arms end: at the halfway line,
