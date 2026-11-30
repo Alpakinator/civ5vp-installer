@@ -4,12 +4,16 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 1.0.0 - 2026-11-30
 
 ### Added
 
 - **Play.** Once something is installed the main button starts the game, and stays off
   while the game is running. Nothing is installed or uninstalled under a running game.
+- **Cancel**, under the bar while an install runs. It stops the download, the compile or the
+  modpack build at once, and your game is unchanged: nothing is written to the game before
+  all of that is done. What was already downloaded is kept for the next time. Once the files
+  are going into the game - a few seconds - it can no longer be cancelled.
 - **Your mods, ticked from the installer.** The page lists the mods in your MODS folder; the
   ones you tick are ticked in the Mods menu of the game at Play, with what they need. What
   you tick or untick in the game is taken over at the next start of the installer. Clearing

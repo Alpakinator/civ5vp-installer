@@ -1,15 +1,18 @@
 # Civ 5 VP Installer
 
 One small program that installs [Vox Populi / Community Patch](https://github.com/LoneGazebo/Community-Patch-DLL)
-for Sid Meier's Civilization V. Download it, run it, pick a version, click **Install** -
+for Sid Meier's Civilization V. Download it, run it, click **Install**, then **Play** -
 that's the whole process.
 
 ## What it does for you
 
+- **Install, then Play.** Once something is installed the main button starts the game. The
+  page lists the mods in your MODS folder; the ones you tick are ticked in the Mods menu
+  of the game for you, and a mod that cannot run with what is installed says why.
 - **Any version, one click.** The newest release is pre-picked; older releases are one
   dropdown away. An *unofficial versions* switch even lets you install any single change
   made since the newest release.
-- **Builds the real thing - when it has to.** An official release brings its own copy of
+- **Builds the real thing - when it has to.** An official release brings a built copy of
   Vox Populi's engine (a DLL), so installing one is just a download. Anything else - an
   unofficial version, a branch, your own checkout - is compiled on your machine by the
   installer itself. Either way you never install a compiler.
@@ -19,8 +22,18 @@ that's the whole process.
   with a checkbox each - or on their own, without Vox Populi at all. Making a modpack by
   hand was long and complicated; here it's not, and you can rebuild it whenever you
   change your mods.
+- **The 64-bit patch, if you want it.** Where a release of the
+  [64-bit patch](https://github.com/artemigkh/Community-Patch-DLL) exists for the chosen
+  version, it is a choice beside 32-bit: the game logic runs in a separate 64-bit program,
+  so long games stop running out of memory and turns are quicker. It is a beta by separate
+  developers, not part of Vox Populi, so 32-bit is pre-selected.
+- **Linux: Proton set up for you.** One button writes the two Steam launch options the game
+  needs to keep its 4 GB of memory to itself, and one small file beside the game; Undo
+  takes both out. The page says what each does, and warns when the game runs under a
+  Proton older than 10, which ignores them.
 - **Clean installs, clean exits.** Every install replaces the mod folders completely, so
-  leftovers from an old version can never corrupt a new one. The **Uninstall** button puts
+  leftovers from an old version can never corrupt a new one. **Cancel** stops an install
+  while it downloads or compiles, with your game unchanged. The **Uninstall** button puts
   your game back exactly the way it was.
 - **Remembers everything.** Your folders, your choices, your own checkout path - the next
   run starts where you left off. Repeat installs of an unchanged version take under a
@@ -44,13 +57,14 @@ can't load the mod's engine - the installer will tell you, not break your game.)
 ## The first run
 
 Installing a release downloads the mod and nothing else - no build tools, because the
-release brings its own DLL.
+release brings a built DLL.
 
 The build tools arrive the first time something actually has to be compiled: an unofficial
 version, a branch or commit you type in, your own checkout, or the LuaJIT engine. That is
-about **1.1 GB** once, and the sentence above the Install button says so before you click.
+about **1.1 GB** once (**1.6 GB** more for compiling the 64-bit DLL yourself, 0.8 GB on
+Windows), and the page says so before you click.
 
-Everything is kept in the installer's own data folder (**≈5 GB** once the build tools are
+Everything is kept in the data folder of the installer (**≈5 GB** once the build tools are
 in it) and reused forever after. The **Storage** panel shows where that folder is and can
 delete it in one click - your game is never touched by that.
 
@@ -77,16 +91,16 @@ One self-contained binary per OS, built by CI on every version tag
 
 ## Keeping it
 
-The installer is one file, and with **Play** you open it every time you play. **More options -
-Add to the app menu** (the Start menu on Windows) keeps a copy in the installer's own folder and
-puts it in your menu; after that the downloaded file can be deleted - open the installer from
-the menu once first, to check that it works.
+The installer is one file. **More options - Add to the app menu** (the Start menu on Windows)
+keeps a copy in the data folder of the installer and puts it in your menu; after that the
+downloaded file can be deleted - open the installer from the menu once first, to check that
+it works.
 
 ## License
 
 [Apache-2.0](LICENSE). Provided as is, without warranty of any kind - see the license for
 the full disclaimer. A fan project: not made or endorsed by Firaxis Games or 2K. Vox Populi and
-the 64-bit patch are their own authors' work under the GPL, downloaded when you install them.
+the 64-bit patch are the work of their authors under the GPL, downloaded when you install them.
 GitHub's and Discord's marks are theirs, and only mark the links to them.
 
 The installer writes to the mod folders it manages and the game's cache, and - only when you
