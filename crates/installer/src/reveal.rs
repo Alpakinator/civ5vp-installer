@@ -53,7 +53,7 @@ pub fn folder(folder: &Path) -> bool {
 }
 
 /// Civilization V's Steam app ID.
-const CIVILIZATION_V_APP_ID: u32 = 8930;
+pub(crate) const CIVILIZATION_V_APP_ID: u32 = 8930;
 
 /// Ask Steam to start Civilization V, through the desktop's handler for `steam://` links -
 /// the way a desktop shortcut to the game does. Steam then shows its own launch choices

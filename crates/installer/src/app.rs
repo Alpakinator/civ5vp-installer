@@ -57,11 +57,13 @@ const EXTRA_MODS_POLL: Duration = Duration::from_secs(3);
 /// compile beside it is using.
 const RUNNING_POLL: Duration = Duration::from_millis(100);
 
-/// How often the Play panel looks for a running game. Launch is refused while it runs, and
-/// the button has to come back on its own once the player quits.
-/// How long after Play the game may take to show as running, before the tracery gives up.
+/// How long after Play the game may take to show as running. Until then, or until it shows,
+/// Play stays off and the tracery on; after it, the start is taken to have come to nothing
+/// (Steam's launch choices closed, say) and Play comes back.
 const LAUNCH_WAIT: Duration = Duration::from_secs(90);
 
+/// How often the Play panel looks for a running game. Launch is refused while it runs, and
+/// the button has to come back on its own once the player quits.
 const GAME_POLL: Duration = Duration::from_secs(2);
 
 /// The widest the page's one column gets: wider, a short list stretches across the screen.
@@ -367,8 +369,8 @@ pub struct InstallerApp {
     launch_picks: Option<Vec<String>>,
     /// Whether the game was running when last looked, and when that was.
     game_running: bool,
-    /// When Play last started the game, until the game is seen running: the rays' tracery is
-    /// drawn from the click, not from when the game's process shows.
+    /// When Play last started the game, until the game is seen running: from the click, not
+    /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
     game_checked: Option<Instant>,
     /// The game's Mods menu is to be read for the player's changes: at start, and each time
@@ -1139,13 +1141,7 @@ impl InstallerApp {
             self.settle_extra_mods();
             chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
             // The tracery over the rays, from a start that worked until the game is closed.
-            if self.game_running {
-                self.launch_started = None;
-            }
-            let starting = self
-                .launch_started
-                .is_some_and(|started| started.elapsed() < LAUNCH_WAIT);
-            deco::ray_tracery_on(ui.ctx(), self.game_running || starting);
+            deco::ray_tracery_on(ui.ctx(), self.game_running || self.game_starting());
             rays.paint(ui);
         });
         if chosen && self.resolved.is_ok() {
@@ -1288,6 +1284,8 @@ impl InstallerApp {
             (false, "Wait for this to finish.")
         } else if play && self.game_running {
             (false, "The game is already running.")
+        } else if play && self.game_starting() {
+            (false, "The game is starting.")
         } else if !play && !self.can_install() {
             (false, "Looking up the newest release and the 64-bit patch…")
         } else {
@@ -1359,11 +1357,13 @@ impl InstallerApp {
                 ui.add_space(2.0);
                 let quiet = deco::button(
                     ui,
-                    !self.game_running,
+                    !self.game_running && !self.game_starting(),
                     egui::Button::new(egui::RichText::new("Play what is installed").small()),
                 )
                 .tip(if self.game_running {
                     "The game is already running."
+                } else if self.game_starting() {
+                    "The game is starting."
                 } else {
                     "Start the game with what is in it now, without installing the choices above \
                      first."
@@ -2042,6 +2042,10 @@ impl InstallerApp {
             let was_running = self.game_running;
             self.game_running = (self.launcher.is_running)();
             self.game_checked = Some(Instant::now());
+            if self.game_running {
+                // It is up: from here on the process list says whether it runs.
+                self.launch_started = None;
+            }
             // Closed: what the player ticked there is in its database now.
             if was_running && !self.game_running {
                 self.game_changes_due = true;
@@ -2099,6 +2103,15 @@ impl InstallerApp {
         };
     }
 
+    /// Steam has been asked to start the game and the game is not up yet. Steam takes a start
+    /// asked for again in that time as a second copy and says the game is already running
+    /// (owner, 2026-11-30), so nothing starts it until it has been seen running and closed -
+    /// or, should it never come up, until [`LAUNCH_WAIT`] is over.
+    fn game_starting(&self) -> bool {
+        self.launch_started
+            .is_some_and(|started| started.elapsed() < LAUNCH_WAIT)
+    }
+
     /// Write the Launch ticks into the game's Mods menu, then ask Steam to start the game.
     fn start_launch(&mut self) {
         let Ok(folders) = self.resolved.clone() else {
@@ -2108,7 +2121,7 @@ impl InstallerApp {
         // lost when it writes its database back.
         self.game_running = (self.launcher.is_running)();
         self.game_checked = Some(Instant::now());
-        if self.game_running {
+        if self.game_running || self.game_starting() {
             return;
         }
         self.refresh_launch_list();

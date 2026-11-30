@@ -4,7 +4,14 @@
 //! are lost, and Steam would not start a second copy anyway. Found by process name: on Windows
 //! the executable's, `CivilizationV.exe`, `CivilizationV_DX11.exe` or `CivilizationV_Tablet.exe`;
 //! under Proton the kernel's 15-character name for the same executable, `CivilizationV_D`.
-//! Never by command line: a shell whose command mentions the game's path would match.
+//! Never by command line alone: a shell whose command mentions the game's path would match.
+//!
+//! On Linux, Steam has the game running for longer than the game's own process lives: it
+//! starts a `reaper SteamLaunch AppId=8930 -- ...` first, which brings up Proton and only then
+//! the game (5 s later on the owner's machine, 2026-11-30), and which outlives the game until
+//! Wine has shut down. A Play in between makes Steam say the game is already running, so that
+//! process counts as the game too: found by its name, then told from other games' by its
+//! arguments.
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -20,6 +27,46 @@ pub fn game_is_running() -> bool {
         .processes()
         .values()
         .any(|process| is_the_game(&process.name().to_string_lossy()))
+        || steam_has_the_game_up(&mut system)
+}
+
+/// Whether Steam's launcher for the game is among the processes `system` has read.
+fn steam_has_the_game_up(system: &mut System) -> bool {
+    let launchers: Vec<_> = system
+        .processes()
+        .iter()
+        .filter(|(_, process)| process.name() == STEAMS_LAUNCHER)
+        .map(|(pid, _)| *pid)
+        .collect();
+    if launchers.is_empty() {
+        return false;
+    }
+    // Only theirs: the arguments of every process are not worth reading every two seconds.
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&launchers),
+        false,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    launchers
+        .iter()
+        .filter_map(|pid| system.process(*pid))
+        .any(|process| launches_the_game(process.cmd()))
+}
+
+/// The process Steam on Linux wraps a game's whole run in.
+const STEAMS_LAUNCHER: &str = "reaper";
+
+/// Whether these are the arguments of Steam's launcher for Civilization V:
+/// `reaper SteamLaunch AppId=8930 -- <the game's command>`. Only what stands before the `--`
+/// is Steam's; after it comes the command, whose words are anyone's.
+fn launches_the_game(arguments: &[std::ffi::OsString]) -> bool {
+    let game = format!("AppId={}", crate::reveal::CIVILIZATION_V_APP_ID);
+    let mut steams = arguments
+        .iter()
+        .skip(1)
+        .take_while(|argument| argument.as_os_str() != "--");
+    steams.next().is_some_and(|verb| verb.as_os_str() == "SteamLaunch")
+        && steams.any(|argument| argument.as_os_str() == game.as_str())
 }
 
 /// Whether the Steam client is running (ADR-0024): it holds the game's launch options in
@@ -49,7 +96,28 @@ fn is_the_game(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_steam, is_the_game};
+    use super::{is_steam, is_the_game, launches_the_game};
+
+    fn arguments(line: &str) -> Vec<std::ffi::OsString> {
+        line.split(' ').map(std::ffi::OsString::from).collect()
+    }
+
+    #[test]
+    fn steams_launcher_for_the_game_is_told_from_another_games() {
+        assert!(launches_the_game(&arguments(
+            "/home/someone/.local/share/Steam/steamrt64/reaper SteamLaunch AppId=8930 -- \
+             /lib/SteamLinuxRuntime_4/_v2-entry-point --verb=waitforexitandrun -- proton run"
+        )));
+        for other in [
+            "/home/someone/.local/share/Steam/steamrt64/reaper SteamLaunch AppId=289070 -- proton",
+            // Another game's command that happens to say it.
+            "/steamrt64/reaper SteamLaunch AppId=4000 -- some-tool AppId=8930",
+            "reaper",
+            "reaper AppId=8930",
+        ] {
+            assert!(!launches_the_game(&arguments(other)), "{other}");
+        }
+    }
 
     #[test]
     fn the_steam_client_is_recognised_and_its_helpers_are_not() {

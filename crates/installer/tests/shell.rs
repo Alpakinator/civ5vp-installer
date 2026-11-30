@@ -2127,6 +2127,55 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
     assert!(!is_ticked(&mut next, "Addon Mod"));
 }
 
+/// Play starts the game once. From the click the button is off, though the game takes its
+/// seconds to show as running: Steam takes a second start in that time as a second copy and
+/// says the game is already running. It comes back when the game has run and closed.
+#[test]
+fn play_is_off_from_the_click_until_the_game_has_closed() {
+    use egui_kittest::kittest::NodeT as _;
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let (launcher, starts, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    // Not seen running yet, and already off.
+    assert!(
+        harness.get_by_label("Play").accesskit_node().is_disabled(),
+        "Play is off while the game starts"
+    );
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(starts.load(Ordering::SeqCst), 1, "a second click starts nothing");
+
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    assert!(harness.get_by_label("Play").accesskit_node().is_disabled());
+
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    harness.step();
+    harness.step();
+    assert!(
+        !harness.get_by_label("Play").accesskit_node().is_disabled(),
+        "Play is back once the game has closed"
+    );
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+}
+
 /// The pointer over one of the player's mods says what its `.modinfo` says of it, as the game's
 /// Mods menu does beside its list: its line, its description with the game's markup laid out,
 /// who made it, and the mods it names.
