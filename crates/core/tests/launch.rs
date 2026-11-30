@@ -460,6 +460,35 @@ fn a_cleared_cache_unticks_nothing_here() {
     );
 }
 
+/// A database the game emptied without replacing the file - or a new one Windows gave the old
+/// one's creation time, as it does for a file made within seconds of one deleted under the same
+/// name - looks like the file the installer wrote. What is in it says otherwise: nothing the
+/// write ticked is ticked, the installer's own mods included, and a player unticking their
+/// mods in the Mods menu leaves those. The picks stand.
+#[test]
+fn a_database_started_over_in_the_same_file_unticks_nothing_here() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    let picks = played_with_quest_log(&game, &core);
+    let list = LaunchList::of(&game.folders());
+
+    game.plant(
+        MODS_DATABASE,
+        &format!("{CP} 152 0\n{VP} 17 0\n{EUI} 1 0\n{QUEST_LOG} 29 0\n{BASE} 1 0\n"),
+    );
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        None
+    );
+
+    // In that new database a tick is still the player's, and joins the picks.
+    tick_in_the_game(&game, BASE, 1, true);
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        Some(ids(&[BASE, QUEST_LOG]))
+    );
+}
+
 /// The game scans a mod again when its files change - an update - and unticks it. That untick
 /// is the game's, not the player's, and leaves the pick.
 #[test]

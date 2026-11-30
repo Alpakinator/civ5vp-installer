@@ -523,8 +523,15 @@ pub(crate) fn record_written(work_dir: &Path, folders: &GameFolders, ticks: &[Mo
     if let Some(born) = born {
         text.push_str(&format!("database-born = {born}\n"));
     }
-    for tick in ticks.iter().filter(|tick| !is_managed(&tick.id)) {
-        text.push_str(&format!("ticked = {}\n", tick.id));
+    // The installer's own mods under another key: they are no pick, but a database where they
+    // and every pick are unticked together is one the game started over (`started_over`).
+    for tick in ticks {
+        let key = if is_managed(&tick.id) {
+            "ticked-managed"
+        } else {
+            "ticked"
+        };
+        text.push_str(&format!("{key} = {}\n", tick.id));
     }
     let _ = std::fs::create_dir_all(work_dir);
     let _ = std::fs::write(work_dir.join(WRITTEN_RECORD), text);
@@ -535,6 +542,26 @@ struct Written {
     at: Option<u128>,
     born: Option<u128>,
     ticked: Vec<String>,
+    /// The installer's own mods the write ticked; none in a record of an older build.
+    managed: Vec<String>,
+}
+
+impl Written {
+    /// Whether the game holds nothing of what the write ticked: not one pick, and not one of
+    /// the installer's own mods, which a player unticking their mods in the Mods menu leaves
+    /// ticked. That is a database the game started over - a cleared cache, or one it took for
+    /// stale and scanned again - whatever the file's times say: Windows gives a file made
+    /// within seconds of one deleted under the same name the old one's creation time, and the
+    /// game may empty a database without replacing the file. Only where the write ticked one of
+    /// the installer's own mods, so that a player's only mod unticked is still theirs.
+    fn started_over(&self, game: &[String]) -> bool {
+        !self.managed.is_empty()
+            && !self
+                .managed
+                .iter()
+                .chain(&self.ticked)
+                .any(|id| game.contains(id))
+    }
 }
 
 fn read_written(work_dir: &Path) -> Option<Written> {
@@ -544,14 +571,17 @@ fn read_written(work_dir: &Path) -> Option<Written> {
             .find_map(|line| line.strip_prefix(key)?.strip_prefix(" = "))
             .and_then(|value| value.trim().parse().ok())
     };
+    let ids = |key: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix(key))
+            .map(|id| id.trim().to_owned())
+            .collect()
+    };
     Some(Written {
         at: value("written"),
         born: value("database-born"),
-        ticked: text
-            .lines()
-            .filter_map(|line| line.strip_prefix("ticked = "))
-            .map(|id| id.trim().to_owned())
-            .collect(),
+        ticked: ids("ticked = "),
+        managed: ids("ticked-managed = "),
     })
 }
 
@@ -571,14 +601,17 @@ pub(crate) fn picks_from_the_game(
     let database = mods_database(folders)?;
     let game = game_ticks(folders, assembler)?;
     let written = read_written(work_dir);
-    // The same database file as the write's, or a new one the game started afresh.
+    // The same database file as the write's, or a new one the game started afresh - told by
+    // the file, and again by what is in it.
     let born_now = std::fs::metadata(&database)
         .ok()
         .and_then(|metadata| nanos(metadata.created()));
     let same_database = matches!(
         (&written, born_now),
         (Some(Written { born: Some(then), .. }), Some(now)) if *then == now
-    );
+    ) && !written
+        .as_ref()
+        .is_some_and(|written| written.started_over(&game));
     let at = written.as_ref().and_then(|written| written.at);
     let may_untick = |listed: &LaunchMod| {
         let changed = nanos(std::fs::metadata(&listed.modinfo).and_then(|m| m.modified()));
