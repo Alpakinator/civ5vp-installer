@@ -1130,9 +1130,8 @@ impl InstallerApp {
             // Room for the rays to leave the medallion under what is above it.
             ui.add_space(26.0);
             self.main_button(ui, &state);
-            // What is installed, and what the last run said, come under it, clear of the
-            // fingertips at its foot.
-            ui.add_space(14.0);
+            // What is installed, and what the last run said, come under it.
+            ui.add_space(10.0);
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
                 deco::centered_note(

@@ -1299,8 +1299,12 @@ pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Respo
 /// marks are one line. Inside the inner frame is its face.
 const MEDAL_RADIUS: f32 = 84.0;
 const MEDAL_BAND: f32 = 9.0;
-/// How far past the outer frame the fingertips of its hands reach.
-const HAND_REACH: f32 = 7.0;
+/// The strips of the frames' two pieces: how round a strip's end is, in points; how far down
+/// from the outer frame's edge the ends of the outer frame's three strips begin, the longest
+/// first; and the line round each strip.
+const STRIP_ROUND: f32 = 3.0;
+const STRIP_ENDS: [f32; 3] = [2.0 * MEDAL_BAND - STRIP_ROUND, 9.5, 4.0];
+const STRIP_LINE: f32 = 0.8;
 /// How far each frame stands turned at rest from where its marks meet the rays' edges, in
 /// degrees: the outer frame clockwise, the inner one as far the other way. The marks are half
 /// a ray's pitch apart, so two of those and a quarter leaves the two frames' marks half a
@@ -1463,14 +1467,14 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 const PLAQUE_LABEL_ROOM: egui::Vec2 = vec2(9.0, 2.0);
 
 /// The two frames: each one's outer radius, and how far it is turned - the outer one
-/// clockwise by `turn`, the inner one as far the other way.
+/// anticlockwise by `turn`, the inner one as far the other way.
 fn medal_frames(turn: f32) -> [(f32, f32); 2] {
-    [(MEDAL_RADIUS, turn), (MEDAL_RADIUS - MEDAL_BAND, -turn)]
+    [(MEDAL_RADIUS, -turn), (MEDAL_RADIUS - MEDAL_BAND, turn)]
 }
 
 /// How far the medallion's frames have turned into line with the rays: 0 at rest, 1 in line.
 /// When the game is started they turn - from rest, gathering speed, to a dead stop as the
-/// hands they carry meet - and they turn back as the tracery fades.
+/// pieces they carry fit into each other - and they turn back as the tracery fades.
 fn medal_aligned(ctx: &egui::Context) -> f32 {
     let Some((elapsed, shown, _)) = tracery_now(ctx) else {
         return 0.0;
@@ -1498,7 +1502,7 @@ fn on_circle(centre: Pos2, radius: f32, angle: f32) -> Pos2 {
 /// The medallion's two frames round `centre`, each turned its own way by `turn`: two sunk
 /// bands, each under the rim's gold line, a finer line round the face; the rays' outlines as
 /// marks across each band, which meet as one line when the frames are in line; and the
-/// hands.
+/// two pieces that fit.
 fn medal_frames_drawn(
     shapes: &mut Vec<Shape>,
     centre: Pos2,
@@ -1543,7 +1547,7 @@ fn medal_frames_drawn(
         let tone = tones.at(at.y, top, bottom);
         if enabled { lerp(tone, theme::GOLD_BRIGHT, 0.35 * lit) } else { tone }
     };
-    medal_hands(shapes, centre, turn, &gold, Color32::from_black_alpha(200));
+    medal_strips(shapes, centre, turn, &gold, Color32::from_black_alpha(215));
 }
 
 /// A mark across the frame whose outer edge is `outer` from `centre`, at `angle`: from just
@@ -1554,61 +1558,124 @@ fn medal_mark(centre: Pos2, outer: f32, angle: f32) -> [Pos2; 2] {
     [on_circle(centre, from, angle), on_circle(centre, to, angle)]
 }
 
-/// A hand's pieces, each a convex outline in the hand's own measure: points out from its
-/// palm, and its length as a share of the whole, from the face's edge to its fingertips. It
-/// is seen from its narrow side: a shirt cuff, the palm with the heel of the hand behind it,
-/// and the fingers, held straight and together, to a tip.
-const HAND: [&[(f32, f32)]; 3] = [
-    &[(0.0, 0.02), (5.0, 0.02), (5.0, 0.14), (0.0, 0.14)],
-    &[(0.0, 0.14), (3.2, 0.14), (4.6, 0.32), (3.8, 0.53), (0.0, 0.53)],
-    &[(0.0, 0.53), (3.8, 0.53), (2.8, 0.82), (1.2, 0.98), (0.0, 1.0)],
-];
-
-/// The hands (owner, 2026-11-30): on each frame two, at the two ends of one diameter, each
-/// fixed to its own frame and standing across both - a hand in the Art Deco manner, cut from
-/// flat gold pieces with a dark line round each, seen from its narrow side: out of a cuff at
-/// the face's edge, its fingertips out past the rim. The outer frame's hand has its palm to
-/// the anticlockwise side and the inner frame's to the clockwise, so the turning frames
-/// bring them together as hands are put in prayer: palm to palm on the upright, fingertips
-/// outward. Pressed flat against each other, they stop the frames.
+/// The frames' two pieces, after the owner's sketch (2026-11-30; before it diamonds,
+/// catches, a handshake and praying hands): at each end of one diameter a box as tall as the
+/// two frames together and as wide as the gap between two of their marks, in four columns,
+/// filled by two pieces of three gold strips each. The outer frame's hang from its edge, side
+/// by side in the first three columns, each shorter than the one before, each ending in a
+/// quarter-round that sweeps down to its left. The inner frame's stand on the face's edge in
+/// the last three columns and are what the others leave: each rises to the round end of the
+/// strip above it - the last, with none above, to the top - and its foot sweeps under its
+/// neighbour the same way. Together they are the whole box, with nothing over.
 ///
-/// `fill` gives the gold at a point; `edge` is the line round each piece.
-fn medal_hands(
+/// Each is fixed to its own frame and lies across both, so the turning frames carry them
+/// towards each other, and they fit from that side only: side meets side in all three steps
+/// at once, and neither frame can turn further.
+///
+/// `fill` gives the gold at a point; `edge` is the line round each strip.
+fn medal_strips(
     shapes: &mut Vec<Shape>,
     centre: Pos2,
     turn: f32,
     fill: &dyn Fn(Pos2) -> Color32,
     edge: Color32,
 ) {
-    let face = medal_face();
-    let length = MEDAL_RADIUS + HAND_REACH - face;
+    const STEPS: usize = 6;
+    let tall = 2.0 * MEDAL_BAND;
+    let foot = tall - STRIP_ROUND;
+    let column = (RAY_PITCH_ANGLE / 8.0).to_radians();
+    // A place in the box: columns across from its left edge, points down from its top.
+    type Place = (f32, f32);
+    // How far a quarter-round has come down, `across` of the way from its low end to its
+    // high one.
+    let round = |across: f32| STRIP_ROUND * (1.0 - across * across).max(0.0).sqrt();
+    // The round end of the strip in `column`, which begins `from` down: from its high end at
+    // the column's right to its low end at its left.
+    let end = |column: usize, from: f32| -> Vec<Place> {
+        (0..=STEPS)
+            .map(|step| {
+                let across = (std::f32::consts::FRAC_PI_2 * step as f32 / STEPS as f32).cos();
+                (column as f32 - 1.0 + across, from + round(across))
+            })
+            .collect()
+    };
+    let back = |mut places: Vec<Place>| {
+        places.reverse();
+        places
+    };
+    // A strip: the stretches it fills, each a column with where it begins and ends at the
+    // column's left edge plus what a quarter-round adds, and the lines round it. A foot
+    // tapers to nothing where its round meets the face's edge, and a line turned back on
+    // itself there would be drawn with a spike: the lines end at that point instead.
+    // An edge of a stretch: how far down it is at the column's left, and whether a
+    // quarter-round is added to that.
+    type Edge = (f32, bool);
+    struct Strip {
+        fills: Vec<(usize, Edge, Edge)>,
+        lines: Vec<Vec<Place>>,
+    }
+    let mut pieces: [Vec<Strip>; 2] = [Vec::new(), Vec::new()];
+    for (index, from) in STRIP_ENDS.into_iter().enumerate() {
+        let column = index + 1;
+        let mut outline = vec![(column as f32 - 1.0, 0.0), (column as f32, 0.0)];
+        outline.extend(end(column, from));
+        outline.push(outline[0]);
+        pieces[0].push(Strip {
+            fills: vec![(column, (0.0, false), (from, true))],
+            lines: vec![outline],
+        });
+    }
+    for column in [2, 3] {
+        let from = STRIP_ENDS[column - 1];
+        let mut outline = back(end(column - 1, foot));
+        outline.extend(back(end(column, from)));
+        outline.extend(end(column, foot));
+        let under = vec![(column as f32 - 1.0, tall), (column as f32 - 2.0, tall)];
+        pieces[1].push(Strip {
+            fills: vec![
+                (column, (from, true), (foot, true)),
+                (column - 1, (foot, true), (tall, false)),
+            ],
+            lines: vec![outline, under],
+        });
+    }
+    let mut outline = back(end(3, foot));
+    outline.extend([(3.0, 0.0), (4.0, 0.0), (4.0, tall)]);
+    pieces[1].push(Strip {
+        fills: vec![(4, (0.0, false), (tall, false)), (3, (foot, true), (tall, false))],
+        lines: vec![outline, vec![(4.0, tall), (2.0, tall)]],
+    });
+
     for half in [0.0, std::f32::consts::PI] {
-        // One the mirror of the other.
-        for (home, side) in [(half - turn, -1.0), (turn + half, 1.0)] {
-            let across = side * vec2(home.cos(), home.sin());
-            for piece in HAND {
-                let mut outline: Vec<Pos2> = piece
-                    .iter()
-                    .map(|&(out, up)| on_circle(centre, face + length * up, home) + across * out)
-                    .collect();
-                // One winding for both hands: the mirrored one comes out the other way round.
-                let area: f32 = outline
-                    .iter()
-                    .zip(outline.iter().cycle().skip(1))
-                    .map(|(a, b)| a.x * b.y - b.x * a.y)
-                    .sum();
-                if area < 0.0 {
-                    outline.reverse();
+        for (piece, home) in pieces.iter().zip([half - turn, half + turn]) {
+            let at = |(across, down): Place| {
+                on_circle(centre, MEDAL_RADIUS - down, home + (across - 2.0) * column)
+            };
+            for strip in piece {
+                let mut mesh = egui::Mesh::default();
+                for &(column, top, bottom) in &strip.fills {
+                    let base = mesh.vertices.len() as u32;
+                    for step in 0..=STEPS {
+                        let across = step as f32 / STEPS as f32;
+                        for (from, rounded) in [top, bottom] {
+                            let down = from + if rounded { round(across) } else { 0.0 };
+                            let point = at((column as f32 - 1.0 + across, down));
+                            mesh.colored_vertex(point, fill(point));
+                        }
+                    }
+                    for step in 0..STEPS as u32 {
+                        let corner = base + 2 * step;
+                        mesh.add_triangle(corner, corner + 1, corner + 3);
+                        mesh.add_triangle(corner, corner + 3, corner + 2);
+                    }
                 }
-                let middle = outline
-                    .iter()
-                    .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2())
-                    / outline.len() as f32;
-                shapes.push(Shape::convex_polygon(
-                    outline,
-                    fill(middle.to_pos2()),
-                    Stroke::new(1.0, edge),
-                ));
+                shapes.push(Shape::mesh(mesh));
+                for line in &strip.lines {
+                    shapes.push(Shape::line(
+                        line.iter().copied().map(at).collect(),
+                        Stroke::new(STRIP_LINE, edge),
+                    ));
+                }
             }
         }
     }
@@ -1698,7 +1765,7 @@ fn medal_caption(ui: &egui::Ui, caps: &str, room: f32) -> (String, f32) {
 }
 
 /// The medallion's own part of the tracery (see [`ray_tracery_on`]), round `centre`: as its
-/// frames turn into line, their marks - the rays' outlines - and their hands light in the
+/// frames turn into line, their marks - the rays' outlines - and their two pieces light in the
 /// tracery's gold, and stay lit while the game is on. Drawn at full strength though the
 /// medallion itself is dimmed then.
 fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
@@ -1722,15 +1789,15 @@ fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
         }
     }
     let bright = theme::GOLD_BRIGHT.gamma_multiply(strength);
-    let mut hands = Vec::new();
-    medal_hands(
-        &mut hands,
+    let mut strips = Vec::new();
+    medal_strips(
+        &mut strips,
         centre,
         turn,
         &|_| bright,
-        Color32::from_black_alpha((200.0 * strength) as u8),
+        Color32::from_black_alpha((215.0 * strength) as u8),
     );
-    painter.extend(hands);
+    painter.extend(strips);
     if aligned > 0.0 && aligned < 1.0 {
         ui.ctx().request_repaint();
     }
@@ -2046,7 +2113,7 @@ impl RayField {
             data.get_temp_mut_or_default::<Tracery>(tracery_id()).inside_from = inside_from;
         });
         if let Some((elapsed, shown, _)) = tracery_now(ui.ctx()) {
-            // Once the medallion's frames have turned into line and its hands have met.
+            // Once the medallion's frames have turned into line and their pieces have met.
             let elapsed = elapsed - MEDAL_TURN_TIME;
             let (lines, drawn) =
                 ray_tracery(origin, &rays, elapsed, shown, inside_from, TraceryWay::Outward);

@@ -209,18 +209,22 @@ line. Inside the inner frame the face, 132 px across, in the buttons' shaded fil
 label in spaced capitals over a dark drop: in one to three centred lines, at the largest of 20,
 18, 16, 15, 14 and 13 px at which every line lies inside the face.
 
-**The hands.** Each frame carries two, at the two ends of one diameter (owner, 2026-11-30:
-first diamonds, then catches that fitted like a puzzle, then a handshake, and last this): a hand
-in the Art Deco manner, cut from flat gold pieces in the rim's tones with a line of black at 78%
-round each, **seen from its narrow side** - a shirt cuff at the face's edge, the palm, and the
-fingers held straight and together to a tip 7 px out past the rim. It is 25 px long and at most
-5 px across, fixed to its own frame and standing across both. The outer frame's hand has its
-palm to the anticlockwise side, the inner frame's to the clockwise.
-**At rest the frames stand out of line**: the outer one turned 20.25 degrees clockwise, the
-inner one as far the other way, their marks half a step apart, the two hands 40 degrees from
-each other. Turned into line the hands meet **as hands are put in prayer**: palm to palm on the
-upright, fingertips outward, one pointed shape 10 px across - and pressed flat against each
-other they stop the frames.
+**The two pieces.** After the owner's sketch (2026-11-30; before it diamonds, catches that
+fitted like a puzzle, a handshake, and praying hands). At each end of one diameter a box as tall
+as the two frames together (18 px) and as wide as the gap between two of their marks (9 degrees,
+about 12 px), in four columns, filled by two pieces of three gold strips each, in the rim's
+tones, a 0.8 px line of black at 84% round each strip. **The outer frame's piece hangs from its
+edge**: three strips side by side in the first three columns, each shorter than the one before
+(18, 12.5 and 7 px), each ending in a quarter-round, 3 px, that sweeps down to its left. **The
+inner frame's piece stands on the face's edge** in the last three columns and is what the other
+leaves: each strip rises to the round end of the strip above it - the last, with none above, to
+the top - and its foot sweeps under its neighbour the same way. Together they are the whole box
+with nothing over, and nothing of either reaches outside the frames.
+**At rest the frames stand out of line**: the outer one turned 20.25 degrees anticlockwise, the
+inner one as far the other way, their marks half a step apart, the two pieces 40 degrees from
+each other. Each piece is fixed to its own frame and lies across both, so the turning frames
+carry them towards each other, and they fit from that side only: side meets side in all three
+steps at once, and neither frame can turn further.
 
 While the game is starting or running the medallion reads Play, whichever button started it -
 this one, the quieter "Play what is installed" under it, or Steam - and gives its own offer
@@ -256,9 +260,9 @@ gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an A
 skylight): Gold bright at 62%, only where a ray shows; 2 px along a ray's edges and 0.5 px
 within it, a frame round finer leading.
 0. **The medallion's two frames turn into line**, each its own way by the same 20.25 degrees,
-   in 0.7 s, from rest, gathering speed, to a dead stop as the hands meet: their marks come to
-   stand on the rays' edges, one line across both frames, and marks and hands light in the
-   tracery's gold as they arrive. Nothing else is drawn until they have.
+   in 0.7 s, from rest, gathering speed, to a dead stop as their two pieces fit: their marks
+   come to stand on the rays' edges, one line across both frames, and marks and pieces light in
+   the tracery's gold as they arrive. Nothing else is drawn until they have.
 1. A line along each edge of each ray, out from the medallion, all at one speed (1300 px a
    second): the marks on the frames, carried on.
 2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
