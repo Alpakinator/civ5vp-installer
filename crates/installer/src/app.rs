@@ -1174,8 +1174,14 @@ impl InstallerApp {
             // carry, and the list below must say so in the same frame.
             self.settle_extra_mods();
             chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
-            // The tracery over the rays, from a start that worked until the game is closed.
-            deco::ray_tracery_on(ui.ctx(), self.game_running || self.game_starting());
+            // The rays and their tracery, from a start that worked until the game is closed -
+            // while the main button is the game's, Play. With nothing installed the button
+            // offers an install, and that never draws them (owner, 2026-11-30).
+            let installed = !matches!(state, civ5vp_core::DeploymentState::NotInstalled);
+            deco::ray_tracery_on(
+                ui.ctx(),
+                installed && (self.game_running || self.game_starting()),
+            );
             rays.paint(ui);
         });
         if chosen && self.resolved.is_ok() {

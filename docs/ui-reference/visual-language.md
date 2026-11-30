@@ -249,6 +249,12 @@ it. **A rule runs out from it either side**, at the middle of its height - the A
 separator - starting 16 px from it and ending 22 px short of the panel's edge, touching neither,
 plain at both ends. What is installed and what the last run said come under it.
 
+**The rays are not there while the game is off** (owner, 2026-11-30: so that the drawing of them
+is a surprise). At rest the card holds the medallion and its rule, nothing else. When Play starts
+the game, each ray grows out of the button behind the lines along its edges, at their speed, so
+rays and tracery arrive as one drawing; when the game closes they run back into the button with
+those lines and are gone. What follows is the rays as they are once grown.
+
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
 Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very centre of the
 button, each drawn from the medallion's outer frame outward - the button is see-through while it cannot be

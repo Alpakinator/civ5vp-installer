@@ -2161,6 +2161,11 @@ impl RayField {
             RAY_ALPHA[0] * 0.45
         };
         let colour = if enabled { theme::GOLD_BRIGHT } else { theme::QUIET_TOP };
+        // No rays while the game is off (owner, 2026-11-30): they grow out of the button
+        // with the lines along their edges when Play starts the game, so the whole show is a
+        // surprise, and run back into it with them when the game closes.
+        let grown = tracery_now(ui.ctx())
+            .map_or(0.0, |(since_on, _, _)| (since_on - MEDAL_TURN_TIME) * TRACERY_EDGE_SPEED);
         let (mesh, rays) = ray_mesh(
             origin,
             &RayBlock::disc(origin, MEDAL_RADIUS),
@@ -2168,6 +2173,7 @@ impl RayField {
             &blocks,
             colour.gamma_multiply(strength),
             1.0 / ppp,
+            grown,
         );
         let painter = ui.painter().with_clip_rect(bounds.intersect(ui.clip_rect()));
         painter.set(self.0, Shape::mesh(mesh));
@@ -2657,6 +2663,7 @@ fn ray_mesh(
     blocks: &[RayBlock],
     colour: Color32,
     pixel: f32,
+    grown: f32,
 ) -> (egui::Mesh, Vec<RayDrawn>) {
     let pitch = RAY_PITCH_ANGLE.to_radians();
     let half = pitch / 4.0;
@@ -2708,8 +2715,15 @@ fn ray_mesh(
                     (at, leaves, clear)
                 })
                 .collect();
+            // What the tracery is drawn on is the whole ray; what is filled is as much of it
+            // as has grown out of the button - none while the game is off.
+            let whole = edges;
+            let edges: Vec<(f32, f32, f32)> = whole
+                .iter()
+                .map(|(at, leaves, clear)| (*at, *leaves, clear.min(leaves + grown.max(0.0))))
+                .collect();
             let base = mesh.vertices.len() as u32;
-            for (k, (at, leaves, clear)) in edges.iter().enumerate() {
+            for (k, (at, leaves, clear)) in edges.iter().enumerate().filter(|_| grown > 0.0) {
                 // The tone changes its slope where the fade ends: a vertex there too.
                 let knee = RAY_REACH.clamp(*leaves, *clear);
                 for distance in [*leaves, knee, *clear] {
@@ -2725,7 +2739,7 @@ fn ray_mesh(
             }
             // Soft along its two sides, and along each shadow's edge: where one slice is
             // clear further than the next, the longer one's side shows.
-            if let (Some(first), Some(last)) = (edges.first(), edges.last()) {
+            if let (Some(first), Some(last), true) = (edges.first(), edges.last(), grown > 0.0) {
                 let sides = [(first, -clockwise(first.0)), (last, clockwise(last.0))];
                 for ((at, leaves, clear), aside) in sides {
                     ray_feather(&mut mesh, origin, direction(*at), (*leaves, *clear), aside, colour, pixel);
@@ -2746,8 +2760,8 @@ fn ray_mesh(
             rays.push(RayDrawn {
                 from,
                 to,
-                leaves: edges.iter().map(|(_, leaves, _)| *leaves).collect(),
-                edges: edges
+                leaves: whole.iter().map(|(_, leaves, _)| *leaves).collect(),
+                edges: whole
                     .into_iter()
                     .map(|(_, leaves, clear)| (leaves, clear))
                     .collect(),

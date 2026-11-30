@@ -3075,8 +3075,6 @@ fn the_play_animation_runs_back_when_the_game_closes() {
     use std::sync::atomic::Ordering;
     let game = TempGame::new();
     let (launcher, _, running) = recording_launcher();
-    // The game already on as the installer opens: its tracery is drawn from the first look.
-    running.store(true, Ordering::SeqCst);
     let mut harness = Harness::builder()
         .with_size(egui::Vec2::from(WINDOW))
         .with_step_dt(1.0 / 60.0)
@@ -3084,6 +3082,27 @@ fn the_play_animation_runs_back_when_the_game_closes() {
             |ui, app: &mut InstallerApp| app.show(ui),
             game.launch(&game.locations()).with_game_launcher(launcher),
         );
+    // With nothing installed the button offers an install, and a running game draws nothing
+    // on the card.
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    for _ in 0..120 {
+        harness.step();
+    }
+    assert!(tracery_stands(&harness.ctx).is_none(), "no rays over an Install button");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    harness.step();
+
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    assert!(tracery_stands(&harness.ctx).is_none(), "nor after an install");
+    // The game on: the rays and their tracery are drawn.
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
     // Twenty seconds of it on: drawn whole long before.
     for _ in 0..1200 {
         harness.step();

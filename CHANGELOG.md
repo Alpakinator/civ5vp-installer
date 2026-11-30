@@ -82,8 +82,8 @@ publishes binaries for.
 
 - **One page, in the look of the Vox Populi Civilopedia.** One card holds what to install,
   how, the main button and the mod list; versions, options, storage and Dev mode fold away
-  under it. The typeface is Populi, the checks are round, tooltips show at once, and rays run
-  out from the main button. While the game is on, gold lines are drawn over the rays and over
+  under it. The typeface is Populi, the checks are round, and tooltips show at once. When Play
+  starts the game, rays grow out of the main button with gold lines drawn over them and over
   the button; they run back when the game closes.
 - The installer is about half the size: 27 MB on Linux instead of 50, and smaller by more
   still on Windows, which carried the larger intro. Whole-program optimisation for the
