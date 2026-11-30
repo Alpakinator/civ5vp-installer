@@ -506,7 +506,7 @@ fn rimmed_box(ui: &egui::Ui, rect: Rect, radius: f32, fill: Color32, tones: Tone
 /// How wide a centred note grows before it wraps: a comfortable line, not the panel's width.
 const NOTE_WIDTH: f32 = 660.0;
 
-/// A row of things on the panel's centre line, as the plaque is (2026-11-30): the card's choices
+/// A row of things on the panel's centre line, as the main button is (2026-11-30): the card's choices
 /// stand on one axis, under the wordmark. The row's width is known only once it is laid out, so
 /// it is remembered from the frame before, and a frame that finds it changed is drawn again.
 pub fn centered_row<R>(
@@ -1186,7 +1186,7 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
         painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
     };
     // The tile on the window's centre line, the words set out from it either side (owner,
-    // 2026-11-30): the page's axis runs through the tile and the plaque, though
+    // 2026-11-30): the page's axis runs through the tile and the main button, though
     // "CIVILIZATION 5" is longer than "INSTALLER".
     let centre = pos2(bar.center().x, middle).round_to_pixels(ppp);
     word(&before, centre.x - tile_half_width - TILE_GAP - before.size().x);
@@ -1294,11 +1294,13 @@ pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Respo
     ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label)).inner
 }
 
-/// The medallion: the radius of its outer frame, the width of a frame's band, and the gap
-/// between the two frames. Inside the inner frame is its face.
+/// The medallion: the radius of its outer frame, and the width of a frame's band. The two
+/// frames lie against each other, nothing between them (owner, 2026-11-30): in line, their
+/// marks are one line. Inside the inner frame is its face.
 const MEDAL_RADIUS: f32 = 84.0;
 const MEDAL_BAND: f32 = 9.0;
-const MEDAL_GAP: f32 = 3.0;
+/// How far past the outer frame the fingertips of its hands reach.
+const HAND_REACH: f32 = 7.0;
 /// How far each frame stands turned at rest from where its marks meet the rays' edges, in
 /// degrees: the outer frame clockwise, the inner one as far the other way. The marks are half
 /// a ray's pitch apart, so two of those and a quarter leaves the two frames' marks half a
@@ -1319,7 +1321,7 @@ const MEDAL_PADDING: f32 = 7.0;
 
 /// The radius of the medallion's face.
 fn medal_face() -> f32 {
-    MEDAL_RADIUS - 2.0 * MEDAL_BAND - MEDAL_GAP
+    MEDAL_RADIUS - 2.0 * MEDAL_BAND
 }
 
 /// The medallion as it was drawn this frame: what the rays start from.
@@ -1416,9 +1418,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ));
     // The two frames, each turned its own way by as much as they are out of line.
     let turn = (MEDAL_REST_TURN * (1.0 - medal_aligned(ui.ctx()))).to_radians();
-    for (outer, turn) in medal_frames(turn) {
-        medal_frame(&mut shapes, centre, outer, turn, tones, lit, enabled, ppp);
-    }
+    medal_frames_drawn(&mut shapes, centre, turn, tones, lit, enabled, ppp);
 
     // The label, in spaced capitals over a dark drop, a pixel lower while pressed.
     let colour = if enabled {
@@ -1465,14 +1465,12 @@ const PLAQUE_LABEL_ROOM: egui::Vec2 = vec2(9.0, 2.0);
 /// The two frames: each one's outer radius, and how far it is turned - the outer one
 /// clockwise by `turn`, the inner one as far the other way.
 fn medal_frames(turn: f32) -> [(f32, f32); 2] {
-    [
-        (MEDAL_RADIUS, turn),
-        (MEDAL_RADIUS - MEDAL_BAND - MEDAL_GAP, -turn),
-    ]
+    [(MEDAL_RADIUS, turn), (MEDAL_RADIUS - MEDAL_BAND, -turn)]
 }
 
 /// How far the medallion's frames have turned into line with the rays: 0 at rest, 1 in line.
-/// They turn into line when the game is started, eased, and back as the tracery fades.
+/// When the game is started they turn - from rest, gathering speed, to a dead stop as the
+/// hands they carry meet - and they turn back as the tracery fades.
 fn medal_aligned(ctx: &egui::Context) -> f32 {
     let Some((elapsed, shown, _)) = tracery_now(ctx) else {
         return 0.0;
@@ -1482,7 +1480,7 @@ fn medal_aligned(ctx: &egui::Context) -> f32 {
     } else {
         shown.clamp(0.0, 1.0)
     };
-    share * share * (3.0 - 2.0 * share)
+    share * share * (1.5 - 0.5 * share * share)
 }
 
 /// The angles of a frame's marks, clockwise from straight up: the two edges of every ray,
@@ -1497,14 +1495,13 @@ fn on_circle(centre: Pos2, radius: f32, angle: f32) -> Pos2 {
     centre + radius * vec2(angle.sin(), -angle.cos())
 }
 
-/// One frame of the medallion, its outer edge `outer` from `centre`, turned by `turn`: a
-/// sunk band between the rim's gold line and a finer one, the rays' outlines as marks across
-/// it, and a diamond where it crosses the upright - which leans with the turn.
-#[expect(clippy::too_many_arguments, reason = "one painter, called for each frame")]
-fn medal_frame(
+/// The medallion's two frames round `centre`, each turned its own way by `turn`: two sunk
+/// bands, each under the rim's gold line, a finer line round the face; the rays' outlines as
+/// marks across each band, which meet as one line when the frames are in line; and the
+/// hands.
+fn medal_frames_drawn(
     shapes: &mut Vec<Shape>,
     centre: Pos2,
-    outer: f32,
     turn: f32,
     tones: Tones,
     lit: f32,
@@ -1512,37 +1509,108 @@ fn medal_frame(
     ppp: f32,
 ) {
     let pixel = 1.0 / ppp;
-    let inner = outer - MEDAL_BAND;
-    shapes.push(ring(centre, outer - RIM / 2.0, inner, Color32::from_black_alpha(96), pixel));
     let square = |radius: f32| Rect::from_center_size(centre, egui::Vec2::splat(2.0 * radius));
-    shapes.push(rim(&rounded(square(outer), outer, ppp), tones, pixel));
     let quiet = if enabled { Tones::PANEL } else { Tones::QUIET };
+    for (outer, _) in medal_frames(turn) {
+        shapes.push(ring(
+            centre,
+            outer - RIM / 2.0,
+            outer - MEDAL_BAND,
+            Color32::from_black_alpha(96),
+            pixel,
+        ));
+        shapes.push(rim(&rounded(square(outer), outer, ppp), tones, pixel));
+    }
     let line = quiet.side.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
-    shapes.push(Shape::circle_stroke(centre, inner + 0.5, Stroke::new(1.0, line)));
+    shapes.push(Shape::circle_stroke(
+        centre,
+        medal_face() + 0.5,
+        Stroke::new(1.0, line),
+    ));
+    // Over the rims: a mark runs from its frame's outer line to its inner edge, where the
+    // other frame's begins.
     let mark = Stroke::new(
         TRACERY_EDGE_LINE,
-        quiet.side.gamma_multiply(if enabled { 0.5 + 0.25 * lit } else { 0.3 }),
+        quiet.side.gamma_multiply(if enabled { 0.6 + 0.25 * lit } else { 0.35 }),
     );
-    for angle in medal_marks(turn) {
-        shapes.push(Shape::line_segment(
-            [
-                on_circle(centre, outer - RIM - 1.0, angle),
-                on_circle(centre, inner + 1.5, angle),
-            ],
-            mark,
-        ));
+    for (outer, turn) in medal_frames(turn) {
+        for angle in medal_marks(turn) {
+            shapes.push(Shape::line_segment(medal_mark(centre, outer, angle), mark));
+        }
     }
-    let colour = if enabled {
-        lerp(tones.top, theme::GOLD_BRIGHT, lit)
-    } else {
-        Tones::QUIET.top
+    let (top, bottom) = (centre.y - MEDAL_RADIUS, centre.y + MEDAL_RADIUS);
+    let gold = |at: Pos2| {
+        let tone = tones.at(at.y, top, bottom);
+        if enabled { lerp(tone, theme::GOLD_BRIGHT, 0.35 * lit) } else { tone }
     };
+    medal_hands(shapes, centre, turn, &gold, Color32::from_black_alpha(200));
+}
+
+/// A mark across the frame whose outer edge is `outer` from `centre`, at `angle`: from just
+/// inside its rim to its inner edge.
+fn medal_mark(centre: Pos2, outer: f32, angle: f32) -> [Pos2; 2] {
+    let from = if outer >= MEDAL_RADIUS { outer - RIM - 1.0 } else { outer };
+    let to = (outer - MEDAL_BAND).max(medal_face() + 1.5);
+    [on_circle(centre, from, angle), on_circle(centre, to, angle)]
+}
+
+/// A hand's pieces, each a convex outline in the hand's own measure: points out from its
+/// palm, and its length as a share of the whole, from the face's edge to its fingertips. It
+/// is seen from its narrow side: a shirt cuff, the palm with the heel of the hand behind it,
+/// and the fingers, held straight and together, to a tip.
+const HAND: [&[(f32, f32)]; 3] = [
+    &[(0.0, 0.02), (5.0, 0.02), (5.0, 0.14), (0.0, 0.14)],
+    &[(0.0, 0.14), (3.2, 0.14), (4.6, 0.32), (3.8, 0.53), (0.0, 0.53)],
+    &[(0.0, 0.53), (3.8, 0.53), (2.8, 0.82), (1.2, 0.98), (0.0, 1.0)],
+];
+
+/// The hands (owner, 2026-11-30): on each frame two, at the two ends of one diameter, each
+/// fixed to its own frame and standing across both - a hand in the Art Deco manner, cut from
+/// flat gold pieces with a dark line round each, seen from its narrow side: out of a cuff at
+/// the face's edge, its fingertips out past the rim. The outer frame's hand has its palm to
+/// the anticlockwise side and the inner frame's to the clockwise, so the turning frames
+/// bring them together as hands are put in prayer: palm to palm on the upright, fingertips
+/// outward. Pressed flat against each other, they stop the frames.
+///
+/// `fill` gives the gold at a point; `edge` is the line round each piece.
+fn medal_hands(
+    shapes: &mut Vec<Shape>,
+    centre: Pos2,
+    turn: f32,
+    fill: &dyn Fn(Pos2) -> Color32,
+    edge: Color32,
+) {
+    let face = medal_face();
+    let length = MEDAL_RADIUS + HAND_REACH - face;
     for half in [0.0, std::f32::consts::PI] {
-        shapes.push(jewel(
-            on_circle(centre, outer - MEDAL_BAND / 2.0 - 0.5, turn + half),
-            3.0,
-            colour,
-        ));
+        // One the mirror of the other.
+        for (home, side) in [(half - turn, -1.0), (turn + half, 1.0)] {
+            let across = side * vec2(home.cos(), home.sin());
+            for piece in HAND {
+                let mut outline: Vec<Pos2> = piece
+                    .iter()
+                    .map(|&(out, up)| on_circle(centre, face + length * up, home) + across * out)
+                    .collect();
+                // One winding for both hands: the mirrored one comes out the other way round.
+                let area: f32 = outline
+                    .iter()
+                    .zip(outline.iter().cycle().skip(1))
+                    .map(|(a, b)| a.x * b.y - b.x * a.y)
+                    .sum();
+                if area < 0.0 {
+                    outline.reverse();
+                }
+                let middle = outline
+                    .iter()
+                    .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2())
+                    / outline.len() as f32;
+                shapes.push(Shape::convex_polygon(
+                    outline,
+                    fill(middle.to_pos2()),
+                    Stroke::new(1.0, edge),
+                ));
+            }
+        }
     }
 }
 
@@ -1630,7 +1698,7 @@ fn medal_caption(ui: &egui::Ui, caps: &str, room: f32) -> (String, f32) {
 }
 
 /// The medallion's own part of the tracery (see [`ray_tracery_on`]), round `centre`: as its
-/// frames turn into line, their marks - the rays' outlines - and their diamonds light in the
+/// frames turn into line, their marks - the rays' outlines - and their hands light in the
 /// tracery's gold, and stay lit while the game is on. Drawn at full strength though the
 /// medallion itself is dimmed then.
 fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
@@ -1650,22 +1718,19 @@ fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
     let turn = (MEDAL_REST_TURN * (1.0 - aligned)).to_radians();
     for (outer, turn) in medal_frames(turn) {
         for angle in medal_marks(turn) {
-            painter.line_segment(
-                [
-                    on_circle(centre, outer, angle),
-                    on_circle(centre, outer - MEDAL_BAND, angle),
-                ],
-                mark,
-            );
-        }
-        for half in [0.0, std::f32::consts::PI] {
-            painter.add(jewel(
-                on_circle(centre, outer - MEDAL_BAND / 2.0 - 0.5, turn + half),
-                3.0,
-                theme::GOLD_BRIGHT.gamma_multiply(strength),
-            ));
+            painter.line_segment(medal_mark(centre, outer, angle), mark);
         }
     }
+    let bright = theme::GOLD_BRIGHT.gamma_multiply(strength);
+    let mut hands = Vec::new();
+    medal_hands(
+        &mut hands,
+        centre,
+        turn,
+        &|_| bright,
+        Color32::from_black_alpha((200.0 * strength) as u8),
+    );
+    painter.extend(hands);
     if aligned > 0.0 && aligned < 1.0 {
         ui.ctx().request_repaint();
     }
@@ -1673,7 +1738,7 @@ fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
 
 // ── The rays ─────────────────────────────────────────────────────────────────
 
-/// How many rays leave the plaque either side of straight up, and the angle from one to the
+/// How many rays leave the medallion either side of straight up, and the angle from one to the
 /// next: all the way round. The first stands half that angle off straight up.
 const RAYS_A_SIDE: usize = 10;
 const RAY_PITCH_ANGLE: f32 = 18.0;
@@ -1904,7 +1969,7 @@ pub fn ray_field(ui: &egui::Ui) -> RayField {
 }
 
 impl RayField {
-    /// Paint the rays, from the plaque laid out this frame to what was noted since
+    /// Paint the rays, from the medallion laid out this frame to what was noted since
     /// [`ray_field`]. `ui` is the panel's, with all its contents laid out.
     pub fn paint(self, ui: &egui::Ui) {
         let blocks = ui
@@ -1969,7 +2034,7 @@ impl RayField {
         painter.set(self.0, Shape::mesh(mesh));
 
         // The tracery, while the game is on. The edges are drawn first, all at one speed, so
-        // the longest sets when the rest begins: said for the plaque's part of it too.
+        // the longest sets when the rest begins: said for the medallion's part of it too.
         let longest = rays
             .iter()
             .flat_map(|ray| [ray.edges.first(), ray.edges.last()])
@@ -1981,12 +2046,12 @@ impl RayField {
             data.get_temp_mut_or_default::<Tracery>(tracery_id()).inside_from = inside_from;
         });
         if let Some((elapsed, shown, _)) = tracery_now(ui.ctx()) {
-            // Once the medallion's frames have turned into line.
+            // Once the medallion's frames have turned into line and its hands have met.
             let elapsed = elapsed - MEDAL_TURN_TIME;
             let (lines, drawn) =
                 ray_tracery(origin, &rays, elapsed, shown, inside_from, TraceryWay::Outward);
             painter.set(self.1, Shape::Vec(lines));
-            // Inside the plaque the same lines, on the same rays, back from its edge to its
+            // Inside the medallion the same lines, on the same rays, back from its edge to its
             // label.
             let mut drawn_within = true;
             if let Some((slot, label)) = within {
@@ -2706,7 +2771,7 @@ pub fn choice_value<T: PartialEq>(
     ui.painter()
         .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
     if selected {
-        // The chosen one wears the plaque's jewels, where its rim crosses its middle.
+        // The chosen one wears a jewel, where its rim crosses its middle.
         let rect = response.rect;
         let colour = if enabled { theme::GOLD_BRIGHT } else { theme::GOLD };
         for y in [rect.top() + RIM / 2.0, rect.bottom() - RIM / 2.0] {

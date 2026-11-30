@@ -2441,6 +2441,53 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     assert!(!is_ticked(&mut next, "Base Mod"));
 }
 
+/// A game started with what is installed, from the quieter button, is the main button's too
+/// while it is on: the main button reads Play, off, in place of what it offered, and offers
+/// that again once the game has closed.
+#[test]
+fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
+    use egui_kittest::kittest::NodeT as _;
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let (launcher, starts, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    // A player's choice again, not the checkout that was installed: the main button offers
+    // that, the quieter one the game as it is. (From a checkout a running game holds nothing
+    // back, so the main button would keep its offer.)
+    harness
+        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .click_accesskit();
+    harness.step();
+    wait_for_label(&mut harness, "Play what is installed");
+    assert!(harness.query_by_label("Play").is_none());
+
+    harness
+        .get_by_label("Play what is installed")
+        .click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    wait_for_exact_label(&mut harness, "Play");
+    assert!(harness.get_by_label("Play").accesskit_node().is_disabled());
+    assert!(
+        harness.query_by_label("Play what is installed").is_none(),
+        "one Play at a time"
+    );
+
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "Play what is installed");
+    assert!(harness.query_by_label("Play").is_none());
+}
+
 /// While the game runs, Play is greyed out and nothing is written: the running game holds
 /// the database and writes it back.
 #[test]

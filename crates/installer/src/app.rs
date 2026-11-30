@@ -1130,8 +1130,9 @@ impl InstallerApp {
             // Room for the rays to leave the medallion under what is above it.
             ui.add_space(26.0);
             self.main_button(ui, &state);
-            // What is installed, and what the last run said, come under it.
-            ui.add_space(10.0);
+            // What is installed, and what the last run said, come under it, clear of the
+            // fingertips at its foot.
+            ui.add_space(14.0);
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
                 deco::centered_note(
@@ -1265,13 +1266,25 @@ impl InstallerApp {
             Flavor::OwnModsOnly => "your modpack",
         };
         let modpack = self.install_mode == InstallMode::Modpack;
-        let play = matches!(state, DeploymentState::Current);
+        let something_installed = matches!(
+            state,
+            DeploymentState::OtherVersion { .. }
+                | DeploymentState::OtherChoices
+                | DeploymentState::NewerPatch64 { .. }
+        );
+        // The game started with what is installed - from the quieter button below, or from
+        // Steam - is this button's too while it is on (owner, 2026-11-30): it reads Play, and
+        // its frames lock and its rays light, whatever it offered before. Nothing can be
+        // installed under the running game anyway.
+        let stands_in = something_installed && self.game_in_the_way();
+        let play = matches!(state, DeploymentState::Current) || stands_in;
         let label = match state {
             _ if self.busy() => match self.status {
                 Status::Checking => "Checking…".to_owned(),
                 _ => "Installing…".to_owned(),
             },
             DeploymentState::Current => "Play".to_owned(),
+            _ if play => "Play".to_owned(),
             DeploymentState::NotInstalled if modpack => "Build the modpack".to_owned(),
             DeploymentState::NotInstalled => format!("Install {product}"),
             DeploymentState::OtherVersion { .. } => {
@@ -1347,12 +1360,6 @@ impl InstallerApp {
                 self.start_install();
             }
         }
-        let something_installed = matches!(
-            state,
-            DeploymentState::OtherVersion { .. }
-                | DeploymentState::OtherChoices
-                | DeploymentState::NewerPatch64 { .. }
-        );
         // A pack maker's next step is the pack itself - to zip it, to look in it - so its
         // folder is a click from the card, not under More options.
         let pack = self
@@ -1374,7 +1381,7 @@ impl InstallerApp {
                     crate::reveal::folder(pack);
                 }
             }
-            if something_installed && self.resolved.is_ok() && !self.busy() {
+            if something_installed && !stands_in && self.resolved.is_ok() && !self.busy() {
                 ui.add_space(2.0);
                 let quiet = deco::button(
                     ui,

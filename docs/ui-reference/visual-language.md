@@ -200,19 +200,35 @@ the main button. Lists, folds and their contents stay left-aligned.
 
 **Main button.** Install, Update or Play: a medallion on the card's centre line, 168 px across,
 after the round crest of the game's new-technology screen (owner, 2026-11-30; earlier the same
-day it was a plaque). **Two frames of one make, one inside the other**: each a 9 px band, sunk
-(black at 38%), between the Panel rim's 2 px gold line outside and a 1 px gold line inside, with
-3 px between the two frames. Across each band stand **the rays' outlines as marks** - one 2 px
-gold mark for each edge of each ray, forty round, 9 degrees apart - and a gold diamond at the two
-ends of one diameter. Inside the inner frame the face, 126 px across, in the buttons' shaded
-fill, and on it the label in spaced capitals over a dark drop: in one to three centred lines,
-at the largest of 20, 18, 16, 15, 14 and 13 px at which every line lies inside the face.
+day it was a plaque). **Two frames of one make, one inside the other and against it**, nothing
+between them: each a 9 px band, sunk (black at 38%), under the Panel rim's 2 px gold line, and a
+1 px gold line round the face. Across each band stand **the rays' outlines as marks** - one 2 px
+gold mark for each edge of each ray, forty round, 9 degrees apart - from the frame's outer line to
+its inner edge, so that with the frames in line a mark on one and a mark on the other are one
+line. Inside the inner frame the face, 132 px across, in the buttons' shaded fill, and on it the
+label in spaced capitals over a dark drop: in one to three centred lines, at the largest of 20,
+18, 16, 15, 14 and 13 px at which every line lies inside the face.
+
+**The hands.** Each frame carries two, at the two ends of one diameter (owner, 2026-11-30:
+first diamonds, then catches that fitted like a puzzle, then a handshake, and last this): a hand
+in the Art Deco manner, cut from flat gold pieces in the rim's tones with a line of black at 78%
+round each, **seen from its narrow side** - a shirt cuff at the face's edge, the palm, and the
+fingers held straight and together to a tip 7 px out past the rim. It is 25 px long and at most
+5 px across, fixed to its own frame and standing across both. The outer frame's hand has its
+palm to the anticlockwise side, the inner frame's to the clockwise.
 **At rest the frames stand out of line**: the outer one turned 20.25 degrees clockwise, the
-inner one as far the other way, so that their marks stand half a step apart and their diamonds
-lean apart. It is round to the pointer: the corners of the square it stands in are not it.
-**A rule runs out from it either side**, at the middle of its height - the Art Deco separator -
-starting 16 px from it and ending 22 px short of the panel's edge, touching neither, plain at
-both ends. What is installed and what the last run said come under it.
+inner one as far the other way, their marks half a step apart, the two hands 40 degrees from
+each other. Turned into line the hands meet **as hands are put in prayer**: palm to palm on the
+upright, fingertips outward, one pointed shape 10 px across - and pressed flat against each
+other they stop the frames.
+
+While the game is starting or running the medallion reads Play, whichever button started it -
+this one, the quieter "Play what is installed" under it, or Steam - and gives its own offer
+again when the game has closed (from a developer's checkout it keeps its offer: nothing holds an
+install back there). It is round to the pointer: the corners of the square it stands in are not
+it. **A rule runs out from it either side**, at the middle of its height - the Art Deco
+separator - starting 16 px from it and ending 22 px short of the panel's edge, touching neither,
+plain at both ends. What is installed and what the last run said come under it.
 
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
 Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very centre of the
@@ -240,8 +256,9 @@ gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an A
 skylight): Gold bright at 62%, only where a ray shows; 2 px along a ray's edges and 0.5 px
 within it, a frame round finer leading.
 0. **The medallion's two frames turn into line**, each its own way by the same 20.25 degrees,
-   eased, in 0.7 s: their marks come to stand on the rays' edges, their diamonds upright, and
-   light in the tracery's gold as they arrive. Nothing else is drawn until they have.
+   in 0.7 s, from rest, gathering speed, to a dead stop as the hands meet: their marks come to
+   stand on the rays' edges, one line across both frames, and marks and hands light in the
+   tracery's gold as they arrive. Nothing else is drawn until they have.
 1. A line along each edge of each ray, out from the medallion, all at one speed (1300 px a
    second): the marks on the frames, carried on.
 2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
@@ -302,7 +319,7 @@ its name in Gold bright, as a dropdown's chosen line; while the choice cannot be
 one sinks as a disabled button does and the one made keeps its name in Gold. To a screen reader
 each is a radio button, checked or not.
 
-The chosen one of a row of choice buttons wears the main button's diamond, 3 px, where its rim
+The chosen one of a row of choice buttons wears a gold diamond, 3 px, where its rim
 crosses its middle top and bottom.
 
 **Emblem choice.** A choice button with a picture - 64-bit with the patch's logo, 32-bit with
