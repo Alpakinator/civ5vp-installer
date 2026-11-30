@@ -1217,10 +1217,9 @@ impl InstallerApp {
                 )
                 .tip(
                     "The mods and the game's data they change, built into one package the game \
-                     loads by itself at startup. More pleasant to play with: no Mods menu to go \
-                     through and wait in at every start. Works in multiplayer, and can be shared \
-                     as one folder. Making a modpack by hand was long and complicated; here it \
-                     is one button, and you can rebuild it whenever you change your mods.",
+                     loads by itself: no Mods menu to wait in at each start, works in \
+                     multiplayer, and can be shared as one folder. One button builds it here, \
+                     and rebuilds it whenever your mods change.",
                 );
             });
         });
