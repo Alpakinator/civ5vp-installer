@@ -58,6 +58,8 @@ pub enum InstallError {
     Build(BoundaryError),
     /// The toolchain runner reported success but wrote no DLL.
     MissingBuiltDll { expected: PathBuf },
+    /// The player cancelled the install before the game was written (`CancelToken`).
+    Cancelled,
     /// A file operation against the game folders failed.
     Deployment {
         /// What was being attempted, e.g. "copy" - used to build the log line.
@@ -102,6 +104,7 @@ impl InstallError {
                  Your game is unchanged."
                     .to_owned()
             }
+            Self::Cancelled => "Cancelled. Your game is unchanged.".to_owned(),
             Self::Deployment { path, .. } => format!(
                 "Could not write to {}. Check that the folder exists and is not read-only.",
                 path.display()
@@ -160,6 +163,7 @@ impl InstallError {
         match self {
             Self::Fetch(err) => format!("fetch failed: {}", err.detail()),
             Self::Build(err) => format!("build failed: {}", err.detail()),
+            Self::Cancelled => "cancelled by the player before Sync".to_owned(),
             Self::MissingBuiltDll { expected } => {
                 format!(
                     "toolchain runner returned Ok but {} does not exist",

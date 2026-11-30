@@ -7,8 +7,11 @@
 //! staleness, parallelism, logging, failure surfacing - against a fake that never starts a
 //! process.
 
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// One tool invocation: which binary, its arguments, and where to run it.
 ///
@@ -63,37 +66,141 @@ pub trait ToolInvoker: Sync {
     /// Run to completion. `Err` is "could not run at all" (missing binary, spawn failure);
     /// a tool that ran and failed is `Ok` with `success: false` and its output.
     fn run(&self, command: &ToolCommand) -> Result<ToolOutput, String>;
+
+    /// [`Self::run`], given up once `cancel` is set: the player cancelled the install
+    /// (`ProgressReporter::interrupt_flag`). `Err` then, as for a tool that never ran.
+    fn run_until(&self, command: &ToolCommand, cancel: &AtomicBool) -> Result<ToolOutput, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_owned());
+        }
+        self.run(command)
+    }
 }
+
+/// What a tool cut short by a cancel "printed".
+const CANCELLED: &str = "cancelled by the player";
+
+/// How often a running tool is looked at: for its end, and for a cancel.
+const POLL: Duration = Duration::from_millis(10);
+
+static NEVER_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 /// The real one: spawns the process and captures everything.
 pub struct ProcessInvoker;
 
 impl ToolInvoker for ProcessInvoker {
+    fn run(&self, command: &ToolCommand) -> Result<ToolOutput, String> {
+        self.run_until(command, &NEVER_CANCELLED)
+    }
+
+    /// The process is watched rather than waited for, so a cancel ends a compile of a minute
+    /// or a link of several at once: killed, its half-written output left for the next build
+    /// to write over (an object file is only trusted with its recorded hash).
     #[expect(
         clippy::disallowed_methods,
         reason = "rule 5's first exception: the bootstrapped clang/lld from the Toolchain Cache"
     )]
-    fn run(&self, command: &ToolCommand) -> Result<ToolOutput, String> {
+    fn run_until(&self, command: &ToolCommand, cancel: &AtomicBool) -> Result<ToolOutput, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_owned());
+        }
+        let could_not_run = |error: std::io::Error| {
+            format!(
+                "failed to run {} in {}: {error}",
+                command.program.display(),
+                command.current_dir.display()
+            )
+        };
         let mut process = Command::new(&command.program);
         process.args(&command.args).current_dir(&command.current_dir);
         for key in &command.env_remove {
             process.env_remove(key);
         }
-        let result = process
+        let mut child = process
             .envs(command.env.iter().map(|(key, value)| (key, value)))
-            .output()
-            .map_err(|error| {
-                format!(
-                    "failed to run {} in {}: {error}",
-                    command.program.display(),
-                    command.current_dir.display()
-                )
-            })?;
-        let mut output = String::from_utf8_lossy(&result.stdout).into_owned();
-        output.push_str(&String::from_utf8_lossy(&result.stderr));
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(could_not_run)?;
+        // Read while it runs: a tool that fills a pipe nobody empties never ends.
+        let reader = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let stdout = reader(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+        let stderr = reader(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(error) => return Err(could_not_run(error)),
+            }
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CANCELLED.to_owned());
+            }
+            std::thread::sleep(POLL);
+        };
+        let mut output = String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned();
+        output.push_str(&String::from_utf8_lossy(&stderr.join().unwrap_or_default()));
         Ok(ToolOutput {
-            success: result.status.success(),
+            success: status.success(),
             output,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// A tool that would run for a minute is ended by a cancel, at once; and one asked for
+    /// after the cancel is never started.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancel_ends_a_running_tool() {
+        let command = ToolCommand::new(
+            PathBuf::from("/bin/sleep"),
+            vec!["60".to_owned()],
+            std::env::temp_dir(),
+        );
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(150));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            ProcessInvoker.run_until(&command, &cancel)
+        });
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+
+        let started = Instant::now();
+        assert_eq!(ProcessInvoker.run_until(&command, &cancel).unwrap_err(), CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    /// Watched rather than waited for, a tool still hands back everything it printed.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_ends_by_itself_gives_its_output() {
+        let command = ToolCommand::new(
+            PathBuf::from("/bin/sh"),
+            vec!["-c".to_owned(), "echo out; echo err >&2; exit 3".to_owned()],
+            std::env::temp_dir(),
+        );
+        let output = ProcessInvoker.run(&command).unwrap();
+        assert!(!output.success);
+        assert_eq!(output.output, "out\nerr\n");
     }
 }

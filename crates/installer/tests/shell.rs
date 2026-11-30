@@ -3282,6 +3282,71 @@ fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out()
     wait_for_label(&mut harness, "Proton is back as it was.");
 }
 
+/// Cancel, under the bar, stops an install that is still preparing: the game is as it was, the
+/// page says so and offers the install again - which then runs through.
+#[test]
+fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
+    use egui_kittest::kittest::NodeT as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let game = TempGame::new();
+    let held = Arc::new(AtomicBool::new(true));
+    let core = Arc::new(placeholder::core_holding_the_build(
+        game.temp_path().join("app-data"),
+        Arc::clone(&held),
+    ));
+    let app =
+        InstallerApp::launch(core, game.store(), &game.locations()).with_notices_settled();
+    let mut harness = harness_over(app);
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    let before = files_under(&game.mods_folder());
+
+    click_install(&mut harness);
+    // The build is waiting, as a compile does for minutes.
+    wait_for_label(&mut harness, "Writing a placeholder DLL");
+    // The button is measured unseen on its first frame, then drawn on the bar's middle.
+    harness.step();
+    harness.step();
+    assert!(!harness.get_by_label("Cancel").accesskit_node().is_disabled());
+    harness.get_by_label("Cancel").click_accesskit();
+    wait_for_label(&mut harness, "Cancelled. Your game is unchanged.");
+
+    assert_eq!(files_under(&game.mods_folder()), before, "nothing reached the game");
+    assert!(harness.query_by_label("Cancel").is_none());
+    assert!(harness.query_by_label("Installing…").is_none());
+    wait_for_label(&mut harness, "Cancelled after");
+
+    // The same install again, not cancelled, is whole.
+    held.store(false, Ordering::SeqCst);
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    assert!(harness.query_all_by_label_contains("Cancelled.").next().is_none());
+    assert!(
+        files_under(&game.mods_folder())
+            .iter()
+            .any(|file| file.contains("(1) Community Patch")),
+    );
+}
+
+/// Every file under `root`, relative to it.
+fn files_under(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut queue = vec![root.to_path_buf()];
+    while let Some(folder) = queue.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                queue.push(path);
+            } else if let Ok(relative) = path.strip_prefix(root) {
+                found.push(relative.display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// A game last run under a Proton from before the launch option existed is told so, with what
 /// to choose in Steam; under a Proton that reads it, nothing is said.
 #[test]

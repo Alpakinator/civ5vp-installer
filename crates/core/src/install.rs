@@ -256,7 +256,24 @@ impl Core {
     /// The build is skipped when the Build Fingerprint recorded at the last Deployment still
     /// matches this configuration *and* the deployed DLL still hashes to what was recorded -
     /// both, so neither a changed input nor a tampered DLL can survive.
+    ///
+    /// A run the player cancels ([`crate::CancelToken`]) ends in [`InstallError::Cancelled`]
+    /// with the game untouched: whatever a cancelled download or compile returned is not a
+    /// failure to report, and past the last preparation the cancel is refused instead.
     pub fn execute(
+        &self,
+        plan: &Plan,
+        progress: &ProgressReporter,
+    ) -> Result<InstallOutcome, InstallError> {
+        match self.prepare_and_sync(plan, progress) {
+            // Cancelled is only ever seen before the game is written: writing it takes the
+            // token first.
+            Err(_) if progress.is_cancelled() => Err(InstallError::Cancelled),
+            other => other,
+        }
+    }
+
+    fn prepare_and_sync(
         &self,
         plan: &Plan,
         progress: &ProgressReporter,
@@ -360,6 +377,12 @@ impl Core {
                     progress,
                 );
             }
+        }
+        // The last moment a cancel is taken: what is prepared stays in the App Data Store for
+        // the next run, and the game is as it was. Past it the run cannot be cancelled - a
+        // game half written is what Cancel exists to never leave.
+        if !progress.commit() {
+            return Err(InstallError::Cancelled);
         }
         // From here the game is written: until the record below, it is not what the last
         // record says.

@@ -32,6 +32,24 @@ pub fn core(work_dir: PathBuf) -> Core {
         Box::new(DirectorySourceProvider),
         Box::new(PlaceholderToolchainRunner {
             build_dir: work_dir.join("build"),
+            held: None,
+        }),
+        Box::new(PlaceholderModpackAssembler),
+        work_dir,
+    )
+}
+
+/// [`core`] whose DLL build waits while `held` is set, as a real compile takes its minutes -
+/// and ends when the install is cancelled, as a real one does. For the shell's tests of Cancel.
+pub fn core_holding_the_build(
+    work_dir: PathBuf,
+    held: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Core {
+    Core::new(
+        Box::new(DirectorySourceProvider),
+        Box::new(PlaceholderToolchainRunner {
+            build_dir: work_dir.join("build"),
+            held: Some(held),
         }),
         Box::new(PlaceholderModpackAssembler),
         work_dir,
@@ -388,6 +406,8 @@ pub struct PlaceholderToolchainRunner {
     /// Stands in for the Toolchain Cache: once a build has run, the first-run note stops -
     /// the same life cycle the real runner has, so the shell tests can watch it disappear.
     build_dir: PathBuf,
+    /// While set, a DLL build waits ([`core_holding_the_build`]).
+    held: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl ToolchainRunner for PlaceholderToolchainRunner {
@@ -400,6 +420,16 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
             Stage::Build,
             "Writing a placeholder DLL - no compiler runs in this build.",
         );
+        while self
+            .held
+            .as_ref()
+            .is_some_and(|held| held.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            if progress.is_cancelled() {
+                return Err(BoundaryError::new("Cancelled.", "cancelled by the player"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         fs::write(&request.output_path, PLACEHOLDER_DLL_CONTENTS).map_err(|err| {
             BoundaryError::new(
                 format!(

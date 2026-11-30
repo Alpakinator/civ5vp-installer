@@ -128,7 +128,7 @@ impl Patch64Cache {
             ),
         );
         let partial = path.with_extension("download");
-        let sha = download(&profile.asset_url, &partial, profile.size).map_err(|detail| {
+        let sha = download(&profile.asset_url, &partial, profile.size, progress).map_err(|detail| {
             let _ = fs::remove_file(&partial);
             BoundaryError::new(
                 "Could not download the 64-bit patch's optimisation profile. Check your \
@@ -258,7 +258,7 @@ impl Patch64Cache {
             ),
         );
         let partial = path.with_extension("download");
-        let result = download(&release.asset_url, &partial, release.size);
+        let result = download(&release.asset_url, &partial, release.size, progress);
         let sha = match result {
             Ok(sha) => sha,
             Err(detail) => {
@@ -1192,7 +1192,12 @@ fn get_text(url: &str) -> Result<String, String> {
 
 /// Download `url` into `path`, hashing as it arrives; `length` is what GitHub states, 0 when
 /// it stated none. Returns the SHA-256, hex.
-fn download(url: &str, path: &Path, length: u64) -> Result<String, String> {
+fn download(
+    url: &str,
+    path: &Path,
+    length: u64,
+    progress: &ProgressReporter,
+) -> Result<String, String> {
     let mut response = agent()
         .get(url)
         .header("User-Agent", "civ5vp-installer")
@@ -1205,6 +1210,9 @@ fn download(url: &str, path: &Path, length: u64) -> Result<String, String> {
     let mut received = 0_u64;
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
+        if progress.is_cancelled() {
+            return Err(format!("cancelled by the player after {received} bytes"));
+        }
         let read = match body.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => read,

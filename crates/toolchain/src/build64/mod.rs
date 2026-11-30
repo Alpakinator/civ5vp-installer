@@ -628,7 +628,8 @@ impl<'a> Patch64Build<'a> {
              minutes and up to 8 GB of memory.",
         );
         let started = Instant::now();
-        let output = self.run_tool(&ToolCommand {
+        // The longest wait of the whole install: a cancel ends it at once.
+        let output = self.run_tool_until(&ToolCommand {
             program: self.toolchain.lld_link_path(),
             args: vec!["@link.rsp".to_owned()],
             current_dir: out.to_path_buf(),
@@ -639,7 +640,7 @@ impl<'a> Patch64Build<'a> {
                 ("TMP".to_owned(), temporary),
             ],
             env_remove: strings(LINKER_ENV_REMOVED),
-        })?;
+        }, progress)?;
         log.section(
             &format!(
                 "lld-link ({})",
@@ -695,7 +696,12 @@ impl<'a> Patch64Build<'a> {
                 scope.spawn(|| {
                     while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let task = &tasks[index];
-                        let result = self.invoker.run(&task.command);
+                        let result = match progress {
+                            Some(progress) => self
+                                .invoker
+                                .run_until(&task.command, progress.interrupt_flag()),
+                            None => self.invoker.run(&task.command),
+                        };
                         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
                         if let Some(progress) = progress {
                             progress.report(
@@ -726,7 +732,18 @@ impl<'a> Patch64Build<'a> {
     }
 
     fn run_tool(&self, command: &ToolCommand) -> Result<ToolOutput, ToolchainError> {
-        self.invoker.run(command).map_err(|detail| {
+        self.run_tool_until(command, &ProgressReporter::silent())
+    }
+
+    /// [`Self::run_tool`] for a tool that runs long enough to be worth cancelling: the link.
+    fn run_tool_until(
+        &self,
+        command: &ToolCommand,
+        progress: &ProgressReporter,
+    ) -> Result<ToolOutput, ToolchainError> {
+        let ran = self.invoker.run_until(command, progress.interrupt_flag());
+        ToolchainError::if_cancelled(progress)?;
+        ran.map_err(|detail| {
             ToolchainError::new(
                 "The installer's 64-bit build tools would not start. Clearing the installer's \
                  data folder and trying again downloads them afresh.",

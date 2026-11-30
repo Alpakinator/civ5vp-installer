@@ -461,7 +461,13 @@ impl UpstreamCache {
             Stage::Fetch,
             format!("Downloading {} - only what is new.", target.label),
         );
-        self.fetch(&repo, &self.url, &target)?;
+        self.fetch(&repo, &self.url, &target, progress.interrupt_flag())?;
+        if progress.is_cancelled() {
+            return Err(SourceError::CheckoutFailed {
+                version: target.label.clone(),
+                detail: "cancelled by the player".to_owned(),
+            });
+        }
         let commit = local_commit(&repo, &target)?;
 
         let tree = (|| -> Result<String, String> {
@@ -566,6 +572,8 @@ impl UpstreamCache {
         repo: &gix::Repository,
         url: &str,
         target: &RefTarget,
+        // Set when the player cancels the install: the fetch stops, and what arrived is kept.
+        interrupt: &AtomicBool,
     ) -> Result<(), SourceError> {
         let unreachable = |err: &dyn std::error::Error| SourceError::UpstreamUnreachable {
             url: url.to_owned(),
@@ -602,7 +610,7 @@ impl UpstreamCache {
 
         prepared
             .with_shallow(Shallow::DepthAtRemote(SHALLOW_DEPTH))
-            .receive(gix::progress::Discard, &NEVER_INTERRUPTED)
+            .receive(gix::progress::Discard, interrupt)
             .map_err(|err| unreachable(&err))?;
         Ok(())
     }
@@ -659,10 +667,15 @@ impl UpstreamCache {
             objects,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &NEVER_INTERRUPTED,
+            progress.interrupt_flag(),
             options,
         )
         .map_err(|err| failed(chain(&err)))?;
+        // A checkout the player cancelled may have stopped without an error: it gets no
+        // marker, and the next run unpacks again.
+        if progress.is_cancelled() {
+            return Err(failed("cancelled by the player".to_owned()));
+        }
         index
             .write(gix::index::write::Options::default())
             .map_err(|err| failed(chain(&err)))?;
@@ -692,7 +705,7 @@ impl UpstreamCache {
             local: local.to_owned(),
             label: label.to_owned(),
         };
-        self.fetch(&repo, url, &target)?;
+        self.fetch(&repo, url, &target, &NEVER_INTERRUPTED)?;
         let id = local_commit(&repo, &target)?;
         let failed = |err: &dyn std::error::Error| SourceError::CheckoutFailed {
             version: label.to_owned(),

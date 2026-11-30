@@ -1110,6 +1110,16 @@ pub(crate) struct PackSource<'a> {
 }
 
 /// Assemble the complete Modpack in the App Data Store, ready for Sync to deploy.
+/// Where assembling stops for a player who cancelled the install: between its steps, with
+/// only the staged pack in the App Data Store half made - which the next run starts over.
+fn cancel_point(progress: &ProgressReporter) -> Result<(), InstallError> {
+    if progress.is_cancelled() {
+        Err(InstallError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) fn assemble(
     plan: &Plan,
     source: Option<PackSource<'_>>,
@@ -1120,6 +1130,7 @@ pub(crate) fn assemble(
     let (gameplay_base, text_base) =
         ensure_base_snapshot(work_dir, &plan.folders, assembler, Stage::Modpack, progress)?;
 
+    cancel_point(progress)?;
     progress.report(Stage::Modpack, "Assembling the Modpack.");
     let stage = work_dir.join("modpack-stage");
     tree::remove_if_present(&stage)?;
@@ -1230,6 +1241,7 @@ pub(crate) fn assemble(
             tree::copy_file(&from.join(dll), &packed)?;
         }
         progress.report(Stage::Modpack, format!("Baked {name} into the Modpack."));
+        cancel_point(progress)?;
         for root in &roots {
             say_what_the_mod_lacks(name, root, progress);
         }

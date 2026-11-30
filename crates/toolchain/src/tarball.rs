@@ -161,6 +161,8 @@ fn unpack_entries(
         .entries()
         .map_err(|error| stream_error("read the compiler archive", &error))?;
     for entry in entries {
+        // Cut short, the compiler has no completeness marker and is unpacked again next time.
+        ToolchainError::if_cancelled(progress)?;
         let mut entry = entry.map_err(|error| stream_error("read the compiler archive", &error))?;
         let path = entry
             .path()

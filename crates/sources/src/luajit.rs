@@ -25,7 +25,6 @@
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 
 use civ5vp_core::{BoundaryError, ProgressReporter, Stage};
 use gix::remote::Direction;
@@ -58,8 +57,6 @@ const CACHE_MARKER_CONTENTS: &str = "This folder is the Civ 5 VP Installer's Lua
 /// only the tree.
 const SHALLOW_DEPTH: NonZeroU32 = NonZeroU32::MIN;
 
-/// Nothing cancels a fetch yet.
-static NEVER_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// The LuaJIT checkout inside the App Data Store.
 pub struct LuaJitCache {
@@ -156,7 +153,7 @@ impl LuaJitCache {
             .map_err(|error| self.unreachable(&error))?;
         prepared
             .with_shallow(Shallow::DepthAtRemote(SHALLOW_DEPTH))
-            .receive(gix::progress::Discard, &NEVER_INTERRUPTED)
+            .receive(gix::progress::Discard, progress.interrupt_flag())
             .map_err(|error| self.unreachable(&error))?;
 
         // Asked for by id, so what came back is the pin or the fetch failed: there is no ref
@@ -235,10 +232,14 @@ impl LuaJitCache {
             objects,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &NEVER_INTERRUPTED,
+            progress.interrupt_flag(),
             options,
         )
         .map_err(|error| failed(chain(&error)))?;
+        // Cancelled by the player, it may have stopped without an error: not a source to keep.
+        if progress.is_cancelled() {
+            return Err(failed("cancelled by the player".to_owned()));
+        }
         index
             .write(gix::index::write::Options::default())
             .map_err(|error| failed(chain(&error)))?;

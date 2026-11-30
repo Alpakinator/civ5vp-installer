@@ -46,6 +46,7 @@ pub fn extract_members(
 
     let mut counts = ExtractionCounts::default();
     for member in members {
+        ToolchainError::if_cancelled(progress)?;
         progress.report(Stage::Build, format!("Unpacking the {}.", member.label));
         let member_counts = extract_member(source, member, sdk_root, progress)?;
         counts.files_written += member_counts.files_written;

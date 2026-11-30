@@ -106,6 +106,7 @@ pub fn extract(
 
     let mut extracted = Extracted::default();
     for (cab_name, files) in &by_cabinet {
+        ToolchainError::if_cancelled(progress)?;
         let mut wanted = Vec::with_capacity(files.len());
         for (name, relative) in files {
             let target = crate::extract::safe_destination(sdk_root, relative)?;

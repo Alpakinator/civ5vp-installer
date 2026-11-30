@@ -319,6 +319,65 @@ fn a_failed_fetch_leaves_the_game_untouched() {
     );
 }
 
+/// A cancelled install leaves the game untouched and is not reported as a failure - with
+/// everything prepared without a fault, and with a fetch that failed because it was cut short.
+#[test]
+fn a_cancelled_install_leaves_the_game_untouched() {
+    use civ5vp_core::{CancelToken, InstallError};
+    for failing_fetch in [false, true] {
+        let game = GameFixture::new();
+        game.plant(
+            "MODS/(1) Community Patch/(1) Community Patch.modinfo",
+            "the install I am playing",
+        );
+        let before = game.files();
+        let source: Box<dyn civ5vp_core::SourceProvider> = if failing_fetch {
+            Box::new(FailingSourceProvider)
+        } else {
+            Box::new(FixtureSourceProvider::new(miniature_repo()))
+        };
+        let core = Core::new(
+            source,
+            Box::new(MarkerToolchainRunner),
+            Box::new(FixtureModpackAssembler::ignored()),
+            game.work_dir(),
+        );
+        let plan = core.plan(&community_patch_only(), &game.folders()).unwrap();
+        let token = CancelToken::new();
+        assert!(token.cancel());
+        let error = core
+            .execute(&plan, &ProgressReporter::silent().cancellable(token.clone()))
+            .expect_err("a cancelled install does not finish");
+
+        assert!(matches!(error, InstallError::Cancelled), "{error:?}");
+        assert_eq!(error.user_message(), "Cancelled. Your game is unchanged.");
+        assert_eq!(game.files(), before, "failing fetch: {failing_fetch}");
+        assert!(!token.is_committed());
+    }
+}
+
+/// Once the install has written the game it can no longer be cancelled: the cancel is refused,
+/// and the install is whole.
+#[test]
+fn an_install_that_reached_the_game_refuses_a_cancel() {
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    let plan = core.plan(&community_patch_only(), &game.folders()).unwrap();
+    let token = civ5vp_core::CancelToken::new();
+    core.execute(&plan, &ProgressReporter::silent().cancellable(token.clone()))
+        .expect("the install runs through");
+
+    assert!(token.is_committed());
+    assert!(!token.cancel(), "too late to cancel");
+    assert!(
+        game.files()
+            .iter()
+            .any(|file| file.contains("(1) Community Patch")),
+        "{:?}",
+        game.files()
+    );
+}
+
 /// One stage later: a failed build must not touch the game either.
 #[test]
 fn a_failed_build_leaves_the_game_untouched() {

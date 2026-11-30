@@ -461,6 +461,8 @@ impl Core {
         let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
             match self.compile_patch64(plan, &payload.release, pack, progress) {
                 Ok(built) => Some(built),
+                // A compile the player cancelled is not one that failed: nothing falls back.
+                Err(error) if progress.is_cancelled() => return Err(error),
                 // A DLL that cannot be compiled here - its source or build tools not
                 // published, the tools not downloaded, the compile failed - does not cost the
                 // player the install (owner, 2026-11-30): the pack holds the release's DLL,

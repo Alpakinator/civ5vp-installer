@@ -106,7 +106,7 @@ pub use proton::{
     set_up_proton,
     undo_proton_setup,
 };
-pub use progress::{ProgressEvent, ProgressReporter, Stage};
+pub use progress::{CancelToken, ProgressEvent, ProgressReporter, Stage};
 pub use replaced::{BackupStore, EngineOutcome, ReplacedFile, Restored};
 pub use repo_check::{DataCheck, DataFinding, ModinfoDrift, NearMiss, RepoCheck, SourceSpot};
 pub use settings::{AppDataStore, Settings, SettingsError, Startup, start_up};

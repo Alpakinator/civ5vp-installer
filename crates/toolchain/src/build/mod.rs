@@ -529,7 +529,9 @@ impl<'a> DllBuild<'a> {
                 scope.spawn(|| {
                     while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let task = &tasks[index];
-                        let result = self.invoker.run(&task.command);
+                        let result = self
+                            .invoker
+                            .run_until(&task.command, progress.interrupt_flag());
                         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
                         progress.report(
                             Stage::Build,
@@ -580,13 +582,13 @@ impl<'a> DllBuild<'a> {
         fs::write(&response_file, response)
             .map_err(|error| io_error("write the linker response file", &response_file, &error))?;
 
-        let output = self.run_tool(&ToolCommand {
+        let output = self.run_tool_until(&ToolCommand {
             program: self.toolchain.lld_link_path(),
             args: vec![format!("@{}", response_file.display())],
             current_dir: source_root.clone(),
             env: Vec::new(),
             env_remove: Vec::new(),
-        })?;
+        }, progress)?;
         log.section(&format!("{}.dll", flags::CORE_DLL), &output.output)?;
         if !output.success {
             return Err(ToolchainError::new(
@@ -680,7 +682,18 @@ impl<'a> DllBuild<'a> {
     }
 
     fn run_tool(&self, command: &ToolCommand) -> Result<ToolOutput, ToolchainError> {
-        self.invoker.run(command).map_err(|detail| {
+        self.run_tool_until(command, &ProgressReporter::silent())
+    }
+
+    /// [`Self::run_tool`] for a tool that runs long enough to be worth cancelling: the link.
+    fn run_tool_until(
+        &self,
+        command: &ToolCommand,
+        progress: &ProgressReporter,
+    ) -> Result<ToolOutput, ToolchainError> {
+        let ran = self.invoker.run_until(command, progress.interrupt_flag());
+        ToolchainError::if_cancelled(progress)?;
+        ran.map_err(|detail| {
             ToolchainError::new(
                 "The installer's build tools would not start. Clearing the installer's data \
                  folder and reinstalling may repair a damaged toolchain.",

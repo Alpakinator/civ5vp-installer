@@ -174,6 +174,8 @@ struct RunningInstall {
     /// When the click happened - the finished line reports the honest wall-clock cost,
     /// which on a first run is dominated by the Toolchain Bootstrap.
     started: std::time::Instant,
+    /// An install's way to be cancelled while it prepares; none for an uninstall or a check.
+    cancel: Option<civ5vp_core::CancelToken>,
 }
 
 /// What a finished run hands back: the sentence for the status line, and what the game's
@@ -394,6 +396,8 @@ pub struct InstallerApp {
     game_changes_due: bool,
     /// What the last Launch said: the sentence, and whether it went wrong.
     launch_note: Option<(String, bool)>,
+    /// The last install was cancelled: said under the main button until the next run.
+    cancelled: bool,
     launcher: GameLauncher,
     /// Which folded sections are open. Presentation state, kept here so a preview or a test
     /// can open them, and a developer finds theirs open.
@@ -675,6 +679,7 @@ impl InstallerApp {
             game_checked: None,
             game_changes_due: true,
             launch_note: None,
+            cancelled: false,
             launcher: GameLauncher::inert(),
             more_open: false,
             developer_open: false,
@@ -788,6 +793,7 @@ impl InstallerApp {
             game_checked: Some(Instant::now()),
             game_changes_due: false,
             launch_note: None,
+            cancelled: false,
             launcher: GameLauncher::inert(),
             more_open: false,
             developer_open: false,
@@ -1508,8 +1514,17 @@ impl InstallerApp {
         }
         let line = self.status_line();
         match &self.status {
-            // Nothing has happened yet, and nothing needs saying: the button says it.
-            Status::Ready => {}
+            // Nothing has happened yet, and nothing needs saying: the button says it - unless
+            // the last run was cancelled, which is said until the next one.
+            Status::Ready => {
+                if self.cancelled {
+                    ui.add_space(4.0);
+                    deco::centered_note(
+                        ui,
+                        egui::RichText::new(CANCELLED_NOTE).color(theme::PARCHMENT_DIM),
+                    );
+                }
+            }
             Status::Installing | Status::Checking => {
                 ui.add_space(4.0);
                 deco::blocking_rays(ui, |ui| deco::progress(ui, None));
@@ -1522,15 +1537,23 @@ impl InstallerApp {
                     .as_ref()
                     .map(|run| run.started.elapsed())
                     .or(self.preview_elapsed);
-                deco::blocking_rays(ui, |ui| deco::plate_row(ui, |ui| {
-                    ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
-                    if let Some(elapsed) = elapsed {
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(elapsed_label(elapsed)).color(theme::PARCHMENT_DIM),
-                        );
-                    }
-                }));
+                // One row (owner, 2026-11-30): the line on the left, Cancel on the bar's middle.
+                let middle = ui.cursor().left() + ui.available_width() / 2.0;
+                ui.horizontal(|ui| {
+                    deco::blocking_rays(ui, |ui| deco::plate_row(ui, |ui| {
+                        ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
+                        if let Some(elapsed) = elapsed {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(elapsed_label(elapsed))
+                                    .color(theme::PARCHMENT_DIM),
+                            );
+                        }
+                    }));
+                    self.cancel_button(ui, middle);
+                });
+                // Clear of the rule over the mod list, which the button would stand on.
+                ui.add_space(6.0);
             }
             Status::Installed { validation, .. } => {
                 ui.add_space(4.0);
@@ -1554,6 +1577,49 @@ impl InstallerApp {
                     });
                 });
             }
+        }
+    }
+
+    /// Cancel, in the row under the bar, centred on `middle` - the bar's - beside the line that
+    /// says what is running (owner, 2026-11-30), for an install only. It stops the run while it
+    /// downloads, compiles or builds - nothing of the game is written before all of that is
+    /// done - and is off once the files are going into the game: that part takes seconds and
+    /// is never left half done.
+    fn cancel_button(&mut self, ui: &mut egui::Ui, middle: f32) {
+        let token = self.running.as_ref().and_then(|run| run.cancel.clone());
+        let (label, tip, enabled) = match &token {
+            Some(token) if token.is_cancelled() => (CANCELLING, CANCELLING_TIP, false),
+            Some(token) if token.is_committed() => (CANCEL, CANCEL_TOO_LATE_TIP, false),
+            Some(_) => (CANCEL, CANCEL_TIP, true),
+            // A preview of the page mid-install shows the button as an install has it.
+            None if self.running.is_none() && matches!(self.status, Status::Installing) => {
+                (CANCEL, CANCEL_TIP, true)
+            }
+            // An uninstall, or a check: nothing to cancel.
+            None => return,
+        };
+        // Its width is known once it is laid out: remembered from the frame before, and a
+        // first frame is measured unseen, as `deco::centered_row` does.
+        let id = ui.id().with(("cancel-width", label));
+        let known: Option<f32> = ui.ctx().data(|data| data.get_temp(id));
+        let ppp = ui.ctx().pixels_per_point();
+        let from = middle - known.unwrap_or(0.0) / 2.0;
+        let gap = (((from - ui.cursor().left()).max(8.0)) * ppp).round() / ppp;
+        ui.add_space(gap);
+        if known.is_none() {
+            ui.set_invisible();
+        }
+        let start = ui.cursor().left();
+        let clicked = deco::blocking_rays(ui, |ui| {
+            deco::button(ui, enabled, egui::Button::new(label)).tip(tip).clicked()
+        });
+        let width = ui.min_rect().right() - start;
+        if known.is_none_or(|known| (known - width).abs() > 0.5) {
+            ui.ctx().data_mut(|data| data.insert_temp(id, width));
+            ui.ctx().request_repaint();
+        }
+        if clicked && token.is_some_and(|token| token.cancel()) {
+            self.activity.push("Cancelling: stopping at the next safe point.".to_owned());
         }
     }
 
@@ -3191,8 +3257,10 @@ impl InstallerApp {
         let (progress_sender, progress) = channel();
         let (result_sender, result) = channel();
         let core = Arc::clone(&self.core);
+        let cancel = civ5vp_core::CancelToken::new();
+        let token = cancel.clone();
         std::thread::spawn(move || {
-            let reporter = ProgressReporter::to_channel(progress_sender);
+            let reporter = ProgressReporter::to_channel(progress_sender).cancellable(token);
             let finished = core.execute(&plan, &reporter).map(|outcome| {
                 let names: Vec<_> = outcome
                     .deployed
@@ -3210,11 +3278,13 @@ impl InstallerApp {
         });
 
         self.activity.clear();
+        self.cancelled = false;
         self.status = Status::Installing;
         self.running = Some(RunningInstall {
             progress,
             result,
             started: std::time::Instant::now(),
+            cancel: Some(cancel),
         });
     }
 
@@ -3255,11 +3325,13 @@ impl InstallerApp {
         });
 
         self.activity.clear();
+        self.cancelled = false;
         self.status = Status::Checking;
         self.running = Some(RunningInstall {
             progress,
             result,
             started: std::time::Instant::now(),
+            cancel: None,
         });
     }
 
@@ -3310,11 +3382,13 @@ impl InstallerApp {
         });
 
         self.activity.clear();
+        self.cancelled = false;
         self.status = Status::Installing;
         self.running = Some(RunningInstall {
             progress,
             result,
             started: std::time::Instant::now(),
+            cancel: None,
         });
     }
 
@@ -3401,6 +3475,13 @@ impl InstallerApp {
                 self.remember();
                 true
             }
+            // Not a failure: the player asked, and the game was not touched.
+            Ok(Err(InstallError::Cancelled)) => {
+                crate::log_detail(&InstallError::Cancelled.log_detail());
+                self.status = Status::Ready;
+                self.cancelled = true;
+                true
+            }
             Ok(Err(error)) => {
                 crate::log_detail(&error.log_detail());
                 self.status = Status::Failed {
@@ -3432,6 +3513,9 @@ impl InstallerApp {
             // last line of the log is what gets read and reported.
             let elapsed = elapsed_label(run.started.elapsed());
             lines.push(match &self.status {
+                Status::Ready if self.cancelled => {
+                    format!("Cancelled after {elapsed}. Your game is unchanged.")
+                }
                 Status::Failed { .. } => format!("Stopped after {elapsed} without finishing."),
                 _ => format!("Finished in {elapsed}."),
             });
@@ -3639,6 +3723,14 @@ const OPEN_LABEL: &str = "Open";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
+pub const CANCEL: &str = "Cancel";
+pub const CANCELLING: &str = "Cancelling…";
+pub const CANCELLED_NOTE: &str = "Cancelled. Your game is unchanged.";
+const CANCEL_TIP: &str = "Stops the install. Nothing of the game has been changed yet, and what \
+                          is already downloaded is kept for the next time.";
+const CANCELLING_TIP: &str = "Stopping at the next safe point. Your game is unchanged.";
+const CANCEL_TOO_LATE_TIP: &str = "The files are going into the game now. That takes a few \
+                                   seconds and is never stopped halfway.";
 /// Beside the mod list's heading: the folder the list is read from.
 pub const OPEN_THE_MODS_FOLDER: &str = "Open the MODS folder";
 /// Under the button when installing through the Mods menu would take a built pack out.

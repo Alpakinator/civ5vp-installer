@@ -519,6 +519,8 @@ fn with_retries<T>(
     for try_number in 1..attempts.max(1) {
         match attempt() {
             Ok(value) => return Ok(value),
+            // Nothing is asked for again once the player has cancelled.
+            Err(error) if progress.is_cancelled() => return Err(error),
             Err(_) => {
                 progress.report(Stage::Build, announce(try_number + 1));
                 std::thread::sleep(pause);
@@ -697,7 +699,7 @@ fn parallel_download(
         && let Some(probe) = probe.take()
     {
         let (start, end) = ledger.range_of(0);
-        let written = write_chunk(partial_path, probe, start, end, wanted.url);
+        let written = write_chunk(partial_path, probe, start, end, wanted.url, progress);
         if written.is_ok() {
             ledger.done[0] = true;
         }
@@ -738,6 +740,10 @@ fn parallel_download(
                     if range_refused.load(Ordering::Relaxed) || locked(&failed).is_some() {
                         return;
                     }
+                    if progress.is_cancelled() {
+                        locked(&failed).get_or_insert(ToolchainError::cancelled());
+                        return;
+                    }
                     let slot = cursor.fetch_add(1, Ordering::Relaxed);
                     let Some(&index) = todo.get(slot) else {
                         return;
@@ -768,7 +774,7 @@ fn parallel_download(
                             if transfer.start != from {
                                 return Ok(false);
                             }
-                            write_chunk(partial_path, transfer, start, end, wanted.url)?;
+                            write_chunk(partial_path, transfer, start, end, wanted.url, progress)?;
                             Ok(true)
                         },
                     );
@@ -880,6 +886,7 @@ fn write_chunk(
     start: u64,
     end: u64,
     url: &str,
+    progress: &ProgressReporter,
 ) -> Result<(), ToolchainError> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -890,6 +897,8 @@ fn write_chunk(
     let mut remaining = end - start;
     let mut buffer = vec![0u8; CHUNK];
     while remaining > 0 {
+        // A chunk cut short is not credited: the next run asks for it again.
+        ToolchainError::if_cancelled(progress)?;
         let want = remaining.min(buffer.len() as u64) as usize;
         let read = transfer
             .body
@@ -996,6 +1005,8 @@ fn download_to_partial(
     let started = Instant::now();
     let mut buffer = vec![0u8; CHUNK];
     loop {
+        // What is written stays: the next run carries on from it.
+        ToolchainError::if_cancelled(progress)?;
         let read = transfer
             .body
             .read(&mut buffer)
@@ -1281,6 +1292,37 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), content);
         assert!(!dir.path().join("artifact.bin.part").exists());
         assert!(!dir.path().join("artifact.bin.parts").exists());
+    }
+
+    /// A download the player cancelled stops, on either path, without asking again; nothing
+    /// is put in place, and a later run without the cancel finishes it.
+    #[test]
+    fn a_cancelled_download_stops_and_can_be_finished_later() {
+        for tuning in [small_grid(), sequential()] {
+            let dir = tempfile::tempdir().unwrap();
+            let content = content();
+            let pinned = pinned_for(&content);
+            let source = FakeSource::new(content.clone(), vec![]);
+            let token = civ5vp_core::CancelToken::new();
+            token.cancel();
+            let cancelled = ProgressReporter::silent().cancellable(token);
+
+            let error = fetch_tuned(&source, &pinned, dir.path(), &cancelled, tuning)
+                .expect_err("a cancelled download does not finish");
+            assert_eq!(error.message(), "Cancelled.");
+            assert!(source.open_count() <= 1, "asked {} times", source.open_count());
+            assert!(!dir.path().join("artifact.bin").exists());
+
+            let path = fetch_tuned(
+                &source,
+                &pinned,
+                dir.path(),
+                &ProgressReporter::silent(),
+                tuning,
+            )
+            .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), content);
+        }
     }
 
     #[test]

@@ -27,6 +27,23 @@ impl ToolchainError {
         }
     }
 
+    /// What a download, an unpack or a compile returns when the player cancelled the install
+    /// (`ProgressReporter::is_cancelled`). The Core reports the run as cancelled, whatever
+    /// this says; what is on disk is left as an interrupted run leaves it, for the next one
+    /// to carry on from.
+    pub fn cancelled() -> Self {
+        Self::new("Cancelled.", "cancelled by the player")
+    }
+
+    /// `Err(cancelled)` once the player has cancelled: the line a long loop asks each turn.
+    pub fn if_cancelled(progress: &civ5vp_core::ProgressReporter) -> Result<(), Self> {
+        if progress.is_cancelled() {
+            Err(Self::cancelled())
+        } else {
+            Ok(())
+        }
+    }
+
     /// A sentence a non-programmer can act on.
     pub fn message(&self) -> &str {
         &self.message
