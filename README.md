@@ -73,6 +73,13 @@ One self-contained binary per OS, built by CI on every version tag
 [`docs/spec.md`](docs/spec.md), [`CONTEXT.md`](CONTEXT.md) and
 [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 
+## Keeping it
+
+The installer is one file, and with **Play** you open it every time you play. **More options -
+Add to the app menu** (the Start menu on Windows) keeps a copy in the installer's own folder and
+puts it in your menu; after that the downloaded file can be deleted - open the installer from
+the menu once first, to check that it works.
+
 ## License
 
 [Apache-2.0](LICENSE). Provided as is, without warranty of any kind - see the license for

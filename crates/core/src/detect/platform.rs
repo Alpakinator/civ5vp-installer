@@ -56,6 +56,30 @@ pub(crate) fn app_data_root() -> Option<PathBuf> {
     Some(variable("LOCALAPPDATA")?.join(APP_DATA_FOLDER_NAME))
 }
 
+/// The folder the player's own menu reads its entries from (ADR-0026): the freedesktop
+/// `applications` folder beside the App Data Store's home, the Start menu's Programs folder
+/// on Windows - and which kind of entry it takes, a Windows shortcut or a desktop entry.
+#[cfg(unix)]
+pub(crate) fn menu_folder() -> Option<PathBuf> {
+    let data_home = variable("XDG_DATA_HOME").or_else(|| variable("HOME").map(home_data_dir))?;
+    Some(data_home.join("applications"))
+}
+#[cfg(unix)]
+pub(crate) const MENU_TAKES_SHORTCUTS: bool = false;
+
+#[cfg(windows)]
+pub(crate) fn menu_folder() -> Option<PathBuf> {
+    Some(
+        variable("APPDATA")?
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs"),
+    )
+}
+#[cfg(windows)]
+pub(crate) const MENU_TAKES_SHORTCUTS: bool = true;
+
 /// How the game, a Windows program, spells `path` (ticket 25): as it is, on Windows; under
 /// Proton, the part inside the prefix's `drive_c` as `C:\…` - see
 /// [`crate::launch::wine_spelling`]. `None` for a path the game cannot see that way.

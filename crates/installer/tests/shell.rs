@@ -2392,6 +2392,83 @@ fn about_says_the_licences() {
     );
 }
 
+/// The installer puts itself in the player's app menu when asked, from a copy it keeps, and
+/// takes itself out again. The button says, on hover, that the downloaded file can go - once
+/// the new entry has been seen to work.
+#[test]
+fn the_installer_adds_itself_to_the_menu_and_takes_itself_out() {
+    let game = TempGame::new();
+    let downloaded = game.temp_path().join("Downloads/civ5vp-installer");
+    fs::create_dir_all(downloaded.parent().unwrap()).unwrap();
+    fs::write(&downloaded, "the installer").unwrap();
+    let places = civ5vp_core::MenuPlaces::desktop(
+        game.store().root().join("app"),
+        &game.temp_path().join("share/applications"),
+    );
+    let mut harness = harness_over(
+        game.launch(&game.locations())
+            .with_menu_entry(places.clone(), downloaded.clone()),
+    );
+    assert_eq!(places.state(), civ5vp_core::MenuEntryState::Absent);
+
+    harness.get_by_label("Add to the app menu").scroll_to_me();
+    harness.run();
+    harness.get_by_label("Add to the app menu").hover();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("After that you can delete the file you downloaded - but first open the installer from the app menu once, to check that it works.")
+            .is_some()
+    );
+
+    harness.get_by_label("Add to the app menu").click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(places.state(), civ5vp_core::MenuEntryState::Present);
+    assert_eq!(fs::read_to_string(places.kept_copy()).unwrap(), "the installer");
+    // Under the button, and in the activity list.
+    assert!(
+        harness
+            .query_all_by_label_contains("Added. Open the installer from your app menu once")
+            .next()
+            .is_some()
+    );
+    assert!(harness.query_by_label("Add to the app menu").is_none());
+
+    harness
+        .get_by_label("Remove from the app menu")
+        .click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(places.state(), civ5vp_core::MenuEntryState::Absent);
+    assert!(!places.kept_folder.exists());
+    assert!(downloaded.is_file());
+    assert!(harness.query_by_label("Add to the app menu").is_some());
+}
+
+/// A new player is offered the menu entry under the first-run notice, and a page that has
+/// no menu to add to offers nothing.
+#[test]
+fn the_first_run_notice_offers_the_menu_entry() {
+    let game = TempGame::new();
+    let places = civ5vp_core::MenuPlaces::desktop(
+        game.store().root().join("app"),
+        &game.temp_path().join("share/applications"),
+    );
+    let harness = harness_over(
+        game.first_launch(&game.locations())
+            .with_menu_entry(places, game.temp_path().join("civ5vp-installer")),
+    );
+    assert!(harness.query_by_label_contains("You will open this each time you play").is_some());
+    // In the notice and under More options.
+    assert_eq!(harness.query_all_by_label("Add to the app menu").count(), 2);
+
+    let mut without = harness_over(game.first_launch(&game.locations()));
+    without.step();
+    assert!(without.query_by_label("Add to the app menu").is_none());
+    assert!(without.query_by_label_contains("You will open this each time you play").is_none());
+}
+
 /// The main button is round, and round to the pointer: a click in a corner of the square it
 /// stands in is not a click on it, and one on its face is.
 #[test]

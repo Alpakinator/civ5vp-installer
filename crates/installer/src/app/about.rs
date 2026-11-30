@@ -35,6 +35,10 @@ const NOTICE: [&str; 3] = [
      What it installs has licences of its own: see About and licences at the foot of the page.",
 ];
 
+/// The offer of a Menu Entry under the notice, where there is a menu to add to.
+const NOTICE_MENU: &str = "You will open this each time you play, so it is worth a place where \
+     you can find it:";
+
 /// What is asked before the first download of build tools.
 const BUILD_TOOLS_QUESTION: &str = "This install compiles, and the first compile downloads \
      build tools: the LLVM compiler, and Microsoft's Windows SDK and Visual C++ headers and \
@@ -91,7 +95,16 @@ impl InstallerApp {
                 ui.label(paragraph);
                 ui.add_space(4.0);
             }
-            deco::button(ui, true, egui::Button::new(NOTICE_OK)).clicked()
+            let ok = deco::button(ui, true, egui::Button::new(NOTICE_OK)).clicked();
+            // It is opened every time the player plays: offered a place in the menu here,
+            // where a new player reads, as well as under More options.
+            if self.menu_entry_is_on_offer() {
+                ui.add_space(6.0);
+                ui.label(NOTICE_MENU);
+                ui.add_space(2.0);
+                self.menu_entry_row(ui);
+            }
+            ok
         });
         if ok {
             self.notices.read = true;

@@ -62,6 +62,8 @@ Together the Claimed Folders and Claimed Files are everything the installer may 
 
 **Other Pack** - a folder in the game's DLC folder that is not the installer's and brings a game core DLL of its own: a modpack something else built - the Modpack Maker's `MP_MODSPACK`, another project's. The game loads it at every start, under whatever is installed here, so Vox Populi's data is loaded twice. Not Claimed, so never removed: the card names it and shows the folder.
 
+**Menu Entry** - the installer in the player's app menu, the Start menu on Windows, made when the player presses its button (ADR-0026): a copy of the installer kept in the App Data Store, and one entry in the menu that opens that copy, so the downloaded file can go. A newer installer run from anywhere becomes the kept copy. Removing takes both out. An entry of the same name made another way is never touched.
+
 **First-Run Notice** - "Before you start", heading the page until its OK: what the installer is, what it changes, that it comes without warranty (ADR-0025). Read once, remembered in the settings; it takes nothing off the page. There is no page to accept.
 
 **Build Tools Question** - asked once, under the main button, before the first install that compiles: the build tools are downloaded, and Microsoft's come under Microsoft's terms (ADR-0025). Yes is remembered and starts the install; no leaves everything as it was. An install that compiles nothing never asks.

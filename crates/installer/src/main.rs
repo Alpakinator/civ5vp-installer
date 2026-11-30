@@ -40,6 +40,17 @@ fn main() -> ExitCode {
     }
 }
 
+/// `app` with the Menu Entry attached, where this machine has a menu to add to.
+fn with_menu_entry(
+    app: InstallerApp,
+    menu: Option<(civ5vp_core::MenuPlaces, std::path::PathBuf)>,
+) -> InstallerApp {
+    match menu {
+        Some((places, running)) => app.with_menu_entry(places, running),
+        None => app,
+    }
+}
+
 fn run_app() -> Result<(), String> {
     // The App Data Store is the installer's one directory: the Core works in it, and the
     // Upstream Cache, Toolchain Cache and settings all live inside it. The executable itself
@@ -52,6 +63,19 @@ fn run_app() -> Result<(), String> {
     civ5vp_installer::init_log_file(store.root().join("installer.log"));
     let core = Arc::new(wiring::core(&store));
     let locations = SearchLocations::for_this_platform();
+    // The Menu Entry (ADR-0026): where it goes on this machine, and this very file. With the
+    // entry in the menu, a newer installer run from anywhere becomes the copy it opens.
+    let menu = std::env::current_exe().ok().and_then(|running| {
+        let places = civ5vp_core::MenuPlaces::for_this_machine(&store)?;
+        if let Some(line) = civ5vp_core::refresh_menu_entry(
+            &places,
+            &running,
+            civ5vp_installer::update::CURRENT_VERSION,
+        ) {
+            civ5vp_installer::log_detail(&line);
+        }
+        Some((places, running))
+    });
     // The update ping: fired once, in the background, entirely best-effort.
     // Offline or failing, nothing arrives and nothing is shown - launch never waits on it.
     let (newer_sender, newer_receiver) = std::sync::mpsc::channel();
@@ -81,9 +105,12 @@ fn run_app() -> Result<(), String> {
         native_options,
         Box::new(move |_cc| {
             Ok(Box::new(
-                InstallerApp::launch(core, store, &locations)
-                    .with_update_check(newer_receiver)
-                    .with_game_launcher(civ5vp_installer::app::GameLauncher::real()),
+                with_menu_entry(
+                    InstallerApp::launch(core, store, &locations)
+                        .with_update_check(newer_receiver)
+                        .with_game_launcher(civ5vp_installer::app::GameLauncher::real()),
+                    menu,
+                ),
             ))
         }),
     )

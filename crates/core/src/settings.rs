@@ -180,7 +180,10 @@ impl AppDataStore {
         };
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
-            if entry.file_name() == Self::KEPT_ON_CLEAR {
+            // The backups, and the copy of the installer the menu's entry opens.
+            if entry.file_name() == Self::KEPT_ON_CLEAR
+                || entry.file_name() == crate::menu_entry::KEPT_FOLDER
+            {
                 continue;
             }
             let removed = if path.is_dir() && !path.is_symlink() {

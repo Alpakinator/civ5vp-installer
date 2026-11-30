@@ -25,6 +25,7 @@ use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
 mod about;
+pub mod menu;
 mod mod_tip;
 mod patch64;
 mod proton;
@@ -376,6 +377,9 @@ pub struct InstallerApp {
     launch_picks: Option<Vec<String>>,
     /// The first-run notice, the build tools' question, and "About and licences".
     notices: about::Notices,
+    /// The Menu Entry (ADR-0026); `None` where there is no menu to add to, and in a test or
+    /// a picture, which never touch the machine's menu.
+    menu: Option<menu::MenuEntry>,
     /// Whether the game was running when last looked, and when that was.
     game_running: bool,
     /// When Play last started the game, until the game is seen running: from the click, not
@@ -662,6 +666,7 @@ impl InstallerApp {
             launch_stated: false,
             launch_picks,
             notices: about::Notices::remembered(&startup),
+            menu: None,
             game_running: false,
             launch_started: None,
             game_checked: None,
@@ -773,6 +778,7 @@ impl InstallerApp {
             ),
             // A picture is of the page, not of its first run.
             notices: about::Notices::settled(),
+            menu: None,
             // A picture never looks at the machine's processes.
             game_running: false,
             launch_started: None,
@@ -1691,6 +1697,8 @@ impl InstallerApp {
                 }
             });
             ui.add_space(6.0);
+            self.menu_entry_row(ui);
+            ui.add_space(6.0);
             self.storage_section(ui);
         });
         self.more_open = open;
@@ -2452,6 +2460,13 @@ impl InstallerApp {
     /// this; everything else never pings anything.
     pub fn with_update_check(mut self, receiver: Receiver<String>) -> Self {
         self.update_check = Some(receiver);
+        self
+    }
+
+    /// Attach the Menu Entry: where it goes on this machine and the file the installer is
+    /// running from. Only the real binary passes the machine's own places.
+    pub fn with_menu_entry(mut self, places: civ5vp_core::MenuPlaces, running: PathBuf) -> Self {
+        self.menu = Some(menu::MenuEntry::new(places, running));
         self
     }
 

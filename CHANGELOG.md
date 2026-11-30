@@ -8,6 +8,10 @@ publishes binaries for.
 
 ### Added
 
+- **Add to the app menu** (Linux) / **Add to the Start menu** (Windows), under More options
+  and offered on a first run: the installer keeps a copy of itself in its own folder and puts
+  that in your menu, so the file you downloaded can go once you have seen the new entry work.
+  A newer installer you run later replaces the kept copy. **Remove** takes both out.
 - **About and licences**, at the foot of the page: the installer's licence, what it installs
   and under which licence, and the licences of the libraries it is built from. A first run
   opens with three sentences on what the installer is and what it changes. There is no
