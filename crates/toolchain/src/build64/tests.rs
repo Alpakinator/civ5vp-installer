@@ -420,6 +420,25 @@ fn the_43_civ_cpp23_build_gets_its_define_standard_switches_and_tag() {
     );
 }
 
+/// A build says which compiler and which C++ it is, where a developer compiling reads it.
+#[test]
+fn a_build_names_its_compiler_and_its_cpp() {
+    let fixture = fixture();
+    let tools = FakeTools::new(good_dll());
+    let request = request(&fixture, CppStandard::Cpp20, FortyThreeCivs::Disabled);
+    let (sender, events) = std::sync::mpsc::channel();
+
+    Patch64Build::new(&fixture.toolchain, &tools)
+        .run(&request, &ProgressReporter::to_channel(sender))
+        .unwrap();
+
+    let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
+    assert!(
+        said.contains(&"The compiler is Clang 19.1.7, building as C++20.".to_owned()),
+        "{said:?}"
+    );
+}
+
 /// With a profile every DLL compile is given it - the stubs are not - and how it fitted is
 /// counted from the compiler's own warnings and said.
 #[test]

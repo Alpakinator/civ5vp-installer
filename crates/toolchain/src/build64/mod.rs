@@ -179,6 +179,15 @@ impl<'a> Patch64Build<'a> {
 
         let sys_include = self.source_case_aliases(source_root, &build_dir, &mut log)?;
 
+        // Which compiler and which C++, said where a developer compiling reads.
+        progress.report(
+            Stage::Build,
+            format!(
+                "The compiler is Clang {}, building as {}.",
+                crate::pinned::x64::LLVM_VERSION,
+                request.cpp_standard.token().replacen('c', "C", 1)
+            ),
+        );
         progress.report(
             Stage::Build,
             "Making import libraries for the patch's runtime libraries.",

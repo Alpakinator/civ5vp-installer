@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Added
+
+- A compile says which compiler and which C++ it is, in the activity log: "The compiler is
+  Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
+
 ## 1.0.0 - 2026-11-30
 
 ### Added

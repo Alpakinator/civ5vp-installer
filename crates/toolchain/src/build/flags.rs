@@ -29,6 +29,11 @@ use std::path::{Path, PathBuf};
 
 use civ5vp_core::{BuildConfiguration, FortyThreeCivs};
 
+/// The C++ the 32-bit DLL is compiled as. No flag sets it: clang-cl takes the standard of the
+/// MSVC it copies, and with no `cl.exe` beside it that is MSVC 2022's default (see
+/// `/Zc:threadSafeInit-` below; verified with `clang-cl -###`, 2026-11-10).
+pub const CPP_STANDARD: &str = "C++14";
+
 /// The Release optimisation flags: upstream's, after measurement failed to beat them.
 ///
 /// These are exactly what `build_vp_clang.py` compiles Release with. That is a reversal - 0.1.4

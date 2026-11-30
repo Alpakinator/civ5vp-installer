@@ -126,6 +126,16 @@ impl<'a> DllBuild<'a> {
         // picked up looks exactly like a flag set that made no difference, and printing
         // nothing at all for the default made that indistinguishable from the default too.
         let optimisation_override = flags::read_optimisation_override();
+        // Which compiler and which C++, said where a developer compiling reads (owner,
+        // 2026-12-01): what the installer's page tells others must be on the page.
+        progress.report(
+            Stage::Build,
+            format!(
+                "The compiler is Clang {}, building as {}.",
+                crate::pinned::LLVM_VERSION,
+                flags::CPP_STANDARD
+            ),
+        );
         progress.report(
             Stage::Build,
             flags::optimisation_summary(
@@ -1160,6 +1170,24 @@ mod tests {
         let response = response_of(&invoker);
         assert!(!response.contains("lldltocache"), "{response}");
         assert!(!response.contains("lldltojobs"), "{response}");
+    }
+
+    /// A build says which compiler and which C++ it is, where a developer compiling reads it.
+    #[test]
+    fn a_build_names_its_compiler_and_its_cpp() {
+        let fixture = fixture();
+        let invoker = FakeInvoker::new();
+        let (sender, events) = std::sync::mpsc::channel();
+
+        DllBuild::new(&fixture.toolchain, &invoker)
+            .run(&request(&fixture), &ProgressReporter::to_channel(sender))
+            .unwrap();
+
+        let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
+        assert!(
+            said.contains(&"The compiler is Clang 18.1.8, building as C++14.".to_owned()),
+            "{said:?}"
+        );
     }
 
     #[test]
