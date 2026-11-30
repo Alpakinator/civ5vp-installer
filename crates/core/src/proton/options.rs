@@ -31,6 +31,9 @@ pub(crate) enum EditRefused {
     UnclosedQuote,
     /// The variable is set somewhere other than in front of the game's command.
     SetElsewhere(String),
+    /// The line is a shell script - an `if`, a `$( )`, a subshell - not a command with
+    /// variables in front of it. Says what was found.
+    Script(String),
 }
 
 /// `options` with everything in `add`.
@@ -147,6 +150,9 @@ impl Line {
         let Some(command_at) = find_command(text)? else {
             return Err(EditRefused::UnclosedQuote);
         };
+        if let Some(what) = script_syntax(text)? {
+            return Err(EditRefused::Script(what));
+        }
         let start = segment_start(text, command_at);
         let mut assignments = Vec::new();
         let mut at = skip_blanks(text, start);
@@ -201,6 +207,52 @@ fn find_command(text: &str) -> Result<Option<usize>, EditRefused> {
             found = Some(at);
         }
     })?;
+    Ok(found)
+}
+
+/// The shell's own words: one of them as a word of its own, outside quotes, makes the line a
+/// script.
+const SHELL_WORDS: &[&str] = &[
+    "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
+    "function", "{", "}",
+];
+
+/// What makes `text` a shell script, if anything does: a command substitution, a subshell, or
+/// one of the shell's own words, outside quotes. Where the game's command starts in such a
+/// line is not something to guess at: variables put after an `if ...;` break the line, and
+/// inside a `$( )` they never reach the game.
+fn script_syntax(text: &str) -> Result<Option<String>, EditRefused> {
+    let mut found: Option<String> = None;
+    // The word being read, while every character of it so far stood outside quotes.
+    let mut word = Some(String::new());
+    let end_word = |word: &mut Option<String>, found: &mut Option<String>| {
+        if let Some(word) = word.take()
+            && found.is_none()
+            && SHELL_WORDS.contains(&word.as_str())
+        {
+            *found = Some(word);
+        }
+        *word = Some(String::new());
+    };
+    scan(text, |index, quoted| {
+        let Some(character) = text[index..].chars().next() else {
+            return;
+        };
+        if quoted || matches!(character, '"' | '\'') {
+            word = None;
+            return;
+        }
+        match character {
+            '`' | '(' | ')' if found.is_none() => found = Some(character.to_string()),
+            ' ' | '\t' | '\n' | ';' | '|' | '&' => end_word(&mut word, &mut found),
+            _ => {
+                if let Some(word) = &mut word {
+                    word.push(character);
+                }
+            }
+        }
+    })?;
+    end_word(&mut word, &mut found);
     Ok(found)
 }
 
@@ -317,33 +369,37 @@ fn apply(text: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     result
 }
 
-/// The entries of an override list: (DLLs, mode). `quartz,msimg32=n,b` is one entry for two DLLs.
-fn entries(list: &str) -> Vec<(Vec<String>, String)> {
+/// The entries of an override list: (DLLs, mode). `quartz,msimg32=n,b` is one entry for two
+/// DLLs. A mode may be empty - `dinput8=` disables the DLL - and that is not an entry without
+/// a `=`, which has no mode and which Wine skips.
+type Override = (Vec<String>, Option<String>);
+
+fn entries(list: &str) -> Vec<Override> {
     list.split(';')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
         .map(|entry| {
-            let (dlls, mode) = entry.split_once('=').unwrap_or((entry, ""));
+            let (dlls, mode) = match entry.split_once('=') {
+                Some((dlls, mode)) => (dlls, Some(mode.trim().to_string())),
+                None => (entry, None),
+            };
             let dlls = dlls
                 .split(',')
                 .map(|dll| dll.trim().to_string())
                 .filter(|dll| !dll.is_empty())
                 .collect();
-            (dlls, mode.trim().to_string())
+            (dlls, mode)
         })
         .collect()
 }
 
-fn join(entries: &[(Vec<String>, String)]) -> String {
+fn join(entries: &[Override]) -> String {
     entries
         .iter()
         .filter(|(dlls, _)| !dlls.is_empty())
-        .map(|(dlls, mode)| {
-            if mode.is_empty() {
-                dlls.join(",")
-            } else {
-                format!("{}={mode}", dlls.join(","))
-            }
+        .map(|(dlls, mode)| match mode {
+            Some(mode) => format!("{}={mode}", dlls.join(",")),
+            None => dlls.join(","),
         })
         .collect::<Vec<_>>()
         .join(";")
@@ -354,8 +410,10 @@ fn override_mode(list: &str, dll: &str) -> Option<String> {
     entries(list)
         .into_iter()
         .rev()
-        .find(|(dlls, _)| dlls.iter().any(|name| name.eq_ignore_ascii_case(dll)))
-        .map(|(_, mode)| mode)
+        .find(|(dlls, mode)| {
+            mode.is_some() && dlls.iter().any(|name| name.eq_ignore_ascii_case(dll))
+        })
+        .and_then(|(_, mode)| mode)
 }
 
 fn merge_overrides(list: &str, wanted: &[(&str, &str)]) -> String {
@@ -367,7 +425,7 @@ fn merge_overrides(list: &str, wanted: &[(&str, &str)]) -> String {
         for (dlls, _) in &mut entries {
             dlls.retain(|name| !name.eq_ignore_ascii_case(dll));
         }
-        entries.push((vec![(*dll).to_string()], (*mode).to_string()));
+        entries.push((vec![(*dll).to_string()], Some((*mode).to_string())));
     }
     join(&entries)
 }
@@ -376,7 +434,7 @@ fn remove_overrides(list: &str, added: &[(&str, &str)]) -> String {
     let mut entries = entries(list);
     for (dll, mode) in added {
         for (dlls, entry_mode) in &mut entries {
-            if entry_mode == mode {
+            if entry_mode.as_deref() == Some(*mode) {
                 dlls.retain(|name| !name.eq_ignore_ascii_case(dll));
             }
         }
@@ -394,6 +452,43 @@ mod tests {
         overrides: &[("msimg32", "n,b")],
     };
     const LINE: &str = "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" %command%";
+
+    /// `dll=` disables a DLL in Wine, and an entry without `=` is skipped: the `=` stays.
+    #[test]
+    fn a_disabled_dll_stays_disabled() {
+        let line = "WINEDLLOVERRIDES=\"dinput8=\" %command%";
+        let set_up = with(line, &FIX).unwrap();
+        assert_eq!(
+            set_up,
+            "WINEDLLOVERRIDES=\"dinput8=;msimg32=n,b\" PROTON_USE_WOW64=1 %command%"
+        );
+        assert_eq!(without(&set_up, &FIX).unwrap(), line);
+    }
+
+    /// The variables go in front of a plain command. A line written as a shell script - an
+    /// `if`, a `$( )`, a subshell - is not edited: put in the wrong place they would never
+    /// reach the game, or break the line.
+    #[test]
+    fn a_line_written_as_a_script_is_refused() {
+        for line in [
+            "if [ -x /usr/bin/gamemoderun ]; then gamemoderun %command%; else %command%; fi",
+            "FOO=$(echo a; echo b) %command%",
+            "FOO=`date; id` %command%",
+            "(cd /tmp; %command%)",
+            "for i in 1; do %command%; done",
+        ] {
+            assert!(
+                matches!(with(line, &FIX), Err(EditRefused::Script(_))),
+                "{line}: {:?}",
+                with(line, &FIX)
+            );
+            assert!(!has(line, &FIX));
+        }
+        // Words that only look like it are a command's own.
+        for line in ["gamemoderun %command% -done", "env IF=1 %command%"] {
+            assert!(with(line, &FIX).is_ok(), "{line}");
+        }
+    }
 
     #[test]
     fn empty_options_get_the_variables_and_the_command() {

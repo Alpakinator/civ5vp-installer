@@ -94,7 +94,10 @@ pub enum ProtonSetupError {
 impl ProtonSetupError {
     pub fn user_message(&self) -> String {
         match self {
-            Self::NotProton => "The game does not run through Proton, so it needs none of this.".into(),
+            Self::NotProton => {
+                "Steam does not run this game through Proton, so there is nothing here to set up."
+                    .into()
+            }
             Self::NoSteam => "The installer could not find Steam's settings for your account, \
                                so it cannot change the game's launch options."
                 .into(),
@@ -104,9 +107,9 @@ impl ProtonSetupError {
                     .into()
             }
             Self::LaunchOptions(why) => format!(
-                "Your launch options already set this up in a way the installer cannot edit \
-                 safely ({why}). Add the line shown yourself in Steam: the game's Properties, \
-                 Launch Options."
+                "The installer cannot edit your launch options safely: {why}. Put \
+                 PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" in front of the game's \
+                 command yourself, in Steam: the game's Properties, Launch Options."
             ),
             Self::Io(detail) => format!("Could not write the setup: {detail}"),
         }
@@ -118,6 +121,10 @@ impl std::fmt::Display for EditRefused {
         match self {
             Self::UnclosedQuote => formatter.write_str("a quote is never closed"),
             Self::SetElsewhere(name) => write!(formatter, "{name} is set elsewhere in the line"),
+            Self::Script(what) => write!(
+                formatter,
+                "the line is written as a shell script - it has `{what}` in it"
+            ),
         }
     }
 }
@@ -128,7 +135,7 @@ pub fn proton_setup(
     folders: &GameFolders,
     locations: &SearchLocations,
 ) -> Result<ProtonSetup, ProtonSetupError> {
-    if crate::launch::wine_spelling(&folders.mods).is_none() {
+    if crate::launch::wine_spelling(&folders.mods).is_none() || !in_steams_prefix(&folders.mods) {
         return Err(ProtonSetupError::NotProton);
     }
     let steam = detect::steam_client_for(&folders.game_root, &locations.steam_roots)
@@ -146,6 +153,23 @@ pub fn proton_setup(
         shim: shim_state(&folders.game_root),
     })
 }
+
+/// Whether `path` is inside the prefix Steam keeps for the game:
+/// `steamapps/compatdata/<app id>/pfx`. Another launcher's Wine prefix - Heroic's for the Epic
+/// copy, Lutris's - has a `drive_c` too, but Steam's launch options are not what starts that
+/// game: setting them would say "Set up." over a game that never sees them.
+fn in_steams_prefix(path: &Path) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = path.components().map(|part| part.as_os_str()).collect();
+    let app = detect::STEAM_APP_ID.to_string();
+    parts.windows(3).any(|three| {
+        three[0].eq_ignore_ascii_case("compatdata")
+            && three[1] == app.as_str()
+            && three[2].eq_ignore_ascii_case("pfx")
+    })
+}
+
+/// Another `msimg32.dll` the setup replaced, kept in the App Data Store for Undo.
+const REPLACED_SHIM_FILE_NAME: &str = "proton-msimg32-before.dll";
 
 fn shim_state(game_root: &Path) -> ShimState {
     match std::fs::read(game_root.join(SHIM_FILE_NAME)) {
@@ -170,8 +194,15 @@ pub fn set_up_proton(
     if after != setup.launch_options && steam_running {
         return Err(ProtonSetupError::SteamRunning);
     }
+    let shim = folders.game_root.join(SHIM_FILE_NAME);
+    if setup.shim == ShimState::Other {
+        // Someone else's: kept, so that Undo can put it back.
+        let theirs = std::fs::read(&shim)
+            .map_err(|error| ProtonSetupError::Io(format!("{}: {error}", shim.display())))?;
+        write(&store.root().join(REPLACED_SHIM_FILE_NAME), &theirs)?;
+    }
     if setup.shim != ShimState::Ours {
-        write(&folders.game_root.join(SHIM_FILE_NAME), SHIM)?;
+        write(&shim, SHIM)?;
     }
     if after != setup.launch_options {
         write_launch_options(&setup.launch_config, &after)?;
@@ -204,8 +235,20 @@ pub fn undo_proton_setup(
         write_launch_options(&setup.launch_config, &before)?;
     }
     if setup.shim == ShimState::Ours {
-        std::fs::remove_file(folders.game_root.join(SHIM_FILE_NAME))
-            .map_err(|error| ProtonSetupError::Io(format!("remove {SHIM_FILE_NAME}: {error}")))?;
+        let shim = folders.game_root.join(SHIM_FILE_NAME);
+        let kept = store.root().join(REPLACED_SHIM_FILE_NAME);
+        match std::fs::read(&kept) {
+            // The one the setup replaced comes back.
+            Ok(theirs) => {
+                write(&shim, &theirs)?;
+                std::fs::remove_file(&kept).map_err(|error| {
+                    ProtonSetupError::Io(format!("remove {}: {error}", kept.display()))
+                })?;
+            }
+            Err(_) => std::fs::remove_file(&shim).map_err(|error| {
+                ProtonSetupError::Io(format!("remove {SHIM_FILE_NAME}: {error}"))
+            })?,
+        }
     }
     if recorded.is_some() {
         std::fs::remove_file(&record)

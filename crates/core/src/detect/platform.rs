@@ -101,6 +101,8 @@ pub(crate) fn search_locations() -> SearchLocations {
             home.join(".var/app/com.valvesoftware.Steam/.local/share")
                 .join("Steam"),
         );
+        // And so does the Snap.
+        steam_roots.push(home.join("snap/steam/common/.local/share/Steam"));
     }
 
     SearchLocations {

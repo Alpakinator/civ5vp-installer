@@ -191,3 +191,44 @@ fn a_game_outside_proton_needs_none_of_it() {
         Err(ProtonSetupError::NotProton)
     );
 }
+
+/// Another `msimg32.dll` in the game folder is replaced by Set up, as the page says before the
+/// click - and comes back at Undo, which puts things back as they were.
+#[test]
+fn another_msimg32_replaced_by_set_up_comes_back_at_undo() {
+    let machine = machine(Some("%command%"));
+    let theirs = machine.folders.game_root.join(SHIM_FILE_NAME);
+    fs::write(&theirs, b"someone else's").unwrap();
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+    assert_eq!(setup.shim, ShimState::Other);
+
+    set_up_proton(&setup, &machine.folders, &machine.store, false).unwrap();
+    assert!(shim(&machine.folders.game_root).is_some_and(|bytes| bytes.starts_with(b"MZ")));
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+    assert!(setup.is_set_up());
+
+    undo_proton_setup(&setup, &machine.folders, &machine.store, false).unwrap();
+    assert_eq!(
+        shim(&machine.folders.game_root).as_deref(),
+        Some(&b"someone else's"[..])
+    );
+}
+
+/// A Civilization V that Steam does not run - the Epic copy under Heroic, say - has a Wine
+/// prefix too, but Steam's launch options are not what starts it: nothing is offered.
+#[test]
+fn a_game_steam_does_not_run_gets_no_setup() {
+    let machine = machine(Some("%command%"));
+    let folders = GameFolders {
+        mods: machine
+            ._dir
+            .path()
+            .join("Heroic/Prefixes/Civ5/drive_c/users/me/Documents/My Games/Sid Meier's Civilization 5/MODS"),
+        game_root: machine._dir.path().join("Heroic/CivilizationV"),
+        ..machine.folders.clone()
+    };
+    assert_eq!(
+        proton_setup(&folders, &machine.locations()),
+        Err(ProtonSetupError::NotProton)
+    );
+}

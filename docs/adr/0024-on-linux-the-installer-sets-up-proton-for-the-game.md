@@ -44,12 +44,23 @@ memory and writes it back when it closes, so it is written only while Steam is c
 says so and offers **Close Steam** (`steam://exit`). One value is replaced, or one key added;
 every other byte of the file is kept.
 
+A line written as a shell script - an `if`, a `$( )`, a subshell, backticks - is refused the
+same way: where the game's command starts in it is not to be guessed at, and variables put in
+the wrong place break the line or never reach the game. In an override list `dll=` (disabled)
+keeps its `=`: an entry without one Wine skips.
+
+Only for a game in Steam's own prefix, `steamapps/compatdata/8930/pfx`. Another launcher's Wine
+prefix (Heroic's for the Epic copy) has a `drive_c` too, but Steam's launch options are not what
+starts that game.
+
 ### Undo
 
 The launch options as they were, when they still read what the setup wrote (the App Data
 Store's `proton-setup.txt` holds both); otherwise only the setup's own words are taken out, and a
 variable the player has since given another value is theirs. The shim only while it is the
-installer's, byte for byte: another `msimg32.dll` is shown and left alone.
+installer's, byte for byte: another `msimg32.dll` is shown and left alone. One that Set up
+replaced - the fold says so before the click - is kept in the App Data Store
+(`proton-msimg32-before.dll`) and put back.
 
 ## Evidence (2026-11-30, Proton 11.0, RTX 3050 laptop, 0.1b5h2 on Release-5.5)
 

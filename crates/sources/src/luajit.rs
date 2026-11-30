@@ -102,6 +102,9 @@ impl LuaJitCache {
             return Ok(self.source_root());
         }
         progress.report(Stage::Fetch, "Fetching the LuaJIT source.");
+        // The stamp of an earlier fetch goes first: a fetch that stops halfway must not leave
+        // its half tree under a stamp that says it is whole.
+        let _ = fs::remove_file(self.stamp_path());
         self.fetch_pinned_commit(progress)?;
         // Written last: until this line the tree on disk is not to be trusted, and a run
         // interrupted before it simply fetches again.
