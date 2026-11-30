@@ -63,9 +63,9 @@ impl InstallerApp {
 
     fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {
         let (state, colour) = if setup.is_set_up() {
-            ("Set up.", theme::LAUREL)
+            ("Proton is set up: the game has its 4 GB of memory to itself.", theme::LAUREL)
         } else if setup.is_partly_set_up() {
-            ("Partly set up.", theme::GOLD_BRIGHT)
+            ("Only half set up: press Set up Proton to finish, or Undo.", theme::GOLD_BRIGHT)
         } else {
             (
                 "Not set up: a long Vox Populi game can run out of memory and crash.",
@@ -74,20 +74,26 @@ impl InstallerApp {
         };
         ui.label(egui::RichText::new(state).color(colour));
         ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(
-                "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
-                 Proton's default, Wine's own Linux side and the graphics driver live in those \
-                 4 GB too. Setting up Proton changes two things:",
-            )
-            .small(),
-        );
+        // The same squeeze either way; what it costs differs (ADR-0024, the measurements).
+        let squeeze = if self.patch64.is_sixty_four_bit() {
+            "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
+             Proton's default, Wine's own Linux side and the graphics driver live in those \
+             4 GB too, and take about 1 GB of them from the game. That is still a problem \
+             with the 64-bit patch: it moves the game's data out of the 4 GB, but the game's \
+             window and graphics stay in them, short of memory and slower for it. Setting up \
+             Proton changes two things:"
+        } else {
+            "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
+             Proton's default, Wine's own Linux side and the graphics driver live in those \
+             4 GB too, and take about 1 GB of them from the game - memory a long Vox Populi \
+             game runs out of. Setting up Proton changes two things:"
+        };
+        ui.label(egui::RichText::new(squeeze).small());
         ui.add_space(4.0);
         ui.label(egui::RichText::new("1. The game's launch options in Steam").color(theme::GOLD_BRIGHT));
         let why_wow64 = if self.patch64.is_sixty_four_bit() {
-            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory. The 64-bit patch moves the \
-             game's data out of the 4 GB, but the game's window and graphics stay in them: at turn \
-             100 of a standard map, 2.4 GB free instead of 1.4 GB, and on an NVIDIA card 126 \
+            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory, outside the game's 4 GB: at \
+             turn 100 of a standard map, 2.4 GB free instead of 1.4 GB, and on an NVIDIA card 126 \
              frames a second instead of 73. WINEDLLOVERRIDES makes Wine load the file below."
         } else {
             "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory, leaving the 4 GB to the game: \
