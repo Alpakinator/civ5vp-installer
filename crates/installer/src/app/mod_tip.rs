@@ -128,7 +128,9 @@ fn marked_up(text: &str) -> Vec<(String, Option<Color32>)> {
         };
         let tag = &rest[open + 1..open + close];
         put(&rest[..open], colour);
-        let is_tag = !tag.is_empty()
+        // The game's tags are words in capitals: `[1]` and `[x]` are the mod's own brackets.
+        let is_tag = tag.starts_with(|c: char| c.is_ascii_uppercase())
+            && tag.len() > 1
             && tag
                 .chars()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
