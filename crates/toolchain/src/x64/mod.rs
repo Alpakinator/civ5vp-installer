@@ -1,4 +1,5 @@
-//! The 64-bit toolchain: LLVM 23 and Microsoft's current C++ runtime and Windows SDK, for the
+//! The 64-bit toolchain: LLVM 19.1.7, the patch's own compiler, and Microsoft's current C++
+//! runtime and Windows SDK, for the
 //! 64-bit patch's game DLL (ADR-0023).
 //!
 //! A second Toolchain Cache inside the first one's folder, with its own downloads, its own
@@ -7,7 +8,7 @@
 //!
 //! 1. A complete cache is used as it is.
 //! 2. Whatever an interrupted run left is thrown away; verified downloads are kept.
-//! 3. LLVM's `.tar.zst` and the fifteen Microsoft files are fetched - side by side, since they
+//! 3. LLVM's `.tar.xz` and the fifteen Microsoft files are fetched - side by side, since they
 //!    come from different servers - resumed and hash-checked like every pinned download.
 //! 4. LLVM is unpacked to the few files the build runs ([`is_kept`]); the two VSIX packages
 //!    and six MSIs to a sysroot laid out the way the build names it:
@@ -27,6 +28,7 @@
 pub(crate) mod case;
 mod sdk;
 mod vsix;
+mod xml2_stub;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,12 +51,12 @@ const LAYOUT_VERSION: u32 = 1;
 
 /// The tools in LLVM's `bin/` the 64-bit build runs, under every name they are reached by.
 ///
-/// On Linux `clang-cl` → `clang` → `clang-23` and `lld-link` → `lld` are symlinks inside the
+/// On Linux `clang-cl` → `clang` → `clang-19` and `lld-link` → `lld` are symlinks inside the
 /// archive; on Windows each is a copy. `lld-link /lib` is the librarian too, so `llvm-lib` is
-/// not needed: the 23.1.6 Linux `bin/` is 9.7 GB, these are 490 MB.
+/// not needed, nor is the rest of a `bin/` of several gigabytes.
 const KEPT_TOOLS: &[&str] = &[
     "clang",
-    "clang-23",
+    "clang-19",
     "clang-cl",
     "lld",
     "lld-link",
@@ -122,13 +124,13 @@ pub struct X64Toolchain {
 }
 
 impl X64Toolchain {
-    /// `llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100` - folded into the 64-bit DLL's Build
+    /// `llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100` - folded into the 64-bit DLL's Build
     /// Fingerprint.
     pub fn identity(&self) -> &str {
         &self.identity
     }
 
-    /// Root of the unpacked LLVM: `bin/clang-cl`, `bin/lld-link`, `lib/clang/23/include`.
+    /// Root of the unpacked LLVM: `bin/clang-cl`, `bin/lld-link`, `lib/clang/19/include`.
     pub fn llvm_root(&self) -> &Path {
         &self.llvm_root
     }
@@ -182,7 +184,7 @@ pub fn identity() -> String {
 ///
 /// ```text
 /// <root>/downloads/            verified downloads: the LLVM archive, 2 VSIX, 6 MSI, 7 CAB
-/// <root>/llvm-23.1.6/          the compiler and linker
+/// <root>/llvm-19.1.7/          the compiler and linker
 /// <root>/sysroot/              the MSVC runtime and the Windows SDK, laid out as above
 /// <root>/.toolchain-complete   written last: the identity and the layout version
 /// ```
@@ -332,6 +334,7 @@ impl X64Bootstrap {
     /// The 64-bit toolchain, bootstrapping it first if the cache does not hold one.
     pub fn ensure(&self, progress: &ProgressReporter) -> Result<X64Toolchain, ToolchainError> {
         if let Some(toolchain) = self.cache.installed() {
+            self.stand_in_for_libxml2()?;
             progress.report(
                 Stage::Build,
                 format!(
@@ -376,7 +379,7 @@ impl X64Bootstrap {
             let compiler = scope.spawn(|| {
                 let archive = fetch(self.source.as_ref(), &llvm.download, &downloads, progress)?;
                 progress.report(Stage::Build, "Unpacking the 64-bit compiler.");
-                crate::tarball::extract_llvm_zst(
+                crate::tarball::extract_llvm_keeping(
                     &archive,
                     llvm.archive_root,
                     &self.cache.llvm_root(),
@@ -395,6 +398,8 @@ impl X64Bootstrap {
             )
         })??;
 
+        self.stand_in_for_libxml2()?;
+
         let toolchain = self.cache.toolchain();
         let aliases = make_case_aliases(&toolchain)?;
         check_complete(&toolchain)?;
@@ -410,6 +415,17 @@ impl X64Bootstrap {
             ),
         );
         self.cache.mark_complete()
+    }
+
+    /// llvm.org's Linux linker will not start without a `libxml2.so.2`, which it never calls
+    /// here and newer distributions no longer have: the installer's own stand-in goes beside
+    /// the tools ([`xml2_stub`]), and is put back if it has gone.
+    fn stand_in_for_libxml2(&self) -> Result<(), ToolchainError> {
+        let llvm_root = self.cache.llvm_root();
+        if cfg!(target_os = "linux") && !xml2_stub::path(&llvm_root).is_file() {
+            xml2_stub::write(&llvm_root)?;
+        }
+        Ok(())
     }
 
     fn microsoft_bytes(&self) -> u64 {

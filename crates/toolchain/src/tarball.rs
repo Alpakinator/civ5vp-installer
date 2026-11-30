@@ -79,6 +79,19 @@ pub fn extract_llvm(
     destination: &Path,
     progress: &ProgressReporter,
 ) -> Result<usize, ToolchainError> {
+    extract_llvm_keeping(archive, archive_root, destination, &is_kept, progress)
+}
+
+/// Unpack `archive` into `destination`, stripping `archive_root` and keeping only what `keep`
+/// allows: the 64-bit toolchain's LLVM 19.1.7 (ADR-0023), which keeps fewer tools than the
+/// 32-bit one's.
+pub fn extract_llvm_keeping(
+    archive: &Path,
+    archive_root: &str,
+    destination: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    progress: &ProgressReporter,
+) -> Result<usize, ToolchainError> {
     fs::create_dir_all(destination)
         .map_err(|error| io_error("create the compiler folder", destination, &error))?;
 
@@ -101,7 +114,7 @@ pub fn extract_llvm(
 
     // A failure reading the entries returns before the decoder is joined: dropping the pipe's
     // read end stops the decoder too, and the tar error is the one that says what went wrong.
-    let kept = unpack_entries(pipe_reader, archive_root, destination, &is_kept, progress)?;
+    let kept = unpack_entries(pipe_reader, archive_root, destination, keep, progress)?;
 
     match decoder.join() {
         Ok(Ok(())) => {}
@@ -126,48 +139,6 @@ pub fn extract_llvm(
     Ok(kept)
 }
 
-/// The largest zstd window the 64-bit LLVM's `.tar.zst` may declare.
-///
-/// llvm.org compresses with a 1 GiB window (`zstd --long=30`), which a decoder has to hold in
-/// memory whole; `ruzstd` refuses anything over 128 MiB unless told otherwise, as a guard
-/// against hostile input. The archive is SHA-256-checked before it is opened, so the limit
-/// here is set at twice what the pinned files use rather than at what an attacker could ask for.
-const ZSTD_MAX_WINDOW: u64 = 2 * 1024 * 1024 * 1024;
-
-/// Unpack a `.tar.zst` into `destination`, stripping `archive_root` and keeping only what
-/// `keep` allows - the 64-bit toolchain's LLVM 23 (ADR-0023).
-///
-/// No worker thread, unlike [`extract_llvm`]: `ruzstd`'s decoder is a reader, so `tar` pulls
-/// straight through it. Peak memory is the 1 GiB window the archive was compressed with.
-pub fn extract_llvm_zst(
-    archive: &Path,
-    archive_root: &str,
-    destination: &Path,
-    keep: &dyn Fn(&str) -> bool,
-    progress: &ProgressReporter,
-) -> Result<usize, ToolchainError> {
-    fs::create_dir_all(destination)
-        .map_err(|error| io_error("create the compiler folder", destination, &error))?;
-    let file = fs::File::open(archive)
-        .map_err(|error| io_error("open the compiler archive", archive, &error))?;
-    let decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
-        BufReader::with_capacity(1024 * 1024, file),
-        ZSTD_MAX_WINDOW,
-    )
-    .map_err(|error| {
-        ToolchainError::new(
-            "The compiler download came out damaged. Clear the installer's data folder and \
-             try again.",
-            format!("zstd header of {}: {error}", archive.display()),
-        )
-    })?;
-    let kept = unpack_entries(decoder, archive_root, destination, keep, progress)?;
-    if kept == 0 {
-        return Err(nothing_under_root(archive, archive_root));
-    }
-    Ok(kept)
-}
-
 fn nothing_under_root(archive: &Path, archive_root: &str) -> ToolchainError {
     ToolchainError::new(
         "The compiler download is not the file the installer expected.",
@@ -175,7 +146,7 @@ fn nothing_under_root(archive: &Path, archive_root: &str) -> ToolchainError {
     )
 }
 
-/// The tar half both compressions share: walk the entries, keep what `keep` allows.
+/// The tar half: walk the entries, keep what `keep` allows.
 fn unpack_entries(
     reader: impl std::io::Read,
     archive_root: &str,
@@ -444,51 +415,28 @@ mod tests {
         assert!(!destination.join("include").exists());
     }
 
-    /// The same round trip for the 64-bit toolchain's `.tar.zst`, compressed with `ruzstd`'s
-    /// own encoder, through a caller's filter.
+    /// The same round trip through a caller's filter, as the 64-bit toolchain unpacks its
+    /// compiler.
     #[test]
-    fn a_tar_zst_round_trips_through_the_decoder_and_the_given_filter() {
+    fn a_tar_xz_round_trips_through_the_given_filter() {
         let dir = tempfile::tempdir().unwrap();
-        let archive = dir.path().join("llvm.tar.zst");
-        let tar_bytes = sample_tar("llvm-root");
-        let compressed = ruzstd::encoding::compress_to_vec(
-            tar_bytes.as_slice(),
-            ruzstd::encoding::CompressionLevel::Fastest,
-        );
-        fs::write(&archive, compressed).unwrap();
+        let archive = dir.path().join("llvm.tar.xz");
+        fs::write(&archive, sample_tar_xz("llvm-root")).unwrap();
 
         let destination = dir.path().join("out");
-        let kept = extract_llvm_zst(
+        let kept = extract_llvm_keeping(
             &archive,
             "llvm-root",
             &destination,
-            &|relative: &str| relative.starts_with("bin/") || relative.starts_with("lib/clang/"),
+            &|relative: &str| relative.starts_with("lib/clang/") || relative.ends_with(".so.18.1"),
             &ProgressReporter::silent(),
         )
         .unwrap();
 
         assert_eq!(kept, 2);
-        assert!(destination.join("bin/clang-cl").exists());
+        assert!(!destination.join("bin/clang-cl").exists());
         assert!(destination.join("lib/clang/18/include/stddef.h").exists());
-        assert!(!destination.join("lib/libclang-cpp.so.18.1").exists());
-    }
-
-    #[test]
-    fn a_damaged_tar_zst_is_refused_with_a_sentence() {
-        let dir = tempfile::tempdir().unwrap();
-        let archive = dir.path().join("llvm.tar.zst");
-        fs::write(&archive, b"not zstd at all").unwrap();
-
-        let error = extract_llvm_zst(
-            &archive,
-            "llvm-root",
-            &dir.path().join("out"),
-            &|_: &str| true,
-            &ProgressReporter::silent(),
-        )
-        .unwrap_err();
-
-        assert!(error.message().contains("damaged"), "{}", error.message());
+        assert!(destination.join("lib/libclang-cpp.so.18.1").exists());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-Cargo.lock 4e1a573946fb4c4c
+Cargo.lock 0865c95165160db5
 
 THE LIBRARIES THE INSTALLER IS BUILT FROM
 
@@ -319,7 +319,6 @@ rustls 0.23.43 - Apache-2.0 OR ISC OR MIT
 rustls-pki-types 1.15.1 - MIT OR Apache-2.0
 rustls-webpki 0.103.13 - ISC
 rustversion 1.0.23 - MIT OR Apache-2.0
-ruzstd 0.9.1 - MIT
 same-file 1.0.6 - Unlicense/MIT
 scoped-tls 1.0.1 - MIT/Apache-2.0
 scopeguard 1.2.0 - MIT OR Apache-2.0
@@ -381,7 +380,6 @@ tracing 0.1.44 - MIT
 tracing-attributes 0.1.31 - MIT
 tracing-core 0.1.36 - MIT
 ttf-parser 0.25.1 - MIT OR Apache-2.0
-twox-hash 2.1.5 - MIT
 type-map 0.5.1 - MIT/Apache-2.0
 typenum 1.20.1 - MIT OR Apache-2.0
 uluru 3.1.0 - MPL-2.0
@@ -1100,11 +1098,11 @@ DEALINGS IN THE SOFTWARE.
 For: arboard 3.6.1, cfb 0.14.0, cfg_aliases 0.2.2, color 0.3.3, crc 3.4.0, crc32fast 1.5.0,
 dashmap 6.2.1, faster-hex 0.10.0, fdeflate 0.3.7, half 2.7.1, image 0.25.10, io-close 0.3.7,
 linebender_resource_handle 0.1.1, lzma-rs 0.3.0, lzxd 0.2.7, miniz_oxide 0.8.9, msi 0.10.0, naga
-30.0.1, naga-types 30.0.1, range-alloc 0.1.5, raw-window-handle 0.6.2, ruzstd 0.9.1, sctk-
-adwaita 0.10.1, simd-adler32 0.3.10, static_assertions 1.1.0, tiff 0.11.3, tinyvec_macros 0.1.1,
-ureq 3.3.0, web-time 1.1.0, wgpu 30.0.1, wgpu-core 30.0.1, wgpu-core-deps-windows-linux-android
-30.0.1, wgpu-hal 30.0.1, wgpu-naga-bridge 30.0.1, wgpu-types 30.0.1, xcursor 0.3.11, zune-core
-0.5.1, zune-jpeg 0.5.15
+30.0.1, naga-types 30.0.1, range-alloc 0.1.5, raw-window-handle 0.6.2, sctk-adwaita 0.10.1,
+simd-adler32 0.3.10, static_assertions 1.1.0, tiff 0.11.3, tinyvec_macros 0.1.1, ureq 3.3.0,
+web-time 1.1.0, wgpu 30.0.1, wgpu-core 30.0.1, wgpu-core-deps-windows-linux-android 30.0.1,
+wgpu-hal 30.0.1, wgpu-naga-bridge 30.0.1, wgpu-types 30.0.1, xcursor 0.3.11, zune-core 0.5.1,
+zune-jpeg 0.5.15
 ================================================================================
 
 arboard 3.6.1: Copyright (c) 2022 The Arboard contributors
@@ -1129,7 +1127,6 @@ naga 30.0.1: Copyright (c) 2025 The gfx-rs developers
 naga-types 30.0.1: Copyright (c) 2025 The gfx-rs developers
 range-alloc 0.1.5: Copyright (c) 2023 The gfx-rs developers
 raw-window-handle 0.6.2: Copyright (c) 2019 Osspial
-ruzstd 0.9.1: Copyright (c) 2019 Moritz Borcherding
 sctk-adwaita 0.10.1: Copyright (c) 2022 Bartłomiej Maryńczak
 simd-adler32 0.3.10: Copyright (c) [2021] [Marvin Countryman]
 static_assertions 1.1.0: Copyright (c) 2017 Nikolai Vazquez
@@ -1173,8 +1170,8 @@ crossbeam-channel 0.5.16, crossbeam-utils 0.8.22, generic-array 0.14.7, guilloti
 harfrust 0.12.0, jiff 0.2.35, jiff-core 0.1.0, jiff-static 0.2.35, jiff-tzdb 0.1.8, jiff-tzdb-
 platform 0.1.3, memchr 2.8.3, phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared
 0.13.1, quick-xml 0.38.4, quick-xml 0.41.0, same-file 1.0.6, shlex 2.0.1, sysinfo 0.39.6,
-termcolor 1.4.1, twox-hash 2.1.5, typenum 1.20.1, version_check 0.9.5, walkdir 2.5.0, webbrowser
-1.2.2, weezl 0.1.12, winapi-util 0.1.11, xkbcommon-dl 0.4.2, xml-rs 0.8.28
+termcolor 1.4.1, typenum 1.20.1, version_check 0.9.5, walkdir 2.5.0, webbrowser 1.2.2, weezl
+0.1.12, winapi-util 0.1.11, xkbcommon-dl 0.4.2, xml-rs 0.8.28
 ================================================================================
 
 async-broadcast 0.7.2: Copyright (c) 2020 Yoshua Wuyts
@@ -1204,7 +1201,6 @@ same-file 1.0.6: Copyright (c) 2017 Andrew Gallant
 shlex 2.0.1: Copyright (c) 2015 Nicholas Allegra (comex).
 sysinfo 0.39.6: Copyright (c) 2015 Guillaume Gomez
 termcolor 1.4.1: Copyright (c) 2015 Andrew Gallant
-twox-hash 2.1.5: Copyright (c) 2015 Jake Goulding
 typenum 1.20.1: Copyright (c) 2014 Paho Lurie-Gregg
 version_check 0.9.5: Copyright (c) 2017-2018 Sergio Benitez
 walkdir 2.5.0: Copyright (c) 2015 Andrew Gallant

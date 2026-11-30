@@ -12,25 +12,25 @@ fn only_the_driver_the_linker_and_the_builtin_headers_are_kept() {
     for kept in [
         "bin/clang-cl",
         "bin/clang",
-        "bin/clang-23",
+        "bin/clang-19",
         "bin/lld-link",
         "bin/lld",
         "bin/clang-cl.exe",
         "bin/lld-link.exe",
-        "lib/clang/23/include/stddef.h",
-        "lib/clang/23/include/sanitizer/asan_interface.h",
+        "lib/clang/19/include/stddef.h",
+        "lib/clang/19/include/sanitizer/asan_interface.h",
     ] {
         assert!(is_kept(kept), "{kept}");
     }
     for dropped in [
-        "bin/flang-23",
+        "bin/flang-19",
         "bin/clang-tidy",
         "bin/llvm-lib",
         "bin/clang.exe",
-        "lib/clang/23/lib/x86_64-unknown-linux-gnu/libclang_rt.asan.a",
-        "lib/clang/23/include",
+        "lib/clang/19/lib/x86_64-unknown-linux-gnu/libclang_rt.asan.a",
+        "lib/clang/19/include",
         "lib/clang/18/include/stddef.h",
-        "lib/libLTO.so.23.1",
+        "lib/libLTO.so.19.1",
         "include/llvm/ADT/APInt.h",
     ] {
         assert!(!is_kept(dropped), "{dropped}");
@@ -39,7 +39,7 @@ fn only_the_driver_the_linker_and_the_builtin_headers_are_kept() {
 
 #[test]
 fn the_identity_names_the_three_pinned_versions() {
-    assert_eq!(identity(), "llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100");
+    assert_eq!(identity(), "llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100");
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn a_cache_counts_only_once_marked_and_only_for_this_identity() {
     let marked = cache.mark_complete().unwrap();
     assert_eq!(cache.installed(), Some(marked));
 
-    fs::write(cache.root().join(MARKER), "llvm-23.1.5+msvc-14.43.34808+sdk-10.0.26100 layout-1")
+    fs::write(cache.root().join(MARKER), "llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100 layout-1")
         .unwrap();
     assert!(cache.installed().is_none(), "another identity");
 }
@@ -138,7 +138,7 @@ fn pin(internet: &mut FakeInternet, file_name: &str, body: Vec<u8>) -> PinnedDow
     pinned
 }
 
-/// A tar.zst shaped like the LLVM release: the tools, the builtin headers, and things the
+/// A tar.xz shaped like the LLVM release: the tools, the builtin headers, and things the
 /// filter has to drop.
 fn llvm_archive(root: &str) -> Vec<u8> {
     let mut builder = tar::Builder::new(Vec::new());
@@ -158,15 +158,14 @@ fn llvm_archive(root: &str) -> Vec<u8> {
     };
     add(clang, b"driver");
     add(lld, b"linker");
-    add("bin/flang-23", b"fortran");
-    add("lib/clang/23/include/stddef.h", b"builtin");
-    add("lib/clang/23/include/intrin.h", b"builtin");
-    add("lib/libLTO.so.23.1", b"shared");
+    add("bin/flang-19", b"fortran");
+    add("lib/clang/19/include/stddef.h", b"builtin");
+    add("lib/clang/19/include/intrin.h", b"builtin");
+    add("lib/libLTO.so.19.1", b"shared");
     let tar_bytes = builder.into_inner().unwrap();
-    ruzstd::encoding::compress_to_vec(
-        tar_bytes.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    )
+    let mut compressed = Vec::new();
+    lzma_rs::xz_compress(&mut tar_bytes.as_slice(), &mut compressed).unwrap();
+    compressed
 }
 
 /// One SDK MSI with one cabinet holding `files` (`(path under Windows Kits/10, contents)`),
@@ -258,7 +257,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let mut internet = FakeInternet::default();
     let llvm = PinnedLlvm {
-        download: pin(&mut internet, "llvm.tar.zst", llvm_archive("llvm-root")),
+        download: pin(&mut internet, "llvm.tar.xz", llvm_archive("llvm-root")),
         archive_root: "llvm-root",
     };
     let headers = test_fixtures::zip::build(&[
@@ -360,7 +359,7 @@ fn the_bootstrap_lays_out_the_sysroot_and_runs_once() {
     assert_eq!(toolchain.identity(), identity());
     assert!(toolchain.clang_cl_path().is_file());
     assert!(toolchain.lld_link_path().is_file());
-    assert!(!toolchain.llvm_root().join("bin/flang-23").exists());
+    assert!(!toolchain.llvm_root().join("bin/flang-19").exists());
     let sysroot = dir.path().join("x64/sysroot");
     assert!(sysroot.join("msvc/include/vector").is_file());
     assert!(sysroot.join("msvc/lib/x64/msvcrt.lib").is_file());
@@ -388,12 +387,19 @@ fn the_bootstrap_lays_out_the_sysroot_and_runs_once() {
         ]
     );
 
+    // The Linux linker's stand-in for libxml2 lies where the linker looks first, and comes
+    // back if it has gone.
+    let stand_in = toolchain.llvm_root().join("lib/libxml2.so.2");
+    assert_eq!(stand_in.is_file(), cfg!(target_os = "linux"));
+    let _ = fs::remove_file(&stand_in);
+
     let requests = fixture.internet.requests();
     let again = bootstrap(&fixture, dir.path())
         .ensure(&ProgressReporter::silent())
         .unwrap();
     assert_eq!(again, toolchain);
     assert_eq!(fixture.internet.requests(), requests, "a set-up cache downloads nothing");
+    assert_eq!(stand_in.is_file(), cfg!(target_os = "linux"));
 }
 
 #[test]
@@ -466,7 +472,7 @@ fn the_real_sysroot_unpacks_and_checks_complete() {
         fs::create_dir_all(tool.parent().unwrap()).unwrap();
         fs::write(tool, b"").unwrap();
     }
-    let builtin = cache.llvm_root().join("lib/clang/23/include");
+    let builtin = cache.llvm_root().join("lib/clang/19/include");
     fs::create_dir_all(&builtin).unwrap();
     fs::write(builtin.join("stddef.h"), b"").unwrap();
     fs::write(builtin.join("intrin.h"), b"").unwrap();

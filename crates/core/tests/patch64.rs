@@ -59,6 +59,15 @@ fn catalog() -> Patch64Catalog {
 }
 
 fn setup_with(catalog: Patch64Catalog, accepted: Option<PathBuf>) -> Setup {
+    setup_with_payload(catalog, accepted, |_| {})
+}
+
+/// The same, with the patch's unpacked release changed first.
+fn setup_with_payload(
+    catalog: Patch64Catalog,
+    accepted: Option<PathBuf>,
+    change: impl FnOnce(&mut civ5vp_core::Patch64Payload),
+) -> Setup {
     let game = GameFixture::new();
     plant_exe(
         &game.game_root().join("CivilizationV_DX11.exe"),
@@ -69,11 +78,12 @@ fn setup_with(catalog: Patch64Catalog, accepted: Option<PathBuf>) -> Setup {
     let repo = miniature_repo();
     let accepted =
         accepted.unwrap_or_else(|| repo.join("(1) Community Patch/CvGameCore_Expansion2.dll"));
-    let payload = patch64_payload(
+    let mut payload = patch64_payload(
         packs.path(),
         &accepted,
         &repo.join("(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll"),
     );
+    change(&mut payload);
     let core = Core::new(
         Box::new(FixtureSourceProvider::at_a_release_commit(repo).with_patch64(catalog, payload)),
         Box::new(MarkerToolchainRunner),
@@ -454,6 +464,94 @@ fn compile_the_dll_myself_compiles_the_64_bit_dll_and_stamps_the_pack_for_it() {
         Patch64Status::On {
             label: Some("0.1b5h2".to_owned())
         }
+    );
+}
+
+/// The newest fixture release with `vp64-<commit>.profdata` among its files.
+fn catalog_with_profile(commit: &str, sha256: Option<&str>) -> Patch64Catalog {
+    let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
+    newest.profile = Some(Box::new(civ5vp_core::Patch64Profile {
+        asset_name: format!("vp64-{commit}.profdata"),
+        asset_url: "https://example.invalid/profile".to_owned(),
+        size: 7,
+        sha256: sha256.map(str::to_owned),
+    }));
+    Patch64Catalog::new(vec![newest])
+}
+
+fn compiled_64_bit_dll(catalog: Patch64Catalog) -> String {
+    let setup = setup_with(catalog, None);
+    let mut configuration = release_2_0(Patch64Choice::newest());
+    configuration.dll_source = DllSource::AlwaysCompile;
+    install(&setup, &configuration).unwrap();
+    setup
+        .game
+        .read("MODS/(1) Community Patch/VP64/CvGameCore_Expansion2_x64.dll")
+}
+
+/// A release that publishes the profile its DLL was compiled with has the DLL compiled here
+/// with it too - when it is that source's, and a checksum vouches for the file.
+#[test]
+fn the_64_bit_dll_is_compiled_with_the_releases_own_profile() {
+    let sha = "8fe13cfb6407a12f9c4bf51be79cc39965e76cb8d75435b87cd8d5918d86d0ca";
+    let plain = format!("{PATCH64_DLL_MARKER} {FIXTURE_FORK_COMMIT} c++14");
+    assert_eq!(
+        compiled_64_bit_dll(catalog_with_profile(&FIXTURE_FORK_COMMIT[..9], Some(sha))),
+        format!("{plain} with vp64-{}.profdata", &FIXTURE_FORK_COMMIT[..9])
+    );
+    assert_eq!(
+        compiled_64_bit_dll(catalog_with_profile("79e4e8100", Some(sha))),
+        plain,
+        "a profile trained on another source is left out"
+    );
+    assert_eq!(
+        compiled_64_bit_dll(catalog_with_profile(&FIXTURE_FORK_COMMIT[..9], None)),
+        plain,
+        "a profile no checksum vouches for is left out"
+    );
+}
+
+/// A 64-bit DLL that cannot be compiled here does not cost the player the install: the
+/// release's DLL goes in, its pack untouched, and the result says why.
+#[test]
+fn a_64_bit_dll_that_cannot_be_compiled_falls_back_to_the_releases() {
+    let setup = setup_with_payload(catalog(), None, |payload| {
+        for pack in &mut payload.packs {
+            pack.fork_commit = None;
+        }
+    });
+    let mut configuration = release_2_0(Patch64Choice::newest());
+    configuration.dll_source = DllSource::AlwaysCompile;
+    let plan = setup.core.plan(&configuration, &setup.game.folders()).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+
+    let home = setup.game.game_root().join("MODS/(1) Community Patch");
+    assert_eq!(
+        fs::read(home.join("VP64/CvGameCore_Expansion2_x64.dll")).unwrap(),
+        FIXTURE_X64_DLL.as_bytes(),
+        "the release's DLL"
+    );
+    let manifest = setup.game.read("MODS/(1) Community Patch/VP64/manifest.json");
+    assert!(manifest.contains(&sha256_of(FIXTURE_X64_DLL.as_bytes())), "{manifest}");
+    assert_eq!(
+        setup.core.patch64_status(&setup.game.folders()),
+        Patch64Status::On {
+            label: Some("0.1b5h2".to_owned())
+        }
+    );
+    let said: Vec<String> = events
+        .try_iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(
+        said,
+        ["The 64-bit patch 0.1b5h2 does not say which source its DLL was built from, so it \
+          cannot be compiled here. The DLL of the release is installed instead."]
     );
 }
 

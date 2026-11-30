@@ -17,7 +17,7 @@
 //! Everything it is allowed to fetch is in [`pinned`], transcribed from
 //! `docs/pinned-artifacts.md`.
 //!
-//! The 64-bit patch's DLL has a toolchain of its own (ADR-0023): LLVM 23 with Microsoft's
+//! The 64-bit patch's DLL has a toolchain of its own (ADR-0023): the patch's LLVM 19.1.7 with Microsoft's
 //! current C++ runtime and Windows SDK, bootstrapped by [`X64Bootstrap`] into the same cache's
 //! `x64` folder and driven by [`Patch64Build`].
 

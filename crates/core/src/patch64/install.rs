@@ -455,11 +455,34 @@ impl Core {
             progress.heads_up(
                 Stage::Fetch,
                 "The 64-bit patch has not been tested with LuaJIT. If the game misbehaves, try \
-                 it with the game's own Lua engine.",
+                 it with the Lua engine of the game.",
             );
         }
         let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
-            Some(self.compile_patch64(plan, &payload.release, pack, progress)?)
+            match self.compile_patch64(plan, &payload.release, pack, progress) {
+                Ok(built) => Some(built),
+                // A DLL that cannot be compiled here - its source or build tools not
+                // published, the tools not downloaded, the compile failed - does not cost the
+                // player the install (owner, 2026-11-30): the pack holds the release's DLL,
+                // nothing of the game is touched yet, and the result says what happened.
+                Err(error) => {
+                    progress.report(
+                        Stage::Build,
+                        format!("64-bit compile: {}", error.log_detail()),
+                    );
+                    let why = match &error {
+                        InstallError::Fetch(error) | InstallError::Build(error) => {
+                            error.message().to_owned()
+                        }
+                        other => other.user_message(),
+                    };
+                    progress.heads_up(
+                        Stage::Build,
+                        format!("{why} The DLL of the release is installed instead."),
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
@@ -485,12 +508,11 @@ impl Core {
         pack: &super::Patch64Pack,
         progress: &ProgressReporter,
     ) -> Result<super::built::Built, InstallError> {
-        let untick = "Untick \"Compile the DLL myself\" to install the release's own.";
         let Some(fork_commit) = pack.fork_commit.as_deref() else {
             return Err(refusal(
                 format!(
                     "The 64-bit patch {} does not say which source its DLL was built from, so \
-                     it cannot be compiled here. {untick}",
+                     it cannot be compiled here.",
                     release.label
                 ),
                 "patch64: manifest has no built.fork_commit",
@@ -500,11 +522,22 @@ impl Core {
             .source_provider
             .materialize_patch64_source(release, fork_commit, progress)
             .map_err(InstallError::Fetch)?;
+        // The release's own profile, where it publishes one for this source: the DLL is then
+        // optimised as the release's is.
+        let profile = self
+            .source_provider
+            .patch64_profile(release, fork_commit, progress)
+            .map_err(InstallError::Fetch)?;
+        let profile_sha = profile
+            .as_ref()
+            .and(release.profile.as_ref())
+            .and_then(|profile| profile.sha256.clone())
+            .unwrap_or_else(|| "no profile".to_owned());
         let cpp_standard = crate::CppStandard::default();
         let identity = self.toolchain_runner.patch64_toolchain_identity();
         let key = crate::sha256::sha256_hex(
             format!(
-                "{fork_commit}\n{}\n{identity}\n{}\n{}",
+                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}",
                 release.tag,
                 cpp_standard.token(),
                 pack.forty_three_civs
@@ -538,6 +571,7 @@ impl Core {
                 runtime_dir: pack.root.join("VP64"),
                 forty_three_civs: plan.configuration.forty_three_civs,
                 cpp_standard,
+                profile,
                 output_path: output_path.clone(),
             };
             self.toolchain_runner
@@ -547,8 +581,7 @@ impl Core {
         let built = super::built::restamp(pack, &output_path).map_err(|detail| {
             refusal(
                 format!(
-                    "The 64-bit DLL compiled here could not be put into the patch {}'s pack. \
-                     {untick}",
+                    "The 64-bit DLL compiled here could not be put into the patch {}'s pack.",
                     release.label
                 ),
                 format!("patch64 restamp: {detail}"),
@@ -600,7 +633,7 @@ impl Core {
         .map_err(switch_failure)?;
         progress.report(
             Stage::Sync,
-            "Put the game's own settings back in config.ini - the 64-bit patch's are gone.",
+            "Put the settings of the game back in config.ini - those of the 64-bit patch are gone.",
         );
         if let Some(note) = report.note {
             progress.report(Stage::Sync, format!("64-bit patch switch: {note}"));

@@ -2,7 +2,7 @@
 //! real compile and full-LTO link (ADR-0023).
 //!
 //! `#[ignore]`d, never deleted: the fast suite proves the orchestration against a fake compiler
-//! and the readers against fixtures; only this proves that the pinned LLVM 23, Microsoft's
+//! and the readers against fixtures; only this proves that the pinned LLVM 19.1.7, Microsoft's
 //! runtime and SDK as the installer lays them out, the transcribed flags and the stubs together
 //! produce a DLL the patch's server accepts.
 //!
@@ -19,7 +19,7 @@
 //! `CIV5VP_PATCH64_SOURCE` is what the Source Provider's `materialize_patch64_source` writes (or
 //! a full checkout of the patch's fork at the release's tag); `CIV5VP_PATCH64_RUNTIME` is the
 //! release's pack folder holding `CvGameCore_Expansion2_x64.dll` and its three runtime DLLs.
-//! With an empty Toolchain Cache the bootstrap downloads about 1.3 GB first (0.4 GB on
+//! With an empty Toolchain Cache the bootstrap downloads about 1.6 GB first (0.8 GB on
 //! Windows). The link then takes 5 to 10 minutes on one thread and up to 8 GB of memory.
 //!
 //! The build checks itself against the release's DLL before it returns (exports equal,
@@ -139,7 +139,7 @@ fn read_image(bytes: &[u8]) -> Image {
 /// Bootstrap (or reuse) the 64-bit toolchain and build the patch's DLL through the
 /// `ToolchainRunner` boundary; the build's own check against the release's DLL must pass.
 #[test]
-#[ignore = "needs CIV5VP_PATCH64_SOURCE, CIV5VP_PATCH64_RUNTIME and a set-up or 1.3 GB-downloadable Toolchain Cache"]
+#[ignore = "needs CIV5VP_PATCH64_SOURCE, CIV5VP_PATCH64_RUNTIME and a set-up or 1.6 GB-downloadable Toolchain Cache"]
 fn the_real_patch64_dll_builds_and_matches_the_release() {
     let source_root = required("CIV5VP_PATCH64_SOURCE");
     let runtime_dir = required("CIV5VP_PATCH64_RUNTIME");
@@ -178,6 +178,7 @@ fn the_real_patch64_dll_builds_and_matches_the_release() {
             FortyThreeCivs::Disabled
         },
         cpp_standard: standard(),
+        profile: std::env::var_os("CIV5VP_PATCH64_PROFILE").map(PathBuf::from),
         output_path: output_path.clone(),
     };
     let build_started = Instant::now();

@@ -159,4 +159,16 @@ impl SourceProvider for InstallationSources {
             )),
         }
     }
+
+    fn patch64_profile(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        fork_commit: &str,
+        progress: &ProgressReporter,
+    ) -> Result<Option<PathBuf>, BoundaryError> {
+        match &self.patch64 {
+            Some(cache) => cache.profile(release, fork_commit, progress),
+            None => Ok(None),
+        }
+    }
 }

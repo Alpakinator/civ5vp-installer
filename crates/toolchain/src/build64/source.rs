@@ -120,8 +120,7 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
     let lock_path = source_root.join(LOCK_FILE);
     let text = fs::read_to_string(&lock_path).map_err(|error| {
         ToolchainError::new(
-            "The 64-bit patch's source is incomplete, so the DLL cannot be built from it. Try \
-             again; if it keeps failing, use the release's own DLL.",
+            "The 64-bit patch's source is incomplete, so the DLL cannot be built from it.",
             format!("cannot read {}: {error}", lock_path.display()),
         )
     })?;
@@ -154,8 +153,7 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
     if hash != *want_hash || files != want_files {
         return Err(ToolchainError::new(
             "The 64-bit patch's source does not match the commit its release was built from, \
-             so the installer will not build from it. Try again; if it keeps failing, use the \
-             release's own DLL.",
+             so the installer will not build from it.",
             format!(
                 "source fingerprint {hash} over {files} files; {LOCK_FILE} has {want_hash} over \
                  {want_files} files (commit {commit})"
@@ -357,7 +355,7 @@ pub fn resolve_case(root: &Path, relative: &str) -> Result<String, ToolchainErro
             names.sort();
             names.into_iter().next().ok_or_else(|| {
                 ToolchainError::new(
-                    "The 64-bit patch's source is missing a file its own list names.",
+                    "The 64-bit patch's source is missing a file its list names.",
                     format!("{relative}: {part} not found in {}", current.display()),
                 )
             })?

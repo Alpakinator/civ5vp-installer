@@ -67,7 +67,7 @@ impl BootstrappedToolchain {
     }
 
     /// The sentence to show before the first 64-bit compile, while the 64-bit toolchain still
-    /// costs a download (about 1.3 GB on Linux, 0.4 GB on Windows); `None` once it is set up.
+    /// costs a download (about 1.6 GB on Linux, 0.8 GB on Windows); `None` once it is set up.
     ///
     /// Not on the `ToolchainRunner` boundary, which has the 32-bit build's
     /// `first_run_expectation` only: a Core that offers the 64-bit compile reaches it through
@@ -193,7 +193,7 @@ mod tests {
 
         assert_eq!(
             runner.patch64_toolchain_identity(),
-            "llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100"
+            "llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100"
         );
         let sentence = runner.patch64_first_run_expectation().unwrap();
         assert!(sentence.contains("64-bit"), "{sentence}");
@@ -201,7 +201,7 @@ mod tests {
     }
 
     /// The 64-bit build refuses a source without its lock before any tool is spawned, against
-    /// an already set-up 64-bit cache (an empty one would head for the 1.3 GB download).
+    /// an already set-up 64-bit cache (an empty one would head for the 1.6 GB download).
     #[test]
     fn the_64_bit_build_uses_the_set_up_cache_and_refuses_a_sourceless_tree() {
         let dir = tempfile::tempdir().unwrap();
@@ -215,6 +215,7 @@ mod tests {
             runtime_dir: dir.path().join("VP64"),
             forty_three_civs: FortyThreeCivs::Disabled,
             cpp_standard: civ5vp_core::CppStandard::Cpp14,
+            profile: None,
             output_path: dir.path().join("out/CvGameCore_Expansion2_x64.dll"),
         };
         std::fs::create_dir_all(dir.path().join("out")).unwrap();

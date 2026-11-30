@@ -73,7 +73,7 @@ pub(crate) fn materialize(
         return Err(BoundaryError::new(
             format!(
                 "The 64-bit patch {} does not name the source it was built from in a way this \
-                 installer reads, so its DLL cannot be compiled. Use the release's own DLL.",
+                 installer reads, so its DLL cannot be compiled.",
                 release.label
             ),
             format!("fork commit {fork_commit:?} is not 40 lowercase hex digits"),
@@ -84,7 +84,7 @@ pub(crate) fn materialize(
         return Err(BoundaryError::new(
             format!(
                 "The 64-bit patch {} has no tag to read its build tools at, so its DLL cannot be \
-                 compiled. Use the release's own DLL.",
+                 compiled.",
                 release.label
             ),
             "the release's tag is empty",
@@ -173,7 +173,7 @@ fn check_against_the_lock(
         BoundaryError::new(
             format!(
                 "The 64-bit patch's source is not the source its release {} was built from, so \
-                 it was not used. Use the release's own DLL.",
+                 it was not used.",
                 release.label
             ),
             detail,
@@ -360,7 +360,7 @@ fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
     let message = match &error {
         SourceError::VersionNotFound { .. } => format!(
             "The source the 64-bit patch {} was built from is not in its repository, so its DLL \
-             cannot be compiled. Use the release's own DLL.",
+             cannot be compiled.",
             release.label
         ),
         SourceError::CacheUnusable { .. } => error.user_message(),

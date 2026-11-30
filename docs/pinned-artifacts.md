@@ -363,27 +363,36 @@ arrive over a different route than a git fetch's self-verifying objects.
 
 Downloaded only for a Deployment that compiles the 64-bit patch's DLL, into the Toolchain Cache's
 own `x64/` folder with its own completeness marker; identity
-`llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100`. Why this toolchain and not the 32-bit one is
+`llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100`. Why this toolchain and not the 32-bit one is
 **ADR-0023**. Pinned in `crates/toolchain/src/pinned/x64.rs`; laid out by `src/x64/`.
 
-**About 1.31 GB on Linux, 0.39 GB on Windows**: the host's LLVM plus 109.5 MB of Microsoft
+**About 1.76 GB on Linux, 0.95 GB on Windows**: the host's LLVM plus 109.5 MB of Microsoft
 files.
 
-### LLVM 23.1.6
+### LLVM 19.1.7
 
-llvm.org's portable `.tar.zst` per host; GitHub's release API states each asset's digest, and
-both were also measured by downloading the asset (2026-11-29). Decoded in process by `ruzstd`
-(the frames use a 1 GiB window, which the decoder is allowed explicitly); only `bin/clang-cl`,
-`bin/lld-link` (with the `clang`, `clang-23`, `lld` they are symlinks to on Linux) and
-`lib/clang/23/include` are kept - 490 MB of the 12.4 GB the Linux archive unpacks to (43 s).
+The patch's own compiler, exactly (`64bit/BUILDING.md`): the release's optimisation profile is
+keyed by how that compiler lays each function out, and a newer one throws part of it away
+(ADR-0023). llvm.org's release per host, as `.tar.xz` - 19.1.7 has no `.tar.zst`. GitHub's
+release API states no digest for assets this old; both were measured by downloading the asset
+(2026-11-30), and the Linux one equals the digest in llvm.org's signed attestation
+(`LLVM-19.1.7-Linux-X64.tar.xz.jsonl`). Decoded in process by `lzma-rs`, like the 32-bit
+toolchain's; only `bin/clang-cl`, `bin/lld-link` (with the `clang`, `clang-19`, `lld` they are
+symlinks to on Linux) and `lib/clang/19/include` are kept - 362 MB. Unpacking the Linux archive
+takes 4 min 42 s on the owner's machine: the whole 1.65 GB has to be decoded to find them.
 
 | Host | URL | Bytes | SHA-256 |
 | --- | --- | --- | --- |
-| Linux x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/LLVM-23.1.6-Linux-X64.tar.zst` | 1,198,414,275 | `59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a` |
-| Windows x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst` | 276,226,344 | `7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155` |
+| Linux x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz` | 1,653,440,720 | `4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679` |
+| Windows x86-64 | `https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/clang%2Bllvm-19.1.7-x86_64-pc-windows-msvc.tar.xz` | 845,236,708 | `b4557b4f012161f56a2f5d9e877ab9635cafd7a08f7affe14829bd60c9d357f0` |
 
-The Linux build needs glibc 2.34+, `libstdc++.so.6` and `libz.so.1`. The Windows `clang-cl.exe`
-and `lld-link.exe` import only system DLLs.
+The Linux build needs glibc 2.34+, `libstdc++.so.6`, `libz.so.1` and `libzstd.so.1`. Its `lld`
+also names `libxml2.so.2`, which it calls only to merge manifest files (`/manifestinput`; the
+DLL's link has none) and which distributions with libxml2 2.14 or newer no longer have - Arch,
+the owner's, among them. The bootstrap writes a stand-in to `lib/libxml2.so.2`, where the
+linker's own search path (`$ORIGIN/../lib`) looks first: 1.3 KB, the sixteen names `lld` imports
+under the two symbol versions it asks for, no code (`src/x64/xml2_stub.rs`). The Windows
+`clang-cl.exe` and `lld-link.exe` import only system DLLs.
 
 ### Microsoft's C++ runtime and Windows SDK
 
@@ -437,7 +446,8 @@ Two corrections to what one would expect from the package names:
 ### Layout
 
 ```text
-x64/llvm-23.1.6/{bin,lib/clang/23/include}
+x64/llvm-19.1.7/{bin,lib/clang/19/include}
+x64/llvm-19.1.7/lib/libxml2.so.2    Linux only: the linker's stand-in
 x64/sysroot/msvc/{include,lib/x64}
 x64/sysroot/sdk/Include/10.0.26100/{ucrt,um,shared}
 x64/sysroot/sdk/Lib/10.0.26100/{ucrt,um}/x64

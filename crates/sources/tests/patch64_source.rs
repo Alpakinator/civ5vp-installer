@@ -23,6 +23,7 @@ fn release(tag: &str) -> Patch64Release {
         sha256: None,
         published: "2026-11-29T06:35:59Z".to_owned(),
         prerelease: true,
+        profile: None,
     }
 }
 

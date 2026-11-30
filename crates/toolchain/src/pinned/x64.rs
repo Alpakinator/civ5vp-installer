@@ -15,12 +15,15 @@
 
 use super::{PinnedDownload, PinnedLlvm};
 
-/// The LLVM release the 64-bit DLL is compiled with: the newest there is (2026-11-29). The
-/// patch's own build uses 19.1.7; ADR-0023 has the four changes 23 needs.
-pub const LLVM_VERSION: &str = "23.1.6";
+/// The LLVM release the 64-bit DLL is compiled with: the patch's own, exactly
+/// (`64bit/BUILDING.md`, "19.1.7 exactly"). The release's optimisation profile is an LLVM 19
+/// one, keyed by how that compiler lays each function out: LLVM 23.1.6, which this was until
+/// 2026-11-30, threw it away for 1,411 functions, the hottest of all and the path finder's core
+/// among them (ADR-0023).
+pub const LLVM_VERSION: &str = "19.1.7";
 
 /// The directory under `lib/clang/` that holds this LLVM's builtin headers.
-pub const LLVM_MAJOR: &str = "23";
+pub const LLVM_MAJOR: &str = "19";
 
 /// The MSVC toolset whose STL and CRT the DLL is built against - the patch's own
 /// (`64bit/BUILDING.md`). The VSIX packages are named for the 14.43.17.13 component; the files
@@ -37,32 +40,34 @@ pub const SDK_VERSION: &str = "10.0.26100";
 /// The pinned LLVM for the host this binary was built for, or `None` on a platform nobody has
 /// pinned a build for.
 ///
-/// llvm.org's portable `.tar.zst` releases. GitHub's release API states each asset's SHA-256;
-/// both were also measured by downloading the asset (2026-11-29). The Linux build needs glibc
-/// 2.34 or newer, `libstdc++.so.6` and `libz.so.1` - nothing a desktop Linux lacks.
+/// llvm.org's releases, as `.tar.xz` - 19.1.7 has no `.tar.zst`. GitHub's release API states no
+/// SHA-256 for assets this old; both were measured by downloading the asset (2026-11-30), and
+/// the Linux one equals the digest in llvm.org's signed attestation. The Linux build needs
+/// glibc 2.34, `libstdc++`, `libz` and `libzstd`, and its linker a `libxml2.so.2` the bootstrap
+/// stands in for (`x64/xml2_stub.rs`).
 pub const fn llvm_for_host() -> Option<PinnedLlvm> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         Some(PinnedLlvm {
             download: PinnedDownload {
-                file_name: "LLVM-23.1.6-Linux-X64.tar.zst",
-                url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/LLVM-23.1.6-Linux-X64.tar.zst",
-                sha256: "59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a",
-                approximate_bytes: 1_198_414_275,
+                file_name: "LLVM-19.1.7-Linux-X64.tar.xz",
+                url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz",
+                sha256: "4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679",
+                approximate_bytes: 1_653_440_720,
             },
-            archive_root: "LLVM-23.1.6-Linux-X64",
+            archive_root: "LLVM-19.1.7-Linux-X64",
         })
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
         Some(PinnedLlvm {
             download: PinnedDownload {
-                file_name: "clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.zst",
-                url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst",
-                sha256: "7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155",
-                approximate_bytes: 276_226_344,
+                file_name: "clang+llvm-19.1.7-x86_64-pc-windows-msvc.tar.xz",
+                url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/clang%2Bllvm-19.1.7-x86_64-pc-windows-msvc.tar.xz",
+                sha256: "b4557b4f012161f56a2f5d9e877ab9635cafd7a08f7affe14829bd60c9d357f0",
+                approximate_bytes: 845_236_708,
             },
-            archive_root: "clang+llvm-23.1.6-x86_64-pc-windows-msvc",
+            archive_root: "clang+llvm-19.1.7-x86_64-pc-windows-msvc",
         })
     }
     #[cfg(not(any(
@@ -341,12 +346,13 @@ mod tests {
         };
         assert!(is_hash(llvm.download.sha256));
         assert!(llvm.download.url.contains(LLVM_VERSION));
-        assert!(llvm.download.file_name.ends_with(".tar.zst"));
+        assert!(llvm.download.file_name.ends_with(".tar.xz"));
         assert!(llvm.archive_root.contains(LLVM_VERSION));
         assert!(LLVM_VERSION.starts_with(LLVM_MAJOR));
     }
 
-    /// ADR-0023's figures: about 1.3 GB on Linux, 0.4 GB on Windows. The Microsoft share is
+    /// ADR-0023's figures: 1.76 GB on Linux, 0.95 GB on Windows (1.6 and 0.8 as the installer's
+    /// sentences count a gigabyte). The Microsoft share is
     /// about 110 MB either way.
     #[test]
     fn the_download_total_is_the_documented_size() {
@@ -354,10 +360,10 @@ mod tests {
         assert!((105_000_000..115_000_000).contains(&microsoft), "{microsoft}");
         let total = approximate_download_total();
         if cfg!(target_os = "linux") {
-            assert!((1_300_000_000..1_320_000_000).contains(&total), "{total}");
+            assert!((1_755_000_000..1_775_000_000).contains(&total), "{total}");
         }
         if cfg!(windows) {
-            assert!((380_000_000..400_000_000).contains(&total), "{total}");
+            assert!((945_000_000..965_000_000).contains(&total), "{total}");
         }
     }
 }

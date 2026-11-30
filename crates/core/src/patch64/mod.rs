@@ -35,6 +35,10 @@ pub const PATCH64_REPOSITORY: &str = "artemigkh/Community-Patch-DLL";
 /// The page a player is sent to for the patch's releases.
 pub const PATCH64_RELEASES_PAGE: &str = "https://github.com/artemigkh/Community-Patch-DLL/releases";
 
+/// Where a player reports a problem with the patch: its own project's tracker, where its
+/// players report today, not Vox Populi's - the patch is not part of Vox Populi.
+pub const PATCH64_ISSUES_PAGE: &str = "https://github.com/artemigkh/Community-Patch-DLL/issues";
+
 /// The name of Vox Populi's own DLL once the patch's proxy has taken its place: the name the
 /// proxy's `vpproxy.ini` (`fallback_dll=`) gives it, and the off switch runs.
 pub const KEPT_DLL_FILE_NAME: &str = "CvGameCore_Expansion2_x86.dll";
@@ -73,6 +77,48 @@ pub struct Patch64Release {
     pub published: String,
     /// GitHub's pre-release flag.
     pub prerelease: bool,
+    /// The optimisation profile its DLL was compiled with, where the release publishes it
+    /// (from 0.1b5h2 on): a DLL compiled here uses it too (ADR-0023). Boxed: few releases
+    /// have one, and a release is passed about by value.
+    pub profile: Option<Box<Patch64Profile>>,
+}
+
+/// A release's optimisation profile (`vp64-<commit>.profdata`): what the patch's training games
+/// ran most, which its compiler - LLVM 19.1.7, and only that one in full - optimises the DLL by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch64Profile {
+    /// The file's name on the release; the commit in it is the source it was trained on.
+    pub asset_name: String,
+    /// Where it downloads from.
+    pub asset_url: String,
+    /// Its size in bytes, as GitHub states it.
+    pub size: u64,
+    /// Its SHA-256 in lowercase hex, from the release's `SHA256SUMS.txt` or GitHub's own digest.
+    /// A profile no checksum vouches for is not used.
+    pub sha256: Option<String>,
+}
+
+impl Patch64Profile {
+    /// The source commit the profile was trained on, as far as its name gives it: `8459e414d`.
+    pub fn commit(&self) -> Option<&str> {
+        let commit = self
+            .asset_name
+            .strip_prefix("vp64-")?
+            .strip_suffix(".profdata")?;
+        (commit.len() >= 7 && commit.chars().all(|c| c.is_ascii_hexdigit())).then_some(commit)
+    }
+
+    /// Whether it is the profile of the DLL built from `fork_commit`, with a checksum to
+    /// download it by: a profile trained on another source fits that much worse, and one
+    /// nothing vouches for is not read by a compiler.
+    pub fn is_for(&self, fork_commit: &str) -> bool {
+        self.sha256.is_some()
+            && self.commit().is_some_and(|commit| {
+                fork_commit
+                    .to_ascii_lowercase()
+                    .starts_with(&commit.to_ascii_lowercase())
+            })
+    }
 }
 
 /// Every installer of the patch there is, newest first.

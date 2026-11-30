@@ -94,10 +94,11 @@ pub use modpack::{
     ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer, other_packs,
 };
 pub use patch64::{
-    KEPT_DLL_FILE_NAME, KnownExeBuild, OPTIONS_FILE_NAME, OptionSetting, PATCH64_RELEASES_PAGE,
-    PATCH64_REPOSITORY, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Lookup, Patch64Offer,
+    KEPT_DLL_FILE_NAME, KnownExeBuild, OPTIONS_FILE_NAME, OptionSetting, PATCH64_ISSUES_PAGE,
+    PATCH64_RELEASES_PAGE, PATCH64_REPOSITORY, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Lookup,
+    Patch64Offer,
     Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64OptionSection, Patch64OptionState,
-    Patch64Pack, Patch64Payload, Patch64Release, Patch64Status, Patch64ValueChoice,
+    Patch64Pack, Patch64Payload, Patch64Profile, Patch64Release, Patch64Status, Patch64ValueChoice,
 };
 pub use plan::Plan;
 pub use proton::{

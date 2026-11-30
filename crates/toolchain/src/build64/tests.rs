@@ -221,6 +221,7 @@ fn request(
         runtime_dir: fixture.root.join("VP64"),
         forty_three_civs: civs,
         cpp_standard: standard,
+        profile: None,
         output_path: fixture.root.join("out/CvGameCore_Expansion2_x64.dll"),
     }
 }
@@ -420,6 +421,72 @@ fn the_43_civ_cpp23_build_gets_its_define_standard_switches_and_tag() {
     );
 }
 
+/// With a profile every DLL compile is given it - the stubs are not - and how it fitted is
+/// counted from the compiler's own warnings and said.
+#[test]
+fn a_profile_goes_to_every_dll_compile_and_its_fit_is_said() {
+    let fixture = fixture();
+    let tools = FakeTools::new(good_dll());
+    let mut request = request(&fixture, CppStandard::Cpp14, FortyThreeCivs::Disabled);
+    request.profile = Some(fixture.root.join("vp64-abc123456.profdata"));
+    fs::write(fixture.root.join("vp64-abc123456.profdata"), b"profile").unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+
+    Patch64Build::new(&fixture.toolchain, &tools)
+        .run(&request, &ProgressReporter::to_channel(sender))
+        .unwrap();
+
+    let wanted = format!(
+        "/clang:-fprofile-use={}",
+        fixture.root.join("vp64-abc123456.profdata").display()
+    );
+    let calls = tools.calls();
+    let dll_compiles: Vec<_> = calls
+        .iter()
+        .filter(|call| call.args.iter().any(|arg| arg.starts_with("/Yc") || arg.starts_with("/Yu")))
+        .collect();
+    assert!(dll_compiles.len() > 1);
+    assert!(dll_compiles.iter().all(|call| call.args.contains(&wanted)));
+    let stub = calls
+        .iter()
+        .find(|call| call.args.contains(&"/Z7".to_owned()))
+        .unwrap();
+    assert!(!stub.args.iter().any(|arg| arg.contains("fprofile")));
+    // The marker naming the profile is compiled beside the version file and kept in the link.
+    let marker = calls
+        .iter()
+        .find(|call| call.args.contains(&"vppgo.c".to_owned()))
+        .unwrap();
+    assert_eq!(marker.current_dir, build_dir(&fixture).join("dll/gen"));
+    let marker_source = fs::read_to_string(build_dir(&fixture).join("dll/gen/vppgo.c")).unwrap();
+    assert!(
+        marker_source.contains(&format!(
+            "VP-BUILD-PROFILE={} (installer)",
+            crate::download::hash_file(&fixture.root.join("vp64-abc123456.profdata")).unwrap()
+        )),
+        "{marker_source}"
+    );
+    let response = fs::read_to_string(build_dir(&fixture).join("dll/link.rsp")).unwrap();
+    assert!(response.contains("/INCLUDE:vp_build_profile\n"), "{response}");
+    assert!(response.contains("\"gen/vppgo.obj\"\n"), "{response}");
+    let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
+    assert!(
+        said.iter()
+            .any(|line| line == "The release's profile fits every function it was compiled with."),
+        "{said:?}"
+    );
+
+    let fit = super::ProfileFit::of(&[
+        "warning: a.cpp: function control flow change detected (hash mismatch) ?f@@YAXXZ Hash = 1 \
+         up to 9 count discarded [-Wbackend-plugin]\nwarning: a.cpp: no profile data available \
+         for function ?g@@YAXXZ Hash = 2 up to 0 count discarded"
+            .to_owned(),
+        "warning: b.cpp: Function control flow change detected (hash mismatch) ?h@@YAXXZ".to_owned(),
+    ]);
+    assert_eq!((fit.mismatched, fit.missing), (2, 1));
+    assert!(fit.sentence().contains("does not fit 3 functions"), "{}", fit.sentence());
+}
+
 #[test]
 fn a_dll_that_does_not_match_the_release_is_not_delivered() {
     let fixture = fixture();
@@ -513,7 +580,7 @@ fn a_runtime_folder_without_the_release_dll_is_refused_before_any_tool_runs() {
         .unwrap_err();
 
     assert!(
-        error.message().contains("own libraries could not be read"),
+        error.message().contains("libraries of the 64-bit patch could not be read"),
         "{}",
         error.message()
     );

@@ -113,3 +113,50 @@ fn release_0_1b5h2_is_listed_downloaded_and_unpacked() {
     // The second time, nothing is downloaded or unpacked again, and the answer is the same.
     assert_eq!(cache.materialize(&release, &progress).unwrap(), payload);
 }
+
+/// The profile 0.1b5h2's DLL was compiled with: listed with the release, vouched for by its
+/// `SHA256SUMS.txt`, downloaded once and checked (11 MB).
+#[test]
+#[ignore = "downloads the 64-bit patch's profile from GitHub"]
+fn release_0_1b5h2s_profile_is_listed_downloaded_and_checked() {
+    const FORK_COMMIT: &str = "8459e414dd4d3c166ec89d16a27f299a910958c0";
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("patch64-cache");
+    let cache = Patch64Cache::new(root);
+    let progress = ProgressReporter::silent();
+
+    let catalog = cache.releases(&progress).unwrap();
+    let release = catalog
+        .find("Release-5.5", "0.1b5h2")
+        .expect("0.1b5h2 for Vox Populi 5.5 is listed")
+        .clone();
+    let profile = release.profile.as_deref().expect("0.1b5h2 has a profile");
+    println!("{} {} bytes sha256 {:?}", profile.asset_name, profile.size, profile.sha256);
+    assert_eq!(profile.asset_name, "vp64-8459e414d.profdata");
+    assert!(profile.is_for(FORK_COMMIT));
+
+    let path = cache
+        .profile(&release, FORK_COMMIT, &progress)
+        .unwrap()
+        .expect("the profile of this source");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), profile.size);
+    // IndexedInstrProf's magic: what `llvm-profdata merge` writes.
+    assert_eq!(&std::fs::read(&path).unwrap()[..8], b"\xfflprofi\x81");
+    assert_eq!(
+        cache.profile(&release, FORK_COMMIT, &progress).unwrap(),
+        Some(path),
+        "kept: a second ask downloads nothing"
+    );
+    assert_eq!(
+        cache
+            .profile(&release, "79e4e810066d7a0c12007f0427eb7b93e28e54f0", &progress)
+            .unwrap(),
+        None,
+        "not the profile of another source"
+    );
+    // The releases before it have none.
+    assert!(
+        catalog
+            .find("Release-5.5", "0.1b5h1")
+            .is_some_and(|older| older.profile.is_none())
+    );
+}

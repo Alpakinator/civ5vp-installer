@@ -208,6 +208,19 @@ pub trait SourceProvider: Send + Sync {
             "materialize_patch64_source: this source provider has none",
         ))
     }
+
+    /// The optimisation profile `release`'s DLL was compiled with, downloaded once into the App
+    /// Data Store and checked against the release's checksum, for compiling the DLL from the
+    /// source at `fork_commit` as the release's was (ADR-0023). `None` where the release
+    /// publishes none for that source - the DLL is then compiled without one.
+    fn patch64_profile(
+        &self,
+        _release: &crate::Patch64Release,
+        _fork_commit: &str,
+        _progress: &ProgressReporter,
+    ) -> Result<Option<PathBuf>, BoundaryError> {
+        Ok(None)
+    }
 }
 
 /// What the Core asks the toolchain runner to compile.
@@ -279,7 +292,8 @@ impl CppStandard {
 /// What the Core asks the toolchain runner to compile for the 64-bit patch: its x64 game DLL.
 ///
 /// A third request type: the source is the patch's own (not the Installation Source), the
-/// toolchain is a different one (LLVM 23 with Microsoft's current C++ runtime, ADR-0023), and
+/// toolchain is a different one (the patch's LLVM 19.1.7 with Microsoft's current C++ runtime,
+/// ADR-0023), and
 /// the DLL links against libraries the patch ships.
 #[derive(Debug, Clone)]
 pub struct Patch64BuildRequest {
@@ -293,6 +307,10 @@ pub struct Patch64BuildRequest {
     /// The 43-civ pack's DLL (`MOD_GLOBAL_MAX_MAJOR_CIVS=43`), or the standard one.
     pub forty_three_civs: FortyThreeCivs,
     pub cpp_standard: CppStandard,
+    /// The release's own optimisation profile ([`SourceProvider::patch64_profile`]): the DLL is
+    /// then compiled as the release's is, from what its training games ran most. `None`
+    /// compiles without one, as a release that publishes none is.
+    pub profile: Option<PathBuf>,
     /// Exactly where the DLL must be written - inside the Core's build directory, never a game
     /// folder.
     pub output_path: PathBuf,
@@ -338,7 +356,7 @@ pub trait ToolchainRunner: Send + Sync {
         ))
     }
 
-    /// The 64-bit toolchain's identity (`llvm-23.1.6+msvc-14.43.34808+sdk-10.0.26100`), folded
+    /// The 64-bit toolchain's identity (`llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100`), folded
     /// into the 64-bit DLL's Build Fingerprint.
     fn patch64_toolchain_identity(&self) -> String {
         String::from("none")

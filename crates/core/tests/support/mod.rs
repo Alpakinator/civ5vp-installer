@@ -125,6 +125,28 @@ impl SourceProvider for FixtureSourceProvider {
         Ok(root)
     }
 
+    /// A stand-in for the release's profile: a file of its name, where the release has one
+    /// for this source.
+    fn patch64_profile(
+        &self,
+        release: &civ5vp_core::Patch64Release,
+        fork_commit: &str,
+        _progress: &ProgressReporter,
+    ) -> Result<Option<PathBuf>, BoundaryError> {
+        let Some(profile) = release.profile.as_ref().filter(|p| p.is_for(fork_commit)) else {
+            return Ok(None);
+        };
+        let root = std::env::temp_dir().join(format!(
+            "civ5vp-fixture-patch64-profile-{}",
+            std::process::id()
+        ));
+        let path = root.join(&profile.asset_name);
+        fs::create_dir_all(&root)
+            .and_then(|()| fs::write(&path, "profile"))
+            .map_err(|err| BoundaryError::new("The fixture profile failed.", err.to_string()))?;
+        Ok(Some(path))
+    }
+
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
@@ -541,10 +563,16 @@ impl ToolchainRunner for MarkerToolchainRunner {
     ) -> Result<(), BoundaryError> {
         progress.report(Stage::Build, "Faking a 64-bit DLL build.");
         let fork = fs::read_to_string(request.source_root.join("FORK_COMMIT")).unwrap_or_default();
+        let profile = request
+            .profile
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| format!(" with {}", name.to_string_lossy()))
+            .unwrap_or_default();
         fs::write(
             &request.output_path,
             format!(
-                "{PATCH64_DLL_MARKER} {fork} {}",
+                "{PATCH64_DLL_MARKER} {fork} {}{profile}",
                 request.cpp_standard.token()
             ),
         )
@@ -840,6 +868,7 @@ pub fn patch64_release(
         sha256: None,
         published: published.to_owned(),
         prerelease: false,
+        profile: None,
     }
 }
 

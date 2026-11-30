@@ -79,6 +79,45 @@ pub struct Patch64Build<'a> {
     parallelism: usize,
 }
 
+/// How well a release's profile fitted the compile, counted from the compiler's own warnings as
+/// the patch's `build.py` counts them (`PGO_DIAG_PATTERNS`). A function the profile does not fit
+/// is compiled as without a profile: slower, never wrong.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProfileFit {
+    /// Functions whose flow differs from the one the profile was trained on.
+    pub mismatched: usize,
+    /// Functions the profile does not know.
+    pub missing: usize,
+}
+
+impl ProfileFit {
+    pub(crate) fn of(outputs: &[String]) -> Self {
+        let count = |needle: &str| {
+            outputs
+                .iter()
+                .map(|output| output.to_ascii_lowercase().matches(needle).count())
+                .sum()
+        };
+        Self {
+            mismatched: count("function control flow change detected (hash mismatch)"),
+            missing: count("no profile data available for function"),
+        }
+    }
+
+    pub(crate) fn sentence(self) -> String {
+        if self.mismatched + self.missing == 0 {
+            return "The release's profile fits every function it was compiled with.".to_owned();
+        }
+        format!(
+            "The release's profile does not fit {} functions ({} changed since it was made, {} \
+             it does not know): those are compiled without it.",
+            self.mismatched + self.missing,
+            self.mismatched,
+            self.missing
+        )
+    }
+}
+
 /// One compile to run, and what to call it.
 struct Task {
     label: String,
@@ -162,7 +201,19 @@ impl<'a> Patch64Build<'a> {
             progress,
         )?;
 
-        let dll = self.link(source_root, &out, &objects, &libraries, &mut log, progress)?;
+        let marker = match &request.profile {
+            Some(profile) => Some(self.profile_marker(profile, &out, &mut log)?),
+            None => None,
+        };
+        let dll = self.link(
+            source_root,
+            &out,
+            &objects,
+            marker.as_deref(),
+            &libraries,
+            &mut log,
+            progress,
+        )?;
 
         let summary = verify::against_release(&dll, &release, &mut log)?;
         fs::copy(&dll, &request.output_path)
@@ -453,6 +504,7 @@ impl<'a> Patch64Build<'a> {
             major_define,
             marker_defines,
             sys_include,
+            profile: request.profile.as_deref(),
         });
         log.section("clang-cl", &base.join(" "))?;
 
@@ -489,8 +541,14 @@ impl<'a> Patch64Build<'a> {
             tasks.push(task);
             objects.push(object);
         }
-        self.run_all(&tasks, log, Some(progress))
+        let outputs = self
+            .run_all(&tasks, log, Some(progress))
             .map_err(|failed| compile_failed("DLL", &failed, log))?;
+        if request.profile.is_some() {
+            let fit = ProfileFit::of(&outputs);
+            log.section("profile", &format!("{}\n", fit.sentence()))?;
+            progress.report(Stage::Build, fit.sentence());
+        }
         log.section(
             "compiled",
             &format!(
@@ -502,12 +560,38 @@ impl<'a> Patch64Build<'a> {
         Ok(objects)
     }
 
+    /// The marker a DLL compiled with a profile carries: a small data section naming the
+    /// profile's SHA-256, as `build.py`'s `release-pgo` adds. Returns its object.
+    fn profile_marker(
+        &self,
+        profile: &Path,
+        out: &Path,
+        log: &mut BuildLog,
+    ) -> Result<PathBuf, ToolchainError> {
+        let generated = out.join("gen");
+        let sha256 = crate::download::hash_file(profile)?;
+        let source = generated.join(flags::PROFILE_MARKER_C);
+        fs::write(&source, flags::profile_marker_source(&sha256))
+            .map_err(|error| io_error("write the profile marker", &source, &error))?;
+        let task = Task {
+            label: flags::PROFILE_MARKER_C.to_owned(),
+            bytes: 0,
+            command: self.compiler_command(flags::profile_marker_cl_args(), generated.clone()),
+        };
+        self.run_all(std::slice::from_ref(&task), log, None)
+            .map_err(|failed| compile_failed("DLL", &failed, log))?;
+        log.section("profile marker", &format!("profile sha256 {sha256}\n"))?;
+        Ok(generated.join(flags::PROFILE_MARKER_OBJ))
+    }
+
     /// The one full-LTO link, from a response file, in the DLL's build folder.
+    #[allow(clippy::too_many_arguments)]
     fn link(
         &self,
         source_root: &Path,
         out: &Path,
         objects: &[PathBuf],
+        profile_marker: Option<&Path>,
         libraries: &[PathBuf],
         log: &mut BuildLog,
         progress: &ProgressReporter,
@@ -521,6 +605,7 @@ impl<'a> Patch64Build<'a> {
             flags::link_response(&flags::Link {
                 out,
                 objects,
+                profile_marker,
                 libraries,
             }),
         )
@@ -597,7 +682,7 @@ impl<'a> Patch64Build<'a> {
         tasks: &[Task],
         log: &mut BuildLog,
         progress: Option<&ProgressReporter>,
-    ) -> Result<(), (String, String)> {
+    ) -> Result<Vec<String>, (String, String)> {
         let results: Vec<OnceLock<Result<ToolOutput, String>>> =
             tasks.iter().map(|_| OnceLock::new()).collect();
         let mut order: Vec<usize> = (0..tasks.len()).collect();
@@ -624,6 +709,7 @@ impl<'a> Patch64Build<'a> {
             }
         });
         let mut failed = None;
+        let mut outputs = Vec::with_capacity(tasks.len());
         for (task, result) in tasks.iter().zip(&results) {
             let (success, output) = match result.get() {
                 Some(Ok(output)) => (output.success, output.output.clone()),
@@ -632,10 +718,11 @@ impl<'a> Patch64Build<'a> {
             };
             let _ = log.section(&task.label, &output);
             if !success && failed.is_none() {
-                failed = Some((task.label.clone(), output));
+                failed = Some((task.label.clone(), output.clone()));
             }
+            outputs.push(output);
         }
-        failed.map_or(Ok(()), Err)
+        failed.map_or(Ok(outputs), Err)
     }
 
     fn run_tool(&self, command: &ToolCommand) -> Result<ToolOutput, ToolchainError> {
@@ -670,7 +757,7 @@ fn read_image(path: &Path) -> Result<pe::Image, ToolchainError> {
 
 fn runtime_unreadable(detail: String) -> ToolchainError {
     ToolchainError::new(
-        "The 64-bit patch's own libraries could not be read, so the DLL cannot be built \
+        "The libraries of the 64-bit patch could not be read, so the DLL cannot be built \
          against them. Reinstalling the patch's release will restore them.",
         detail,
     )

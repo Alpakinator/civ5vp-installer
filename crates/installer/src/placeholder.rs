@@ -224,6 +224,7 @@ pub fn fixture_patch64_catalog() -> civ5vp_core::Patch64Catalog {
         sha256: None,
         published: published.to_owned(),
         prerelease: false,
+        profile: None,
     };
     civ5vp_core::Patch64Catalog::new(vec![
         release("0.1b5h2", "2026-11-29T06:35:59Z"),

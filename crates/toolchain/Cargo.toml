@@ -44,13 +44,6 @@ lzxd = "0.2"
 tar = { version = "0.4", default-features = false }
 lzma-rs = "0.3"
 
-# The 64-bit toolchain's LLVM 23 release is a .tar.zst (ADR-0023): llvm.org's `.tar.xz` of the
-# same build is 2.0 GB on Linux against the zstd's 1.2 GB, and decodes several times slower.
-# `ruzstd` is the pure-Rust decoder - the `zstd` crate wraps the C library, which would bring a C
-# toolchain into the build. Default features: `std` for `io::Read`, `hash` so the frame's own
-# XXH64 checksum is checked as well as the download's SHA-256.
-ruzstd = "0.9"
-
 # Neither ISO9660 nor UDF is a dependency. Both are volume descriptors at a fixed sector plus
 # fixed-layout directory records, we need four known paths out of them, and every candidate
 # crate on crates.io is incomplete, bootloader-shaped, or unmaintained. See `src/iso9660.rs`

@@ -7,14 +7,13 @@
 //! the patch's order, because the order is the command line and the command line is part of
 //! what a reproducible build reproduces.
 //!
-//! Four things are not in the patch's recipe, all from ADR-0023:
+//! Three things are not in the patch's recipe, all from ADR-0023; the compiler is the patch's
+//! own, LLVM 19.1.7, so nothing is there for the compiler's sake:
 //!
 //! - the runtime and SDK folders are passed with `/imsvc` ([`sys_include_args`]), because
 //!   `vcvars64`, which sets `INCLUDE` on Windows, does not exist elsewhere;
 //! - `-fms-compatibility-version=19.43.34808` ([`MSC_VERSION`]), which clang-cl reads from
 //!   `cl.exe` on Windows only;
-//! - `-Xclang -init-datetime-macros=default` ([`DATETIME_LLVM19`]): LLVM 23's `/Brepro` makes
-//!   `__DATE__` and `__TIME__` read `"1"`, where LLVM 19 took them from `SOURCE_DATE_EPOCH`;
 //! - the case aliases' folder last on the include path (`x64::case`), for `<MMSystem.h>` and
 //!   the SDK's own mixed-case includes on a case-sensitive file system.
 //!
@@ -168,11 +167,6 @@ pub const STUB_SUPPRESS: &[&str] = &[
     "unused-function",
 ];
 
-/// LLVM 23's clang-cl `/Brepro` also passes `-init-datetime-macros=literalone`, so `__DATE__`
-/// and `__TIME__` expand to `"1"`; LLVM 19.1.7, the patch's compiler, took them from
-/// `SOURCE_DATE_EPOCH`. The later cc1 flag restores LLVM 19's behaviour (ADR-0023).
-pub const DATETIME_LLVM19: &[&str] = &["-Xclang", "-init-datetime-macros=default"];
-
 /// clang-cl on Windows reads `cl.exe`'s file version into `_MSC_VER` and `_MSC_FULL_VER`;
 /// elsewhere it cannot and falls back to 19.33. Set it explicitly, everywhere (ADR-0023).
 pub fn msc_version() -> String {
@@ -181,7 +175,7 @@ pub fn msc_version() -> String {
 
 /// clang-cl takes MSVC's spellings: C++23 is `/std:c++23preview`. `/std:c++23` is not
 /// recognised - clang-cl warns "argument unused", compiles as C++14, yet still drops delayed
-/// template parsing (measured, LLVM 23.1.5).
+/// template parsing (measured with LLVM 23.1.5, before the move to the patch's 19.1.7).
 pub fn std_flag(standard: CppStandard) -> &'static str {
     match standard {
         CppStandard::Cpp14 => "/std:c++14",
@@ -220,7 +214,8 @@ pub fn sys_include_args(dirs: &[PathBuf]) -> Vec<String> {
 
 /// The repeatability flags of every compile: the build's own folders mapped to fixed names
 /// (longest first, so a folder inside another maps by its own name), no command line or
-/// compilation folder in the debug records, `/Brepro`, and LLVM 19's `__DATE__`.
+/// compilation folder in the debug records, and `/Brepro`. `__DATE__` and `__TIME__` come from
+/// `SOURCE_DATE_EPOCH`, as LLVM 19.1.7 takes them.
 pub fn repro_cl_args(maps: &[(&Path, &str)]) -> Vec<String> {
     let mut pairs: Vec<(String, &str)> = maps
         .iter()
@@ -237,7 +232,6 @@ pub fn repro_cl_args(maps: &[(&Path, &str)]) -> Vec<String> {
         "/clang:-fdebug-compilation-dir=VPBUILD".to_owned(),
         "/Brepro".to_owned(),
     ]);
-    args.extend(DATETIME_LLVM19.iter().map(|arg| (*arg).to_owned()));
     args
 }
 
@@ -262,6 +256,8 @@ pub struct DllCompile<'a> {
     /// The marker defines this source has, in [`MARKER_DEFINES`] order.
     pub marker_defines: Vec<&'static str>,
     pub sys_include: &'a [PathBuf],
+    /// The release's profile, for `build.py`'s `release-pgo` line.
+    pub profile: Option<&'a Path>,
 }
 
 /// `build.py`'s `cl_args` for `release --shorten`, with the C++ standard's switches after the
@@ -319,6 +315,12 @@ pub fn dll_cl_args(compile: &DllCompile<'_>) -> Vec<String> {
     );
     args.extend(CL_SUPPRESS.iter().map(|warning| format!("-Wno-{warning}")));
     args.extend(SHORTEN_ARGS.iter().map(|arg| (*arg).to_owned()));
+    // `build.py`'s `pgo_cl_args` for `release-pgo`: the profile, and a warning for every
+    // function it does not know, so that how well it fits can be counted.
+    if let Some(profile) = compile.profile {
+        args.push(format!("/clang:-fprofile-use={}", profile.display()));
+        args.extend(["-mllvm", "-pgo-warn-missing-function"].map(String::from));
+    }
     args.extend(sys_include_args(compile.sys_include));
     args.push(msc_version());
     args
@@ -376,11 +378,53 @@ pub fn imp_pointer_args(sys_include: &[PathBuf]) -> Vec<String> {
     args
 }
 
+/// The symbol of the profile marker, which `/INCLUDE` keeps through `/OPT:REF`.
+pub const PROFILE_SYMBOL: &str = "vp_build_profile";
+
+/// The generated C file of the profile marker and its object, in the DLL's `gen` folder.
+pub const PROFILE_MARKER_C: &str = "vppgo.c";
+pub const PROFILE_MARKER_OBJ: &str = "vppgo.obj";
+
+/// `build.py`'s `profile_marker_source`: a DLL compiled with a profile carries a 96-byte data
+/// section `.vppgo` naming the profile's SHA-256, where the patch's tools read which profile a
+/// DLL was built from (`dll_profile`). The note after the hash names the installer where
+/// `build.py` names itself.
+pub fn profile_marker_source(profile_sha256: &str) -> String {
+    format!(
+        "/* Generated by the Civ 5 VP Installer, as tools/x64-dll/build.py does: a release DLL \
+         built from the PGO profile below. */\n\
+         #pragma section(\".vppgo\", read)\n\
+         __declspec(allocate(\".vppgo\")) const char {PROFILE_SYMBOL}[96] = \
+         \"VP-BUILD-PROFILE={} (installer)\";\n",
+        profile_sha256.to_ascii_lowercase()
+    )
+}
+
+/// `build.py`'s `_compile_gen_c` line for the marker, run in the `gen` folder with relative
+/// names so the object repeats across folders.
+pub fn profile_marker_cl_args() -> Vec<String> {
+    [
+        "-m64",
+        "/c",
+        "/Brepro",
+        "/GS-",
+        "/clang:-gno-codeview-command-line",
+        "/clang:-fdebug-compilation-dir=VPBUILD",
+        "/Zl",
+        PROFILE_MARKER_C,
+        "/Fovppgo.obj",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// The inputs of the link, all relative to the DLL's build folder.
 pub struct Link<'a> {
     pub out: &'a Path,
     /// The PCH's object, then every source's, in source-list order.
     pub objects: &'a [PathBuf],
+    /// The profile marker's object, for a DLL compiled with a profile (`release-pgo`).
+    pub profile_marker: Option<&'a Path>,
     /// The stub and import libraries, sorted by path.
     pub libraries: &'a [PathBuf],
 }
@@ -409,7 +453,11 @@ pub fn link_response(link: &Link<'_>) -> String {
     lines.extend(repro_link());
     lines.extend(["/OPT:REF", "/OPT:ICF"].map(String::from));
     lines.extend(LTO_DETERMINISM_LINK.iter().map(|arg| (*arg).to_owned()));
+    if link.profile_marker.is_some() {
+        lines.push(format!("/INCLUDE:{PROFILE_SYMBOL}"));
+    }
     lines.extend(link.objects.iter().map(|object| relative(object)));
+    lines.extend(link.profile_marker.map(relative));
     lines.extend(link.libraries.iter().map(|library| relative(library)));
     lines.extend(DEFAULT_LIBS.iter().map(|lib| (*lib).to_owned()));
     lines.push(String::new());
@@ -453,7 +501,40 @@ mod tests {
             major_define: major.map(String::from),
             marker_defines: vec!["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"],
             sys_include: &[PathBuf::from("/sys/msvc/include"), PathBuf::from("/b/case")],
+            profile: None,
         })
+    }
+
+    /// `build.py`'s `release-pgo` line: the release line with the profile and the warning that
+    /// counts the functions it does not know, after the patch's own flags and before the
+    /// system folders this build adds.
+    #[test]
+    fn a_profile_makes_the_release_pgo_line() {
+        let plain = compile_args(CppStandard::Cpp14, None);
+        let with_profile = dll_cl_args(&DllCompile {
+            standard: CppStandard::Cpp14,
+            source_root: Path::new("/src"),
+            generated: Path::new("/build/dll/gen"),
+            overlay: Path::new("/build/dll/gen/vfsoverlay.yaml"),
+            major_define: None,
+            marker_defines: vec!["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"],
+            sys_include: &[PathBuf::from("/sys/msvc/include"), PathBuf::from("/b/case")],
+            profile: Some(Path::new("/store/vp64-8459e414d.profdata")),
+        });
+        let added = [
+            "/clang:-fprofile-use=/store/vp64-8459e414d.profdata",
+            "-mllvm",
+            "-pgo-warn-missing-function",
+        ];
+        let at = with_profile.iter().position(|arg| arg == added[0]).unwrap();
+        assert_eq!(&with_profile[at..at + 3], added);
+        assert!(with_profile[at + 3].starts_with("/imsvc"), "{}", with_profile[at + 3]);
+        let without: Vec<String> = with_profile
+            .iter()
+            .filter(|arg| !added.contains(&arg.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(without, plain);
     }
 
     /// The reference's own command line for C++14, as its compile log has it, with the paths
@@ -464,7 +545,7 @@ mod tests {
             -ferror-limit=0 -fdiagnostics-absolute-paths \
             /clang:-ffile-prefix-map=/build/dll/gen=VPOUT /clang:-ffile-prefix-map=/src=VPSRC \
             /clang:-gno-codeview-command-line /clang:-fdebug-compilation-dir=VPBUILD /Brepro \
-            -Xclang -init-datetime-macros=default -vfsoverlay /build/dll/gen/vfsoverlay.yaml \
+            -vfsoverlay /build/dll/gen/vfsoverlay.yaml \
             /Ox /Ob2 /Zo -flto /DFXS_IS_DLL /DWIN32 /D_WINDOWS /D_USRDLL /DEXTERNAL_PAUSING \
             /DCVGAMECOREDLL_EXPORTS /DFINAL_RELEASE /D_CRT_SECURE_NO_WARNINGS /D_WINDLL \
             /D_HAS_AUTO_PTR_ETC=1 /D_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS /DVP_OUT_OF_PROCESS \
@@ -567,9 +648,56 @@ mod tests {
                 "/clang:-ffile-prefix-map=/a=VPSRC",
             ]
         );
+        assert_eq!(args.last().map(String::as_str), Some("/Brepro"));
+    }
+
+    /// `release-pgo`'s link: the marker's symbol kept with `/INCLUDE` before the objects, its
+    /// object after them, and nothing else moved.
+    #[test]
+    fn a_profile_marker_is_kept_in_the_link() {
+        let out = Path::new("/b/dll");
+        let objects = [out.join("obj/CvGameCoreDLL_Expansion2/_precompile.obj")];
+        let libraries = [Path::new("/b/stubs/FLua.lib").to_path_buf()];
+        let marker = out.join("gen/vppgo.obj");
+        let link = |profile_marker| {
+            link_response(&Link {
+                out,
+                objects: &objects,
+                profile_marker,
+                libraries: &libraries,
+            })
+        };
+        let plain = link(None);
+        let with_marker = link(Some(marker.as_path()));
+        let lines: Vec<&str> = with_marker.lines().collect();
+        let include = lines.iter().position(|line| *line == "/INCLUDE:vp_build_profile").unwrap();
+        assert_eq!(lines[include - 1], "/mllvm:-dse-memoryssa-scanlimit=1000");
+        assert_eq!(lines[include + 1], "\"obj/CvGameCoreDLL_Expansion2/_precompile.obj\"");
+        assert_eq!(lines[include + 2], "\"gen/vppgo.obj\"");
+        assert_eq!(lines[include + 3], "\"../stubs/FLua.lib\"");
+        let without: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| !line.contains("vp_build_profile") && !line.contains("vppgo"))
+            .collect();
+        assert_eq!(without, plain.lines().collect::<Vec<_>>());
+    }
+
+    /// The marker's text is what the patch's `dll_profile` reads: the hash after the `=`, up
+    /// to the first space, in an array of 96 bytes.
+    #[test]
+    fn the_profile_marker_names_the_profiles_hash() {
+        let sha = "8FE13CFB6407A12F9C4BF51BE79CC39965E76CB8D75435B87CD8D5918D86D0CA";
+        let source = profile_marker_source(sha);
+        let text = format!("\"VP-BUILD-PROFILE={} (installer)\"", sha.to_ascii_lowercase());
+        assert!(source.contains(&text), "{source}");
+        assert!(text.len() - 2 < 96);
+        assert!(source.contains("#pragma section(\".vppgo\", read)"));
+        assert!(source.contains("const char vp_build_profile[96]"));
         assert_eq!(
-            &args[args.len() - 2..],
-            ["-Xclang", "-init-datetime-macros=default"]
+            profile_marker_cl_args().join(" "),
+            "-m64 /c /Brepro /GS- /clang:-gno-codeview-command-line \
+             /clang:-fdebug-compilation-dir=VPBUILD /Zl vppgo.c /Fovppgo.obj"
         );
     }
 
@@ -582,6 +710,7 @@ mod tests {
                 out.join("obj/CvGameCoreDLL_Expansion2/_precompile.obj"),
                 out.join("obj/CvGameCoreDLL_Expansion2/CvUnit.obj"),
             ],
+            profile_marker: None,
             libraries: &[Path::new("/b/stubs/FLua.lib").to_path_buf()],
         });
         let lines: Vec<&str> = response.lines().collect();

@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use civ5vp_core::{
     BoundaryError, KnownExeBuild, OptionSetting, PATCH64_REPOSITORY, Patch64Catalog, Patch64Option,
-    Patch64OptionGroup, Patch64OptionKind, Patch64Pack, Patch64Payload, Patch64Release,
-    Patch64ValueChoice, ProgressReporter, Stage,
+    Patch64OptionGroup, Patch64OptionKind, Patch64Pack, Patch64Payload, Patch64Profile,
+    Patch64Release, Patch64ValueChoice, ProgressReporter, Stage,
 };
 use sha2::{Digest, Sha256};
 
@@ -85,6 +85,76 @@ impl Patch64Cache {
     /// Every installer of the patch, newest first.
     pub fn releases(&self, progress: &ProgressReporter) -> Result<Patch64Catalog, BoundaryError> {
         list_releases(&self.api_base, progress)
+    }
+
+    /// `release`'s optimisation profile for the source at `fork_commit`, downloaded (once) and
+    /// checked against the release's checksum; `None` where the release has none for it.
+    pub fn profile(
+        &self,
+        release: &Patch64Release,
+        fork_commit: &str,
+        progress: &ProgressReporter,
+    ) -> Result<Option<PathBuf>, BoundaryError> {
+        let Some(profile) = &release.profile else {
+            return Ok(None);
+        };
+        let Some(expected) = profile.sha256.as_deref().filter(|_| profile.is_for(fork_commit))
+        else {
+            progress.report(
+                Stage::Fetch,
+                format!(
+                    "The 64-bit patch {}'s profile ({}) is not this source's, or has no \
+                     checksum: compiling without it.",
+                    release.label, profile.asset_name
+                ),
+            );
+            return Ok(None);
+        };
+        let folder = self.root.join(cache_folder_name(release));
+        fs::create_dir_all(&folder)
+            .map_err(|error| cache_unwritable(format!("create {}: {error}", folder.display())))?;
+        let path = folder.join(safe_file_name(&profile.asset_name));
+        let kept = sha256_of_file(&path)
+            .is_ok_and(|sha| sha.eq_ignore_ascii_case(expected));
+        if kept {
+            return Ok(Some(path));
+        }
+        progress.report(
+            Stage::Fetch,
+            format!(
+                "Downloading the 64-bit patch {}'s optimisation profile ({} MB).",
+                release.label,
+                profile.size.div_ceil(1_000_000)
+            ),
+        );
+        let partial = path.with_extension("download");
+        let sha = download(&profile.asset_url, &partial, profile.size).map_err(|detail| {
+            let _ = fs::remove_file(&partial);
+            BoundaryError::new(
+                "Could not download the 64-bit patch's optimisation profile. Check your \
+                 internet connection and try again.",
+                format!("download {}: {detail}", profile.asset_url),
+            )
+        })?;
+        if !sha.eq_ignore_ascii_case(expected) {
+            let _ = fs::remove_file(&partial);
+            return Err(BoundaryError::new(
+                "The downloaded optimisation profile is not the file the 64-bit patch's release \
+                 names, so it was not used. Try again.",
+                format!(
+                    "{}: SHA-256 {sha}, the release names {expected}",
+                    profile.asset_url
+                ),
+            ));
+        }
+        fs::rename(&partial, &path).map_err(|error| {
+            cache_unwritable(format!(
+                "rename {} to {}: {error}",
+                partial.display(),
+                path.display()
+            ))
+        })?;
+        Ok(Some(path))
     }
 
     /// `release` downloaded (once), checked and unpacked.
@@ -148,7 +218,7 @@ impl Patch64Cache {
                     Stage::Fetch,
                     format!(
                         "The 64-bit patch's options could not be read from its installer ({why}); \
-                         it runs on its own defaults."
+                         it runs on the defaults of the patch."
                     ),
                 );
                 Vec::new()
@@ -300,12 +370,21 @@ pub(crate) fn list_releases(
                 });
             sums.push((sums_url.clone(), parsed));
         }
-        if let Some((_, list)) = sums.iter().find(|(url, _)| url == sums_url)
-            && let Some((sha, _)) = list
-                .iter()
-                .find(|(_, name)| *name == release.release.asset_name)
+        let Some((_, list)) = sums.iter().find(|(url, _)| url == sums_url) else {
+            continue;
+        };
+        let named = |file: &str| {
+            list.iter()
+                .find(|(_, name)| name == file)
+                .map(|(sha, _)| sha.clone())
+        };
+        if let Some(sha) = named(&release.release.asset_name) {
+            release.release.sha256 = Some(sha);
+        }
+        if let Some(profile) = &mut release.release.profile
+            && let Some(sha) = named(&profile.asset_name)
         {
-            release.release.sha256 = Some(sha.clone());
+            profile.sha256 = Some(sha);
         }
     }
     Ok(Patch64Catalog::new(
@@ -344,6 +423,24 @@ fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
             (asset["name"].as_str()? == "SHA256SUMS.txt")
                 .then(|| asset["browser_download_url"].as_str().map(str::to_owned))?
         });
+        let digest_of = |asset: &serde_json::Value| {
+            asset["digest"]
+                .as_str()
+                .and_then(|digest| digest.strip_prefix("sha256:"))
+                .filter(|hex| is_sha256(hex))
+                .map(str::to_ascii_lowercase)
+        };
+        // The release's optimisation profile, `vp64-<commit>.profdata`: one for all its
+        // installers.
+        let profile = assets.iter().find_map(|asset| {
+            let profile = Patch64Profile {
+                asset_name: asset["name"].as_str()?.to_owned(),
+                asset_url: asset["browser_download_url"].as_str()?.to_owned(),
+                size: asset["size"].as_u64().unwrap_or(0),
+                sha256: digest_of(asset),
+            };
+            profile.commit().is_some().then(|| Box::new(profile))
+        });
         for asset in &assets {
             let Some(name) = asset["name"].as_str() else {
                 continue;
@@ -354,11 +451,7 @@ fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
             let Some(url) = asset["browser_download_url"].as_str() else {
                 continue;
             };
-            let digest = asset["digest"]
-                .as_str()
-                .and_then(|digest| digest.strip_prefix("sha256:"))
-                .filter(|hex| is_sha256(hex))
-                .map(str::to_ascii_lowercase);
+            let digest = digest_of(asset);
             found.push(Listed {
                 release: Patch64Release {
                     label,
@@ -371,6 +464,7 @@ fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
                     sha256: digest,
                     published: published.clone(),
                     prerelease,
+                    profile: profile.clone(),
                 },
                 sums_url: sums_url.clone(),
             });
@@ -1194,7 +1288,7 @@ fn safe_file_name(name: &str) -> String {
 
 fn cache_unwritable(detail: String) -> BoundaryError {
     BoundaryError::new(
-        "Could not write the 64-bit patch into the installer's own data folder. Check that the \
+        "Could not write the 64-bit patch into the data folder of the installer. Check that the \
          disk is not full.",
         detail,
     )
@@ -1286,6 +1380,40 @@ mod tests {
         assert!(!listed[2].release.forty_three_civs);
         assert!(listed[2].release.prerelease);
         assert_eq!(listed[2].sums_url, None);
+    }
+
+    /// A release's `vp64-<commit>.profdata` is every one of its installers' profile; a release
+    /// without one has none.
+    #[test]
+    fn a_releases_profile_is_listed_with_its_installers() {
+        let body = r#"[
+          {"tag_name":"0.1b5h3","draft":false,"prerelease":false,"published_at":"2026-11-30T03:33:58Z",
+           "assets":[
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://x/sums","size":189},
+             {"name":"vp64-79e4e8100.profdata","browser_download_url":"https://x/p","size":11242832},
+             {"name":"VP64-Patch-0.1b5h3-for-VP5.5.exe","browser_download_url":"https://x/a.exe","size":7}]},
+          {"tag_name":"0.1b5h1","draft":false,"prerelease":false,"published_at":"2026-11-28T19:47:02Z",
+           "assets":[
+             {"name":"notes.profdata","browser_download_url":"https://x/n","size":1},
+             {"name":"VP64-Patch-0.1b5h1-for-VP5.5.exe","browser_download_url":"https://x/b.exe","size":5}]}
+        ]"#;
+        let listed = parse_releases(body).unwrap();
+        let profile = listed[0].release.profile.as_ref().unwrap();
+        assert_eq!(profile.asset_name, "vp64-79e4e8100.profdata");
+        assert_eq!(profile.asset_url, "https://x/p");
+        assert_eq!(profile.size, 11_242_832);
+        assert_eq!(profile.commit(), Some("79e4e8100"));
+        // No checksum yet - the release's SHA256SUMS.txt brings it - so not yet one to use.
+        assert!(!profile.is_for("79e4e810066d7a0c12007f0427eb7b93e28e54f0"));
+        let mut vouched = profile.clone();
+        vouched.sha256 =
+            Some("8fe13cfb6407a12f9c4bf51be79cc39965e76cb8d75435b87cd8d5918d86d0ca".to_owned());
+        assert!(vouched.is_for("79e4e810066d7a0c12007f0427eb7b93e28e54f0"));
+        assert!(
+            !vouched.is_for("8459e414dd4d3c166ec89d16a27f299a910958c0"),
+            "another source's profile"
+        );
+        assert_eq!(listed[1].release.profile, None);
     }
 
     #[test]

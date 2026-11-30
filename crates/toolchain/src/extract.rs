@@ -280,7 +280,7 @@ mod tests {
                 total += bytes;
                 let shape = match extents.as_slice() {
                     [(offset, length)] => format!("offset {offset}, {length} bytes"),
-                    [] => "stored inside its own entry".to_owned(),
+                    [] => "stored inside its entry".to_owned(),
                     many => {
                         fragmented.push(name);
                         format!("{} pieces: {many:?}", many.len())
