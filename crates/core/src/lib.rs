@@ -85,7 +85,9 @@ pub use launch::{
     LaunchList, LaunchMod, LaunchOutcome, LaunchTicks, MODS_DATABASE_FILE_NAME, ModDetails,
     registrations_for_every_mod,
 };
-pub use modpack::{ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer};
+pub use modpack::{
+    ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer, other_packs,
+};
 pub use patch64::{
     KEPT_DLL_FILE_NAME, KnownExeBuild, OPTIONS_FILE_NAME, OptionSetting, PATCH64_RELEASES_PAGE,
     PATCH64_REPOSITORY, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Lookup, Patch64Offer,

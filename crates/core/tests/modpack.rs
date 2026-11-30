@@ -2516,3 +2516,28 @@ fn a_modpack_of_only_own_mods_needs_the_toolchain_only_for_luajit() {
     configuration.luajit = LuaJitEngine::LuaJit;
     assert!(configuration.needs_the_toolchain());
 }
+
+/// A pack in the DLC folder that the installer did not build, with a game DLL of its own, is
+/// named for the page to warn of: the game loads it under whatever is installed. The game's
+/// own DLC and the installer's own folders are not.
+#[test]
+fn another_pack_in_the_dlc_folder_is_named() {
+    let game = modpack_game();
+    game.plant("DLC/Vox Velox/CvGameCore_Expansion2.dll", "another project's");
+    game.plant(
+        "DLC/MP_MODSPACK/Mods/(1) Community Patch/cvgamecore_expansion2.DLL",
+        "the Modpack Maker's",
+    );
+    game.plant("DLC/MP_MODSPACK/Override/CIV5Units.xml", "<GameData/>");
+    game.plant(
+        "DLC/VP_MODPACK/Mods/(1) Community Patch/CvGameCore_Expansion2.dll",
+        "the installer's own",
+    );
+    game.plant("DLC/UI_bc1/EUI.Civ5Pkg", "the installer's own");
+    game.plant("DLC/Some Map Pack/Maps/Earth.Civ5Map", "no DLL: a map pack");
+
+    assert_eq!(
+        civ5vp_core::other_packs(&game.folders()),
+        ["MP_MODSPACK", "Vox Velox"]
+    );
+}

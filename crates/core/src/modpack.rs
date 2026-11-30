@@ -1008,6 +1008,58 @@ fn not_bakeable(name: &str, from: &Path, reason: &str) -> InstallError {
 }
 
 /// Is this folder name one of the Claimed Folders, under any of its spellings?
+/// The name the in-game Modpack Maker gives the pack it builds.
+const MODPACK_MAKER_PACK: &str = "MP_MODSPACK";
+
+/// How deep a pack's game core DLL is looked for: at its top, or inside the mod folder that
+/// brought it (`Mods/(1) Community Patch`).
+const PACK_DLL_DEPTH: usize = 3;
+
+/// The packs in the game's DLC folder that are not the installer's and bring a game core DLL:
+/// a modpack built by something else - the Modpack Maker's `MP_MODSPACK`, another project's -
+/// by folder name, sorted.
+///
+/// The game loads such a pack at every start, under whatever is installed here. Vox Populi
+/// through the Mods menu on top of a pack that already holds it loads its data twice - every
+/// civilization's unique building listed twice, every adjusted number adjusted twice - and a
+/// second pack beside the installer's does the same. They are not Claimed, so never removed:
+/// the page says they are there (owner, 2026-11-30, after a pack of another project's made
+/// Rome show two of one building).
+pub fn other_packs(folders: &GameFolders) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(&folders.dlc) else {
+        return Vec::new();
+    };
+    let mut packs: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| !is_claimed_name(name))
+        .filter(|name| {
+            name.eq_ignore_ascii_case(MODPACK_MAKER_PACK)
+                || holds_a_game_dll(&folders.dlc.join(name), PACK_DLL_DEPTH)
+        })
+        .collect();
+    packs.sort_unstable();
+    packs
+}
+
+fn holds_a_game_dll(folder: &Path, depth: usize) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            depth > 1 && holds_a_game_dll(&path, depth - 1)
+        } else {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case(BUILT_DLL_FILE_NAME))
+        }
+    })
+}
+
 fn is_claimed_name(name: &str) -> bool {
     ClaimedFolder::ALL.iter().any(|folder| {
         folder

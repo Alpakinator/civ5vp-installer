@@ -2241,6 +2241,26 @@ fn a_pack_does_not_take_a_folder_mate_the_player_left_out() {
     assert!(is_ticked(&mut harness, "Second Mod"));
 }
 
+/// A modpack in the game's DLC folder that the installer did not build loads under whatever
+/// is installed: the card says it is there, by name. It is not the installer's to remove.
+#[test]
+fn another_modpack_in_the_dlc_folder_is_said_on_the_card() {
+    let game = TempGame::new();
+    let pack = game.game_folder().join("Assets/DLC/Vox Velox");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("CvGameCore_Expansion2.dll"), "another project's").unwrap();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(
+        &mut harness,
+        "Another modpack is in the game's DLC folder: \"Vox Velox\".",
+    );
+    assert!(harness.query_by_label("Show the DLC folder").is_some());
+    assert!(pack.join("CvGameCore_Expansion2.dll").exists());
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("other_pack", &options);
+}
+
 /// Play starts the game once. From the click the button is off, though the game takes its
 /// seconds to show as running: Steam takes a second start in that time as a second copy and
 /// says the game is already running. It comes back when the game has run and closed.

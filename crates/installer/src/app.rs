@@ -306,6 +306,9 @@ pub struct InstallerApp {
     /// The player's own MODS-folder mods as the Core read them. Re-read on a timer - that
     /// means reading every modinfo and walking every mod, not a per-frame job.
     extra_mods_scan: civ5vp_core::ExtraModScan,
+    /// Packs in the game's DLC folder that are not the installer's and bring a game DLL: the
+    /// game loads them under whatever is installed here, and the card says so.
+    other_packs: Vec<String>,
     /// The ones a Modpack could bake in and the ones it cannot, as the Core rules for the
     /// current selection, and which of the first are ticked. Asked again whenever the list is
     /// drawn: which mods can be baked in depends on the Flavor and on the other ticks, and
@@ -627,6 +630,7 @@ impl InstallerApp {
             install_mode,
             patch64,
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
+            other_packs: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked,
             extra_mods_stated: false,
@@ -724,6 +728,7 @@ impl InstallerApp {
             install_mode: InstallMode::Mods,
             patch64: Patch64Choice::newest(),
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
+            other_packs: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
@@ -1138,6 +1143,7 @@ impl InstallerApp {
                 );
                 self.patch64_status_line(ui);
             });
+            crate::motion::morph(ui, "other-packs", |ui| self.other_packs_notice(ui));
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
             ui.add_space(4.0);
             // Again, after the dropdown: a Flavor picked this frame changes what a pack can
@@ -1398,6 +1404,50 @@ impl InstallerApp {
                     .label(egui::RichText::new(note.as_str()).color(colour))
                     .blocks_rays(ui);
             }
+        });
+    }
+
+    /// A pack in the game's DLC folder that the installer did not build: said on the card,
+    /// with the way to the folder. Never removed - it is not the installer's.
+    fn other_packs_notice(&mut self, ui: &mut egui::Ui) {
+        if self.other_packs.is_empty() || !self.flavor.includes_community_patch() {
+            return;
+        }
+        let Ok(folders) = &self.resolved else {
+            return;
+        };
+        let dlc = folders.dlc.clone();
+        let names = self
+            .other_packs
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (subject, it, that_folder) = if self.other_packs.len() == 1 {
+            ("Another modpack is", "it", "that folder")
+        } else {
+            ("Other modpacks are", "them", "those folders")
+        };
+        ui.add_space(4.0);
+        deco::blocking_rays(ui, |ui| {
+            deco::notice(ui, theme::EMBER, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{subject} in the game's DLC folder: {names}. The game loads {it} at \
+                         every start, under whatever is installed here, and Vox Populi's data \
+                         is then loaded twice: unique buildings doubled, numbers changed twice. \
+                         To play what this installs, close the game and move {that_folder} out \
+                         of the DLC folder."
+                    ))
+                    .color(theme::EMBER),
+                );
+                if deco::button(ui, true, egui::Button::new("Show the DLC folder"))
+                    .tip(dlc.display().to_string())
+                    .clicked()
+                {
+                    crate::reveal::folder(&dlc);
+                }
+            });
         });
     }
 
@@ -2295,6 +2345,10 @@ impl InstallerApp {
 
     /// Re-read the player's own MODS-folder mods, then settle the picks against them.
     fn refresh_extra_mods(&mut self) {
+        self.other_packs = match &self.resolved {
+            Ok(folders) => civ5vp_core::other_packs(folders),
+            Err(_) => Vec::new(),
+        };
         if !self.extra_mods_stated {
             self.extra_mods_scan = match &self.resolved {
                 Ok(folders) => self
