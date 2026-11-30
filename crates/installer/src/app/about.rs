@@ -1,0 +1,257 @@
+//! What the installer says of itself: the notice a player reads once before anything else,
+//! the question asked once before build tools are downloaded, and "About and licences" at
+//! the foot of the page.
+//!
+//! No page a player must agree to (owner, 2026-11-30). A must-accept licence page is how a
+//! commercial program makes a contract; this is free software, whose licence asks nothing
+//! of someone who only runs it, and neither Vox Populi's licence nor the 64-bit patch's
+//! asks an installer to show theirs. What a player is owed is said plainly and shortly, once:
+//! that this is a fan project, what it changes, that it comes without warranty. The one place
+//! a click means something is the build tools: Microsoft's files come under Microsoft's
+//! terms, and downloading them is accepting those on the player's behalf.
+
+use std::sync::OnceLock;
+
+use super::InstallerApp;
+use crate::{deco, theme};
+
+pub const NOTICE_CAPTION: &str = "Before you start";
+pub const NOTICE_OK: &str = "OK";
+pub const ABOUT_CAPTION: &str = "About and licences";
+pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
+pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
+pub const BUILD_TOOLS_DECLINE: &str = "Not now";
+
+/// The first-run notice, a paragraph a line.
+const NOTICE: [&str; 3] = [
+    "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K, and \
+     Vox Populi and the 64-bit patch are their own authors' work.",
+    "It changes your Civilization V: files in the game folder and in its Documents folder, \
+     and on Linux the game's launch options in Steam if you set up Proton. Uninstall and Undo \
+     put them back.",
+    "It is free software under the Apache-2.0 licence and comes as it is, without warranty. \
+     What it installs has licences of its own: see About and licences at the foot of the page.",
+];
+
+/// What is asked before the first download of build tools.
+const BUILD_TOOLS_QUESTION: &str = "This install compiles, and the first compile downloads \
+     build tools: the LLVM compiler, and Microsoft's Windows SDK and Visual C++ headers and \
+     libraries. Microsoft's files come under Microsoft's own licence terms, which downloading \
+     them accepts. They are kept in the installer's own folder and used only to compile.";
+
+/// The libraries' licences (`scripts/third-party-licenses.py`): a first line recording the
+/// Cargo.lock they were written for, then the text shown.
+const LIBRARIES: &str = include_str!("../../../../assets/THIRD-PARTY-LICENSES.txt");
+
+/// How tall the libraries' licences stand on the page; they scroll within it.
+const LIBRARIES_HEIGHT: f32 = 280.0;
+
+/// What the player has been told and asked, and what of this part of the page is open.
+#[derive(Default)]
+pub(super) struct Notices {
+    /// The first-run notice was read (`Settings::notice_read`).
+    pub read: bool,
+    /// The build tools' download was agreed to (`Settings::build_tools_agreed`).
+    pub build_tools_agreed: bool,
+    /// The question about the build tools is on the card, waiting for an answer.
+    pub asking_about_build_tools: bool,
+    about_open: bool,
+    libraries_open: bool,
+}
+
+impl Notices {
+    pub fn remembered(startup: &civ5vp_core::Startup) -> Self {
+        Self {
+            read: startup.notice_read,
+            build_tools_agreed: startup.build_tools_agreed,
+            ..Self::default()
+        }
+    }
+
+    /// Nothing left to say or ask: a preview's, and a test's that is about something else.
+    pub fn settled() -> Self {
+        Self {
+            read: true,
+            build_tools_agreed: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl InstallerApp {
+    /// The first-run notice, until its OK is pressed. Returns whether it was drawn.
+    pub(super) fn first_notice(&mut self, ui: &mut egui::Ui) -> bool {
+        if self.notices.read {
+            return false;
+        }
+        let ok = deco::panel(ui, Some(NOTICE_CAPTION), |ui| {
+            for paragraph in NOTICE {
+                ui.label(paragraph);
+                ui.add_space(4.0);
+            }
+            deco::button(ui, true, egui::Button::new(NOTICE_OK)).clicked()
+        });
+        if ok {
+            self.notices.read = true;
+            self.remember();
+        }
+        true
+    }
+
+    /// Whether an install now would download build tools nobody has agreed to yet: it
+    /// compiles, the tools are not here, and the question was never answered yes.
+    pub(super) fn build_tools_need_agreeing(&self) -> bool {
+        !self.notices.build_tools_agreed
+            && self.first_run_note.is_some()
+            && self.configuration().needs_the_toolchain()
+    }
+
+    /// The question about the build tools, under the main button, once an install was asked
+    /// for that needs them. Yes is remembered and starts the install; no puts it away.
+    pub(super) fn build_tools_question(&mut self, ui: &mut egui::Ui) {
+        if !self.notices.asking_about_build_tools {
+            return;
+        }
+        if !self.build_tools_need_agreeing() || self.busy() {
+            // The choices changed under it, or the tools arrived another way.
+            self.notices.asking_about_build_tools = false;
+            return;
+        }
+        ui.add_space(4.0);
+        deco::centered_note(
+            ui,
+            egui::RichText::new(BUILD_TOOLS_QUESTION).color(theme::GOLD_BRIGHT),
+        );
+        ui.add_space(4.0);
+        let mut answer = None;
+        deco::centered_row(ui, "build-tools-question", |ui| {
+            if deco::button(ui, true, egui::Button::new(BUILD_TOOLS_AGREE)).clicked() {
+                answer = Some(true);
+            }
+            if deco::button(ui, true, egui::Button::new(BUILD_TOOLS_DECLINE)).clicked() {
+                answer = Some(false);
+            }
+        });
+        match answer {
+            Some(true) => {
+                self.notices.build_tools_agreed = true;
+                self.notices.asking_about_build_tools = false;
+                self.remember();
+                self.start_install();
+            }
+            Some(false) => self.notices.asking_about_build_tools = false,
+            None => {}
+        }
+    }
+
+    /// "About and licences", the last fold of the page.
+    pub(super) fn about_section(&mut self, ui: &mut egui::Ui) {
+        let mut open = self.notices.about_open;
+        let mut libraries_open = self.notices.libraries_open;
+        deco::fold(ui, ABOUT_CAPTION, &mut open, |ui| {
+            let small = |text: &str| egui::RichText::new(text).small();
+            ui.label(format!(
+                "Civilization 5 VP Installer v{}",
+                crate::update::CURRENT_VERSION
+            ));
+            ui.label(small(
+                "Free software under the Apache-2.0 licence, provided as it is, without \
+                 warranty of any kind. A fan project: not made or endorsed by Firaxis Games or \
+                 2K, whose game Sid Meier's Civilization V is. The game's art on this page is \
+                 read from your own copy of the game; none of it comes with the installer.",
+            ));
+            ui.hyperlink_to(
+                small("Source code and releases on GitHub"),
+                crate::update::RELEASES_PAGE_URL,
+            );
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("What it installs").color(theme::GOLD_BRIGHT));
+            for line in [
+                "Vox Populi and the Community Patch - GPL-3.0, by the Community Patch Project's \
+                 authors. Downloaded from their repository when you install.",
+                "The 64-bit patch (VP64) - GPL-3.0-or-later, by its author. Downloaded from its \
+                 repository when you install it.",
+                "LuaJIT, if you tick it - MIT, by Mike Pall. Downloaded and compiled here.",
+                "Build tools, only for an install that compiles - LLVM under Apache-2.0 with \
+                 LLVM exceptions, and Microsoft's SDK files under Microsoft's terms, asked \
+                 about before the first download.",
+            ] {
+                ui.label(small(line));
+            }
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("What comes with it").color(theme::GOLD_BRIGHT));
+            for line in [
+                "The page's typeface, Populi, after Jost - SIL Open Font License 1.1.",
+                "msimg32.dll for Proton, with its source - part of the installer, Apache-2.0.",
+                "The Rust libraries it is built from - each under its own licence, below.",
+            ] {
+                ui.label(small(line));
+            }
+            ui.add_space(6.0);
+            deco::fold(ui, LIBRARIES_CAPTION, &mut libraries_open, libraries);
+        });
+        self.notices.about_open = open;
+        self.notices.libraries_open = libraries_open;
+    }
+}
+
+/// The libraries' licences, line by line, without the generator's first line.
+fn library_lines() -> &'static [&'static str] {
+    static LINES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    LINES.get_or_init(|| LIBRARIES.lines().skip(2).collect())
+}
+
+/// The libraries' licences in a box that scrolls: 16,000 lines, of which only those in view
+/// are laid out.
+fn libraries(ui: &mut egui::Ui) {
+    let lines = library_lines();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let row = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    egui::ScrollArea::both()
+        .max_height(LIBRARIES_HEIGHT)
+        .auto_shrink([false, false])
+        .show_rows(ui, row, lines.len(), |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for line in &lines[range] {
+                let text = if line.is_empty() { " " } else { line };
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text).small())
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The checksum `scripts/third-party-licenses.py` records: FNV-1a, 64 bits.
+    fn checksum(data: &[u8]) -> String {
+        let mut value: u64 = 0xCBF2_9CE4_8422_2325;
+        for byte in data {
+            value = (value ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01B3);
+        }
+        format!("{value:016x}")
+    }
+
+    /// The libraries' licences were written for this Cargo.lock: a library added, dropped or
+    /// updated since means the file must be written again.
+    #[test]
+    fn the_libraries_licences_are_for_this_cargo_lock() {
+        let lock = include_str!("../../../../Cargo.lock").replace("\r\n", "\n");
+        assert_eq!(
+            LIBRARIES.lines().next(),
+            Some(format!("Cargo.lock {}", checksum(lock.as_bytes())).as_str()),
+            "run python3 scripts/third-party-licenses.py"
+        );
+    }
+
+    /// Every library the page names has its licence said.
+    #[test]
+    fn the_libraries_are_listed_with_their_licences() {
+        let lines = library_lines();
+        assert!(lines.iter().any(|line| line.starts_with("egui ") && line.contains("MIT")));
+        assert!(lines.len() > 1000);
+    }
+}

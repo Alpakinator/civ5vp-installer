@@ -46,6 +46,12 @@ pub fn install_windows_game(library: &Path) -> PathBuf {
         "not really an executable",
     );
     directory(root.join("Assets/DLC/Expansion2"));
+    // The game core DLL every real install keeps there. A check that took any DLC folder
+    // holding this file for a modpack named the game's own folder (2026-11-30).
+    file(
+        root.join("Assets/DLC/Expansion2/CvGameCore_Expansion2.dll"),
+        "not really the game core",
+    );
     // Not a marker, but every real install has more DLC than BNW - present so a test that
     // asserts on the DLC Folder is looking at something realistic.
     directory(root.join("Assets/DLC/Expansion"));

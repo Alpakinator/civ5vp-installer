@@ -6,6 +6,17 @@ publishes binaries for.
 
 ## Unreleased
 
+### Added
+
+- **About and licences**, at the foot of the page: the installer's licence, what it installs
+  and under which licence, and the licences of the libraries it is built from. A first run
+  opens with three sentences on what the installer is and what it changes. There is no
+  agreement to accept; the one question asked is before the first download of build tools,
+  since Microsoft's come under Microsoft's terms.
+- The main button is a medallion with this release's wonder on its face - the Pyramids - read
+  from your own copy of the game, so a face with the painting on it also shows the game folder
+  was found. Its two frames turn into line when Play starts the game.
+
 ### Fixed
 
 - The LuaJIT engine is rebuilt once after each installer update instead of reused, so an

@@ -1034,6 +1034,8 @@ pub fn other_packs(folders: &GameFolders) -> Vec<String> {
         .filter(|entry| entry.path().is_dir())
         .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
         .filter(|name| !is_claimed_name(name))
+        // Brave New World's own folder is where the game keeps the DLL every pack replaces.
+        .filter(|name| !name.eq_ignore_ascii_case(GAMES_OWN_DLL_FOLDER))
         .filter(|name| {
             name.eq_ignore_ascii_case(MODPACK_MAKER_PACK)
                 || holds_a_game_dll(&folders.dlc.join(name), PACK_DLL_DEPTH)
@@ -1042,6 +1044,10 @@ pub fn other_packs(folders: &GameFolders) -> Vec<String> {
     packs.sort_unstable();
     packs
 }
+
+/// The game's own DLC folder that holds its game core DLL: Brave New World's. Not a pack
+/// (2026-11-30: it was named as one on every real game, which the test's game did not have).
+const GAMES_OWN_DLL_FOLDER: &str = "Expansion2";
 
 fn holds_a_game_dll(folder: &Path, depth: usize) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {

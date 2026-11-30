@@ -76,8 +76,14 @@ One self-contained binary per OS, built by CI on every version tag
 ## License
 
 [Apache-2.0](LICENSE). Provided as is, without warranty of any kind - see the license for
-the full disclaimer. The installer only ever writes to the mod folders it manages and the
-game's cache; **Uninstall** restores an unmodded game.
+the full disclaimer. A fan project: not made or endorsed by Firaxis Games or 2K. Vox Populi and
+the 64-bit patch are their own authors' work under the GPL, downloaded when you install them.
+
+The installer writes to the mod folders it manages and the game's cache, and - only when you
+choose them - a few files in the game folder (the 64-bit patch, the LuaJIT engine, the intro)
+and, on Linux, the game's Steam launch options. **Uninstall** and **Undo** put them back. The
+page's **About and licences** lists every licence, those of the libraries the installer is
+built from included ([`assets/THIRD-PARTY-LICENSES.txt`](assets/THIRD-PARTY-LICENSES.txt)).
 
 ## Privacy
 

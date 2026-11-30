@@ -236,6 +236,12 @@ pub struct Settings {
     /// `None` until the player has had any, which is different from having unticked them all:
     /// only then does the installer start from what the game itself has ticked.
     pub launch_picks: Option<Vec<String>>,
+    /// The player has read the first-run notice - what the installer is and what it changes -
+    /// and pressed OK. It is shown until then.
+    pub notice_read: bool,
+    /// The player has agreed to the build tools' download (Microsoft's files come under
+    /// Microsoft's terms). Asked once, before the first install that compiles.
+    pub build_tools_agreed: bool,
 }
 
 impl Settings {
@@ -255,6 +261,13 @@ impl Settings {
         if let Some(picks) = &self.launch_picks {
             // Mod IDs are GUIDs: no `|`, no line break.
             write_line(&mut text, "launch-picks", &picks.join("|"));
+        }
+        // Written only once true: a file from before these lines reads as not yet.
+        if self.notice_read {
+            write_line(&mut text, "notice-read", on_off(true));
+        }
+        if self.build_tools_agreed {
+            write_line(&mut text, "build-tools-agreed", on_off(true));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -335,6 +348,8 @@ impl Settings {
                     .filter(|id| !id.is_empty())
                     .collect()
             }),
+            notice_read: values.get("notice-read") == Some("on"),
+            build_tools_agreed: values.get("build-tools-agreed") == Some("on"),
         }
     }
 }
@@ -372,6 +387,10 @@ pub struct Startup {
     pub dev_checkout: Option<PathBuf>,
     /// The remembered Launch Picks - see [`Settings::launch_picks`].
     pub launch_picks: Option<Vec<String>>,
+    /// See [`Settings::notice_read`].
+    pub notice_read: bool,
+    /// See [`Settings::build_tools_agreed`].
+    pub build_tools_agreed: bool,
 }
 
 impl Startup {
@@ -405,6 +424,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
 
     let dev_checkout = settings.dev_checkout.clone();
     let launch_picks = settings.launch_picks.clone();
+    let (notice_read, build_tools_agreed) = (settings.notice_read, settings.build_tools_agreed);
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -423,6 +443,8 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     log,
                     dev_checkout: dev_checkout.clone(),
                     launch_picks: launch_picks.clone(),
+                    notice_read,
+                    build_tools_agreed,
                 };
             }
             Err(rejected) => {
@@ -444,6 +466,8 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             log,
             dev_checkout: dev_checkout.clone(),
             launch_picks: launch_picks.clone(),
+            notice_read,
+            build_tools_agreed,
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -456,6 +480,8 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             log,
             dev_checkout: dev_checkout.clone(),
             launch_picks: launch_picks.clone(),
+            notice_read,
+            build_tools_agreed,
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -471,6 +497,8 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             log,
             dev_checkout: dev_checkout.clone(),
             launch_picks: launch_picks.clone(),
+            notice_read,
+            build_tools_agreed,
         },
     }
 }
@@ -693,6 +721,8 @@ const KNOWN_KEYS: &[&str] = &[
     "patch64",
     "extra-mods",
     "launch-picks",
+    "notice-read",
+    "build-tools-agreed",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be

@@ -2535,6 +2535,10 @@ fn another_pack_in_the_dlc_folder_is_named() {
     );
     game.plant("DLC/UI_bc1/EUI.Civ5Pkg", "the installer's own");
     game.plant("DLC/Some Map Pack/Maps/Earth.Civ5Map", "no DLL: a map pack");
+    // The game's own: Brave New World keeps the game core DLL in its folder, and Gods &
+    // Kings its older one.
+    game.plant("DLC/Expansion2/CvGameCore_Expansion2.dll", "the game's own");
+    game.plant("DLC/Expansion/CvGameCore_Expansion1.dll", "the game's own");
 
     assert_eq!(
         civ5vp_core::other_packs(&game.folders()),

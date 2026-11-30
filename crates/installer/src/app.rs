@@ -24,6 +24,7 @@ use crate::browse::{Browsing, FileSystemChoice};
 use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
+mod about;
 mod mod_tip;
 mod patch64;
 mod proton;
@@ -373,6 +374,8 @@ pub struct InstallerApp {
     launch_stated: bool,
     /// The Launch Picks, by mod ID. `None` until the player has had any.
     launch_picks: Option<Vec<String>>,
+    /// The first-run notice, the build tools' question, and "About and licences".
+    notices: about::Notices,
     /// Whether the game was running when last looked, and when that was.
     game_running: bool,
     /// When Play last started the game, until the game is seen running: from the click, not
@@ -658,6 +661,7 @@ impl InstallerApp {
             launch_listed: None,
             launch_stated: false,
             launch_picks,
+            notices: about::Notices::remembered(&startup),
             game_running: false,
             launch_started: None,
             game_checked: None,
@@ -767,6 +771,8 @@ impl InstallerApp {
                     .map(|id| (*id).to_owned())
                     .collect(),
             ),
+            // A picture is of the page, not of its first run.
+            notices: about::Notices::settled(),
             // A picture never looks at the machine's processes.
             game_running: false,
             launch_started: None,
@@ -1042,6 +1048,10 @@ impl InstallerApp {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(width);
+                    // Once, before anything: what this is and what it changes.
+                    if self.first_notice(ui) {
+                        ui.add_space(6.0);
+                    }
                     // Folders the installer could not find come first: nothing else works
                     // without them.
                     if self.resolved.is_err() {
@@ -1059,6 +1069,8 @@ impl InstallerApp {
                         ui.add_space(6.0);
                     }
                     self.developer_section(ui);
+                    ui.add_space(6.0);
+                    self.about_section(ui);
                     if !self.activity.is_empty() {
                         self.activity_panel(ui);
                     }
@@ -1458,6 +1470,7 @@ impl InstallerApp {
 
     /// What the last run said, under the button.
     fn status_area(&mut self, ui: &mut egui::Ui) {
+        self.build_tools_question(ui);
         // The Core's up-front cost warning: the 1.1 GB first-run bootstrap must be known
         // before the click, and the sentence disappears once it is untrue.
         if self.configuration().needs_the_toolchain()
@@ -2425,6 +2438,8 @@ impl InstallerApp {
                 path => Some(PathBuf::from(path)),
             },
             launch_picks: self.launch_picks.clone(),
+            notice_read: self.notices.read,
+            build_tools_agreed: self.notices.build_tools_agreed,
         };
         if let Err(problem) = self.store.save(&settings) {
             // Not being able to remember is not worth interrupting anything over: it goes in
@@ -2437,6 +2452,13 @@ impl InstallerApp {
     /// this; everything else never pings anything.
     pub fn with_update_check(mut self, receiver: Receiver<String>) -> Self {
         self.update_check = Some(receiver);
+        self
+    }
+
+    /// Start with the first-run notice read and the build tools agreed to: for a test that
+    /// is about something else.
+    pub fn with_notices_settled(mut self) -> Self {
+        self.notices = about::Notices::settled();
         self
     }
 
@@ -3068,6 +3090,11 @@ impl InstallerApp {
     fn start_install(&mut self) {
         self.look_for_the_game();
         if self.game_in_the_way() {
+            return;
+        }
+        // Build tools nobody agreed to yet are asked about first; yes comes back here.
+        if self.build_tools_need_agreeing() {
+            self.notices.asking_about_build_tools = true;
             return;
         }
         // The folders are judged before anything is fetched, built, or written, and the

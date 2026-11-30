@@ -110,6 +110,27 @@ fn a_first_run_has_nothing_remembered() {
     assert_eq!(settings, Settings::default());
 }
 
+/// What the player has read and agreed to is remembered, and a settings file from before
+/// those lines existed reads as neither.
+#[test]
+fn what_was_read_and_agreed_is_remembered() {
+    let temp = temp();
+    let store = store(&temp);
+    store
+        .save(&Settings {
+            notice_read: true,
+            build_tools_agreed: true,
+            ..Settings::default()
+        })
+        .expect("the store takes settings");
+    let settings = store.load().expect("what was saved reads back");
+    assert!(settings.notice_read && settings.build_tools_agreed);
+
+    store.save(&Settings::default()).expect("the store takes settings");
+    let settings = store.load().expect("what was saved reads back");
+    assert!(!settings.notice_read && !settings.build_tools_agreed);
+}
+
 /// Every field of the remembered state survives the round trip, for every shape an Install
 /// Configuration can take.
 #[test]
@@ -261,6 +282,7 @@ fn the_remembered_state_survives_the_round_trip() {
             configuration: Some(configuration),
             dev_checkout: None,
             launch_picks: None,
+            ..Settings::default()
         };
         store.save(&settings).expect("the store is writable");
         assert_eq!(store.load().expect("just written"), settings);
@@ -342,6 +364,7 @@ fn remembered_folders_pre_fill_the_next_launch() {
             configuration: Some(configuration.clone()),
             dev_checkout: None,
             launch_picks: None,
+            ..Settings::default()
         })
         .unwrap();
 
@@ -397,6 +420,7 @@ fn remembered_folders_that_are_gone_give_way_to_detection() {
             configuration: None,
             dev_checkout: None,
             launch_picks: None,
+            ..Settings::default()
         })
         .unwrap();
 
@@ -499,6 +523,7 @@ fn a_configuration_with_no_installation_source_still_remembers_its_flavor() {
             }),
             dev_checkout: None,
             launch_picks: None,
+            ..Settings::default()
         })
         .unwrap();
 
@@ -540,6 +565,7 @@ fn a_remembered_upstream_version_survives_a_round_trip() {
             }),
             dev_checkout: None,
             launch_picks: None,
+            ..Settings::default()
         })
         .unwrap();
 
@@ -577,6 +603,7 @@ fn the_dev_checkout_outlives_a_switch_back_to_github() {
             }),
             dev_checkout: Some(PathBuf::from("/home/player/src/Community-Patch-DLL")),
             launch_picks: None,
+            ..Settings::default()
         })
         .unwrap();
 
@@ -685,6 +712,7 @@ fn the_launch_picks_are_remembered_and_none_is_a_choice() {
                 configuration: None,
                 dev_checkout: None,
                 launch_picks: picks,
+                ..Settings::default()
             })
             .unwrap();
         store.load().unwrap().launch_picks

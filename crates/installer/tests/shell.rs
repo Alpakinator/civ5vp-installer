@@ -128,7 +128,14 @@ impl TempGame {
         SearchLocations::default()
     }
 
+    /// The app as a player who has read the first-run notice and agreed to the build tools
+    /// finds it: what nearly every test is about.
     fn launch(&self, locations: &SearchLocations) -> InstallerApp {
+        self.first_launch(locations).with_notices_settled()
+    }
+
+    /// The app as it starts on what is in the App Data Store, the notice unread on a new one.
+    fn first_launch(&self, locations: &SearchLocations) -> InstallerApp {
         InstallerApp::launch(self.core(), self.store(), locations)
     }
 
@@ -2259,6 +2266,130 @@ fn another_modpack_in_the_dlc_folder_is_said_on_the_card() {
     harness.run();
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
     harness.snapshot_options("other_pack", &options);
+}
+
+/// A new player reads once what the installer is and what it changes: the notice heads the
+/// page until its OK, takes nothing else off the page, and is not shown again.
+#[test]
+fn the_first_run_notice_is_read_once() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.first_launch(&game.locations()));
+    assert!(harness.query_by_label("Before you start").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("not made or endorsed by Firaxis Games or 2K")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("without warranty").is_some());
+    // The page is all there under it.
+    assert!(harness.query_by_label("Mods to install").is_some());
+    assert!(harness.query_by_label("About and licences").is_some());
+
+    harness.get_by_label("OK").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Before you start").is_none());
+    assert!(game.store().load().is_ok_and(|settings| settings.notice_read));
+
+    let mut again = harness_over(game.first_launch(&game.locations()));
+    again.step();
+    assert!(again.query_by_label("Before you start").is_none());
+}
+
+/// An install that compiles downloads build tools, Microsoft's among them under Microsoft's
+/// terms: it is asked about once, before anything is fetched. No leaves everything as it
+/// was; yes is remembered and starts the install.
+#[test]
+fn build_tools_are_asked_about_before_their_first_download() {
+    let game = TempGame::new();
+    // The notice read, the tools never agreed to.
+    game.store()
+        .save(&civ5vp_core::Settings {
+            notice_read: true,
+            ..Default::default()
+        })
+        .expect("the store takes settings");
+    let mut harness = harness_over(game.first_launch(&game.locations()));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+
+    click_install(&mut harness);
+    harness.step();
+    harness.step();
+    assert!(
+        harness
+            .query_by_label_contains("Microsoft's own licence terms")
+            .is_some()
+    );
+    assert!(!game.mods_folder().join("(1) Community Patch").exists());
+
+    harness.get_by_label("Not now").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Not now").is_none());
+    assert!(!game.mods_folder().join("(1) Community Patch").exists());
+    assert!(game.store().load().is_ok_and(|settings| !settings.build_tools_agreed));
+
+    click_install(&mut harness);
+    harness.step();
+    harness.step();
+    harness
+        .get_by_label("Download the tools and install")
+        .click_accesskit();
+    harness.step();
+    wait_for_the_install_to_finish(&mut harness);
+    assert!(game.mods_folder().join("(1) Community Patch").exists());
+    assert!(game.store().load().is_ok_and(|settings| settings.build_tools_agreed));
+    assert!(harness.query_by_label("Not now").is_none());
+}
+
+/// An install that compiles nothing asks nothing: a player taking the release as it comes
+/// never meets the question.
+#[test]
+fn an_install_that_downloads_no_build_tools_asks_nothing() {
+    let game = TempGame::new();
+    game.store()
+        .save(&civ5vp_core::Settings {
+            notice_read: true,
+            ..Default::default()
+        })
+        .expect("the store takes settings");
+    let mut harness = harness_over(game.first_launch(&game.locations()));
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    harness.step();
+    assert!(
+        harness
+            .query_by_label_contains("Microsoft's own licence terms")
+            .is_none()
+    );
+}
+
+/// "About and licences" at the foot of the page: the version, the installer's licence, what
+/// it installs and under what, and the licences of the libraries it is built from.
+#[test]
+fn about_says_the_licences() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.get_by_label("About and licences").click_accesskit();
+    settle(&mut harness);
+    assert!(
+        harness
+            .query_by_label_contains(concat!("Civilization 5 VP Installer v", env!("CARGO_PKG_VERSION")))
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("under the Apache-2.0 licence").is_some());
+    assert!(harness.query_by_label_contains("GPL-3.0-or-later").is_some());
+    assert!(harness.query_by_label_contains("SIL Open Font License").is_some());
+
+    harness
+        .get_by_label("The libraries' licences")
+        .click_accesskit();
+    settle(&mut harness);
+    assert!(
+        harness
+            .query_by_label_contains("THE LIBRARIES THE INSTALLER IS BUILT FROM")
+            .is_some()
+    );
 }
 
 /// The main button is round, and round to the pointer: a click in a corner of the square it
