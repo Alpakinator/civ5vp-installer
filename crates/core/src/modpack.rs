@@ -113,8 +113,10 @@ fn brought_ui_files() -> Vec<&'static str> {
 }
 
 /// The kinds of file that can shadow a file of the same bare name in another mod. The game's
-/// VFS finds these by name; art is not worth a player's attention.
-const SHADOWING_EXTENSIONS: [&str; 3] = ["lua", "xml", "sql"];
+/// VFS finds these by name; art is not worth a player's attention. Not a database update - a
+/// `.sql`, or an `.xml` of `<GameData>`: each mod's run, whatever they are called, and where
+/// two change the same value the merge says so value by value.
+const SHADOWING_EXTENSIONS: [&str; 2] = ["lua", "xml"];
 
 /// A mod's files that can shadow another's: lowercase bare name to the name as spelled.
 type ShadowingFiles = BTreeMap<String, String>;
@@ -142,7 +144,7 @@ fn add_shadowing_files(dir: &Path, files: &mut ShadowingFiles) {
         }
         if entry.is_dir() {
             add_shadowing_files(&entry, files);
-        } else if can_shadow(name) {
+        } else if can_shadow(name) && !holds_gamedata(&entry) {
             files
                 .entry(name.to_ascii_lowercase())
                 .or_insert_with(|| name.to_owned());
@@ -214,6 +216,9 @@ struct ScannedMod {
     name: String,
     /// What the cross-mod rules need of it, or the per-mod reason it cannot be baked in.
     facts: Result<ModFacts, String>,
+    /// Its files that can shadow another mod's - also of a mod no pack can carry, which the
+    /// Mods menu still loads.
+    files: ShadowingFiles,
 }
 
 impl ExtraModScan {
@@ -236,7 +241,15 @@ impl ExtraModScan {
                 Err(Unbakeable::Refused(reason)) => Err(reason),
                 Err(Unbakeable::NotOffered(_)) => continue,
             };
-            mods.push(ScannedMod { name, facts });
+            let files = match &facts {
+                Ok(facts) => facts.files.clone(),
+                Err(_) => {
+                    let mut files = ShadowingFiles::new();
+                    add_shadowing_files(&path, &mut files);
+                    files
+                }
+            };
+            mods.push(ScannedMod { name, facts, files });
         }
         mods.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         Self {
@@ -270,7 +283,8 @@ impl ExtraModScan {
                 let mut files = ShadowingFiles::new();
                 if entry.is_dir() {
                     add_shadowing_files(&entry, &mut files);
-                } else if can_shadow(name) && !tree::is_excluded(name) {
+                } else if can_shadow(name) && !tree::is_excluded(name) && !holds_gamedata(&entry)
+                {
                     files.insert(name.to_ascii_lowercase(), name.to_owned());
                 }
                 by_top_level.push((name.to_owned(), files));
@@ -350,6 +364,32 @@ impl ExtraModScan {
             offer.notes.extend(overlap.notes());
         }
         offer
+    }
+
+    /// For mods ticked in the Mods menu rather than baked into a pack: the same notes on files
+    /// of the same name, between the `ticked` MODS folders and what `configuration` installs.
+    /// Which copy the game uses is its own choice there, by an order it does not show, so
+    /// the notes say only that one is.
+    pub fn mods_menu_notes(
+        &self,
+        configuration: &InstallConfiguration,
+        ticked: &[String],
+    ) -> Vec<ModNote> {
+        let managed = self.managed_carriers(configuration);
+        let kept: Vec<Carrier> = self
+            .mods
+            .iter()
+            .filter(|scanned| ticked.contains(&scanned.name))
+            .map(|scanned| Carrier {
+                name: &scanned.name,
+                managed: false,
+                parts: vec![&scanned.files],
+            })
+            .collect();
+        overlaps(&managed, &kept)
+            .iter()
+            .flat_map(Overlap::menu_notes)
+            .collect()
     }
 }
 
@@ -679,6 +719,27 @@ impl Overlap<'_> {
         notes
     }
 
+    /// As [`Self::notes`], for the Mods menu, whose order is the game's: one copy is used,
+    /// and which is not known.
+    fn menu_notes(&self) -> Vec<ModNote> {
+        let files = named_list(&self.files, 3);
+        let one = if self.files.len() == 1 {
+            "only one copy is used"
+        } else {
+            "only one copy of each is used"
+        };
+        let note = |this: &Carrier, other: &Carrier| ModNote {
+            name: this.name.to_owned(),
+            note: format!("shares {files} with {}: {one}", other.name),
+        };
+        let mut notes = Vec::new();
+        if !self.earlier.managed {
+            notes.push(note(self.earlier, self.later));
+        }
+        notes.push(note(self.later, self.earlier));
+        notes
+    }
+
     /// The whole of it, for the log.
     fn log_line(&self) -> String {
         format!(
@@ -694,6 +755,42 @@ impl Overlap<'_> {
             },
         )
     }
+}
+
+/// One line for each two mods that change the same values: how many, a few of them, and whose
+/// the game gets - where that is known: in a pack, whose order is the installer's, and not in
+/// the Mods menu, whose order is the game's. Never a reason to stop - a mod may mean to change
+/// what another did - but the player should know.
+fn overwritten_lines(overwritten: &[crate::OverwrittenValue], order_known: bool) -> Vec<String> {
+    let mut pairs: Vec<((&str, &str), Vec<String>)> = Vec::new();
+    for value in overwritten {
+        let pair = (value.earlier.as_str(), value.later.as_str());
+        let described = format!("{} of {} ({})", value.column, value.row, value.table);
+        match pairs.iter_mut().find(|(known, _)| *known == pair) {
+            Some((_, values)) => values.push(described),
+            None => pairs.push((pair, vec![described])),
+        }
+    }
+    pairs
+        .into_iter()
+        .map(|((earlier, later), values)| {
+            let names: Vec<&str> = values.iter().map(String::as_str).collect();
+            let (count, theirs) = if values.len() == 1 {
+                ("the same value".to_owned(), "value")
+            } else {
+                (format!("{} of the same values", values.len()), "values")
+            };
+            let outcome = if order_known {
+                format!("the game gets {later}'s {theirs}")
+            } else {
+                format!("the game gets only one mod's {theirs}")
+            };
+            format!(
+                "{earlier} and {later} both change {count}: {outcome} - {}.",
+                named_list(&names, 3)
+            )
+        })
+        .collect()
 }
 
 /// `A, B and C`, or `A, B and 3 more` past `limit` names.
@@ -1093,6 +1190,8 @@ pub(crate) struct AssembledModpack {
     pub(crate) map_script_text: Option<String>,
     /// What the Database Validation found that the mods brought.
     pub(crate) validation: Vec<String>,
+    /// Two of the player's mods changing the same values, a sentence for each two.
+    pub(crate) overwritten: Vec<String>,
 }
 
 /// What a Modpack takes from the Installation Source. None of it for a Flavor that takes
@@ -1140,6 +1239,9 @@ pub(crate) fn assemble(
     // The mods, exactly as a Mods-mode Deployment would have deployed them.
     let mods_dir = stage.join("Mods");
     let mut staged_mods = Vec::new();
+    // Whose each staged mod root is: `None` for the installed mods, the pick's name for the
+    // player's - what the merge tells two mods' value changes apart by.
+    let mut staged_owners: Vec<Option<String>> = Vec::new();
     let (resolved, modinfos) = source.as_ref().map_or((&[][..], &[][..]), |source| {
         (&source.resolved.folders[..], source.modinfos)
     });
@@ -1153,6 +1255,7 @@ pub(crate) fn assemble(
         // read from it below: all of them go by the modinfo the game would read.
         crate::completion::write_completed(modinfos, deployment.claimed, &destination)?;
         staged_mods.push(destination);
+        staged_owners.push(None);
     }
 
     // The player's own picks from MODS, staged after the managed set so their
@@ -1250,6 +1353,7 @@ pub(crate) fn assemble(
         for root in roots {
             let inner = root.strip_prefix(&from).unwrap_or(Path::new(""));
             staged_mods.push(destination.join(inner));
+            staged_owners.push(Some(name.clone()));
         }
     }
 
@@ -1281,8 +1385,10 @@ pub(crate) fn assemble(
             .collect(),
         None => Vec::new(),
     };
-    for staged in &staged_mods {
+    let mut owners: Vec<Option<String>> = vec![None; updates.len()];
+    for (staged, owner) in staged_mods.iter().zip(&staged_owners) {
         collect_database_updates(staged, &mut updates, progress)?;
+        owners.resize(updates.len(), owner.clone());
     }
     progress.report(
         Stage::Modpack,
@@ -1299,12 +1405,17 @@ pub(crate) fn assemble(
         text_dump: stage.join("Override").join(TEXT_DUMP_FILE_NAME),
         scratch_dir: work_dir.join("modpack-scratch"),
         text_tags: text_tags_in(&staged_scripts)?,
+        owners,
         stage: Stage::Modpack,
     };
     let merged = assembler
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
     report_validation(Stage::Modpack, &merged.validation, progress);
+    let overwritten = overwritten_lines(&merged.overwritten, true);
+    for line in &overwritten {
+        progress.heads_up(Stage::Modpack, line.clone());
+    }
     let validation = merged.validation;
     let added_texts = merged.added_texts;
 
@@ -1314,6 +1425,7 @@ pub(crate) fn assemble(
         map_scripts,
         map_script_text: (!added_texts.is_empty()).then(|| map_script_text(&added_texts)),
         validation,
+        overwritten,
     })
 }
 
@@ -1328,25 +1440,36 @@ pub(crate) fn assemble(
 ///
 /// Never a reason to stop: the game loads the data all the same. Whatever keeps the check
 /// from running is said, and the Deployment goes on. Returns what it found.
+///
+/// The player's mods ticked for the Mods menu (`extra_mods`, outside a pack) are merged on
+/// top, as the game loads them beside the install: what they break is found too, and values
+/// two of them both change. Returns the findings and those values' sentences.
 pub(crate) fn check_mods_deployment(
     plan: &Plan,
     source: &PackSource<'_>,
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     match check_data(
         plan,
         source.resolved,
         source.modinfos,
+        &plan.configuration.extra_mods,
         work_dir,
         assembler,
         progress,
     ) {
-        Ok(checked) => checked.lines,
+        Ok(checked) => {
+            let overwritten = overwritten_lines(&checked.overwritten, false);
+            for line in &overwritten {
+                progress.heads_up(Stage::Check, line.clone());
+            }
+            (checked.lines, overwritten)
+        }
         Err(skipped) => {
             progress.heads_up(Stage::Check, skipped);
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     }
 }
@@ -1357,22 +1480,26 @@ pub(crate) struct DataChecked {
     pub(crate) lines: Vec<String>,
     /// Every file the merge read, in the order it read them.
     pub(crate) updates: Vec<PathBuf>,
+    /// Values two of the player's mods both change.
+    pub(crate) overwritten: Vec<crate::OverwrittenValue>,
 }
 
-/// Merge what a Mods Deployment of `resolved` puts in MODS onto the game's own data, run the
-/// game's check on it, report the findings, and throw the merge away. `Err` is the sentence
-/// saying why the check did not run.
+/// Merge what a Mods Deployment of `resolved` puts in MODS onto the game's own data - and the
+/// `players` MODS folders after it, the player's mods ticked beside it - run the game's check
+/// on it, report the findings, and throw the merge away. `Err` is the sentence saying why the
+/// check did not run.
 pub(crate) fn check_data(
     plan: &Plan,
     resolved: &crate::plan::Resolved,
     modinfos: &[ManagedModinfo],
+    players: &[String],
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
 ) -> Result<DataChecked, String> {
     let scratch = work_dir.join("data-check");
     let checked = run_data_check(
-        plan, resolved, modinfos, &scratch, work_dir, assembler, progress,
+        plan, resolved, modinfos, players, &scratch, work_dir, assembler, progress,
     );
     // Hundreds of megabytes of working copies, of no use once read. A failure to remove them
     // is no reason to fail the install: the next check replaces them.
@@ -1396,10 +1523,12 @@ pub(crate) fn check_data(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the data check's inputs, each its own")]
 fn run_data_check(
     plan: &Plan,
     resolved: &crate::plan::Resolved,
     modinfos: &[ManagedModinfo],
+    players: &[String],
     scratch: &Path,
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
@@ -1451,6 +1580,36 @@ fn run_data_check(
             progress,
         );
     }
+    // The player's ticked mods, each named for the value check. Every mod in each folder, as
+    // the Mods menu lists every one; a folder since removed is no longer ticked anywhere.
+    let mut owners: Vec<Option<String>> = vec![None; updates.len()];
+    for name in players {
+        if is_claimed_name(name) {
+            continue;
+        }
+        let mut found = Vec::new();
+        find_modinfos(&plan.folders.mods.join(name), &mut found);
+        for modinfo in found {
+            let (Some(root), Ok(text)) = (modinfo.parent(), std::fs::read_to_string(&modinfo))
+            else {
+                continue;
+            };
+            database_updates_of(
+                root,
+                &text,
+                name,
+                &|relative| {
+                    relative
+                        .components()
+                        .all(|part| !tree::is_excluded(&part.as_os_str().to_string_lossy()))
+                },
+                Stage::Check,
+                &mut updates,
+                progress,
+            );
+            owners.resize(updates.len(), Some(name.clone()));
+        }
+    }
     progress.report(
         Stage::Check,
         format!(
@@ -1466,6 +1625,7 @@ fn run_data_check(
         text_dump: scratch.join(TEXT_DUMP_FILE_NAME),
         scratch_dir: scratch.join("databases"),
         text_tags: Vec::new(),
+        owners,
         stage: Stage::Check,
     };
     tree::create_dir_all(scratch)?;
@@ -1475,7 +1635,25 @@ fn run_data_check(
     Ok(DataChecked {
         lines: merged.validation,
         updates,
+        overwritten: merged.overwritten,
     })
+}
+
+/// Every `.modinfo` under `dir`, at any depth, sorted - each one mod, as the Mods menu has it.
+fn find_modinfos(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in sorted_dir(dir).unwrap_or_default() {
+        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if tree::is_excluded(name) {
+            continue;
+        }
+        if entry.is_dir() {
+            find_modinfos(&entry, found);
+        } else if name.to_ascii_lowercase().ends_with(".modinfo") {
+            found.push(entry);
+        }
+    }
 }
 
 /// Say what the Database Validation found, as heads-ups so the log keeps them. Not a
@@ -1923,9 +2101,15 @@ fn empty_gamedata_files_under(dir: &Path, overrides: &Path) -> Result<(), Instal
 /// Mirrors `OverrideGamePlayFiles`: it checks the first 50 lines. Reading a bounded prefix
 /// keeps the scan of the game's thousands of XML files cheap.
 fn holds_gamedata(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
+    use std::io::Read as _;
+    // Fifty lines of a game data file are far inside this; the rest is never read.
+    let mut bytes = Vec::new();
+    let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
+    if file.take(64 * 1024).read_to_end(&mut bytes).is_err() {
+        return false;
+    }
     let prefix_end = bytes
         .iter()
         .enumerate()

@@ -285,9 +285,9 @@ pub struct InstallConfiguration {
     pub install_mode: InstallMode,
     /// Folder names of the player's own MODS-folder mods to bake into the Modpack, applied
     /// after the managed set in this order. Offered by
-    /// [`crate::ExtraModScan::offer`]; meaningful only in Modpack mode and ignored
-    /// otherwise - in a Mods-mode install those mods are already in MODS and the game's
-    /// own Mods menu governs them.
+    /// [`crate::ExtraModScan::offer`]. In a Mods-mode install those mods are already in MODS
+    /// and the game's own Mods menu governs them: there they are the ones ticked, only
+    /// checked with the install (their database updates merged beside it), never written.
     pub extra_mods: Vec<String>,
     /// Whether to replace the game's Lua engine with LuaJIT. Opt-in; see ADR-0006.
     pub luajit: LuaJitEngine,

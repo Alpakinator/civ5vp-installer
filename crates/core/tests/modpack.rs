@@ -1695,17 +1695,21 @@ fn only_files_that_can_shadow_each_other_get_a_note() {
     );
 }
 
-/// A mod overriding a lot of files gets one line, not one per file.
+/// A mod overriding a lot of files gets one line, not one per file. A database update of the
+/// same name - a `.sql`, an `.xml` of `<GameData>` - is no clash: each mod's runs.
 #[test]
 fn a_long_list_of_shared_files_is_cut_short() {
     let game = modpack_game();
-    let files = ["A.lua", "B.xml", "C.sql", "D.lua", "E.lua"];
+    let files = ["A.lua", "B.xml", "C.sql", "D.lua", "E.lua", "F.lua"];
     plant_mod_with_files(&game, "Alpha", &files);
     plant_mod_with_files(&game, "Beta", &files);
+    for folder in ["Alpha", "Beta"] {
+        game.plant(&format!("MODS/{folder}/Units.xml"), "<GameData><Units/></GameData>");
+    }
 
     assert_eq!(
         notes_for(&game, &neither(&["Alpha", "Beta"]))[0],
-        "Alpha: shares A.lua, B.xml, C.sql and 2 more with Beta: Beta's copies win"
+        "Alpha: shares A.lua, B.xml, D.lua and 2 more with Beta: Beta's copies win"
     );
 }
 
@@ -1934,6 +1938,11 @@ fn a_picked_extra_mod_is_baked_in_after_the_managed_set() {
             "MoreBonuses.sql"
         ],
         "the modmod's changes land on top of Vox Populi's"
+    );
+    assert_eq!(
+        jobs[0].owners,
+        [None, None, None, Some("Even More Bonuses".to_owned())],
+        "only the player's mod is named, for telling two of them apart"
     );
     assert!(
         game.game_root()
@@ -2480,5 +2489,59 @@ fn another_pack_in_the_dlc_folder_is_named() {
     assert_eq!(
         civ5vp_core::other_packs(&game.folders()),
         ["MP_MODSPACK", "Vox Velox"]
+    );
+}
+
+/// Two of the player's mods changing the same values is said once for the two, with how many,
+/// a few of them and whose the game gets - and the pack still installs: a mod may mean to
+/// change what another did.
+#[test]
+fn values_two_mods_both_change_are_said_and_the_pack_still_installs() {
+    let game = modpack_game();
+    let value = |row: &str, column: &str| civ5vp_core::OverwrittenValue {
+        earlier: "Alpha".to_owned(),
+        later: "Beta".to_owned(),
+        table: "Units".to_owned(),
+        row: row.to_owned(),
+        column: column.to_owned(),
+    };
+    let overwritten = vec![
+        value("UNIT_SWORDSMAN", "Combat"),
+        value("UNIT_SWORDSMAN", "Cost"),
+        value("UNIT_ARCHER", "Combat"),
+        value("UNIT_PIKEMAN", "Combat"),
+        civ5vp_core::OverwrittenValue {
+            earlier: "Gamma".to_owned(),
+            ..value("UNIT_SCOUT", "Moves")
+        },
+    ];
+    let core = core_over(&game, FixtureModpackAssembler::overwriting(overwritten));
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    let plan = core.plan(&vox_populi_modpack(), &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::to_channel(sender))
+        .expect("two mods changing one value do not stop the Deployment");
+
+    let heads_ups: Vec<String> = receiver
+        .iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    assert!(
+        heads_ups.contains(
+            &"Alpha and Beta both change 4 of the same values: the game gets Beta's values - \
+              Combat of UNIT_SWORDSMAN (Units), Cost of UNIT_SWORDSMAN (Units), Combat of \
+              UNIT_ARCHER (Units) and 1 more."
+                .to_owned()
+        ),
+        "{heads_ups:#?}"
+    );
+    assert!(
+        heads_ups.contains(
+            &"Gamma and Beta both change the same value: the game gets Beta's value - Moves \
+              of UNIT_SCOUT (Units)."
+                .to_owned()
+        ),
+        "{heads_ups:#?}"
     );
 }

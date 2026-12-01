@@ -147,6 +147,8 @@ enum Status {
         summary: String,
         /// What the game's own database check would find that this install brought.
         validation: Vec<String>,
+        /// Two of the player's mods changing the same values, a sentence for each two.
+        overwritten: Vec<String>,
     },
     Failed {
         message: String,
@@ -249,14 +251,15 @@ enum Finished {
     Run {
         summary: String,
         validation: Vec<String>,
+        overwritten: Vec<String>,
         /// The mods it put in the MODS folder, by ID, for the Launch Picks.
         mods_to_tick: Vec<String>,
     },
     /// A Check of the Local Repo.
     Check(civ5vp_core::RepoCheck),
-    /// A mod of the catalogue downloaded, updated or taken back: what to say of it, and
     /// The installer's own release `tag` put in this program's place (ADR-0030).
     InstallerUpdated { tag: String },
+    /// A mod of the catalogue downloaded, updated or taken back: what to say of it, and
     /// whether that is a warning. `replaced`: a version in MODS made way for another, which
     /// a Modpack built before does not hold.
     Mod {
@@ -1078,6 +1081,7 @@ impl InstallerApp {
                 app.status = Status::Installed {
                     summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: Vec::new(),
+                    overwritten: Vec::new(),
                 };
                 app.activity = vec![
                     "Fetching sources: Mod files ready.".to_owned(),
@@ -1093,6 +1097,7 @@ impl InstallerApp {
                 app.status = Status::Installed {
                     summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: vec![PREVIEW_FINDING.to_owned()],
+                    overwritten: Vec::new(),
                 };
                 app.activity = vec![
                     "Preparing the DLL: DLL built.".to_owned(),
@@ -1744,12 +1749,20 @@ impl InstallerApp {
                 // Clear of the rule over the mod list, which the button would stand on.
                 ui.add_space(6.0);
             }
-            Status::Installed { validation, .. } => {
+            Status::Installed {
+                validation,
+                overwritten,
+                ..
+            } => {
                 ui.add_space(4.0);
                 deco::centered_note(ui, egui::RichText::new(line).color(theme::LAUREL));
                 if !validation.is_empty() {
                     ui.add_space(4.0);
                     deco::blocking_rays(ui, |ui| validation_notice(ui, validation));
+                }
+                if !overwritten.is_empty() {
+                    ui.add_space(4.0);
+                    deco::blocking_rays(ui, |ui| overwritten_notice(ui, overwritten));
                 }
             }
             // A developer's report, with the developer's controls (`developer_section`): the
@@ -2051,7 +2064,7 @@ impl InstallerApp {
             }
             if let Some(why) = &why {
                 note_under_mod(ui, why);
-            } else if modpack && ticked {
+            } else if ticked {
                 for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
                     note_under_mod(ui, &note.note);
                 }
@@ -3430,12 +3443,38 @@ impl InstallerApp {
         candidates.dedup();
         self.extra_mods_picked = candidates;
         self.extra_mods = self.extra_mods_scan.offer(&self.configuration());
+        if self.install_mode == InstallMode::Mods {
+            // No pack to carry them: every ticked mod loads through the Mods menu, folder
+            // mates or not, and what they share is said all the same.
+            let ticked = self.mods_menu_ticked();
+            self.extra_mods.notes = self
+                .extra_mods_scan
+                .mods_menu_notes(&self.configuration(), &ticked);
+        }
         self.extra_mods_picked
             .retain(|name| self.extra_mods.offered.contains(name));
     }
 
+    /// The MODS folders of the player's mods ticked for the Mods menu, sorted.
+    fn mods_menu_ticked(&self) -> Vec<String> {
+        let picks: &[String] = self.launch_picks.as_deref().unwrap_or_default();
+        let mut ticked: Vec<String> = picks
+            .iter()
+            .filter_map(|id| self.launch_list.top_folder(id))
+            .map(str::to_owned)
+            .collect();
+        ticked.sort_unstable();
+        ticked.dedup();
+        ticked
+    }
+
     fn remember(&self) {
         let mut configuration = self.configuration();
+        // As mods, the ticks are the launch picks' to remember; these are only what an install
+        // checks beside itself.
+        if configuration.install_mode == InstallMode::Mods {
+            configuration.extra_mods.clear();
+        }
         // "Latest release" before the lookup has said which one that is. There is no Version
         // to write yet, and writing the placeholder would put a nameless release in the
         // settings file for the next launch to restore. Recording the source as unchosen is
@@ -4252,11 +4291,12 @@ impl InstallerApp {
             flavor: self.flavor.clone(),
             forty_three_civs: self.forty_three_civs,
             install_mode: self.install_mode,
-            // Baked in only by a pack: as mods, the player's own are ticked at Play instead.
+            // Baked in only by a pack. As mods, the player's own are ticked at Play instead,
+            // and the install only checks them beside what it puts in.
             extra_mods: if self.install_mode == InstallMode::Modpack {
                 self.extra_mods_picked.clone()
             } else {
-                Vec::new()
+                self.mods_menu_ticked()
             },
             // The checkbox, translated. Untouched it asks for the engine the game shipped
             // with - what a Replaced File costs is the Core's business, but whether one is
@@ -4354,6 +4394,7 @@ impl InstallerApp {
                     summary: headline.to_owned(),
                     mods_to_tick: outcome.mods_to_tick(),
                     validation: outcome.validation,
+                    overwritten: outcome.overwritten,
                 }
             });
             let _ = result_sender.send(finished);
@@ -4463,6 +4504,7 @@ impl InstallerApp {
                 Finished::Run {
                     summary,
                     validation: Vec::new(),
+                    overwritten: Vec::new(),
                     mods_to_tick: Vec::new(),
                 }
             });
@@ -4548,11 +4590,13 @@ impl InstallerApp {
             Ok(Ok(Finished::Run {
                 summary,
                 validation,
+                overwritten,
                 mods_to_tick,
             })) => {
                 self.status = Status::Installed {
                     summary,
                     validation,
+                    overwritten,
                 };
                 if !mods_to_tick.is_empty() {
                     self.tick_deployed_mods(&mods_to_tick);
@@ -5096,6 +5140,28 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
                 ))
                 .small()
                 .color(theme::NEGATIVE),
+            );
+        }
+    });
+}
+
+/// Two of the player's mods changing the same values: not a problem of the install, so gold
+/// rather than red, and every pair, since each is a choice the player may want to make.
+fn overwritten_notice(ui: &mut egui::Ui, overwritten: &[String]) {
+    deco::notice(ui, theme::GOLD, |ui| {
+        ui.label(
+            egui::RichText::new(
+                "Some of your mods change the same things, and each can have only one value \
+                 in the game:",
+            )
+            .color(theme::GOLD_BRIGHT),
+        );
+        ui.add_space(4.0);
+        for line in overwritten {
+            ui.label(
+                egui::RichText::new(line.as_str())
+                    .small()
+                    .color(theme::PARCHMENT),
             );
         }
     });

@@ -8,6 +8,11 @@ publishes binaries for.
 
 ### Added
 
+- Two of your mods changing the same value - the same unit's strength, the same building's
+  cost - is said after the install, with whose value the game gets in a modpack (ADR-0034).
+- Through the Mods menu, ticked mods sharing a file get the same note as in a modpack, and an
+  install checks your ticked mods' data the way the game would (ADR-0034).
+- Uninstall is offered in the error that asks for it.
 - **Remove**, beside each of your mods. On Linux, after a question, its folder goes from the
   MODS folder to the desktop's trash - the trash of the disk the folder is on, where that is
   not the home folder's. On Windows, it shows the folder
@@ -90,6 +95,8 @@ publishes binaries for.
 
 ### Changed
 
+- Same-named database files (`.sql`, `.xml` of game data) are no longer noted as a clash:
+  each mod's runs (ADR-0034).
 - The program is called **Vox Populi Launcher** now (it was Civ 5 VP Installer). An app-menu
   entry or Start-menu shortcut of the old name is renamed at start, and updates, downloads
   and the data folder are unchanged (ADR-0033).

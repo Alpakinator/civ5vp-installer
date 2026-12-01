@@ -433,6 +433,11 @@ pub struct ModpackDatabaseJob {
     /// localization database, everything else to the gameplay database, exactly as the game
     /// routes them.
     pub updates: Vec<PathBuf>,
+    /// Whose each of `updates` is, by position: the player's mod it belongs to, or `None` for
+    /// one nobody needs told apart (the installed mods, the Text folder). Values two named
+    /// mods both change come back in [`MergeReport::overwritten`]. Shorter than `updates`
+    /// leaves the rest unnamed.
+    pub owners: Vec<Option<String>>,
     /// Where the full gameplay dump is written (`Override/CIV5Units.xml` in the stage).
     pub gameplay_dump: PathBuf,
     /// Where the localization dump is written (`Override/CIV5Units_Mongol.xml`).
@@ -468,6 +473,20 @@ pub struct MergeReport {
     /// `Invalid Reference on Buildings.Description - "TXT_KEY_X" does not exist in
     /// Language_en_US`. What the mods broke, not what the game ships broken.
     pub validation: Vec<String>,
+    /// Each value in the gameplay database that one named mod of the job changed and a later,
+    /// different one changed again - the later one's value is what the game gets.
+    pub overwritten: Vec<OverwrittenValue>,
+}
+
+/// A value two mods both change: `later` changed it after `earlier` had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverwrittenValue {
+    pub earlier: String,
+    pub later: String,
+    pub table: String,
+    /// The row as a player would name it: its `Type`, or the types it joins.
+    pub row: String,
+    pub column: String,
 }
 
 /// One mod the game's Mods menu is to show ticked: its ID, lowercase, and the version the

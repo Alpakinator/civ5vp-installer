@@ -70,6 +70,10 @@ pub struct InstallOutcome {
     /// it found nothing or did not run. The progress events carry the same, for the log;
     /// this is for showing it where the result is shown.
     pub validation: Vec<String>,
+    /// Two of the player's mods in a Modpack changing the same values: a sentence for each
+    /// two, saying whose the game gets. Not a problem of the install - a mod may mean to - but
+    /// shown beside the result, since nothing else would tell the player.
+    pub overwritten: Vec<String>,
 }
 
 impl InstallOutcome {
@@ -349,14 +353,23 @@ impl Core {
             .as_ref()
             .map(|pack| pack.validation.clone())
             .unwrap_or_default();
+        let mut overwritten = staged_modpack
+            .as_ref()
+            .map(|pack| pack.overwritten.clone())
+            .unwrap_or_default();
         if !plan.modpack() {
             // A developer's checkout is checked the way the game checks it before it goes in
-            // (ticket 23); a published Version has been loaded by everyone already.
-            if let (Some(from), crate::InstallationSource::LocalRepo { .. }) =
-                (&from_source, &plan.configuration.source)
+            // (ticket 23); a published Version has been loaded by everyone already - but not
+            // beside the player's own mods, so ticked ones are checked with it.
+            let developing = matches!(
+                plan.configuration.source,
+                crate::InstallationSource::LocalRepo { .. }
+            );
+            if let Some(from) = &from_source
+                && (developing || !plan.configuration.extra_mods.is_empty())
             {
                 let resolved = self.resolve_sources(plan, &from.root)?;
-                validation = crate::modpack::check_mods_deployment(
+                (validation, overwritten) = crate::modpack::check_mods_deployment(
                     plan,
                     &crate::modpack::PackSource {
                         resolved: &resolved,
@@ -389,6 +402,7 @@ impl Core {
             progress,
         )?;
         outcome.validation = validation;
+        outcome.overwritten = overwritten;
         crate::deployed::record(
             &self.work_dir,
             &crate::patch64::install::as_installed(&plan.configuration, patch64.as_ref()),
@@ -1025,6 +1039,7 @@ impl Core {
             built_dll,
             engine,
             validation: Vec::new(),
+            overwritten: Vec::new(),
         })
     }
 
@@ -1262,10 +1277,12 @@ impl Core {
         };
         let (source, modinfos) = self.fetch(plan, progress)?;
         let resolved = self.resolve_sources(plan, &source.root)?;
+        // The checkout alone: what a developer is checking is their own data.
         let data = match crate::modpack::check_data(
             plan,
             &resolved,
             &modinfos,
+            &[],
             &self.work_dir,
             self.modpack_assembler.as_ref(),
             progress,

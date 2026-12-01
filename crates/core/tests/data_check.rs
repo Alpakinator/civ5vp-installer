@@ -4,7 +4,8 @@
 //! upstream's Master Shipwright text, tagged with a stray letter for six weeks - first shows
 //! in the game. Here the Core runs the merge a Modpack would, of exactly what goes into MODS,
 //! and says what the game's own validation would find. Never a refusal; an Upstream Cache
-//! Version, already loaded by everyone, is not checked.
+//! Version, already loaded by everyone, is not checked - unless the player's own mods are
+//! ticked beside it, which nobody has loaded it with.
 
 mod support;
 
@@ -217,7 +218,7 @@ fn without_the_games_own_data_the_check_is_skipped_and_said() {
 }
 
 /// A published Version has been loaded by every player already; nothing a player could act
-/// on would come of checking it.
+/// on would come of checking it alone.
 #[test]
 fn an_upstream_version_is_not_checked() {
     let (game, checkout) = game_and_checkout();
@@ -231,4 +232,67 @@ fn an_upstream_version_is_not_checked() {
 
     assert!(jobs.lock().unwrap().is_empty());
     assert!(!events.iter().any(|event| event.stage == Stage::Check));
+}
+
+/// The player's mods ticked for the Mods menu were never loaded beside this Version by
+/// anyone: a published Version is checked with them, each mod's database updates merged after
+/// the install's and named by its MODS folder, and values two of them both change come back
+/// with the outcome. MODS is only read.
+#[test]
+fn a_published_version_is_checked_with_the_players_ticked_mods() {
+    let (game, checkout) = game_and_checkout();
+    for (folder, file) in [("Alpha", "alpha.sql"), ("Beta", "Beta/beta.xml")] {
+        game.plant(
+            &format!("MODS/{folder}/{folder}.modinfo"),
+            &format!(
+                "<Mod id=\"{folder}\" version=\"1\"><Actions><OnModActivated>\
+                 <UpdateDatabase>{file}</UpdateDatabase></OnModActivated></Actions></Mod>"
+            ),
+        );
+        game.plant(&format!("MODS/{folder}/{file}"), "UPDATE Units SET Combat = 1;");
+    }
+    let value = civ5vp_core::OverwrittenValue {
+        earlier: "Alpha".to_owned(),
+        later: "Beta".to_owned(),
+        table: "Units".to_owned(),
+        row: "UNIT_SWORDSMAN".to_owned(),
+        column: "Combat".to_owned(),
+    };
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let assembler = assembler.with_overwritten(vec![value]);
+    let mut configuration = local_repo(&checkout, Eui::Disabled);
+    configuration.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-2.0".to_owned()),
+    };
+    configuration.extra_mods = vec!["Alpha".to_owned(), "Beta".to_owned()];
+
+    let (outcome, _) = deploy(&game, &checkout, assembler, &configuration);
+
+    let jobs = jobs.lock().unwrap();
+    assert_eq!(jobs.len(), 1, "checked once");
+    let job = &jobs[0];
+    let named: Vec<(String, Option<String>)> = job
+        .updates
+        .iter()
+        .zip(&job.owners)
+        .filter(|(_, owner)| owner.is_some())
+        .map(|(path, owner)| (path.file_name().unwrap().to_string_lossy().into_owned(), owner.clone()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("alpha.sql".to_owned(), Some("Alpha".to_owned())),
+            ("beta.xml".to_owned(), Some("Beta".to_owned())),
+        ]
+    );
+    assert!(
+        job.owners.len() == job.updates.len() && job.owners[0].is_none(),
+        "the install's own updates come first, unnamed"
+    );
+    assert_eq!(
+        outcome.overwritten,
+        ["Alpha and Beta both change the same value: the game gets only one mod's value - \
+          Combat of UNIT_SWORDSMAN (Units)."]
+    );
+    assert!(game.game_root().join("MODS/Alpha/alpha.sql").is_file());
 }

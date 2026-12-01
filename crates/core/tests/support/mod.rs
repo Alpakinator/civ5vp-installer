@@ -312,6 +312,8 @@ pub struct FixtureModpackAssembler {
     jobs: std::sync::Arc<std::sync::Mutex<Vec<ModpackDatabaseJob>>>,
     /// What the merge's Database Validation "finds": none unless a test asks for some.
     validation: Vec<String>,
+    /// What it says two mods both changed: nothing unless a test asks.
+    overwritten: Vec<civ5vp_core::OverwrittenValue>,
 }
 
 impl FixtureModpackAssembler {
@@ -324,6 +326,7 @@ impl FixtureModpackAssembler {
             Self {
                 jobs: jobs.clone(),
                 validation: Vec::new(),
+                overwritten: Vec::new(),
             },
             jobs,
         )
@@ -335,6 +338,20 @@ impl FixtureModpackAssembler {
             validation: validation.iter().map(|line| (*line).to_owned()).collect(),
             ..Self::ignored()
         }
+    }
+
+    /// One whose merge says these values were changed by two mods.
+    pub fn overwriting(overwritten: Vec<civ5vp_core::OverwrittenValue>) -> Self {
+        Self {
+            overwritten,
+            ..Self::ignored()
+        }
+    }
+
+    /// This one, its merge also saying these values were changed by two mods.
+    pub fn with_overwritten(mut self, overwritten: Vec<civ5vp_core::OverwrittenValue>) -> Self {
+        self.overwritten = overwritten;
+        self
     }
 
     /// The common case: the recorded jobs are not asserted on.
@@ -391,6 +408,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
                 })
                 .collect(),
             validation: self.validation.clone(),
+            overwritten: self.overwritten.clone(),
         })
     }
 

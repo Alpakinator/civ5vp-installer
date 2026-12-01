@@ -67,6 +67,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         text_dump: dir.join("text-dump.xml"),
         scratch_dir: dir.join("scratch"),
         text_tags: Vec::new(),
+        owners: Vec::new(),
         stage: civ5vp_core::Stage::Modpack,
     }
 }
@@ -1186,4 +1187,103 @@ fn a_database_without_the_games_tables_validates_quietly() {
     .unwrap();
 
     assert_eq!(merged.validation, Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------- values two mods change
+
+/// The merge of `updates`, each named by its owner, over a base with two units and their
+/// flavours: what it says two mods both changed.
+fn overwritten_by(updates: &[(&str, Option<&str>, &str)]) -> Vec<(String, String, String, String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let named: Vec<(&str, &str)> = updates.iter().map(|(name, _, text)| (*name, *text)).collect();
+    let mut job = job_in(dir.path(), &named);
+    job.owners = updates
+        .iter()
+        .map(|(_, owner, _)| owner.map(str::to_owned))
+        .collect();
+    create_db(
+        &job.gameplay_base,
+        "CREATE TABLE Units (ID integer PRIMARY KEY, Type text UNIQUE, Combat integer, Cost integer);\
+         INSERT INTO Units (Type, Combat, Cost) VALUES ('UNIT_SWORDSMAN', 14, 75), ('UNIT_ARCHER', 7, 40);\
+         CREATE TABLE Unit_Flavors (UnitType text, FlavorType text, Flavor integer);\
+         INSERT INTO Unit_Flavors VALUES ('UNIT_ARCHER', 'FLAVOR_DEFENSE', 4);",
+    );
+    create_db(&job.text_base, "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);");
+    for ((_, content), path) in named.iter().zip(job.updates.iter()) {
+        fs::write(path, content).unwrap();
+    }
+    let report = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap();
+    // Nothing of the watch is left in what the game loads.
+    let dumped = fs::read_to_string(&job.gameplay_dump).unwrap();
+    assert!(!dumped.contains("civ5vp_watch"), "{dumped}");
+    report
+        .overwritten
+        .into_iter()
+        .map(|value| (value.earlier, value.later, value.table, value.row, value.column))
+        .collect()
+}
+
+fn owned(earlier: &str, later: &str, table: &str, row: &str, column: &str) -> (String, String, String, String, String) {
+    (earlier.into(), later.into(), table.into(), row.into(), column.into())
+}
+
+/// Two mods setting the same unit's strength: the later one's value is the one used, and the
+/// row is named by its type. A value only one of them touched is nobody's business.
+#[test]
+fn two_mods_changing_the_same_value_are_reported() {
+    let found = overwritten_by(&[
+        ("vp.sql", None, "UPDATE Units SET Combat = 15 WHERE Type = 'UNIT_SWORDSMAN';"),
+        ("a.sql", Some("Alpha"), "UPDATE Units SET Combat = 16, Cost = 80 WHERE Type = 'UNIT_SWORDSMAN';"),
+        (
+            "b.xml",
+            Some("Beta"),
+            "<GameData><Units><Update><Where Type=\"UNIT_SWORDSMAN\"/><Set Combat=\"18\"/></Update></Units></GameData>",
+        ),
+    ]);
+    assert_eq!(found, vec![owned("Alpha", "Beta", "Units", "UNIT_SWORDSMAN", "Combat")]);
+}
+
+/// The installed mods changing what a player's mod changes is how a mod for Vox Populi works,
+/// and one mod changing its own value twice is its own business: neither is reported. Nor is a
+/// second mod setting a value to what it already is.
+#[test]
+fn the_installed_mods_and_a_mod_alone_are_not_reported() {
+    let found = overwritten_by(&[
+        ("a.sql", Some("Alpha"), "UPDATE Units SET Combat = 16 WHERE Type = 'UNIT_SWORDSMAN';"),
+        ("a2.sql", Some("Alpha"), "UPDATE Units SET Combat = 17 WHERE Type = 'UNIT_SWORDSMAN';"),
+        ("vp.sql", None, "UPDATE Units SET Combat = 15 WHERE Type = 'UNIT_SWORDSMAN';"),
+        ("b.sql", Some("Beta"), "UPDATE Units SET Combat = 15 WHERE Type = 'UNIT_SWORDSMAN';"),
+    ]);
+    assert_eq!(found, Vec::new());
+}
+
+/// A row of a table with no `Type` is named by the types it joins; a table a mod creates is
+/// watched from the next update on.
+#[test]
+fn rows_are_named_by_their_types_and_new_tables_are_watched() {
+    let found = overwritten_by(&[
+        (
+            "a.sql",
+            Some("Alpha"),
+            "UPDATE Unit_Flavors SET Flavor = 8 WHERE UnitType = 'UNIT_ARCHER';\
+             CREATE TABLE Alpha_Settings (Type text, Value integer);\
+             INSERT INTO Alpha_Settings VALUES ('SETTING_SPEED', 1);",
+        ),
+        (
+            "b.sql",
+            Some("Beta"),
+            "UPDATE Unit_Flavors SET Flavor = 2 WHERE UnitType = 'UNIT_ARCHER';\
+             UPDATE Alpha_Settings SET Value = 2;",
+        ),
+        ("c.sql", Some("Gamma"), "UPDATE Alpha_Settings SET Value = 3;"),
+    ]);
+    assert_eq!(
+        found,
+        vec![
+            owned("Alpha", "Beta", "Unit_Flavors", "UNIT_ARCHER, FLAVOR_DEFENSE", "Flavor"),
+            owned("Beta", "Gamma", "Alpha_Settings", "SETTING_SPEED", "Value"),
+        ]
+    );
 }

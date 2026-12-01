@@ -64,7 +64,7 @@ mod xml_scan;
 
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
-    MaterializedSource, MergeReport, ModRegistration, ModTick, ModpackAssembler,
+    MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler,
     ModpackDatabaseJob, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
     RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };

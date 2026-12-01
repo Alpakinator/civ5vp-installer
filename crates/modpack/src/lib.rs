@@ -39,6 +39,7 @@ mod dump;
 mod gamedata;
 mod ticks;
 mod validate;
+mod watch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,9 +112,28 @@ impl ModpackAssembler for SqliteModpackAssembler {
             progress,
             stage: job.stage,
         };
-        for update in &job.updates {
+        // Values two of the player's mods both change: watched only when there are two to
+        // tell apart, so a merge of the installed mods alone runs as it always did.
+        let mut named: Vec<&String> = job.owners.iter().flatten().collect();
+        named.sort();
+        named.dedup();
+        let watching = named.len() > 1;
+        if watching {
+            watch::prepare(&gameplay).map_err(validation_error)?;
+        }
+        for (index, update) in job.updates.iter().enumerate() {
+            if watching {
+                let owner = job.owners.get(index).and_then(Option::as_deref);
+                watch::set_owner(&gameplay, owner).map_err(validation_error)?;
+            }
             apply::apply_update(update, &mut gameplay, &mut text, &reporter)?;
         }
+        let overwritten = if watching {
+            watch::set_owner(&gameplay, None).map_err(validation_error)?;
+            watch::overwritten(&gameplay).map_err(validation_error)?
+        } else {
+            Vec::new()
+        };
 
         let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
         dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
@@ -121,6 +141,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
         Ok(MergeReport {
             added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,
             validation: validate::added(&base_problems, merged_problems),
+            overwritten,
         })
     }
 

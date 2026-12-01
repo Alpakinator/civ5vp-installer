@@ -867,6 +867,44 @@ fn a_note_appears_under_ticked_mods_that_share_a_file() {
     assert!(harness.query_by_label(note).is_none());
 }
 
+/// Through the Mods menu too, two ticked mods with a UI file of the same name get a note -
+/// one that says only one copy is used, since the order is the game's. A database update of
+/// the same name is no clash at all: each mod's runs.
+#[test]
+fn through_the_mods_menu_a_shared_file_gets_a_note_too() {
+    let game = TempGame::new();
+    let mods = game.mods_folder();
+    for name in ["Alpha", "Beta"] {
+        fs::create_dir_all(mods.join(name)).unwrap();
+        fs::write(
+            mods.join(name).join(format!("{name}.modinfo")),
+            format!("<Mod id=\"{name}\" version=\"1\"/>"),
+        )
+        .unwrap();
+        fs::write(mods.join(name).join("Shared.lua"), "-- fixture").unwrap();
+        fs::write(mods.join(name).join("Changes.sql"), "UPDATE Units SET Cost = 1;").unwrap();
+        fs::write(mods.join(name).join("Units.xml"), "<GameData><Units/></GameData>").unwrap();
+    }
+    let note = "Shares Shared.lua with Beta: only one copy is used";
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    assert!(!is_ticked(&mut harness, MODPACK));
+    harness.get_by_label("Alpha").click_accesskit();
+    harness.step();
+    harness.get_by_label("Beta").click_accesskit();
+    harness.step();
+    harness.step();
+    harness.get_by_label(note);
+    assert!(harness.query_by_label_contains("Changes.sql").is_none());
+    assert!(harness.query_by_label_contains("Units.xml").is_none());
+
+    harness.get_by_label("Beta").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label(note).is_none());
+}
+
 /// What a Modpack build needs of the game: the base UI entry files and a pristine cache
 /// (the placeholder assembler reads the marker, exactly like the Core-seam fixture).
 fn plant_what_a_modpack_build_needs(game: &TempGame) {
