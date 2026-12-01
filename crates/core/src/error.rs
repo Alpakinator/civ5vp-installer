@@ -86,6 +86,10 @@ pub enum InstallError {
     /// The Modpack's base databases are not available yet: the game's cache is
     /// missing or was written by a modded session, and no snapshot has been taken.
     ModpackBaseUnavailable { detail: String },
+    /// A Modpack is in the game and no copy of the data of the game was saved before it went
+    /// in (the App Data Store was cleared): the game cannot make a fresh one until the pack
+    /// is uninstalled. The one failure whose remedy is the installer's own button.
+    ModpackInTheWay { detail: String },
     /// The modpack assembler could not merge or dump the databases.
     Modpack(BoundaryError),
 }
@@ -154,8 +158,19 @@ impl InstallError {
                  (Don't activate any mods on the way.)"
                     .to_owned()
             }
+            Self::ModpackInTheWay { .. } => "Building a Modpack needs a fresh copy of the data \
+                 of the game, and with a Modpack installed the game no longer has one. Click \
+                 Uninstall, start Civilization V, wait for the main menu, quit the game, and try \
+                 again. Your game is unchanged."
+                .to_owned(),
             Self::Modpack(err) => err.message().to_owned(),
         }
+    }
+
+    /// Whether what fixes this is uninstalling first - the screen then offers Uninstall
+    /// beside the message rather than leaving it under More options.
+    pub fn asks_for_uninstall(&self) -> bool {
+        matches!(self, Self::ModpackInTheWay { .. })
     }
 
     /// The full detail, for the log file.
@@ -191,6 +206,7 @@ impl InstallError {
             Self::ModpackBaseUnavailable { detail } => {
                 format!("modpack base unavailable: {detail}")
             }
+            Self::ModpackInTheWay { detail } => format!("modpack in the way: {detail}"),
             Self::Modpack(err) => format!("modpack assembly failed: {}", err.detail()),
         }
     }

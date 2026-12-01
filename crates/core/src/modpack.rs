@@ -1410,7 +1410,7 @@ fn run_data_check(
     let (gameplay_base, text_base) =
         ensure_base_snapshot(work_dir, &plan.folders, assembler, Stage::Check, progress).map_err(
             |error| match error {
-                InstallError::UnsupportedConfiguration { detail, .. } => {
+                InstallError::ModpackInTheWay { detail } => {
                     InstallError::ModpackBaseUnavailable { detail }
                 }
                 other => other,
@@ -1734,12 +1734,7 @@ fn ensure_base_snapshot(
     // Community Patch it adds no table of its. Launching the game again would change nothing.
     let deployed = ClaimedFolder::Modpack.path_in(folders);
     if deployed.is_dir() {
-        return Err(InstallError::UnsupportedConfiguration {
-            message: "Building a Modpack needs a fresh copy of the data of the game, and with a \
-                      Modpack installed the game no longer has one. Click Uninstall, start \
-                      Civilization V, wait for the main menu, quit the game, and try again. \
-                      Your game is unchanged."
-                .to_owned(),
+        return Err(InstallError::ModpackInTheWay {
             detail: format!("no base snapshot, and a Modpack at {}", deployed.display()),
         });
     }

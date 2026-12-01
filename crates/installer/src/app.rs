@@ -150,6 +150,8 @@ enum Status {
     },
     Failed {
         message: String,
+        /// The failure is fixed by uninstalling first: Uninstall is offered beside it.
+        uninstall_first: bool,
     },
     /// A Local Repo being checked (ticket 24).
     Checking,
@@ -1126,6 +1128,7 @@ impl InstallerApp {
                     message: "Could not download the mod files. Check your internet connection \
                               and try again."
                         .to_owned(),
+                    uninstall_first: false,
                 };
             }
         }
@@ -1140,7 +1143,7 @@ impl InstallerApp {
             Status::Ready => "Ready.".to_owned(),
             Status::Installing => "Installing…".to_owned(),
             Status::Installed { summary, .. } => summary.clone(),
-            Status::Failed { message } => message.clone(),
+            Status::Failed { message, .. } => message.clone(),
             Status::Checking => "Checking…".to_owned(),
             Status::Downloading => "Downloading…".to_owned(),
             Status::Checked(report) => {
@@ -1752,16 +1755,25 @@ impl InstallerApp {
             // A developer's report, with the developer's controls (`developer_section`): the
             // card stays the player's.
             Status::Checked(_) => {}
-            Status::Failed { .. } => {
+            Status::Failed {
+                uninstall_first, ..
+            } => {
+                // The message says "Click Uninstall": the button is here, not three panels
+                // down under More options (owner, 2026-12-01).
+                let offer = uninstall_first.then(|| self.game_running || self.game_starting());
+                let mut uninstall = false;
                 ui.add_space(4.0);
                 deco::blocking_rays(ui, |ui| {
                     deco::notice(ui, theme::EMBER, |ui| {
                         ui.label(line.clone());
                         // The full detail is in the log file; these put it in
                         // reach without raw compiler output ever entering the panel.
-                        self.support_buttons(ui, &line);
+                        uninstall = self.support_buttons(ui, &line, offer);
                     });
                 });
+                if uninstall {
+                    self.start_uninstall();
+                }
             }
         }
         // After a run its steps stay a click away, under what it came to.
@@ -2693,7 +2705,7 @@ impl InstallerApp {
                 ui.add_space(4.0);
                 deco::notice(ui, theme::EMBER, |ui| {
                     ui.label(&explanation);
-                    self.support_buttons(ui, &explanation);
+                    self.support_buttons(ui, &explanation, None);
                 });
             }
         });
@@ -3553,6 +3565,7 @@ impl InstallerApp {
                             message: "The new version could not be started from here. Close \
                                       the installer and open it again."
                                 .to_owned(),
+                            uninstall_first: false,
                         };
                     }
                 }
@@ -3851,7 +3864,7 @@ impl InstallerApp {
                 let message = message.clone();
                 deco::notice(ui, theme::EMBER, |ui| {
                     ui.label(&message);
-                    self.support_buttons(ui, &message);
+                    self.support_buttons(ui, &message, None);
                 });
                 if deco::button(ui, true, egui::Button::new("Try again")).clicked() {
                     self.versions = VersionsState::NotAsked;
@@ -4125,6 +4138,7 @@ impl InstallerApp {
                             crate::log_detail(&problem.log_detail());
                             self.status = Status::Failed {
                                 message: problem.user_message(),
+                                uninstall_first: false,
                             };
                         }
                     }
@@ -4156,9 +4170,22 @@ impl InstallerApp {
     /// The copy/open row every failure surface carries. `headline` is what the notice says;
     /// "Copy details" puts it on the clipboard plus the tail of the log file - enough for a
     /// useful report, small enough to paste anywhere.
-    fn support_buttons(&self, ui: &mut egui::Ui, headline: &str) {
+    ///
+    /// With `uninstall` set, the row opens with Uninstall, the fix the notice asks for - greyed
+    /// out while the game is up (`Some(true)`). Returns whether it was clicked.
+    fn support_buttons(&self, ui: &mut egui::Ui, headline: &str, uninstall: Option<bool>) -> bool {
+        let mut clicked = false;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
+            if let Some(game_up) = uninstall {
+                clicked = deco::button(ui, !game_up, egui::Button::new("Uninstall"))
+                    .tip(if game_up {
+                        GAME_IN_THE_WAY
+                    } else {
+                        "Removes everything the installer put in the game."
+                    })
+                    .clicked();
+            }
             if deco::button(ui, true, egui::Button::new("Copy details"))
                 .tip("Copies this message and the end of the log, to paste into a bug report.")
                 .clicked()
@@ -4179,6 +4206,7 @@ impl InstallerApp {
                 );
             }
         });
+        clicked
     }
 
     fn log_text_for_report(&self, headline: &str) -> String {
@@ -4281,6 +4309,7 @@ impl InstallerApp {
             Err(explanation) => {
                 self.status = Status::Failed {
                     message: explanation.clone(),
+                    uninstall_first: false,
                 };
                 return;
             }
@@ -4293,6 +4322,7 @@ impl InstallerApp {
                 crate::log_detail(&error.log_detail());
                 self.status = Status::Failed {
                     message: error.user_message(),
+                    uninstall_first: false,
                 };
                 return;
             }
@@ -4356,6 +4386,7 @@ impl InstallerApp {
             Err(explanation) => {
                 self.status = Status::Failed {
                     message: explanation.clone(),
+                    uninstall_first: false,
                 };
                 return;
             }
@@ -4366,6 +4397,7 @@ impl InstallerApp {
                 crate::log_detail(&error.log_detail());
                 self.status = Status::Failed {
                     message: error.user_message(),
+                    uninstall_first: false,
                 };
                 return;
             }
@@ -4402,6 +4434,7 @@ impl InstallerApp {
             Err(explanation) => {
                 self.status = Status::Failed {
                     message: explanation.clone(),
+                    uninstall_first: false,
                 };
                 return;
             }
@@ -4570,6 +4603,7 @@ impl InstallerApp {
                 crate::log_detail(&error.log_detail());
                 self.status = Status::Failed {
                     message: error.user_message(),
+                    uninstall_first: error.asks_for_uninstall(),
                 };
                 true
             }
@@ -4580,6 +4614,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: "This stopped unexpectedly - check the log for what happened."
                         .to_owned(),
+                    uninstall_first: false,
                 };
                 true
             }

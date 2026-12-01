@@ -3939,3 +3939,47 @@ fn about_opens_with_the_installers_repository() {
         .collect();
     assert_eq!(opened, [civ5vp_installer::update::REPOSITORY_URL]);
 }
+
+/// A Modpack in the game and no copy of the data of the game saved before it went in (the
+/// installer's folder was cleared): the notice says to uninstall, and Uninstall is right
+/// there in it, not under More options - and it uninstalls.
+#[test]
+fn a_modpack_in_the_way_is_uninstalled_from_the_notice() {
+    let game = TempGame::new();
+    plant_what_a_modpack_build_needs(&game);
+    let pack = game.game_folder().join("Assets/DLC/VP_MODPACK");
+    fs::create_dir_all(pack.join("Mods")).unwrap();
+    fs::write(pack.join("Mods/left.lua"), "-- from before").unwrap();
+    fs::create_dir_all(game.mods_folder().join("My Modmod")).unwrap();
+    fs::write(
+        game.mods_folder().join("My Modmod/My Modmod.modinfo"),
+        "<Mod id=\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\" version=\"1\"/>",
+    )
+    .unwrap();
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    harness.step();
+    harness.get_by_label("My Modmod").click_accesskit();
+    harness.step();
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "with a Modpack installed the game no longer has one");
+
+    // The notice's, above the one under More options.
+    harness
+        .get_all_by_label("Uninstall")
+        .next()
+        .unwrap()
+        .click_accesskit();
+    for _ in 0..600 {
+        harness.step();
+        if !pack.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!pack.exists(), "the Modpack is uninstalled");
+}
