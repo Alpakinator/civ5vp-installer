@@ -621,14 +621,21 @@ fn literal_at(code: &[u8], at: usize) -> Option<(String, usize)> {
     let start = at + 4;
     let end = start.checked_add(length * 2)?;
     let bytes = code.get(start..end)?;
-    let units: Vec<u16> = bytes
+    // Decoded a character at a time and given up at the first that is no text: this is
+    // asked at every byte of the code, nearly all of which begin nothing, and decoding the
+    // whole run each time before looking at it took most of a second (2026-12-01).
+    let units = bytes
         .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    let text = String::from_utf16(&units).ok()?;
-    text.chars()
-        .all(|c| matches!(c, '\t' | '\r' | '\n') || (!c.is_control() && c != '\u{FEFF}'))
-        .then_some((text, end))
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let mut text = String::new();
+    for decoded in char::decode_utf16(units) {
+        let c = decoded.ok()?;
+        if !(matches!(c, '\t' | '\r' | '\n') || (!c.is_control() && c != '\u{FEFF}')) {
+            return None;
+        }
+        text.push(c);
+    }
+    Some((text, end))
 }
 
 fn read_u32(code: &[u8], at: usize) -> u32 {

@@ -37,6 +37,13 @@ publishes binaries for.
 
 ### Fixed
 
+- "64-bit patch options" took most of a second to open, and several under load: the options
+  are read out of the patch installer's compiled script, and the search for its text decoded up
+  to 200 KB at every one of its 440,000 bytes before looking at the first character. It now
+  gives up at the first character that is no text: 600 ms down to 7, the whole read under a
+  fifth of a second.
+- The rays of the card and their tracery ran over the fans in the card's top corners. The fans
+  lie over them now.
 - The page stuttered as it scrolled, worst on Windows. Every two or three seconds it listed
   the machine's processes (is the game running, is Steam) and walked the whole MODS folder and
   the modpack, a question to the disk for every file, on the thread that draws: 20 to 100 ms

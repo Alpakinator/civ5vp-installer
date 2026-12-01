@@ -801,13 +801,41 @@ fn framed<R>(
     let rect = inner.response.rect.round_to_pixels(ppp);
     let outline = rounded(rect, RADIUS, ppp);
     let mut shapes = vec![filled(&outline, fill)];
+    // The rays of the card lie on its ground, and the fans lie on the rays (owner,
+    // 2026-12-01): with rays painted on this panel, its fans go in the place kept over them.
+    let over_rays = ui
+        .ctx()
+        .data_mut(|data| {
+            let over = data.get_temp::<OverRays>(over_rays_id());
+            data.remove::<OverRays>(over_rays_id());
+            over
+        })
+        .filter(|over| over.layer == ui.layer_id());
     if fans && let Some([left, right]) = art(ui.ctx()).and_then(|art| art.fans) {
-        shapes.push(fan(rect, left.id(), false, ppp));
-        shapes.push(fan(rect, right.id(), true, ppp));
+        let pair = [
+            fan(rect, left.id(), false, ppp),
+            fan(rect, right.id(), true, ppp),
+        ];
+        match over_rays {
+            Some(over) => ui.painter().set(over.slot, Shape::Vec(pair.into())),
+            None => shapes.extend(pair),
+        }
     }
     shapes.push(rim(&outline, tones, pixel_of(ui)));
     ui.painter().set(ground, Shape::Vec(shapes));
     inner.inner
+}
+
+/// The place kept over the rays painted on a panel this frame, for what of the panel's own
+/// art lies on them: its corner fans.
+#[derive(Clone, Copy)]
+struct OverRays {
+    layer: egui::LayerId,
+    slot: egui::layers::ShapeIdx,
+}
+
+fn over_rays_id() -> egui::Id {
+    egui::Id::new("civ5vp-over-the-rays")
 }
 
 /// One corner fan, the game's Wonder popup corner: [`FAN`] square from the rim's outer
@@ -2154,7 +2182,12 @@ impl BlocksRays for egui::Response {
 ///
 /// Reserved before the card's contents, so it lies under them; painted once they are laid out.
 #[must_use = "rays never painted leave nothing on the card"]
-pub struct RayField(egui::layers::ShapeIdx, egui::layers::ShapeIdx);
+pub struct RayField(
+    egui::layers::ShapeIdx,
+    egui::layers::ShapeIdx,
+    /// Over the rays and their tracery, under the card's contents: the panel's corner fans.
+    egui::layers::ShapeIdx,
+);
 
 /// Reserve the rays' place under what `ui` holds next, and start noting what they stop at.
 pub fn ray_field(ui: &egui::Ui) -> RayField {
@@ -2171,7 +2204,11 @@ pub fn ray_field(ui: &egui::Ui) -> RayField {
             },
         );
     });
-    RayField(ui.painter().add(Shape::Noop), ui.painter().add(Shape::Noop))
+    RayField(
+        ui.painter().add(Shape::Noop),
+        ui.painter().add(Shape::Noop),
+        ui.painter().add(Shape::Noop),
+    )
 }
 
 impl RayField {
@@ -2246,6 +2283,16 @@ impl RayField {
         );
         let painter = ui.painter().with_clip_rect(bounds.intersect(ui.clip_rect()));
         painter.set(self.0, Shape::mesh(mesh));
+        // The panel puts its fans over them, once it knows where it ends.
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                over_rays_id(),
+                OverRays {
+                    layer: ui.layer_id(),
+                    slot: self.2,
+                },
+            );
+        });
 
         // The tracery, while the game is on. The edges are drawn first, all at one speed, so
         // the longest sets when the rest begins: said for the medallion's part of it too.
