@@ -31,18 +31,17 @@ pub const FAN: f32 = 36.0;
 /// The corner radius of every box: panels, buttons, fields.
 const RADIUS: f32 = 6.0;
 /// The band of the top bar: from the top of its upper rule to the foot of its lower one. The
-/// tile's two upright sides are exactly this tall (owner, 2026-12-01), so the rules run into
-/// its corners and its sloping sides carry them on, up over the band and down under it.
+/// tile is exactly this tall, its points on the two rules: nothing of it stands out of the bar
+/// (owner, 2026-12-01, after a tile twice as tall whose points overhung both).
 pub const TOP_BAND: f32 = 38.0;
-/// The top bar's height on the page: the band, and above it the room the tile's upper point
-/// takes and a little air, so the point does not touch the window's edge. Its lower point
-/// hangs over the page.
-pub const TOP_BAR: f32 = 1.5 * TOP_BAND + 4.0;
-/// The gap between the top bar's lower rule and the first thing on the page: clear of the
-/// tile's lower point. Part of the page, so it scrolls away with it: what scrolls under the
-/// bar goes under at the rule itself, with no strip of the painting between (owner,
-/// 2026-12-01).
-pub const BELOW_TOP_BAR: f32 = TOP_BAND / 2.0 + 11.0;
+/// The top bar's height on the page: the band, and nothing above or below it.
+pub const TOP_BAR: f32 = TOP_BAND;
+/// The gap between the top bar's lower rule and the first thing on the page. Part of the
+/// page, so it scrolls away with it: what scrolls under the bar goes under at the rule itself,
+/// with no strip of the painting between (owner, 2026-12-01).
+pub const BELOW_TOP_BAR: f32 = 10.0;
+/// The tile's radius, centre to point: half the band, so it fits it exactly.
+const TILE_RADIUS: f32 = TOP_BAND / 2.0;
 
 // ── The game's art ───────────────────────────────────────────────────────────
 
@@ -1287,14 +1286,13 @@ pub fn hairline(ui: &mut egui::Ui) {
 // ── The top bar ──────────────────────────────────────────────────────────────
 
 /// The top bar, the Civilopedia's masthead: page navy see-through to the painting, a band
-/// between two rules across the window. On the window's centre line the tile - a hexagon whose
-/// upright sides are the band's height, so the rules end in its corners and its frame is their
-/// way on, over the band and under it - and set out from it either side the wordmark, `before`
-/// and `after`, in the headings' gold and glow; `corner` at the left end. The band right of
-/// the wordmark is left free: [`HeaderTile::room`], for the links.
+/// between two rules across the window. On the window's centre line the tile - a hexagon as
+/// tall as the band, its points on the rules - and set out from it either side the wordmark,
+/// `before` and `after`, in the headings' gold and glow; `corner` at the left end. The band
+/// right of the wordmark is left free: [`HeaderTile::room`], for the links.
 ///
-/// The tile itself is painted by what this returns, after the page: its lower point hangs
-/// over what scrolls under the bar.
+/// The tile itself is painted by what this returns, after the page, so nothing that scrolls
+/// under the bar is drawn over it.
 pub fn header(
     ui: &mut egui::Ui,
     [before, emblem, after]: [&str; 3],
@@ -1308,27 +1306,27 @@ pub fn header(
     // spacing below it: the spacing would be a strip under the bar that nothing scrolls into.
     ui.add_space(-ui.spacing().item_spacing.y);
     let ppp = ui.ctx().pixels_per_point();
-    let bar = Rect::from_min_max(pos2(whole.left(), whole.bottom() - TOP_BAND), whole.max);
+    let bar = whole;
     let centre = pos2(bar.center().x.round_to_pixels(ppp), bar.center().y);
-    let half_width = TOP_BAND * HEX_WIDTH_RATIO;
+    let half_width = TILE_RADIUS * HEX_WIDTH_RATIO;
     let painter = ui.painter();
     painter.rect_filled(bar, 0.0, theme::chrome_glass());
-    // Equal rules at the top and the foot, the top one turned over so each has its bright row
-    // toward the bar (the Civilopedia's masthead, 2026-11-24/25), each from the window's edge
-    // to the tile's corner and on from its other corner.
-    for span in [
-        bar.left()..=centre.x - half_width,
-        centre.x + half_width..=bar.right(),
-    ] {
-        rule_rows(
-            painter,
-            span.clone(),
-            bar.top(),
-            [theme::RIM_SIDE, theme::RIM_TOP],
-            pixel_of(ui),
-        );
-        rule(painter, span, bar.bottom() - RIM, 1.0, pixel_of(ui));
-    }
+    // Equal rules at the top and the foot, whole across the window, the top one turned over
+    // so each has its bright row toward the bar (the Civilopedia's masthead, 2026-11-24/25).
+    rule_rows(
+        painter,
+        bar.left()..=bar.right(),
+        bar.top(),
+        [theme::RIM_SIDE, theme::RIM_TOP],
+        pixel_of(ui),
+    );
+    rule(
+        painter,
+        bar.left()..=bar.right(),
+        bar.bottom() - RIM,
+        1.0,
+        pixel_of(ui),
+    );
 
     let set = |text: String| {
         egui::WidgetText::from(
@@ -1383,6 +1381,7 @@ pub fn header(
         centre,
         emblem: emblem.to_owned(),
         room,
+        bar,
     }
 }
 
@@ -1451,6 +1450,8 @@ pub struct HeaderTile {
     centre: Pos2,
     emblem: String,
     room: Rect,
+    /// The band, for its rules to be laid again over the tile's points.
+    bar: Rect,
 }
 
 impl HeaderTile {
@@ -1460,22 +1461,35 @@ impl HeaderTile {
     }
 
     /// Paint the tile: the Civilopedia logo's enamel with the emblem engraved on it, inside
-    /// one clean gold line - the rules' own, row for row, which it joins at its corners: the
-    /// darker row outside, the bright one toward what it holds. No frames and no
-    /// marks: those are the main button's, and say that a thing turns and can be pressed
-    /// (owner, 2026-12-01).
+    /// one clean gold line - the rules' own, row for row, which its points touch: the darker
+    /// row outside, the bright one toward what it holds. No frames and no marks: those are
+    /// the main button's, and say that a thing turns and can be pressed (owner, 2026-12-01).
     pub fn paint(&self, ui: &egui::Ui) {
         let centre = self.centre;
-        let outline = hexagon(centre, TOP_BAND);
+        let outline = hexagon(centre, TILE_RADIUS);
         ui.painter().add(Shape::Vec(vec![
-            // Whole to the outline, and under the line: nothing shows through at its edge,
-            // where the page scrolls under the lower point.
-            logo_enamel(centre, TOP_BAND),
+            // Whole to the outline, and under the line: nothing shows through at its edge.
+            logo_enamel(centre, TILE_RADIUS),
             rule_round(&outline, pixel_of(ui)),
         ]));
+        // The rules again across the tile's width, over its points: they run on unbroken, and
+        // the tile's line - darker outside - leaves no dark pixels on them where its points
+        // meet them (owner, 2026-12-01).
+        let pixel = pixel_of(ui);
+        let reach = TILE_RADIUS * HEX_WIDTH_RATIO + RIM;
+        let span = centre.x - reach..=centre.x + reach;
+        let painter = ui.painter();
+        rule_rows(
+            painter,
+            span.clone(),
+            self.bar.top(),
+            [theme::RIM_SIDE, theme::RIM_TOP],
+            pixel,
+        );
+        rule(painter, span, self.bar.bottom() - RIM, 1.0, pixel);
         // The letters are fitted to a share of the face between the line's flat sides, so a
         // wide emblem clears the line as a narrow one does.
-        let face = TOP_BAND * HEX_WIDTH_RATIO - RIM;
+        let face = TILE_RADIUS * HEX_WIDTH_RATIO - RIM;
         engrave(ui, centre, face * TILE_LETTERS, &[&self.emblem]);
     }
 }
