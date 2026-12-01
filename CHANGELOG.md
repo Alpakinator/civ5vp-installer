@@ -66,6 +66,8 @@ publishes binaries for.
 
 ### Fixed
 
+- The button says Play the moment an install or a modpack build finishes, not what it said
+  before it for up to two seconds.
 - On Linux, the main button turned back for a moment just after Play, as if the game had
   closed, and then on again. Steam runs the game's install scripts first - the small Steam
   window - and the installer took their end for the game's. They are told apart now.

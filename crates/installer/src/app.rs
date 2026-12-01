@@ -4665,6 +4665,10 @@ impl InstallerApp {
         };
 
         if finished {
+            // What the game holds may have just changed: the state asked before it - kept up
+            // to `GAME_POLL` - would show the button as it was before the run for a moment
+            // (owner, 2026-12-01). Asked again on the next draw.
+            self.deployment = None;
             // The worker reports its result last, but events it sent just before that may
             // still be sitting in the channel. Without this the tail of Sync - the lines
             // saying what was actually installed - would be dropped.

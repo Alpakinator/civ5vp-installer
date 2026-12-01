@@ -1037,6 +1037,39 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     harness.get_by_label("Open the modpack folder");
 }
 
+/// The moment a build finishes, the button says Play - not, for a moment, what it said before
+/// the build, from a state asked while the game had no pack (owner, 2026-12-01).
+#[test]
+fn the_button_says_play_the_moment_the_build_finishes() {
+    let game = TempGame::new();
+    plant_what_a_modpack_build_needs(&game);
+    fs::create_dir_all(game.mods_folder().join("My Modmod")).unwrap();
+    fs::write(
+        game.mods_folder().join("My Modmod/My Modmod.modinfo"),
+        "<Mod id=\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\" version=\"1\"/>",
+    )
+    .unwrap();
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    harness.step();
+    harness.get_by_label("My Modmod").click_accesskit();
+    harness.step();
+    harness.get_by_label("Build the modpack");
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+
+    harness.step();
+    assert!(
+        harness.query_by_label("Build the modpack").is_none(),
+        "the state from before the build is not shown"
+    );
+    harness.get_by_label("Play");
+}
+
 /// The community's places are a click from the page: beside the mod list, the mods made for
 /// Vox Populi while the Community Patch is in what is chosen, and the game's mods at large
 /// with only the player's own; in the top bar, the two repositories and the Discord. A click
