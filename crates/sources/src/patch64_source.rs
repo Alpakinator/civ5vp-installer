@@ -67,6 +67,7 @@ pub(crate) fn materialize(
     cache: &Patch64Cache,
     release: &Patch64Release,
     fork_commit: &str,
+    tools_commit: Option<&str>,
     progress: &ProgressReporter,
 ) -> Result<PathBuf, BoundaryError> {
     if !is_full_commit_id(fork_commit) {
@@ -80,7 +81,15 @@ pub(crate) fn materialize(
         ));
     }
     let tag = release.tag.trim();
-    if tag.is_empty() {
+    // Where the release says its build tools are, when it says so in a way this reads: the
+    // tag the patch exports them under, named by the first seven digits of the commit in the
+    // patch's own repository (`built.tools_commit` c44bba59... is the tag `export/x64-c44bba5`;
+    // the commit itself is not in the fork, 2026-12-01).
+    let export_tag = tools_commit
+        .filter(|commit| is_full_commit_id(commit))
+        .and_then(|commit| commit.get(..7))
+        .map(|short| format!("export/x64-{short}"));
+    if tag.is_empty() && export_tag.is_none() {
         return Err(BoundaryError::new(
             format!(
                 "The 64-bit patch {} has no tag to read its build tools at, so its DLL cannot be \
@@ -94,7 +103,8 @@ pub(crate) fn materialize(
     let root = cache.source_root();
     let folder = root.join(fork_commit);
     let marker = root.join(format!("{fork_commit}.complete"));
-    let recorded = format!("{fork_commit} {tag} {LINE_ENDS}\n");
+    let tools_tag = export_tag.as_deref().unwrap_or(tag);
+    let recorded = format!("{fork_commit} {tools_tag} {LINE_ENDS}\n");
     if folder.is_dir() && fs::read_to_string(&marker).is_ok_and(|text| text == recorded) {
         progress.report(Stage::Fetch, "The 64-bit patch's source is already here.");
         return Ok(folder);
@@ -113,14 +123,21 @@ pub(crate) fn materialize(
             &format!("the 64-bit patch's source at {fork_commit}"),
         )
         .map_err(not_fetched)?;
+    // The build tools: at the tag the release's manifest leads to. Its GitHub tag is the older
+    // way, and the only one for a manifest that names no tools commit: 0.1b5h2's tag held the
+    // folder `64bit/` (it is the same commit as its export tag), 0.1b5h3's is the fork commit
+    // itself, which does not (2026-12-01).
     let tools = upstream
         .fetch_foreign_commit(
             cache.fork_url(),
-            &format!("refs/tags/{tag}"),
-            &format!("refs/civ5vp/patch64/tags/{}", sanitize(tag)),
-            &format!("the 64-bit patch's tag {tag}"),
+            &format!("refs/tags/{tools_tag}"),
+            &format!("refs/civ5vp/patch64/tags/{}", sanitize(tools_tag)),
+            &format!("the 64-bit patch's tag {tools_tag}"),
         )
-        .map_err(not_fetched)?;
+        .map_err(|error| match &export_tag {
+            Some(tag) => tools_not_published(release, tag, &error),
+            None => not_fetched(error),
+        })?;
 
     progress.report(Stage::Fetch, "Unpacking the 64-bit patch's source.");
     let staging = root.join(format!("{fork_commit}.partial"));
@@ -135,7 +152,7 @@ pub(crate) fn materialize(
     if let Err(detail) = written {
         let _ = remove(&staging);
         return Err(unpack_failed(format!(
-            "{fork} and {tag} ({tools}) into {}: {detail}",
+            "{fork} and {tools_tag} ({tools}) into {}: {detail}",
             staging.display()
         )));
     }
@@ -358,7 +375,7 @@ fn hex(digest: &[u8]) -> String {
 
 fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
     let message = match &error {
-        SourceError::VersionNotFound { .. } => format!(
+        _ if not_in_the_repository(&error) => format!(
             "The source the 64-bit patch {} was built from is not in its repository, so its DLL \
              cannot be compiled.",
             release.label
@@ -366,6 +383,33 @@ fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
         SourceError::CacheUnusable { .. } => error.user_message(),
         _ => "Could not download the 64-bit patch's source. Check your internet connection and \
               try again - nothing has been changed."
+            .to_owned(),
+    };
+    BoundaryError::new(message, error.log_detail())
+}
+
+/// Whether a fetch failed because what was asked for is not there, rather than because the
+/// repository could not be reached: a ref it does not have, or a commit id it does not hold -
+/// which a server answers with git's own "not our ref" (GitHub's words for 0.1b5h3's tools
+/// commit, 2026-12-01).
+fn not_in_the_repository(error: &SourceError) -> bool {
+    matches!(error, SourceError::VersionNotFound { .. })
+        || error.log_detail().contains("not our ref")
+}
+
+/// The tag the release names for its build tools could not be had. Not there at all is the
+/// patch's to put right - the release says where its tools are, and they are not - and is said
+/// so; anything else is a download that failed.
+fn tools_not_published(release: &Patch64Release, tag: &str, error: &SourceError) -> BoundaryError {
+    let message = match error {
+        _ if not_in_the_repository(error) => format!(
+            "The 64-bit patch {} has not published the build tools it was built with (the tag \
+             {tag}), so its DLL cannot be compiled.",
+            release.label
+        ),
+        SourceError::CacheUnusable { .. } => error.user_message(),
+        _ => "Could not download the 64-bit patch's build tools. Check your internet connection \
+              and try again - nothing has been changed."
             .to_owned(),
     };
     BoundaryError::new(message, error.log_detail())

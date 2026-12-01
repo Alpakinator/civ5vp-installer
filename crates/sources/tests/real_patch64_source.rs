@@ -24,6 +24,9 @@ use civ5vp_sources::{
 
 /// `built.fork_commit` in 0.1b5h2's `manifest.json`: Release-5.5 and 38 commits of the patch's.
 const FORK_COMMIT: &str = "8459e414dd4d3c166ec89d16a27f299a910958c0";
+/// `built.tools_commit` in the same manifest: the patch's tag `export/x64-c44bba5`, which holds
+/// the folder `64bit/`.
+const TOOLS_COMMIT: &str = "c44bba59477f9beac4094de76f155379ceeb97d8";
 
 /// What the fork commit and the tag may add to a cache that holds Release-5.5.
 ///
@@ -99,7 +102,7 @@ fn release_0_1b5h2s_source_is_fetched_beside_release_5_5_and_matches_its_lock() 
     let (sender, events) = std::sync::mpsc::channel();
     let started = Instant::now();
     let folder = provider
-        .materialize_patch64_source(&release, FORK_COMMIT, &ProgressReporter::to_channel(sender))
+        .materialize_patch64_source(&release, FORK_COMMIT, Some(TOOLS_COMMIT), &ProgressReporter::to_channel(sender))
         .unwrap();
     let beside = object_store_bytes(&objects) - release_bytes;
     println!(
@@ -140,7 +143,7 @@ fn release_0_1b5h2s_source_is_fetched_beside_release_5_5_and_matches_its_lock() 
     let started = Instant::now();
     assert_eq!(
         provider
-            .materialize_patch64_source(&release, FORK_COMMIT, &progress)
+            .materialize_patch64_source(&release, FORK_COMMIT, Some(TOOLS_COMMIT), &progress)
             .unwrap(),
         folder
     );
@@ -150,7 +153,7 @@ fn release_0_1b5h2s_source_is_fetched_beside_release_5_5_and_matches_its_lock() 
     let empty = scratch("empty-cache");
     let started = Instant::now();
     sources(&empty)
-        .materialize_patch64_source(&release, FORK_COMMIT, &progress)
+        .materialize_patch64_source(&release, FORK_COMMIT, Some(TOOLS_COMMIT), &progress)
         .unwrap();
     println!(
         "the patch's source into an empty cache: {} in {:.1?}",

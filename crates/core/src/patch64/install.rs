@@ -522,7 +522,12 @@ impl Core {
         };
         let source_root = self
             .source_provider
-            .materialize_patch64_source(release, fork_commit, progress)
+            .materialize_patch64_source(
+                release,
+                fork_commit,
+                pack.tools_commit.as_deref(),
+                progress,
+            )
             .map_err(InstallError::Fetch)?;
         // The release's own profile, where it publishes one for this source: the DLL is then
         // optimised as the release's is.

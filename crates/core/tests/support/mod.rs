@@ -111,6 +111,7 @@ impl SourceProvider for FixtureSourceProvider {
         &self,
         release: &civ5vp_core::Patch64Release,
         fork_commit: &str,
+        _tools_commit: Option<&str>,
         _progress: &ProgressReporter,
     ) -> Result<PathBuf, BoundaryError> {
         let root = std::env::temp_dir()
@@ -927,6 +928,7 @@ pub fn patch64_payload(
             accepted_dlls: vec![sha256_of(&fs::read(accepted).unwrap())],
             files: listed,
             fork_commit: Some(FIXTURE_FORK_COMMIT.to_owned()),
+            tools_commit: None,
             release_options: vec![
                 civ5vp_core::OptionSetting {
                     section: "Performance".to_owned(),

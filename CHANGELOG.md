@@ -11,6 +11,13 @@ publishes binaries for.
 - A compile says which compiler and which C++ it is, in the activity log: "The compiler is
   Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
 
+### Changed
+
+- Compiling the 64-bit DLL reads the build tools of the patch where its release says they
+  are: under the tag `export/x64-...` that the release's manifest leads to, no longer at the
+  release's own tag. 0.1b5h3's tag does not hold them. When the patch has not published that
+  tag, the result says which tag is missing.
+
 ## 1.0.0 - 2026-11-30
 
 ### Added

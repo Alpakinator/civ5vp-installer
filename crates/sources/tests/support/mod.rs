@@ -293,6 +293,10 @@ pub struct Patch64ForkFixture {
     other_commit: gix::ObjectId,
 }
 
+/// A commit of the patch's own repository, which the fork does not hold: what a manifest's
+/// `built.tools_commit` is. Its first seven digits name the tag the tools are exported under.
+pub const FIXTURE_TOOLS_COMMIT: &str = "abc1234def5678900000000000000000000000ff";
+
 /// Bytes nothing compresses, so whether they were sent again shows in the object store.
 pub const UNCHANGED_ART_BYTES: usize = 512 * 1024;
 
@@ -385,7 +389,11 @@ impl Patch64ForkFixture {
         let tagged = tag("0.1b5h2", good.clone(), fork_commit, fork_commit);
         let wrong = format!("v1 {} 3 files", "0".repeat(64));
         let bad = tag("bad-lock", wrong, fork_commit, tagged);
-        tag("other-commit", good, release_commit, bad);
+        let other = tag("other-commit", good.clone(), release_commit, bad);
+        // As 0.1b5h3 is published: the build tools under the tag `export/x64-<seven digits>`,
+        // and the release's tag on the fork commit, which holds none.
+        tag("export/x64-abc1234", good, fork_commit, other);
+        set_ref(&repo, "refs/tags/0.1b5h3", fork_commit);
         set_ref(&repo, "refs/heads/x64", fork_commit);
         Self {
             temp,

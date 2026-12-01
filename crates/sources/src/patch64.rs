@@ -1106,14 +1106,15 @@ fn read_pack(
         accepted_dlls,
         files,
         release_options,
-        fork_commit: fork_commit(&manifest),
+        fork_commit: built_commit(&manifest, "fork_commit"),
+        tools_commit: built_commit(&manifest, "tools_commit"),
     })
 }
 
-/// The manifest's `built.fork_commit`, when it is a full commit id.
-fn fork_commit(manifest: &str) -> Option<String> {
+/// The manifest's `built.<key>` - `fork_commit`, `tools_commit` - when it is a full commit id.
+fn built_commit(manifest: &str, key: &str) -> Option<String> {
     let parsed: serde_json::Value = serde_json::from_str(manifest).ok()?;
-    let commit = parsed["built"]["fork_commit"]
+    let commit = parsed["built"][key]
         .as_str()?
         .to_ascii_lowercase();
     (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)

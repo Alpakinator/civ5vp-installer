@@ -143,6 +143,7 @@ impl SourceProvider for InstallationSources {
         &self,
         release: &civ5vp_core::Patch64Release,
         fork_commit: &str,
+        tools_commit: Option<&str>,
         progress: &ProgressReporter,
     ) -> Result<PathBuf, BoundaryError> {
         match &self.patch64 {
@@ -151,6 +152,7 @@ impl SourceProvider for InstallationSources {
                 cache,
                 release,
                 fork_commit,
+                tools_commit,
                 progress,
             ),
             None => Err(BoundaryError::new(

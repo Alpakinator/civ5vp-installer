@@ -221,6 +221,12 @@ pub struct Patch64Pack {
     /// `built.fork_commit`. `None` when the manifest does not say, and then the DLL cannot be
     /// compiled here (ADR-0023).
     pub fork_commit: Option<String>,
+    /// The commit of the patch's own repository - the folder `64bit/`, with the build tools -
+    /// that the release was built with: the manifest's `built.tools_commit`. That repository is
+    /// not public; the patch exports the folder into its fork under the tag
+    /// `export/x64-<the commit's first seven digits>`, and there the tools are read. `None`
+    /// when the manifest does not say, and then they are read at the release's tag.
+    pub tools_commit: Option<String>,
 }
 
 /// One `Section`, `Key` and whole-number value of `VP64Options.ini`.

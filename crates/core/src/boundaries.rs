@@ -197,10 +197,14 @@ pub trait SourceProvider: Send + Sync {
     /// lock (`64bit/deps/dll.lock`) and the source list (`build_vp_clang.py`). Called only for a
     /// Deployment that compiles the 64-bit DLL, so nothing else downloads it. Nothing here
     /// touches the game.
+    ///
+    /// `tools_commit` is where the release says its build tools are
+    /// (`Patch64Pack::tools_commit`); without it they are read at the release's tag.
     fn materialize_patch64_source(
         &self,
         _release: &crate::Patch64Release,
         _fork_commit: &str,
+        _tools_commit: Option<&str>,
         _progress: &ProgressReporter,
     ) -> Result<PathBuf, BoundaryError> {
         Err(BoundaryError::new(

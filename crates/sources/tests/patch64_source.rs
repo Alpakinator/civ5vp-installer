@@ -81,6 +81,7 @@ fn the_source_is_the_build_folders_of_the_fork_commit_and_the_tools_of_the_tag()
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fixture.fork_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -135,6 +136,7 @@ fn a_cache_holding_the_release_is_sent_only_what_the_patch_changed() {
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fork_commit,
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -147,6 +149,7 @@ fn a_cache_holding_the_release_is_sent_only_what_the_patch_changed() {
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fork_commit,
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -170,6 +173,7 @@ fn a_complete_source_is_reused_without_asking_the_network() {
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fixture.fork_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -181,6 +185,7 @@ fn a_complete_source_is_reused_without_asking_the_network() {
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fixture.fork_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -195,6 +200,7 @@ fn a_complete_source_is_reused_without_asking_the_network() {
             .materialize_patch64_source(
                 &release("0.1b5h2"),
                 &fixture.fork_commit(),
+                None,
                 &ProgressReporter::silent(),
             )
             .is_err()
@@ -203,6 +209,7 @@ fn a_complete_source_is_reused_without_asking_the_network() {
         .materialize_patch64_source(
             &release("0.1b5h2"),
             &fixture.fork_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap();
@@ -222,7 +229,7 @@ fn a_fork_commit_that_is_not_a_full_commit_id_is_refused_before_anything_is_fetc
         String::new(),
     ] {
         let error = provider
-            .materialize_patch64_source(&release("0.1b5h2"), &bad, &ProgressReporter::silent())
+            .materialize_patch64_source(&release("0.1b5h2"), &bad, None, &ProgressReporter::silent())
             .unwrap_err();
         assert!(
             error.message().contains("does not name the source"),
@@ -248,6 +255,7 @@ fn a_source_the_lock_does_not_vouch_for_is_refused() {
             .materialize_patch64_source(
                 &release(tag),
                 &fixture.fork_commit(),
+                None,
                 &ProgressReporter::silent(),
             )
             .unwrap_err();
@@ -269,6 +277,7 @@ fn a_source_the_lock_does_not_vouch_for_is_refused() {
         .materialize_patch64_source(
             &release("Release-5.5"),
             &fixture.release_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap_err();
@@ -288,6 +297,7 @@ fn a_tag_the_fork_does_not_have_is_reported_as_missing() {
         .materialize_patch64_source(
             &release("0.9-never"),
             &fixture.fork_commit(),
+            None,
             &ProgressReporter::silent(),
         )
         .unwrap_err();
@@ -295,5 +305,69 @@ fn a_tag_the_fork_does_not_have_is_reported_as_missing() {
         error.message().contains("is not in its repository"),
         "{}",
         error.message()
+    );
+}
+
+/// The newer way (0.1b5h3): the release's tag is the fork commit itself, with no `64bit/`
+/// folder, and its manifest names the commit of the patch's own repository whose export tag
+/// holds the build tools. They are read at that tag.
+#[test]
+fn the_tools_are_read_at_the_commit_the_manifest_names() {
+    let fixture = Patch64ForkFixture::new();
+    release_5_5_installed(&fixture);
+
+    let folder = sources(&fixture, &fixture.url())
+        .materialize_patch64_source(
+            &release("0.1b5h3"),
+            &fixture.fork_commit(),
+            Some(support::FIXTURE_TOOLS_COMMIT),
+            &ProgressReporter::silent(),
+        )
+        .unwrap();
+
+    let files = materialized_files(&folder);
+    assert!(files.contains(&"64bit/deps/dll.lock".to_owned()), "{files:?}");
+    assert!(
+        files.contains(&"64bit/tools/x64-dll/closedlib-stubs/common/stublog.cpp".to_owned()),
+        "{files:?}"
+    );
+    assert_eq!(
+        fs::read(folder.join("CvGameCoreDLL_Expansion2/CvGame.cpp")).unwrap(),
+        b"int b;\r\n"
+    );
+    // Without the manifest's word the tag is all there is, and this one holds no tools.
+    let fixture = Patch64ForkFixture::new();
+    assert!(
+        sources(&fixture, &fixture.url())
+            .materialize_patch64_source(
+                &release("0.1b5h3"),
+                &fixture.fork_commit(),
+                None,
+                &ProgressReporter::silent(),
+            )
+            .is_err()
+    );
+}
+
+/// Build tools the patch never exported are said to be that, by the tag they should be under.
+#[test]
+fn a_tools_commit_that_was_not_published_is_said_to_be_missing() {
+    let fixture = Patch64ForkFixture::new();
+    let unpublished = "76216dd32cccb997cde65a9644a453ad112da4bc";
+    let error = sources(&fixture, &fixture.url())
+        .materialize_patch64_source(
+            &release("0.1b5h3"),
+            &fixture.fork_commit(),
+            Some(unpublished),
+            &ProgressReporter::silent(),
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("has not published the build tools it was built with (the tag export/x64-76216dd)"),
+        "{} | {}",
+        error.message(),
+        error.detail()
     );
 }

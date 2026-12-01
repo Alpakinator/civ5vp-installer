@@ -108,6 +108,7 @@ mod tests {
             files: Vec::new(),
             release_options: Vec::new(),
             fork_commit: None,
+            tools_commit: None,
         }
     }
 
