@@ -1169,7 +1169,7 @@ impl InstallerApp {
             // for it is while checking it against the newer-version notice below, or while
             // writing a bug report. The tile follows the Flavor. It is drawn before the choice
             // below is read, so a click there discards this frame and redraws it at once.
-            deco::header(
+            let tile = deco::header(
                 ui,
                 ["Civilization 5", emblem(&self.flavor), "Installer"],
                 Some(&format!("v{}", crate::update::CURRENT_VERSION)),
@@ -1209,6 +1209,8 @@ impl InstallerApp {
                 page.content_size.y,
                 page.inner_rect.height(),
             );
+            // Over the page: the tile's lower point hangs below the bar.
+            tile.paint(ui);
         });
         // Last, and outside the page: the browser is a window of its own, drawn over
         // everything the page just put on screen.

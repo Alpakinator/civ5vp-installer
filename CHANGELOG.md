@@ -75,6 +75,11 @@ publishes binaries for.
 
 ### Changed
 
+- The top bar: the tile is a large hexagon whose two upright sides are as tall as the band
+  between the bar's two lines, so the lines run into its corners and its sloping sides carry
+  them on, up over the band and down under it - one gold line, the same two rows of it all
+  the way round. Its letters are half as large again, and "CIVILIZATION 5" and "INSTALLER"
+  are in the headings' gold and glow.
 - The steps of a run are part of the card now, under the bar, and folded until asked for:
   "Details", at the right end of the row with "Installing…" and Cancel, and under the result
   afterwards. The Activity section at the foot of the page is gone. What Set up Proton, the

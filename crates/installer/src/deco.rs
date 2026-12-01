@@ -30,10 +30,17 @@ pub const RIM_PASS: f32 = 10.0;
 pub const FAN: f32 = 36.0;
 /// The corner radius of every box: panels, buttons, fields.
 const RADIUS: f32 = 6.0;
-/// The top bar's height, its rule included.
-pub const TOP_BAR: f32 = 46.0;
-/// The gap between the top bar and the first thing on the page.
-pub const BELOW_TOP_BAR: f32 = 10.0;
+/// The band of the top bar: from the top of its upper rule to the foot of its lower one. The
+/// tile's two upright sides are exactly this tall (owner, 2026-12-01), so the rules run into
+/// its corners and its sloping sides carry them on, up over the band and down under it.
+pub const TOP_BAND: f32 = 38.0;
+/// The top bar's height on the page: the band, and above it the room the tile's upper point
+/// takes and a little air, so the point does not touch the window's edge. Its lower point
+/// hangs over the page.
+pub const TOP_BAR: f32 = 1.5 * TOP_BAND + 4.0;
+/// The gap between the top bar's lower rule and the first thing on the page: clear of the
+/// tile's lower point.
+pub const BELOW_TOP_BAR: f32 = TOP_BAND / 2.0 + 6.0;
 
 // ── The game's art ───────────────────────────────────────────────────────────
 
@@ -1227,6 +1234,40 @@ fn rule(
     }
 }
 
+/// The rule bent round `outline`, just inside it: its two rows as [`rule_rows`] lays them, the
+/// side tone outside and the top tone within, each a pixel, with the half-pixel softness at
+/// the edges and between the rows that a sloping line needs.
+fn rule_round(outline: &[Pos2], pixel: f32) -> Shape {
+    let inside = centroid(outline);
+    let row = 1.0_f32.max(pixel);
+    let soft = pixel / 2.0;
+    let rows = [
+        (-soft, Color32::TRANSPARENT),
+        (soft, theme::RIM_SIDE),
+        (row - soft, theme::RIM_SIDE),
+        (row + soft, theme::RIM_TOP),
+        (2.0 * row - soft, theme::RIM_TOP),
+        (2.0 * row + soft, Color32::TRANSPARENT),
+    ];
+    let mut mesh = egui::Mesh::default();
+    let count = outline.len() as u32;
+    for (depth, colour) in rows {
+        for point in offset_path(outline, inside, depth) {
+            mesh.colored_vertex(point, colour);
+        }
+    }
+    for band in 0..rows.len() as u32 - 1 {
+        for i in 0..count {
+            let next = (i + 1) % count;
+            let (a, b) = (band * count + i, band * count + next);
+            let (c, d) = (a + count, b + count);
+            mesh.add_triangle(a, b, d);
+            mesh.add_triangle(a, d, c);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 /// A divider inside a panel: the rule, across the panel's width.
 pub fn hairline(ui: &mut egui::Ui) {
     let width = ui.available_width();
@@ -1243,40 +1284,51 @@ pub fn hairline(ui: &mut egui::Ui) {
 
 // ── The top bar ──────────────────────────────────────────────────────────────
 
-/// The top bar, the Civilopedia's masthead: page navy see-through to the painting, across the
-/// window's top edge, between two whole rules. On it, at the left,
-/// the wordmark - `before`, `emblem` engraved on the Civilopedia logo's badge, `after`, as the
-/// Civilopedia's sets its VP - and `corner` at the right.
-pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Option<&str>) {
+/// The top bar, the Civilopedia's masthead: page navy see-through to the painting, a band
+/// between two rules across the window. On the window's centre line the tile - a hexagon whose
+/// upright sides are the band's height, so the rules end in its corners and its frame is their
+/// way on, over the band and under it - and set out from it either side the wordmark, `before`
+/// and `after`, in the headings' gold and glow; `corner` at the right.
+///
+/// The tile itself is painted by what this returns, after the page: its lower point hangs
+/// over what scrolls under the bar.
+pub fn header(
+    ui: &mut egui::Ui,
+    [before, emblem, after]: [&str; 3],
+    corner: Option<&str>,
+) -> HeaderTile {
     let label = format!("{before} {emblem} {after}");
-    let (bar, response) =
+    let (whole, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TOP_BAR), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
     let ppp = ui.ctx().pixels_per_point();
+    let bar = Rect::from_min_max(pos2(whole.left(), whole.bottom() - TOP_BAND), whole.max);
+    let centre = pos2(bar.center().x.round_to_pixels(ppp), bar.center().y);
+    let half_width = TOP_BAND * HEX_WIDTH_RATIO;
     let painter = ui.painter();
     painter.rect_filled(bar, 0.0, theme::chrome_glass());
-    // Equal rules at the top and the foot, whole across the window, the top one turned over
-    // so each has its bright row toward the bar (the Civilopedia's masthead, 2026-11-24/25).
-    rule_rows(
-        painter,
-        bar.left()..=bar.right(),
-        bar.top(),
-        [theme::RIM_SIDE, theme::RIM_TOP],
-        pixel_of(ui),
-    );
-    rule(
-        painter,
-        bar.left()..=bar.right(),
-        bar.bottom() - RIM,
-        1.0,
-        pixel_of(ui),
-    );
+    // Equal rules at the top and the foot, the top one turned over so each has its bright row
+    // toward the bar (the Civilopedia's masthead, 2026-11-24/25), each from the window's edge
+    // to the tile's corner and on from its other corner.
+    for span in [
+        bar.left()..=centre.x - half_width,
+        centre.x + half_width..=bar.right(),
+    ] {
+        rule_rows(
+            painter,
+            span.clone(),
+            bar.top(),
+            [theme::RIM_SIDE, theme::RIM_TOP],
+            pixel_of(ui),
+        );
+        rule(painter, span, bar.bottom() - RIM, 1.0, pixel_of(ui));
+    }
 
-    let set = |text: String, size: f32, tracking: f32| {
+    let set = |text: String| {
         egui::WidgetText::from(
             egui::RichText::new(text)
-                .size(size)
-                .extra_letter_spacing(tracking),
+                .size(WORD_SIZE)
+                .extra_letter_spacing(WORD_TRACKING),
         )
         .into_galley(
             ui,
@@ -1285,40 +1337,66 @@ pub fn header(ui: &mut egui::Ui, [before, emblem, after]: [&str; 3], corner: Opt
             egui::TextStyle::Heading,
         )
     };
-    // The words as a nameplate sets them, spaced capitals.
-    let before = set(before.to_uppercase(), WORD_SIZE, WORD_TRACKING);
-    let after = set(after.to_uppercase(), WORD_SIZE, WORD_TRACKING);
-    let middle = bar.center().y.round_to_pixels(ppp);
-    let tile_radius = TILE_RADIUS;
-    let tile_half_width = (tile_radius * HEX_WIDTH_RATIO).round();
-
-    // Straight on the bar: its glass is the words' backing, as a plate is elsewhere.
+    // The words as a nameplate sets them, spaced capitals; lit as the page's headings are.
+    let before = set(before.to_uppercase());
+    let after = set(after.to_uppercase());
     let word = |galley: &Arc<egui::Galley>, x: f32| {
-        let at = pos2(x, middle - galley.size().y / 2.0 + TEXT_DROP).round_to_pixels(ppp);
-        painter.galley(at, galley.clone(), theme::PARCHMENT_BRIGHT);
+        let at = pos2(x, centre.y - galley.size().y / 2.0 + TEXT_DROP).round_to_pixels(ppp);
+        heading_glow(ui, galley, at);
+        painter.galley_with_override_text_color(at, galley.clone(), theme::HEADING);
     };
     // The tile on the window's centre line, the words set out from it either side (owner,
     // 2026-11-30): the page's axis runs through the tile and the main button, though
-    // "CIVILIZATION 5" is longer than "INSTALLER".
-    let centre = pos2(bar.center().x, middle).round_to_pixels(ppp);
-    word(&before, centre.x - tile_half_width - TILE_GAP - before.size().x);
-    // The tile is the Civilopedia logo's badge: flat enamel in a faceted gold frame.
-    painter.add(logo_badge(centre, tile_radius, ppp));
-    // The letters fit the circle the enamel's flat sides touch, so a wide emblem clears the
-    // frame at the sides as a narrow one does.
-    let flat = tile_radius * BADGE_RINGS[2] * HEX_WIDTH_RATIO;
-    engrave(ui, centre, flat, &[emblem]);
-    word(&after, centre.x + tile_half_width + TILE_GAP);
+    // "CIVILIZATION 5" is longer than "INSTALLER". The tracking leaves its air after the last
+    // letter too, which the word before the tile gives back.
+    word(
+        &before,
+        centre.x - half_width - TILE_GAP - before.size().x + WORD_TRACKING,
+    );
+    word(&after, centre.x + half_width + TILE_GAP);
 
     if let Some(corner) = corner {
         let font = egui::TextStyle::Small.resolve(ui.style());
         painter.text(
-            pos2(bar.right() - f32::from(PAGE_MARGIN), middle),
+            pos2(bar.right() - f32::from(PAGE_MARGIN), centre.y),
             egui::Align2::RIGHT_CENTER,
             corner,
             font,
             theme::PARCHMENT_DIM,
         );
+    }
+    HeaderTile {
+        centre,
+        emblem: emblem.to_owned(),
+    }
+}
+
+/// The top bar's tile, to be painted once the page under it has been: see [`header`].
+#[must_use = "the tile is painted after the page, over it"]
+pub struct HeaderTile {
+    centre: Pos2,
+    emblem: String,
+}
+
+impl HeaderTile {
+    /// Paint the tile: the Civilopedia logo's enamel with the emblem engraved on it, inside
+    /// one clean gold line - the rules' own, row for row, which it joins at its corners: the
+    /// darker row outside, the bright one toward what it holds. No frames and no
+    /// marks: those are the main button's, and say that a thing turns and can be pressed
+    /// (owner, 2026-12-01).
+    pub fn paint(&self, ui: &egui::Ui) {
+        let centre = self.centre;
+        let outline = hexagon(centre, TOP_BAND);
+        ui.painter().add(Shape::Vec(vec![
+            // Whole to the outline, and under the line: nothing shows through at its edge,
+            // where the page scrolls under the lower point.
+            logo_enamel(centre, TOP_BAND),
+            rule_round(&outline, pixel_of(ui)),
+        ]));
+        // The letters are fitted to a share of the face between the line's flat sides, so a
+        // wide emblem clears the line as a narrow one does.
+        let face = TOP_BAND * HEX_WIDTH_RATIO - RIM;
+        engrave(ui, centre, face * TILE_LETTERS, &[&self.emblem]);
     }
 }
 
@@ -1327,10 +1405,12 @@ const TEXT_DROP: f32 = 1.0;
 /// The wordmark's words: size and tracking.
 const WORD_SIZE: f32 = 17.0;
 const WORD_TRACKING: f32 = 2.5;
-/// The tile's centre-to-point radius: as tall as the bar leaves room for.
-const TILE_RADIUS: f32 = 19.0;
-/// The air either side of the tile.
-const TILE_GAP: f32 = 7.0;
+/// The air between the tile's corners and the words.
+const TILE_GAP: f32 = 12.0;
+/// The glass the emblem's letters are fitted to, as a share of the tile's face: more than the
+/// face, since letters are wider than tall and a hexagon is widest at their height - large, and
+/// near the line at the sides (owner, 2026-12-01).
+const TILE_LETTERS: f32 = 1.16;
 
 // ── Progress ─────────────────────────────────────────────────────────────────
 
@@ -4351,19 +4431,9 @@ fn drawn_glass_tone(at: Pos2, centre: Pos2, radius: f32) -> Color32 {
 }
 
 /// The Civilopedia logo's hexagonal badge (`civpedia-logo.svg`, its `badge` layer), in its own
-/// units: a pointy-top hexagon 52.464 from centre to point, its frame two bands of 2.4 measured
-/// across the flat sides - these, centre to point, as shares of the whole.
-const BADGE_RINGS: [f32; 3] = [1.0, 0.947_18, 0.894_34];
-/// Each side's two facets, outer then inner, from the top point clockwise: a triangular bevel
-/// lit from the upper left.
-const BADGE_FACETS: [(u32, u32); 6] = [
-    (0xC9AC76, 0x9B7E49),
-    (0x70511B, 0xE3CFA3),
-    (0x624310, 0xECD7AB),
-    (0x9B7E49, 0xC9AC76),
-    (0xE3CFA3, 0x70511B),
-    (0xECD7AB, 0x624310),
-];
+/// units: a pointy-top hexagon 52.464 from centre to point, of which the enamel inside its
+/// frame is this share.
+const BADGE_ENAMEL_SHARE: f32 = 0.894_34;
 /// The enamel, a gradient corner to corner of the badge's box (`s1-enamel`).
 const BADGE_ENAMEL: [(f32, u32); 4] = [
     (0.0, 0x000000),
@@ -4419,20 +4489,13 @@ fn badge_enamel(at: egui::Vec2) -> Color32 {
     lerp(colour, light, opacity)
 }
 
-/// The Civilopedia logo's badge, `radius` from centre to point at `centre`: the enamel with
-/// its reflection inside, then the frame's twelve flat facets, each with the logo's fine light
-/// line along the bevel's ridge.
-fn logo_badge(centre: Pos2, radius: f32, ppp: f32) -> Shape {
-    let unit = radius / 52.464;
+/// The Civilopedia logo's enamel with its reflection, as a hexagon `radius` from centre to
+/// point at `centre`: the logo's own, drawn to that size.
+fn logo_enamel(centre: Pos2, radius: f32) -> Shape {
+    let unit = radius / BADGE_ENAMEL_SHARE / 52.464;
     let to_badge = |at: Pos2| (at - centre) / unit + vec2(56.0, 52.0);
-    let rings: Vec<Vec<Pos2>> = BADGE_RINGS
-        .iter()
-        .map(|share| hexagon(centre, radius * share))
-        .collect();
-    let mut shapes = Vec::new();
-
     // The enamel: nested hexagons, each side cut in eight, every point its own tone.
-    let inner = &rings[2];
+    let inner = hexagon(centre, radius);
     let mut mesh = egui::Mesh::default();
     let (steps, cuts) = (10u32, 8u32);
     let around = 6 * cuts;
@@ -4456,35 +4519,7 @@ fn logo_badge(centre: Pos2, radius: f32, ppp: f32) -> Shape {
             mesh.add_triangle(a, d, c);
         }
     }
-    shapes.push(Shape::mesh(mesh));
-
-    // The frame: on each side an outer and an inner facet, then the ridge's light line.
-    for (side, (outer, inner_facet)) in BADGE_FACETS.iter().enumerate() {
-        let next = (side + 1) % 6;
-        for (band, colour) in [(0, *outer), (1, *inner_facet)] {
-            shapes.push(Shape::convex_polygon(
-                vec![
-                    rings[band][side],
-                    rings[band][next],
-                    rings[band + 1][next],
-                    rings[band + 1][side],
-                ],
-                hex_rgb(colour),
-                Stroke::NONE,
-            ));
-        }
-        // 0.18 of the badge's units wide: thinner than a pixel, so a pixel at that share.
-        let pixel = 1.0 / ppp;
-        let width = 0.18 * unit;
-        shapes.push(Shape::line_segment(
-            [rings[1][side], rings[1][next]],
-            Stroke::new(
-                pixel,
-                hex_rgb(0xECD7AB).gamma_multiply(0.55 * (width / pixel).min(1.0)),
-            ),
-        ));
-    }
-    Shape::Vec(shapes)
+    Shape::mesh(mesh)
 }
 
 /// A band round `centre` from `inner` to `outer`, each of its points coloured by `tone`.
