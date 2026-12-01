@@ -2,7 +2,7 @@
 # is printed with the error, so it says what to do instead.
 
 disallowed-methods = [
-    { path = "std::process::Command::new", reason = "rule 5: the player's machine has no tools to run. Do the work in-process. The permitted spawns already exist (the bootstrapped clang/lld in toolchain/src/build/invoke.rs, the desktop opener in installer/src/reveal.rs and lib.rs); a test file may spawn tools under #![allow(clippy::disallowed_methods, reason = \"...\")]" },
+    { path = "std::process::Command::new", reason = "rule 5: the player's machine has no tools to run. Do the work in-process. The permitted spawns already exist (the bootstrapped clang/lld in toolchain/src/build/invoke.rs, the desktop opener in installer/src/reveal.rs and lib.rs, the installer restarting itself after an update in installer/src/update.rs); a test file may spawn tools under #![allow(clippy::disallowed_methods, reason = \"...\")]" },
 ]
 
 disallowed-types = [

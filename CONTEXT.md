@@ -72,6 +72,8 @@ Together the Claimed Folders and Claimed Files are everything the installer may 
 
 **Cancel Token** - what lets the player stop an install that is still preparing. Running, then either cancelled, by the page's Cancel, or committed, by the Core immediately before its first write to the game: whichever is first, never the other after it. A cancelled install has not touched the game; one that writes the game runs to its end (ADR-0027).
 
+**Self-Update** - the installer bringing its own newer version: asked for now and then, said as found (a newer one that can be downloaded, the newest, or could not ask), and downloaded, checked and put in the running program's place only at the player's click, with no older program file kept (ADR-0030).
+
 **Catalogue** - the short list of mods the installer downloads into the MODS folder, built into it and chosen by the owner. A mod it downloaded it can update, keeping the version before, and take back; a mod of the list the player put in MODS is the player's, and is never replaced (ADR-0028).
 
 **Part** - one database file of a mod: an `UpdateDatabase` its `.modinfo` has the game run. A part can be left out when nothing else in the mod uses what it adds - the rows, tables and columns it brings - worked out from the mod's files, the same for every mod. Left out, its line is out of the `.modinfo` and the `.modinfo` as the mod came is kept beside it (ADR-0029).

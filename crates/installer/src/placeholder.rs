@@ -65,12 +65,18 @@ pub static STAND_IN_MOD_VERSION: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(1);
 
 impl SourceProvider for DirectorySourceProvider {
+    /// The stand-in mod's mark: its version.
+    fn catalogue_mod_mark(&self, _listed: &civ5vp_core::CatalogueMod) -> Option<String> {
+        let version = STAND_IN_MOD_VERSION.load(std::sync::atomic::Ordering::SeqCst);
+        Some(format!("stand-in {version}"))
+    }
+
     /// A stand-in for the mod: its `.modinfo` and one file that says its version.
     fn fetch_catalogue_mod(
         &self,
         listed: &civ5vp_core::CatalogueMod,
         progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
+    ) -> Result<civ5vp_core::FetchedMod, BoundaryError> {
         let version = STAND_IN_MOD_VERSION.load(std::sync::atomic::Ordering::SeqCst);
         progress.report(Stage::Fetch, format!("Downloading {}.", listed.name));
         let folder = std::env::temp_dir()
@@ -90,7 +96,12 @@ impl SourceProvider for DirectorySourceProvider {
             )?;
             std::fs::write(folder.join("version.txt"), version.to_string())
         })();
-        written.map(|()| folder.clone()).map_err(|error: std::io::Error| {
+        written
+            .map(|()| civ5vp_core::FetchedMod {
+                root: folder.clone(),
+                mark: Some(format!("stand-in {version}")),
+            })
+            .map_err(|error: std::io::Error| {
             BoundaryError::new(
                 "The stand-in mod could not be written.",
                 format!("{}: {error}", folder.display()),

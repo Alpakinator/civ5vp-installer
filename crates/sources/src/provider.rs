@@ -59,11 +59,15 @@ impl InstallationSources {
 }
 
 impl SourceProvider for InstallationSources {
+    fn catalogue_mod_mark(&self, listed: &civ5vp_core::CatalogueMod) -> Option<String> {
+        self.mods.as_ref()?.mark(listed)
+    }
+
     fn fetch_catalogue_mod(
         &self,
         listed: &civ5vp_core::CatalogueMod,
         progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
+    ) -> Result<civ5vp_core::FetchedMod, BoundaryError> {
         match &self.mods {
             Some(cache) => cache.fetch(listed, progress),
             None => Err(BoundaryError::new(

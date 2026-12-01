@@ -148,6 +148,24 @@ fn a_newer_installer_replaces_the_kept_copy_and_an_older_one_does_not() {
     assert_eq!(read(&kept), "the installer, 1.1.0, rebuilt");
 }
 
+/// The kept copy updated in its own place (ADR-0030) is a later version from then on: the old
+/// download, opened afterwards, is not put over it.
+#[test]
+fn a_kept_copy_updated_in_place_is_not_put_back_by_an_old_download() {
+    let home = Home::new();
+    let places = home.places();
+    add_menu_entry(&places, &home.downloaded(), "1.0.0").unwrap();
+    let kept = places.kept_copy();
+    // What Update does: the new version under the kept copy's own name.
+    fs::write(&kept, "the installer, 1.1.0").unwrap();
+
+    // Its next start, from the menu.
+    assert!(refresh_menu_entry(&places, &kept, "1.1.0").is_some());
+    assert_eq!(refresh_menu_entry(&places, &kept, "1.1.0"), None, "said once");
+    assert_eq!(refresh_menu_entry(&places, &home.downloaded(), "1.0.0"), None);
+    assert_eq!(read(&kept), "the installer, 1.1.0");
+}
+
 /// Without the entry nothing is kept: running the installer never copies it by itself.
 #[test]
 fn nothing_is_kept_until_the_player_asks() {

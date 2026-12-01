@@ -198,11 +198,18 @@ pub fn refresh_menu_entry(places: &MenuPlaces, running: &Path, version: &str) ->
         return None;
     }
     let kept = places.kept_copy();
+    let version_file = places.kept_folder.join(VERSION_FILE_NAME);
+    let kept_version = std::fs::read_to_string(&version_file).unwrap_or_default();
     if same_file(running, &kept) {
+        // The kept copy is what runs. Updated in its own place (ADR-0030), it is a later
+        // version than the note beside it says: the note follows, or an older installer run
+        // afterwards would be taken for a rebuild of the same version and put over it.
+        if kept_version.trim() != version {
+            let _ = write(&version_file, format!("{version}\n").as_bytes());
+            return Some(format!("menu entry: the kept copy is {version} now, updated in place"));
+        }
         return None;
     }
-    let kept_version =
-        std::fs::read_to_string(places.kept_folder.join(VERSION_FILE_NAME)).unwrap_or_default();
     let newer = match (numbers(version), numbers(kept_version.trim())) {
         (Some(running), Some(kept)) if running != kept => running > kept,
         // The same version, or one that cannot be read: a different file is a rebuild.

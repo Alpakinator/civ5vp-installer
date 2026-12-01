@@ -8,6 +8,13 @@ publishes binaries for.
 
 ### Added
 
+- **Update the installer**, beside the news of a newer version: one click downloads the new
+  version from its release, checks it against what the release recorded, and puts it in the
+  place of the one that is running; **Restart the installer** then starts it. Never by itself,
+  and no older program file is kept. What the installer says of new versions is asked at the
+  start and every half hour, and is one of three things: a newer version whose file is there
+  to download; "This is the newest version", in About; or that it could not be asked, in
+  About, with "Ask again" (ADR-0030).
 - "Mods to download", under the links: a short list of well-made mods for Vox Populi - More
   Wonders, Enlightenment Era, Unit Scaling and Formation to begin with - that the installer
   downloads from where their authors keep them and puts in your MODS folder, where each is
@@ -17,6 +24,11 @@ publishes binaries for.
   for a mod that does not affect them; that saves made with the old version will not load, when
   the version changed. **Revert** puts the version before back. A mod you put in MODS yourself
   is never replaced (ADR-0028). Misc Tweaks for VP joins the list, from its author's GitHub.
+  **Update** shows only when the author has a newer version: for a mod kept on GitHub the
+  installer asks, without downloading anything, at the start and every half hour. A mod kept
+  on Dropbox, which does not say, has **Check for update** instead, which downloads it to
+  see. From GitHub a mod is taken at its latest release; at its newest tag when it has no
+  releases; and at the head of its repository only when it has neither.
 - **Parts** of a mod: a mod made of several database files - Misc Tweaks for VP is eighteen -
   has "Parts" beside its name, and under it a tick for each file. Untick what you do not want,
   as you would delete the file by hand; the installer takes its line out of the mod's
@@ -44,6 +56,13 @@ publishes binaries for.
   fifth of a second.
 - The rays of the card and their tracery ran over the fans in the card's top corners. The fans
   lie over them now.
+- Unpacking the compiler took over two minutes of a first "Compile the DLL myself" - the
+  second longest step after the link. Its archive is decoded on up to eight threads now: 130
+  seconds down to 14 on a ten-thread machine, for the same files and, from them, the same DLL
+  byte for byte. Where the rest of a first install goes was measured with it
+  (`crates/installer/tests/install_time.rs`): the downloads, at the speed of the line - several
+  connections at once are no faster - and for 64-bit the one link of the patch's DLL, four
+  minutes, which is the patch's to set.
 - The page stuttered as it scrolled, worst on Windows. Every two or three seconds it listed
   the machine's processes (is the game running, is Steam) and walked the whole MODS folder and
   the modpack, a question to the disk for every file, on the thread that draws: 20 to 100 ms

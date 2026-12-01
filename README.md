@@ -112,6 +112,9 @@ built from included ([`assets/THIRD-PARTY-LICENSES.txt`](assets/THIRD-PARTY-LICE
 
 ## Privacy
 
-At launch the installer asks GitHub once whether a newer installer exists, and shows a
-link if so. That is its only phone-home: no telemetry, no auto-update, nothing running in
-the background. Offline it works normally and says nothing.
+At launch, and every half hour while it is open, the installer asks GitHub whether a newer
+installer exists, and says so if there is one, with an **Update the installer** button. It
+never updates by itself: the new version is downloaded only when you press that button, is
+checked against what its release recorded, and takes the place of the old file - no older
+copy is kept. The same asking is done for the mods you downloaded through it. That is all
+it sends: no telemetry. Offline it works normally; About says that it could not ask.

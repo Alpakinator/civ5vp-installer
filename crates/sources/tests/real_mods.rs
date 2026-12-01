@@ -13,7 +13,7 @@
 //! block to put in `assets/mods-catalogue.txt` if it does.
 //!
 //! ```bash
-//! CIV5VP_MOD_LINK="https://github.com/<user>/<repo>/archive/refs/heads/main.zip" \
+//! CIV5VP_MOD_LINK="https://github.com/<user>/<repo>" \
 //!   cargo test --release -p civ5vp-sources --test real_mods a_link -- --ignored --nocapture
 //! ```
 
@@ -65,9 +65,13 @@ fn every_mod_of_the_catalogue_is_downloaded_and_is_that_mod() {
 
     for listed in civ5vp_core::catalogue() {
         let started = Instant::now();
-        let folder = sources
+        let fetched = sources
             .fetch_catalogue_mod(&listed, &ProgressReporter::silent())
             .unwrap_or_else(|error| panic!("{}: {} ({})", listed.key, error.message(), error.detail()));
+        // Asked again without a download, the mark is the one that came with the files.
+        assert_eq!(sources.catalogue_mod_mark(&listed), fetched.mark, "{}", listed.key);
+        println!("{}: marked {:?}", listed.key, fetched.mark);
+        let folder = fetched.root;
         let modinfo = fs::read_dir(&folder)
             .unwrap()
             .flatten()
@@ -115,9 +119,16 @@ fn a_link_gives_the_installer_a_mod() {
         id: String::new(),
         download: link.clone(),
     };
-    let folder = sources
+    let fetched = sources
         .fetch_catalogue_mod(&asked, &ProgressReporter::silent())
         .unwrap_or_else(|error| panic!("{} ({})", error.message(), error.detail()));
+    match &fetched.mark {
+        Some(mark) => println!("New versions are seen without a download, by its mark: {mark}"),
+        None => println!(
+            "The place it is kept gives no mark: a new version is seen only by downloading it."
+        ),
+    }
+    let folder = fetched.root;
     let modinfo = fs::read_dir(&folder)
         .unwrap()
         .flatten()

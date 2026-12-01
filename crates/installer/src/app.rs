@@ -252,6 +252,8 @@ enum Finished {
     /// A Check of the Local Repo.
     Check(civ5vp_core::RepoCheck),
     /// A mod of the catalogue downloaded, updated or taken back: what to say of it, and
+    /// The installer's own release `tag` put in this program's place (ADR-0030).
+    InstallerUpdated { tag: String },
     /// whether that is a warning. `replaced`: a version in MODS made way for another, which
     /// a Modpack built before does not hold.
     Mod {
@@ -419,8 +421,18 @@ pub struct InstallerApp {
     first_run_note: Option<String>,
     /// The launch-time update ping's channel and answer. Wired only by the
     /// real binary - the shell tests and previews never open a socket.
-    update_check: Option<Receiver<String>>,
-    newer_installer: Option<String>,
+    /// The installer's own releases (ADR-0030): asked whether there is a later version, and
+    /// for it when the player presses Update. `None` in previews and tests, which ask
+    /// nothing of anyone.
+    self_update: Option<Arc<dyn crate::update::SelfUpdate>>,
+    /// What the last asking found. `None` until the first answer.
+    installer_latest: Option<crate::update::Latest>,
+    installer_asking: Background<crate::update::Latest>,
+    /// How often it is asked.
+    installer_asked_every: Duration,
+    /// The version an update put in this program's place: running still is the one before,
+    /// until Restart.
+    installer_updated: Option<String>,
     /// Where this machine keeps Steam, kept from the launch so a `Browse` click can ask the
     /// Core the same question detection asked.
     locations: SearchLocations,
@@ -476,6 +488,13 @@ pub struct InstallerApp {
     catalogue: Vec<civ5vp_core::CatalogueEntry>,
     /// "Mods to download", unfolded.
     catalogue_open: bool,
+    /// Whether the author of each mod the installer downloaded has another version, by key,
+    /// as far as the place it is kept says without a download: asked off the thread that
+    /// draws, at the start and now and then.
+    mod_updates: BTreeMap<String, civ5vp_core::CatalogueUpdate>,
+    mod_updates_asking: Background<Vec<(String, civ5vp_core::CatalogueUpdate)>>,
+    /// How often that is asked.
+    mod_updates_every: Duration,
     /// The parts of the player's mods (ADR-0029), by mod ID, each with the mod it was read
     /// of: worked out off the thread that draws, and again when the mod has changed.
     mod_parts: BTreeMap<String, (PartsOf, civ5vp_core::ModParts)>,
@@ -770,8 +789,11 @@ impl InstallerApp {
             checkout_ref: None,
             checkout_ref_for: String::new(),
             checkout_ref_read: None,
-            update_check: None,
-            newer_installer: None,
+            self_update: None,
+            installer_latest: None,
+            installer_asking: Background::default(),
+            installer_asked_every: INSTALLER_ASKED_EVERY,
+            installer_updated: None,
             locations: locations.clone(),
             browsing: None,
             open_flavor_list: false,
@@ -791,6 +813,9 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            mod_updates: BTreeMap::new(),
+            mod_updates_asking: Background::default(),
+            mod_updates_every: MOD_UPDATES_EVERY,
             mod_parts: BTreeMap::new(),
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
@@ -891,8 +916,11 @@ impl InstallerApp {
             checkout_ref: None,
             checkout_ref_for: String::new(),
             checkout_ref_read: None,
-            update_check: None,
-            newer_installer: None,
+            self_update: None,
+            installer_latest: None,
+            installer_asking: Background::default(),
+            installer_asked_every: INSTALLER_ASKED_EVERY,
+            installer_updated: None,
             // A preview never detects anything: the paths above are stated, not found.
             locations: SearchLocations::default(),
             browsing: None,
@@ -922,6 +950,9 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            mod_updates: BTreeMap::new(),
+            mod_updates_asking: Background::default(),
+            mod_updates_every: MOD_UPDATES_EVERY,
             mod_parts: BTreeMap::new(),
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
@@ -1188,17 +1219,7 @@ impl InstallerApp {
     /// More options and the developers' section, folded. The activity log is the card's, under
     /// the bar (`details`).
     fn contents(&mut self, ui: &mut egui::Ui) {
-        if let Some(tag) = &self.newer_installer {
-            // One sentence and a link, no auto-update machinery.
-            ui.horizontal(|ui| {
-                deco::page_label(
-                    ui,
-                    egui::RichText::new(format!("A newer installer ({tag}) is available:"))
-                        .color(theme::GOLD_BRIGHT),
-                );
-                ui.hyperlink_to("download it from GitHub", crate::update::RELEASES_PAGE_URL);
-            });
-        }
+        self.newer_installer_line(ui);
         // One column, no wider than reads well: on a wide window the card would otherwise
         // stretch a short list across the screen.
         let width = ui.available_width().min(PAGE_WIDTH);
@@ -1255,6 +1276,8 @@ impl InstallerApp {
         self.poll_launch(ui);
         self.poll_extra_mods(ui);
         self.poll_mod_parts(ui);
+        self.poll_mod_updates(ui);
+        self.poll_installer_update(ui);
         self.poll_versions(ui);
         self.poll_patch64_releases(ui);
         // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
@@ -1907,16 +1930,32 @@ impl InstallerApp {
                         .tip_with(|| mod_tip::job(listed, ui.style()));
                     if let Some((key, previous)) = &kept {
                         let why_not = self.why_no_mod_download();
-                        let update = deco::blocking_rays(ui, |ui| {
-                            deco::button(
-                                ui,
-                                why_not.is_none(),
-                                egui::Button::new(egui::RichText::new(UPDATE_MOD).small()),
-                            )
-                        })
-                        .tip(why_not.unwrap_or(UPDATE_MOD_TIP));
-                        if update.clicked() {
-                            mod_asked = Some((key.clone(), ModAsk::Download));
+                        // "Update" only where its author is known to have another version;
+                        // nothing where the one here is known to be the newest; and where the
+                        // place it is kept cannot say, a button that says what it does.
+                        let offer = match self.mod_updates.get(key) {
+                            Some(civ5vp_core::CatalogueUpdate::Available) => {
+                                Some((UPDATE_MOD, UPDATE_MOD_TIP))
+                            }
+                            Some(civ5vp_core::CatalogueUpdate::Newest) => None,
+                            Some(civ5vp_core::CatalogueUpdate::Unknown) => {
+                                Some((CHECK_MOD, CHECK_MOD_TIP))
+                            }
+                            // Not asked yet: a moment at the start, and after each change.
+                            None => None,
+                        };
+                        if let Some((label, tip)) = offer {
+                            let update = deco::blocking_rays(ui, |ui| {
+                                deco::button(
+                                    ui,
+                                    why_not.is_none(),
+                                    egui::Button::new(egui::RichText::new(label).small()),
+                                )
+                            })
+                            .tip(why_not.unwrap_or(tip));
+                            if update.clicked() {
+                                mod_asked = Some((key.clone(), ModAsk::Download));
+                            }
                         }
                         if let Some(previous) = previous {
                             let revert = deco::blocking_rays(ui, |ui| {
@@ -1992,6 +2031,44 @@ impl InstallerApp {
         // A tick can tick or untick others, or change what the pack can carry; redraw now.
         ui.ctx().request_discard("the ticks follow each other");
         true
+    }
+
+    /// Whether the mods the installer downloaded have another version at their authors',
+    /// asked now and then while there are such mods: a request for a few headers each, on a
+    /// thread of its own. A preview asks nothing.
+    fn poll_mod_updates(&mut self, ui: &egui::Ui) {
+        if let Some(answers) = self.mod_updates_asking.take() {
+            self.mod_updates = answers.into_iter().collect();
+        }
+        let downloaded = self.catalogue.iter().any(|entry| {
+            matches!(
+                entry.standing,
+                civ5vp_core::CatalogueStanding::Downloaded { .. }
+            )
+        });
+        if !downloaded
+            || self.launch_stated
+            || self.busy()
+            || !self.mod_updates_asking.due(self.mod_updates_every)
+        {
+            return;
+        }
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        let core = Arc::clone(&self.core);
+        self.mod_updates_asking
+            .start(ui.ctx(), move || core.catalogue_updates(&folders));
+        // The answer is looked for when it is there, and the next asking when it is due.
+        ui.ctx().request_repaint_after(self.mod_updates_every);
+    }
+
+    /// How often the mods' authors are asked for another version: for a test, which cannot
+    /// wait half an hour.
+    #[must_use]
+    pub fn with_mod_updates_every(mut self, every: Duration) -> Self {
+        self.mod_updates_every = every;
+        self
     }
 
     /// The parts of the player's mods, kept as the mods are now: what a reading or a change
@@ -3284,11 +3361,155 @@ impl InstallerApp {
         }
     }
 
-    /// Attach the launch-time update ping's answer channel. Only the real binary calls
-    /// this; everything else never pings anything.
-    pub fn with_update_check(mut self, receiver: Receiver<String>) -> Self {
-        self.update_check = Some(receiver);
+    /// Attach the installer's own releases: what is asked for a later version, and what
+    /// Update uses. Only the real binary passes the real ones; everything else asks nothing
+    /// of anyone.
+    #[must_use]
+    pub fn with_self_update(mut self, releases: Arc<dyn crate::update::SelfUpdate>) -> Self {
+        self.self_update = Some(releases);
         self
+    }
+
+    /// How often the installer's releases are asked for a later version: for a test, which
+    /// cannot wait half an hour.
+    #[must_use]
+    pub fn with_installer_asked_every(mut self, every: Duration) -> Self {
+        self.installer_asked_every = every;
+        self
+    }
+
+    /// Ask the installer's releases for a later version, at the start and now and then, off
+    /// the thread that draws. Not while a run is on: an update in the making is not asked
+    /// about.
+    fn poll_installer_update(&mut self, ui: &egui::Ui) {
+        if let Some(found) = self.installer_asking.take() {
+            self.installer_latest = Some(found);
+        }
+        let Some(releases) = &self.self_update else {
+            return;
+        };
+        // Not reached, or a release whose file is still being uploaded: asked again soon,
+        // so that neither stands for half an hour.
+        let every = match self.installer_latest {
+            Some(crate::update::Latest::Unknown { .. } | crate::update::Latest::NotReady { .. }) => {
+                self.installer_asked_every.min(INSTALLER_ASKED_AGAIN_AFTER)
+            }
+            _ => self.installer_asked_every,
+        };
+        if self.busy() || self.installer_updated.is_some() || !self.installer_asking.due(every) {
+            return;
+        }
+        let releases = Arc::clone(releases);
+        self.installer_asking.start(ui.ctx(), move || releases.look());
+        ui.ctx().request_repaint_after(every);
+    }
+
+    /// Above the card, when there is something to say of the installer's own version: a
+    /// later one, with the button that brings it; or the one just put in place, with the
+    /// button that starts it. Nothing here ever happens without a click (ADR-0030).
+    fn newer_installer_line(&mut self, ui: &mut egui::Ui) {
+        let Some(releases) = self.self_update.clone() else {
+            return;
+        };
+        if let Some(tag) = self.installer_updated.clone() {
+            let mut restart = false;
+            ui.horizontal(|ui| {
+                deco::page_label(
+                    ui,
+                    egui::RichText::new(format!(
+                        "Updated to {tag}. What is open is still the version before:"
+                    ))
+                    .color(theme::GOLD_BRIGHT),
+                );
+                let why_not = self.busy().then_some("Wait for what is running to finish.");
+                restart = deco::button(
+                    ui,
+                    why_not.is_none(),
+                    egui::Button::new(RESTART_INSTALLER),
+                )
+                .tip_when_disabled(why_not.unwrap_or_default())
+                .clicked();
+            });
+            if restart {
+                match releases.restart() {
+                    Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(detail) => {
+                        crate::log_detail(&format!("update: restart: {detail}"));
+                        self.status = Status::Failed {
+                            message: "The new version could not be started from here. Close \
+                                      the installer and open it again."
+                                .to_owned(),
+                        };
+                    }
+                }
+            }
+            return;
+        }
+        let Some(crate::update::Latest::Newer { tag }) = self.installer_latest.clone() else {
+            return;
+        };
+        let mut update = false;
+        ui.horizontal(|ui| {
+            deco::page_label(
+                ui,
+                egui::RichText::new(format!("A newer installer ({tag}) is available."))
+                    .color(theme::GOLD_BRIGHT),
+            );
+            if releases.can_update() {
+                let why_not = self.busy().then_some("Wait for what is running to finish.");
+                update = deco::button(ui, why_not.is_none(), egui::Button::new(UPDATE_INSTALLER))
+                    .tip(why_not.unwrap_or(UPDATE_INSTALLER_TIP))
+                    .clicked();
+                ui.hyperlink_to("What is new", releases.page_of(&tag));
+            } else {
+                // No file is published for this system: where its source is.
+                ui.hyperlink_to("Get it from GitHub", releases.page_of(&tag));
+            }
+        });
+        if update {
+            self.start_installer_update(&tag);
+        }
+    }
+
+    /// Download release `tag` of the installer, check it, and put it in this program's
+    /// place: on a thread, with the bar and the steps an install has, and Cancel until the
+    /// program file is changed. Started by a click on Update and by nothing else.
+    fn start_installer_update(&mut self, tag: &str) {
+        let Some(releases) = self.self_update.clone() else {
+            return;
+        };
+        if self.busy() {
+            return;
+        }
+        let (progress_sender, progress) = channel();
+        let (result_sender, result) = channel();
+        let cancel = civ5vp_core::CancelToken::default();
+        let token = cancel.clone();
+        let tag = tag.to_owned();
+        std::thread::spawn(move || {
+            let reporter = ProgressReporter::to_channel(progress_sender).cancellable(token);
+            let finished = match releases.update(&tag, &reporter) {
+                Ok(()) => Ok(Finished::InstallerUpdated { tag }),
+                Err(error) if error.cancelled => Err(InstallError::Cancelled),
+                Err(error) => {
+                    crate::log_detail(&error.log_detail());
+                    Err(InstallError::UnsupportedConfiguration {
+                        message: error.user_message().to_owned(),
+                        detail: error.log_detail(),
+                    })
+                }
+            };
+            let _ = result_sender.send(finished);
+        });
+        self.activity.clear();
+        self.cancelled = false;
+        self.status = Status::Downloading;
+        self.running = Some(RunningInstall {
+            progress,
+            result,
+            started: std::time::Instant::now(),
+            cancel: Some(cancel),
+        });
     }
 
     /// Attach the Menu Entry: where it goes on this machine and the file the installer is
@@ -4158,12 +4379,6 @@ impl InstallerApp {
     }
 
     fn poll(&mut self) {
-        if let Some(check) = &self.update_check
-            && let Ok(tag) = check.try_recv()
-        {
-            self.newer_installer = Some(tag);
-            self.update_check = None;
-        }
         let Some(run) = self.running.take() else {
             return;
         };
@@ -4209,6 +4424,11 @@ impl InstallerApp {
                 self.remember();
                 true
             }
+            Ok(Ok(Finished::InstallerUpdated { tag })) => {
+                self.status = Status::Ready;
+                self.installer_updated = Some(tag);
+                true
+            }
             Ok(Ok(Finished::Mod {
                 mut said,
                 warning,
@@ -4222,6 +4442,9 @@ impl InstallerApp {
                     );
                 }
                 self.launch_note = Some((said, warning));
+                // What was known of its authors' versions is of the mod before: asked again.
+                self.mod_updates.clear();
+                self.mod_updates_asking = Background::default();
                 // What is in the MODS folder has changed: the list and the catalogue follow.
                 self.refresh_launch_list();
                 self.refresh_extra_mods();
@@ -4489,14 +4712,40 @@ const MOD_PARTS_NOTE: &str = "Untick what you do not want. A part can be left ou
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 pub const DOWNLOAD_MOD: &str = "Download";
-/// Beside a mod the installer downloaded.
+/// In About, where a later version could not be asked for.
+pub const ASK_AGAIN: &str = "Ask again";
+/// Beside the news of a later version of the installer: downloads it and puts it in this
+/// one's place.
+pub const UPDATE_INSTALLER: &str = "Update the installer";
+/// After that: starts the version now in place.
+pub const RESTART_INSTALLER: &str = "Restart the installer";
+const UPDATE_INSTALLER_TIP: &str = "Downloads the new version from its release on GitHub, \
+                                    checks it against what the release recorded, and puts it \
+                                    in the place of this one. Nothing else on your machine \
+                                    changes, and no older version is kept.";
+/// How often the installer's releases are asked for a later version.
+const INSTALLER_ASKED_EVERY: Duration = Duration::from_secs(30 * 60);
+/// And how soon again when the answer was "could not ask" or "its file is not there yet".
+const INSTALLER_ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2 * 60);
+/// Beside a mod the installer downloaded, when its author has another version.
 pub const UPDATE_MOD: &str = "Update";
+/// Beside one kept where nothing says whether there is another version: it is downloaded to
+/// see.
+pub const CHECK_MOD: &str = "Check for update";
+const CHECK_MOD_TIP: &str = "Where this mod is kept does not say whether there is a newer \
+                             version, so this downloads it and compares. If it is another, it \
+                             takes the place of this one, which is kept; the installer then \
+                             says whether your saved games still load, and Revert brings this \
+                             one back.";
+/// How often the authors of the downloaded mods are asked for another version.
+const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Followed by the version it goes back to.
 pub const REVERT_MOD: &str = "Revert to version";
-const UPDATE_MOD_TIP: &str = "Downloads the newest version from its author and puts it in place \
-                              of this one, which is kept. A new version of a mod can stop saved \
-                              games made with this one from loading: once it is downloaded the \
-                              installer says whether it does, and Revert brings this one back.";
+const UPDATE_MOD_TIP: &str = "Its author has a newer version. This downloads it and puts it in \
+                              place of this one, which is kept. A new version of a mod can stop \
+                              saved games made with this one from loading: once it is downloaded \
+                              the installer says whether it does, and Revert brings this one \
+                              back.";
 const REVERT_MOD_TIP: &str = "Puts the version the last update replaced back in your MODS \
                               folder. The one there now is kept, so this can be undone too.";
 /// In the developers' section: the game's cache, its last start against the start before.

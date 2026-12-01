@@ -26,6 +26,8 @@ struct ModsFrom {
     rest: FixtureSourceProvider,
     offered: Arc<Mutex<PathBuf>>,
     scratch: PathBuf,
+    /// Whether the place the mods are kept gives a mark with them.
+    marks: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SourceProvider for ModsFrom {
@@ -67,12 +69,24 @@ impl SourceProvider for ModsFrom {
         &self,
         listed: &CatalogueMod,
         _progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
+    ) -> Result<civ5vp_core::FetchedMod, BoundaryError> {
         let from = self.offered.lock().unwrap().clone();
         let to = self.scratch.join(&listed.key).join("unpacked");
         let _ = fs::remove_dir_all(&to);
         copy_tree(&from, &to);
-        Ok(to)
+        Ok(civ5vp_core::FetchedMod {
+            root: to,
+            mark: self.catalogue_mod_mark(listed),
+        })
+    }
+
+    /// The folder the author has now stands for its mark, unless the place gives none.
+    fn catalogue_mod_mark(&self, _listed: &CatalogueMod) -> Option<String> {
+        if self.marks.load(std::sync::atomic::Ordering::SeqCst) {
+            Some(self.offered.lock().unwrap().display().to_string())
+        } else {
+            None
+        }
     }
 }
 
@@ -101,17 +115,20 @@ struct Bench {
     game: GameFixture,
     core: Core,
     offered: Arc<Mutex<PathBuf>>,
+    marks: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Bench {
     fn new() -> Self {
         let game = GameFixture::new();
         let offered = Arc::new(Mutex::new(PathBuf::new()));
+        let marks = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let core = Core::new(
             Box::new(ModsFrom {
                 rest: FixtureSourceProvider::new(miniature_repo()),
                 offered: Arc::clone(&offered),
                 scratch: game.work_dir().join("mods-cache"),
+                marks: Arc::clone(&marks),
             }),
             Box::new(MarkerToolchainRunner),
             Box::new(FixtureModpackAssembler::ignored()),
@@ -121,6 +138,7 @@ impl Bench {
             game,
             core,
             offered,
+            marks,
         }
     }
 
@@ -414,5 +432,53 @@ fn parts_left_out_are_no_update_and_stay_out_through_one() {
     assert_eq!(
         fs::read_to_string(in_mods(4).join("Combat.sql")).unwrap(),
         "UPDATE Units SET Combat = 10;"
+    );
+}
+
+/// Whether an author has another version is said without a download, from the mark kept with
+/// the one in MODS - and not said at all where the place gives no mark.
+#[test]
+fn another_version_is_seen_from_its_mark_without_a_download() {
+    use civ5vp_core::CatalogueUpdate;
+    let bench = Bench::new();
+    let key = listed().key;
+    let update = || -> Vec<(String, CatalogueUpdate)> {
+        bench.core.catalogue_updates(&bench.game.folders())
+    };
+    assert!(update().is_empty(), "nothing downloaded, nothing asked");
+
+    bench.author_has(&listed().id, "More Wonders", 24, true, "wonders of 24");
+    bench.download(&key).unwrap();
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Newest)]);
+
+    bench.author_has(&listed().id, "More Wonders", 25, true, "wonders of 25");
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Available)]);
+    bench.download(&key).unwrap();
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Newest)]);
+
+    // The version before, put back, is not the newest - and is again once taken forward.
+    bench.core.revert_catalogue_mod(&key, &bench.game.folders()).unwrap();
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Available)]);
+    bench.core.revert_catalogue_mod(&key, &bench.game.folders()).unwrap();
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Newest)]);
+
+    // A place that gives no mark: nothing is claimed either way.
+    bench.marks.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Unknown)]);
+    let other = Bench::new();
+    other.marks.store(false, std::sync::atomic::Ordering::SeqCst);
+    other.author_has(&listed().id, "More Wonders", 24, true, "wonders of 24");
+    other.download(&key).unwrap();
+    other.marks.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        other.core.catalogue_updates(&other.game.folders()),
+        [(key.clone(), CatalogueUpdate::Unknown)],
+        "a version downloaded without a mark has none to compare"
+    );
+    // Asked by hand, with nothing new: the mark of now is kept, and the next look knows.
+    other.download(&key).unwrap();
+    assert_eq!(
+        other.core.catalogue_updates(&other.game.folders()),
+        [(key, CatalogueUpdate::Newest)]
     );
 }

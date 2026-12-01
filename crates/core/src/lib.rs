@@ -57,6 +57,7 @@ mod replaced;
 mod repo_check;
 mod settings;
 mod sha256;
+pub use sha256::sha256_hex_of_file;
 mod tree;
 mod versions;
 mod xml_scan;
@@ -71,7 +72,8 @@ pub use cache_check::{
     CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,
 };
 pub use catalogue::{
-    CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, SaveVerdict, catalogue,
+    CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, CatalogueUpdate,
+    FetchedMod, SaveVerdict, catalogue,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use parts::{ModPart, ModParts, mod_parts, set_mod_part};

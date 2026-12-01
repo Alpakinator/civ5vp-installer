@@ -32,6 +32,38 @@ a rule of its own. The download is refused, with the reason in the log, and it i
 author to put right (owner, 2026-12-01: "I'd rather tell mod makers to fix their mods"). The
 tests take whichever mod the catalogue lists first, so the list changes without them.
 
+**A mod kept on GitHub** is given in the catalogue as its repository, and which version of
+it is taken is settled in one order and no other (owner, 2026-12-01):
+
+1. its **latest release**, as GitHub itself names it - drafts and pre-releases are not it, so
+   an author can put a beta out as a pre-release and players do not get it;
+2. else its **newest tag**, by the version number in the tags' names (`v1.10` after `v1.9`;
+   of two with the same numbers the one with nothing after them, `2.0` after `2.0-beta`); a
+   tag with no number in its name is not a version and is passed over;
+3. else the **head** of its default branch - only for a repository that has neither.
+
+Each is the repository as it was there, not a file attached to a release: that asks no
+naming of anyone. The head is never taken in place of an answer - if the tags cannot be
+listed, the download stops. A release is asked for at the address of GitHub's own pages and
+the tags over the protocol a `git clone` speaks; neither counts against the limit of
+GitHub's API, which the installer needs for the list of Vox Populi's versions. An author
+whose arrangement is another can still be given in the catalogue by the address of one file,
+which is taken as it is.
+
+**"Update" only when there is one.** The first build showed Update beside every downloaded
+mod, and the owner took it, rightly, for news of a newer version (2026-12-01). Now each
+downloaded version is kept with its **mark**: the `ETag` the place gives with the file,
+beside the address the redirects ended at - on GitHub that names the commit, and changes
+exactly when the files do. The marks are asked for again at the start and every half hour, a
+request for a few headers a mod, off the thread that draws, and nothing is downloaded. The
+same mark: no button. Another: **Update**. This had to be cheap, reliable and harmless, or
+not there at all (owner, the same day), and for Dropbox it is not there: Dropbox gives no
+`ETag`, does not serve part of a file, and the length of a zip stays the same when one number
+in a file changes. A mod kept there has **Check for update**, which says what it does -
+download it and compare. A mark the installer cannot get - offline - claims nothing either.
+The version before keeps its own mark, so one put back with Revert is offered its update
+again.
+
 **A download is checked before MODS is touched.** HTTPS only. The download is unpacked in the
 App Data Store, never in MODS; a file whose name would land outside the folder it is unpacked
 into stops the unpacking, and so do more files or bytes than any mod is. Then its `.modinfo`
@@ -77,8 +109,8 @@ written.
 - **A catalogue fetched from the network**, so that mods are added without a release of the
   installer. It would let whoever controls that file put any download into every player's
   MODS folder; the list is short and changes rarely. Built in for now.
-- **"An update is there" before the click.** It would mean downloading every mod at every
-  start - there is no cheap way to ask Dropbox whether a folder changed.
+- **A mark for Dropbox**, from the length of the download and its file name. Cheap, and
+  wrong whenever a change keeps the length - which a changed number does.
 - **Pinned checksums.** They would turn every update of a mod by its author into a refusal
   until the installer is released again.
 - **More than one version back.** A hundred megabytes and more a version.

@@ -13,7 +13,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The SHA-256 of the file at `path`, read in pieces.
-pub(crate) fn sha256_hex_of_file(path: &std::path::Path) -> std::io::Result<String> {
+pub fn sha256_hex_of_file(path: &std::path::Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];

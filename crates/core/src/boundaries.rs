@@ -141,15 +141,22 @@ pub trait SourceProvider: Send + Sync {
         Ok(false)
     }
 
+    /// What marks the version of a mod of the catalogue its author has now (ADR-0028), asked
+    /// without downloading it: a few hundred bytes. `None` where the place it is kept gives
+    /// nothing that can be relied on, or cannot be reached - never a guess.
+    fn catalogue_mod_mark(&self, _listed: &crate::CatalogueMod) -> Option<String> {
+        None
+    }
+
     /// The newest version of a mod of the catalogue (ADR-0028), downloaded from where its
     /// author keeps it and unpacked in the App Data Store: the folder that holds its
-    /// `.modinfo`, whatever that folder is called. Each call downloads afresh - what is there
-    /// now is the question. Nothing here touches the game.
+    /// `.modinfo`, whatever that folder is called, and its mark. Each call downloads afresh -
+    /// what is there now is the question. Nothing here touches the game.
     fn fetch_catalogue_mod(
         &self,
         _listed: &crate::CatalogueMod,
         _progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
+    ) -> Result<crate::FetchedMod, BoundaryError> {
         Err(BoundaryError::new(
             "Mods cannot be downloaded here.",
             "fetch_catalogue_mod: this source provider has none",

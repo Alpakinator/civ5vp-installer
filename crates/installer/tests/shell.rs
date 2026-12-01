@@ -3610,10 +3610,10 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
 }
 
 /// A mod of the catalogue (ADR-0028): downloaded from the fold under the card into the MODS
-/// folder, where it is listed with the player's mods; updated from beside its name, with
-/// what that means for saved games said once it is known; and taken back to the version
-/// before. The download is the placeholder's stand-in mod - the real ones have their own
-/// test in the sources crate.
+/// folder, where it is listed with the player's mods. "Update" stands beside it only once its
+/// author has another version - asked without a download - and then says what the update
+/// means for saved games; the version before is taken back the same way. The download is the
+/// placeholder's stand-in mod - the real ones have their own test in the sources crate.
 #[test]
 fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     use std::sync::atomic::Ordering;
@@ -3624,9 +3624,17 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     let game = TempGame::new();
     fs::create_dir_all(game.mods_folder()).unwrap();
     let folder = |version: u32| game.mods_folder().join(format!("{} (v {version})", listed.name));
-    let mut harness = harness_over(game.launch(&game.locations()));
+    // The authors asked several times a second, where a player's installer asks every half hour.
+    let mut harness = harness_over(
+        game.launch(&game.locations())
+            .with_mod_updates_every(Duration::from_millis(150)),
+    );
     harness.step();
-    assert!(harness.query_by_label(civ5vp_installer::UPDATE_MOD).is_none());
+    let offers_no_update = |harness: &mut Harness<'_, InstallerApp>| {
+        harness.query_by_label(civ5vp_installer::UPDATE_MOD).is_none()
+            && harness.query_by_label(civ5vp_installer::CHECK_MOD).is_none()
+    };
+    assert!(offers_no_update(&mut harness));
 
     harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
     let download = format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, listed.name);
@@ -3634,18 +3642,21 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     harness.get_by_label(&download).click_accesskit();
     wait_for_label(&mut harness, "is in your MODS folder. Tick it to play with it.");
     assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
-    // Listed with the player's mods now, and no longer offered below.
-    wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
+    // Listed with the player's mods now, no longer offered below - and with no "Update":
+    // it is the newest there is (the owner took the button for news of a newer one,
+    // 2026-12-01).
     assert!(harness.query_by_label(&download).is_none());
-    assert!(harness.query_by_label_contains(civ5vp_installer::REVERT_MOD).is_none());
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(25));
+        harness.step();
+        assert!(offers_no_update(&mut harness), "nothing newer, nothing offered");
+    }
 
-    // Nothing new at its author's: said, and nothing kept to go back to.
-    harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
-    wait_for_label(&mut harness, "is the newest there is already: version 1.");
-    assert!(harness.query_by_label_contains(civ5vp_installer::REVERT_MOD).is_none());
-
-    // Its author brings out version 2, of a mod that affects saved games.
+    // Its author brings out version 2, of a mod that affects saved games: seen without a
+    // download, and only then is there an "Update".
     version.store(2, Ordering::SeqCst);
+    wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
+    assert!(folder(1).is_dir(), "seen, not downloaded");
     harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
     wait_for_label(&mut harness, "the game will not load them with this one");
     assert!(folder(2).is_dir());
@@ -3658,6 +3669,8 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
     assert!(!folder(2).exists());
     wait_for_exact_label(&mut harness, &format!("{} 2", civ5vp_installer::REVERT_MOD));
+    // And the version put back is not the newest: "Update" is there again.
+    wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
     version.store(1, Ordering::SeqCst);
 }
 
@@ -3718,4 +3731,108 @@ fn the_parts_of_a_mod_are_left_out_and_put_back() {
     wait_for_exact_label(&mut harness, &toggle("3"));
     assert_eq!(fs::read_to_string(&modinfo).unwrap(), came, "byte for byte what it was");
     assert_eq!(fs::read_dir(&root).unwrap().count(), 4, "and nothing left beside it");
+}
+
+/// The installer's releases as a test has them: what asking finds, set by the test, and what
+/// was asked of them.
+struct ReleasesOfATest {
+    latest: std::sync::Mutex<civ5vp_installer::update::Latest>,
+    updated_to: std::sync::Mutex<Vec<String>>,
+    restarted: std::sync::atomic::AtomicBool,
+}
+
+impl civ5vp_installer::update::SelfUpdate for ReleasesOfATest {
+    fn look(&self) -> civ5vp_installer::update::Latest {
+        self.latest.lock().unwrap().clone()
+    }
+
+    fn can_update(&self) -> bool {
+        true
+    }
+
+    fn update(
+        &self,
+        tag: &str,
+        progress: &civ5vp_core::ProgressReporter,
+    ) -> Result<(), civ5vp_installer::update::UpdateError> {
+        progress.report(civ5vp_core::Stage::Fetch, "Downloading the new installer (1.0 MB).");
+        self.updated_to.lock().unwrap().push(tag.to_owned());
+        Ok(())
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        self.restarted.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn page_of(&self, tag: &str) -> String {
+        format!("https://example.invalid/releases/tag/{tag}")
+    }
+}
+
+/// The installer's own new version (ADR-0030): what is said is what was found - "could not
+/// ask" is never "the newest" - and nothing is downloaded or started without a click.
+#[test]
+fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
+    use civ5vp_installer::update::Latest;
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let releases = Arc::new(ReleasesOfATest {
+        latest: std::sync::Mutex::new(Latest::Unknown {
+            why: "offline".to_owned(),
+        }),
+        updated_to: std::sync::Mutex::new(Vec::new()),
+        restarted: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut harness = harness_over(
+        game.launch(&game.locations())
+            .with_self_update(releases.clone())
+            // Asked several times a second, where a player's installer asks every half hour.
+            .with_installer_asked_every(Duration::from_millis(150)),
+    );
+    let news = "A newer installer (v9.9.9) is available.";
+
+    // It could not be asked: said in About as that, with a way to ask again - and no news.
+    harness.get_by_label("About and licences").click_accesskit();
+    wait_for_label(&mut harness, "could not be asked");
+    assert!(harness.query_by_label(civ5vp_installer::ASK_AGAIN).is_some());
+    assert!(harness.query_by_label("This is the newest version.").is_none());
+    assert!(harness.query_by_label(news).is_none());
+
+    // Asked and answered: the newest.
+    *releases.latest.lock().unwrap() = Latest::Newest;
+    wait_for_exact_label(&mut harness, "This is the newest version.");
+    assert!(harness.query_by_label(news).is_none());
+
+    // Being published, its file not there yet: not offered.
+    *releases.latest.lock().unwrap() = Latest::NotReady {
+        tag: "v9.9.9".to_owned(),
+    };
+    wait_for_label(&mut harness, "v9.9.9 is being published");
+    assert!(harness.query_by_label(news).is_none());
+
+    // There: said, with the button - and nothing done until it is pressed.
+    *releases.latest.lock().unwrap() = Latest::Newer {
+        tag: "v9.9.9".to_owned(),
+    };
+    wait_for_exact_label(&mut harness, news);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(25));
+        harness.step();
+    }
+    assert!(releases.updated_to.lock().unwrap().is_empty(), "never by itself");
+
+    harness
+        .get_by_label(civ5vp_installer::UPDATE_INSTALLER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Updated to v9.9.9.");
+    assert_eq!(*releases.updated_to.lock().unwrap(), ["v9.9.9"]);
+    assert!(harness.query_by_label(news).is_none());
+    assert!(!releases.restarted.load(Ordering::SeqCst), "nor started by itself");
+
+    harness
+        .get_by_label(civ5vp_installer::RESTART_INSTALLER)
+        .click_accesskit();
+    harness.step();
+    assert!(releases.restarted.load(Ordering::SeqCst));
 }

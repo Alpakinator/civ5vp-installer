@@ -8,8 +8,15 @@
 #
 # What a download must be - the same for every mod, with nothing here that knows one mod
 # from another. A mod that does not fit is its author's to fix, not the installer's:
-#   - an HTTPS address that needs no account: a shared Dropbox folder (any `dl=` is made
-#     `dl=1`), or a .zip or .7z anywhere a program is let in;
+#   - an HTTPS address that needs no account. A GitHub repository, given as
+#     `https://github.com/<owner>/<repository>`: its latest release when it has released
+#     anything; else its newest tag, by the version number in the tags' names; and the head
+#     of its default branch only when it has neither. Each is the repository as it was
+#     there. Or a shared Dropbox folder (any `dl=` is made `dl=1`),
+#     or a .zip or .7z anywhere a program is let in;
+#   - GitHub says when there is another version without a download, so the installer shows
+#     "Update" only then. Dropbox says nothing that can be relied on, so a mod kept there has
+#     "Check for update", which downloads it to see;
 #   - in it one mod: the mod's files, or one folder of them, or one .zip or .7z of them (a
 #     .7z packed the usual way, LZMA or LZMA2, or with Deflate) - and nothing beside it;
 #   - one .modinfo, with the ID given here. The same ID for every version, a higher version
@@ -38,4 +45,4 @@ download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5
 name = Misc Tweaks for VP
 by = azum4roll
 id = 8562c016-f5bb-79a3-b37e-a73cba215fe9
-download = https://github.com/azum4roll/Misc-Tweaks-for-VP/archive/refs/heads/main.zip
+download = https://github.com/azum4roll/Misc-Tweaks-for-VP

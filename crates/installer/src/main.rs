@@ -76,14 +76,14 @@ fn run_app() -> Result<(), String> {
         }
         Some((places, running))
     });
-    // The update ping: fired once, in the background, entirely best-effort.
-    // Offline or failing, nothing arrives and nothing is shown - launch never waits on it.
-    let (newer_sender, newer_receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        if let Some(tag) = civ5vp_installer::update::check_for_newer_release() {
-            let _ = newer_sender.send(tag);
-        }
-    });
+    // The installer's own releases (ADR-0030): asked for a later version off the thread that
+    // draws - launch never waits on it - and downloaded only when the player presses Update.
+    // What an update left beside this program - the version before, on Windows - goes now.
+    if let Ok(running) = std::env::current_exe() {
+        civ5vp_installer::update::remove_leftovers(&running);
+    }
+    let releases: Arc<dyn civ5vp_installer::update::SelfUpdate> =
+        Arc::new(civ5vp_installer::update::Published::for_this_run());
     // The window icon, by the two routes desktops actually use. `with_icon` carries the logo
     // on Windows and on X11; Wayland has no protocol for a client to set its own icon, so
     // there the compositor matches `app_id` against an installed desktop entry -
@@ -107,7 +107,7 @@ fn run_app() -> Result<(), String> {
             Ok(Box::new(
                 with_menu_entry(
                     InstallerApp::launch(core, store, &locations)
-                        .with_update_check(newer_receiver)
+                        .with_self_update(releases)
                         .with_game_launcher(civ5vp_installer::app::GameLauncher::real()),
                     menu,
                 ),

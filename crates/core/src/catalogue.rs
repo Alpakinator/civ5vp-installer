@@ -86,6 +86,29 @@ pub fn catalogue() -> Vec<CatalogueMod> {
     parse(CATALOGUE)
 }
 
+/// A mod of the catalogue as its source provider downloaded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedMod {
+    /// The folder that holds its `.modinfo`.
+    pub root: PathBuf,
+    /// What marked this version where it was downloaded from, where the place gives a mark
+    /// that can be relied on.
+    pub mark: Option<String>,
+}
+
+/// Whether its author has another version of a mod the installer downloaded, as far as that
+/// can be said without downloading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueUpdate {
+    /// The mark where it is kept is the mark of the version in MODS.
+    Newest,
+    /// The mark where it is kept is another.
+    Available,
+    /// The place gives no mark that can be relied on, or could not be reached, or the
+    /// version in MODS was downloaded before marks were kept: only a download can say.
+    Unknown,
+}
+
 /// How a mod of the catalogue stands in the MODS folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogueStanding {
@@ -143,6 +166,10 @@ struct Kept {
     version: u32,
     /// The version an update replaced, and its folder's name, kept under [`PREVIOUS_FOLDER`].
     previous: Option<(u32, String)>,
+    /// What marked this version where it was downloaded from.
+    mark: Option<String>,
+    /// The same of the version kept.
+    previous_mark: Option<String>,
 }
 
 fn record_text(kept: &[Kept]) -> String {
@@ -154,6 +181,13 @@ fn record_text(kept: &[Kept]) -> String {
         ));
         if let Some((version, folder)) = &mod_kept.previous {
             text.push_str(&format!("previous\t{}\t{version}\t{folder}\n", mod_kept.key));
+        }
+        // A mark is a line of its own, written under a version that is none.
+        for (kind, mark) in [("mark", &mod_kept.mark), ("previous-mark", &mod_kept.previous_mark)]
+        {
+            if let Some(mark) = mark.as_ref().filter(|mark| !mark.contains(['\n', '\r'])) {
+                text.push_str(&format!("{kind}\t{}\t0\t{mark}\n", mod_kept.key));
+            }
         }
     }
     text
@@ -176,10 +210,16 @@ fn parse_record(text: &str) -> Vec<Kept> {
                 folder: folder.to_owned(),
                 version,
                 previous: None,
+                mark: None,
+                previous_mark: None,
             }),
-            "previous" => {
+            "previous" | "mark" | "previous-mark" => {
                 if let Some(mod_kept) = kept.iter_mut().find(|mod_kept| mod_kept.key == key) {
-                    mod_kept.previous = Some((version, folder.to_owned()));
+                    match kind {
+                        "previous" => mod_kept.previous = Some((version, folder.to_owned())),
+                        "mark" => mod_kept.mark = Some(folder.to_owned()),
+                        _ => mod_kept.previous_mark = Some(folder.to_owned()),
+                    }
                 }
             }
             _ => {}
@@ -377,6 +417,49 @@ impl Core {
             .collect()
     }
 
+    /// Whether the author of each mod the installer downloaded has another version, asked
+    /// of where the mod is kept without downloading it: a few hundred bytes a mod, all asked
+    /// at once. By key. Not for a thread that draws.
+    pub fn catalogue_updates(&self, folders: &GameFolders) -> Vec<(String, CatalogueUpdate)> {
+        let listed = catalogue();
+        let kept: Vec<(CatalogueMod, Option<String>)> = self
+            .catalogue_kept()
+            .into_iter()
+            .filter(|mod_kept| folders.mods.join(&mod_kept.folder).is_dir())
+            .filter_map(|mod_kept| {
+                let listed = listed.iter().find(|listed| listed.key == mod_kept.key)?;
+                Some((listed.clone(), mod_kept.mark))
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = kept
+                .iter()
+                .map(|(listed, mark)| {
+                    scope.spawn(move || {
+                        // A version without a mark cannot be compared: not asked at all.
+                        let there = mark
+                            .as_ref()
+                            .and_then(|_| self.source_provider.catalogue_mod_mark(listed));
+                        match (mark, there) {
+                            (Some(here), Some(there)) if *here == there => CatalogueUpdate::Newest,
+                            (Some(_), Some(_)) => CatalogueUpdate::Available,
+                            _ => CatalogueUpdate::Unknown,
+                        }
+                    })
+                })
+                .collect();
+            kept.iter()
+                .zip(asked)
+                .map(|((listed, _), answer)| {
+                    (
+                        listed.key.clone(),
+                        answer.join().unwrap_or(CatalogueUpdate::Unknown),
+                    )
+                })
+                .collect()
+        })
+    }
+
     /// Download the newest version of the catalogue's mod `key` into the MODS folder: new
     /// there, or in place of the version the installer put there before, which is kept to go
     /// back to. A mod of that ID the player put in MODS is refused, never replaced. The MODS
@@ -420,8 +503,8 @@ impl Core {
             ));
         }
 
-        let unpacked = match self.source_provider.fetch_catalogue_mod(&listed, progress) {
-            Ok(unpacked) => unpacked,
+        let (unpacked, mark) = match self.source_provider.fetch_catalogue_mod(&listed, progress) {
+            Ok(fetched) => (fetched.root, fetched.mark),
             Err(_) if progress.is_cancelled() => return Err(InstallError::Cancelled),
             Err(error) => return Err(InstallError::Fetch(error)),
         };
@@ -477,6 +560,8 @@ impl Core {
                 folder,
                 version: new.version,
                 previous: None,
+                mark,
+                previous_mark: None,
             });
             self.write_catalogue_kept(&kept)?;
             return Ok(CatalogueOutcome::Downloaded {
@@ -489,6 +574,11 @@ impl Core {
         let old = read_mod(&current)?;
         if tree_digest(&current)? == tree_digest(&unpacked)? {
             tree::remove_if_present(&unpacked)?;
+            // The mark of now is the mark of these files: kept for the next look.
+            if kept[at].mark != mark {
+                kept[at].mark = mark;
+                self.write_catalogue_kept(&kept)?;
+            }
             return Ok(CatalogueOutcome::AlreadyNewest {
                 name,
                 version: old.version,
@@ -524,6 +614,8 @@ impl Core {
             folder,
             version: new.version,
             previous: Some((old.version, old_folder)),
+            mark,
+            previous_mark: kept[at].mark.take(),
         };
         self.write_catalogue_kept(&kept)?;
         let saves = match (old.affects_saves || new.affects_saves, old.version == new.version) {
@@ -584,6 +676,10 @@ impl Core {
             folder: back_folder,
             version: back_to,
             previous: Some((now, now_folder)),
+            // Each version keeps its mark: the one put back is not the newest any more, and
+            // the next look says so.
+            mark: kept[at].previous_mark.take(),
+            previous_mark: kept[at].mark.take(),
         };
         self.write_catalogue_kept(&kept)?;
         Ok((back_to, now))
@@ -634,12 +730,16 @@ mod tests {
                 folder: "One (v 3)".to_owned(),
                 version: 3,
                 previous: Some((2, "One (v 2)".to_owned())),
+                mark: Some("https://example.invalid/one.zip \"etag of 3\"".to_owned()),
+                previous_mark: Some("etag of 2".to_owned()),
             },
             Kept {
                 key: "two".to_owned(),
                 folder: "Two (v 1)".to_owned(),
                 version: 1,
                 previous: None,
+                mark: None,
+                previous_mark: None,
             },
         ];
         assert_eq!(parse_record(&record_text(&kept)), kept);

@@ -185,6 +185,41 @@ impl InstallerApp {
                 "Civilization 5 VP Installer v{}",
                 crate::update::CURRENT_VERSION
             ));
+            // Whether this is the newest, as far as it could be asked: said either way, and
+            // "could not ask" never as "the newest" (ADR-0030).
+            if self.self_update.is_some() {
+                use crate::update::Latest;
+                let said = match &self.installer_latest {
+                    _ if self.installer_updated.is_some() => None,
+                    Some(Latest::Newest) => Some("This is the newest version.".to_owned()),
+                    Some(Latest::Newer { tag }) => Some(format!("{tag} is newer.")),
+                    Some(Latest::NotReady { tag }) => Some(format!(
+                        "{tag} is being published: its file for this system is not there yet."
+                    )),
+                    Some(Latest::Unknown { .. }) => Some(
+                        "Whether there is a newer version could not be asked - GitHub was not \
+                         reached."
+                            .to_owned(),
+                    ),
+                    None => Some("Asking whether there is a newer version…".to_owned()),
+                };
+                if let Some(said) = said {
+                    ui.horizontal(|ui| {
+                        ui.label(small(&said));
+                        if matches!(self.installer_latest, Some(Latest::Unknown { .. }))
+                            && deco::button(
+                                ui,
+                                true,
+                                egui::Button::new(small(crate::app::ASK_AGAIN)),
+                            )
+                            .clicked()
+                        {
+                            self.installer_latest = None;
+                            self.installer_asking = super::Background::default();
+                        }
+                    });
+                }
+            }
             ui.label(small(
                 "Free software under the Apache-2.0 licence, provided as it is, without \
                  warranty of any kind. A fan project: not made or endorsed by Firaxis Games or \
