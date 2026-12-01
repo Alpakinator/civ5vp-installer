@@ -98,6 +98,8 @@ publishes binaries for.
   by the wheel, by dragging it, or by its knob, which rides the bar's lower gold line.
 - What scrolls under the top bar goes under at its lower line: the strip of the painting that
   showed between the line and the page while scrolling is gone.
+- About and licences opens with the installer's own repository, as a card like the top bar's
+  links, in place of the small "Source code and releases on GitHub" line.
 - The steps of a run are part of the card now, under the bar, and folded until asked for:
   "Details", at the right end of the row with "Installing…" and Cancel, and under the result
   afterwards. The Activity section at the foot of the page is gone. What Set up Proton, the

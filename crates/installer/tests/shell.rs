@@ -3925,3 +3925,27 @@ fn a_mod_is_removed_to_the_trash_after_a_question() {
     assert!(trash.join("Quest Log (v 2.9)/Quest Log.modinfo").is_file(), "in the trash, whole");
     assert!(harness.query_by_label("Quest Log").is_none(), "gone from the list");
 }
+
+/// About opens with the installer's own repository, a card as the community's places are.
+#[test]
+fn about_opens_with_the_installers_repository() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.get_by_label("About and licences").click_accesskit();
+    settle(&mut harness);
+    harness
+        .get_by_label(civ5vp_installer::app::INSTALLER_GITHUB_LABEL)
+        .click_accesskit();
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [civ5vp_installer::update::REPOSITORY_URL]);
+}

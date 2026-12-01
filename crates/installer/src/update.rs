@@ -31,8 +31,8 @@ use civ5vp_core::{ProgressReporter, Stage};
 /// The repository the installer's releases are published in.
 const REPOSITORY: &str = "Alpakinator/civ5vp-installer";
 
-/// Where the page sends a player who wants to read, or to download by hand.
-pub const RELEASES_PAGE_URL: &str = "https://github.com/Alpakinator/civ5vp-installer/releases";
+/// The installer's repository: its code, its issues, its releases.
+pub const REPOSITORY_URL: &str = "https://github.com/Alpakinator/civ5vp-installer";
 
 /// This build's own version.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

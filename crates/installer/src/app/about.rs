@@ -13,6 +13,7 @@
 use std::sync::OnceLock;
 
 use super::InstallerApp;
+use crate::deco::{LinkEmblem, LinkMark, Tip as _};
 use crate::{deco, theme};
 
 pub const NOTICE_CAPTION: &str = "Before you start";
@@ -22,6 +23,8 @@ pub const NOTICE_OK: &str = "OK, now go away";
 /// The no to the notice's offer of a place in the app menu: the owner's word (2026-11-30).
 pub const NOTICE_MENU_NO: &str = "Nah";
 pub const ABOUT_CAPTION: &str = "About and licences";
+/// The installer's own repository, first in About.
+pub const INSTALLER_GITHUB_LABEL: &str = "Civ 5 VP Installer on GitHub";
 pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
 pub const BUILD_TOOLS_DECLINE: &str = "Not now";
@@ -181,6 +184,21 @@ impl InstallerApp {
         let mut libraries_open = self.notices.libraries_open;
         deco::fold(ui, ABOUT_CAPTION, &mut open, |ui| {
             let small = |text: &str| egui::RichText::new(text).small();
+            // First, as the community's places are in the top bar: the installer's own.
+            let card = deco::link_card(
+                ui,
+                INSTALLER_GITHUB_LABEL,
+                LinkEmblem {
+                    mark: LinkMark::GitHub,
+                    letters: None,
+                },
+            )
+            .tip(crate::update::REPOSITORY_URL);
+            if card.clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(crate::update::REPOSITORY_URL));
+            }
+            ui.add_space(4.0);
             ui.label(format!(
                 "Civilization 5 VP Installer v{}",
                 crate::update::CURRENT_VERSION
@@ -226,10 +244,6 @@ impl InstallerApp {
                  2K, whose game Sid Meier's Civilization V is. The game's art on this page is \
                  read from your own copy of the game; none of it comes with the installer.",
             ));
-            ui.hyperlink_to(
-                small("Source code and releases on GitHub"),
-                crate::update::RELEASES_PAGE_URL,
-            );
             ui.add_space(6.0);
             ui.label(egui::RichText::new("What it installs").color(theme::GOLD_BRIGHT));
             for line in [

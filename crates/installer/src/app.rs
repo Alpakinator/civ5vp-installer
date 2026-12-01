@@ -26,6 +26,7 @@ use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
 mod about;
+pub use about::INSTALLER_GITHUB_LABEL;
 pub mod links;
 pub mod menu;
 mod mod_tip;
