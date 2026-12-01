@@ -372,10 +372,10 @@ fn a_tools_commit_that_was_not_published_is_said_to_be_missing() {
     );
 }
 
-/// A release cut from the patch's main branch holds its build tools at its own tag. With no
-/// export tag pushed for it, they are read there.
+/// A release cut from the patch's main branch holds its build tools at its own tag: the first
+/// place looked in, whatever was or was not exported for it.
 #[test]
-fn without_the_export_tag_the_tools_are_read_at_the_releases_tag() {
+fn the_tools_are_read_at_the_releases_tag_first() {
     let fixture = Patch64ForkFixture::new();
     let never_exported = "76216dd32cccb997cde65a9644a453ad112da4bc";
     let provider = sources(&fixture, &fixture.url());
@@ -406,3 +406,41 @@ fn without_the_export_tag_the_tools_are_read_at_the_releases_tag() {
     );
 }
 
+/// A release's tag whose tools do not vouch for the source is passed over for the exported
+/// ones, which do.
+#[test]
+fn tools_the_lock_does_not_vouch_for_are_passed_over_for_the_exported_ones() {
+    let fixture = Patch64ForkFixture::new();
+    let folder = sources(&fixture, &fixture.url())
+        .materialize_patch64_source(
+            &release("bad-lock"),
+            &fixture.fork_commit(),
+            Some(support::FIXTURE_TOOLS_COMMIT),
+            &ProgressReporter::silent(),
+        )
+        .unwrap();
+    let lock = fs::read_to_string(folder.join("64bit/deps/dll.lock")).unwrap();
+    assert!(!lock.contains(&"0".repeat(64)), "{lock}");
+}
+
+/// A manifest that names no tools commit, at a tag that holds none: said in those words, not
+/// as a download that could not be unpacked.
+#[test]
+fn a_tag_without_the_tools_is_said_to_have_none() {
+    let fixture = Patch64ForkFixture::new();
+    let error = sources(&fixture, &fixture.url())
+        .materialize_patch64_source(
+            &release("0.1b5h3"),
+            &fixture.fork_commit(),
+            None,
+            &ProgressReporter::silent(),
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("does not have its build tools at the tag 0.1b5h3"),
+        "{}",
+        error.message()
+    );
+}

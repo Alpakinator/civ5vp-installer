@@ -153,16 +153,15 @@ the same code; nothing in the game gains until the code itself is moved on.
   count the build prints is how that shows.
 - A release without a profile (before 0.1b5h2) compiles as `release`, and is that much slower
   than its own shipped DLL.
-- The build tools are read at the tag the release's manifest leads to (2026-12-01):
-  `built.tools_commit` is a commit of the patch's own repository, which is not public, and
-  the patch exports its folder `64bit/` into the fork under the tag `export/x64-<the commit's
-  first seven digits>`. 0.1b5h2's GitHub tag was that same commit; 0.1b5h3's is the fork commit
-  itself, which holds no `64bit/`; its export tag (`export/x64-76216dd`) was pushed a day
-  after the release, once asked for, and its source then matched its lock.
-  A manifest that names no tools commit is read at the release's tag, as before, and so is one
-  whose export tag is not there: the patch's author means to cut later releases from the main
-  branch of his repository, each tag holding all of it (2026-12-01), and may then export
-  nothing. When neither tag holds the tools, the refusal names the export tag.
+- The build tools are looked for in two places, in this order (2026-12-01). First the
+  release's own tag: 0.1b5h2's held the folder `64bit/`, and the patch's author means to cut
+  every later release from the main branch of his repository, each tag holding all of it.
+  Then the tag the release's manifest leads to: `built.tools_commit` is a commit of the patch's
+  own repository, which is not public, and the patch exports its folder `64bit/` into the fork
+  under `export/x64-<the commit's first seven digits>`. 0.1b5h3's own tag is the fork commit and
+  nothing more, so its tools are only there (`export/x64-76216dd`, pushed a day after the
+  release, once asked for). A place counts when it holds every file and its lock vouches for
+  the source; with none, the refusal is the last place's, naming its tag.
 - A DLL that cannot be compiled does not cost the player the install (owner, 2026-11-30): the
   source or build tools not published (0.1b5h3's were not, at its release), the tools not
   downloaded, a failed compile - the pack's own DLL, the release's, goes in, and the reason is

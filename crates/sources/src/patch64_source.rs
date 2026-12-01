@@ -51,6 +51,9 @@ const FROM_THE_RELEASE: [&str; 2] = ["64bit/tools/x64-dll/closedlib-stubs/", "64
 
 const LOCK: &str = "64bit/deps/dll.lock";
 
+/// The folder everything read from the release is under.
+const TOOLS_ROOT: &str = "64bit";
+
 /// The patch's `fingerprint_dir`: `build_vp_clang.py` and these folders' files with these
 /// extensions.
 const FINGERPRINTED: [&str; 8] = FROM_THE_FORK;
@@ -81,15 +84,23 @@ pub(crate) fn materialize(
         ));
     }
     let tag = release.tag.trim();
-    // Where the release says its build tools are, when it says so in a way this reads: the
-    // tag the patch exports them under, named by the first seven digits of the commit in the
-    // patch's own repository (`built.tools_commit` c44bba59... is the tag `export/x64-c44bba5`;
-    // the commit itself is not in the fork, 2026-12-01).
+    // Where the build tools may be, in the order they are looked for. First the release's own
+    // tag: the patch's author cuts his releases from the main branch of his repository, each
+    // tag holding all of it (2026-12-01), and 0.1b5h2's did. Then, for a release whose tag does
+    // not hold them, the tag its manifest leads to: `built.tools_commit` is a commit of the
+    // patch's own repository, not in the fork, whose folder `64bit/` the patch exports under
+    // `export/x64-<its first seven digits>` - where 0.1b5h3's are, its own tag being the fork
+    // commit and nothing more.
     let export_tag = tools_commit
         .filter(|commit| is_full_commit_id(commit))
         .and_then(|commit| commit.get(..7))
         .map(|short| format!("export/x64-{short}"));
-    if tag.is_empty() && export_tag.is_none() {
+    let places: Vec<(&str, bool)> = (!tag.is_empty())
+        .then_some((tag, false))
+        .into_iter()
+        .chain(export_tag.as_deref().map(|export| (export, true)))
+        .collect();
+    if places.is_empty() {
         return Err(BoundaryError::new(
             format!(
                 "The 64-bit patch {} has no tag to read its build tools at, so its DLL cannot be \
@@ -105,11 +116,9 @@ pub(crate) fn materialize(
     let marker = root.join(format!("{fork_commit}.complete"));
     let recorded_as = |tools_tag: &str| format!("{fork_commit} {tools_tag} {LINE_ENDS}\n");
     let already_here = fs::read_to_string(&marker).is_ok_and(|text| {
-        export_tag
+        places
             .iter()
-            .map(String::as_str)
-            .chain((!tag.is_empty()).then_some(tag))
-            .any(|tools_tag| text == recorded_as(tools_tag))
+            .any(|(tools_tag, _)| text == recorded_as(tools_tag))
     });
     if folder.is_dir() && already_here {
         progress.report(Stage::Fetch, "The 64-bit patch's source is already here.");
@@ -120,7 +129,6 @@ pub(crate) fn materialize(
         Stage::Fetch,
         "Downloading the 64-bit patch's source - only what is new.",
     );
-    let not_fetched = |error: SourceError| fetch_failed(release, error);
     let fork = upstream
         .fetch_foreign_commit(
             cache.fork_url(),
@@ -128,67 +136,74 @@ pub(crate) fn materialize(
             &format!("refs/civ5vp/patch64/{fork_commit}"),
             &format!("the 64-bit patch's source at {fork_commit}"),
         )
-        .map_err(not_fetched)?;
-    // The build tools: at the tag the release's manifest leads to. Its GitHub tag is the other
-    // place: the only one for a manifest that names no tools commit, and the one tried when
-    // the export tag is not there. 0.1b5h2's tag held the folder `64bit/` (it is the same
-    // commit as its export tag); 0.1b5h3's is the fork commit itself, which does not; and the
-    // patch means to cut its releases from its main branch, each tag holding all of it
-    // (its author, 2026-12-01).
-    let fetch_tools = |tools_tag: &str| {
-        upstream.fetch_foreign_commit(
-            cache.fork_url(),
-            &format!("refs/tags/{tools_tag}"),
-            &format!("refs/civ5vp/patch64/tags/{}", sanitize(tools_tag)),
-            &format!("the 64-bit patch's tag {tools_tag}"),
-        )
-    };
-    // With the export tag missing: its name and what the fetch said, for the refusal should
-    // the release's tag not hold the tools either.
-    let mut export_missing = None;
-    let (tools_tag, tools) = match export_tag.as_deref() {
-        None => (tag, fetch_tools(tag).map_err(not_fetched)?),
-        Some(export) => match fetch_tools(export) {
-            Ok(tools) => (export, tools),
-            Err(error) if not_in_the_repository(&error) && !tag.is_empty() => {
-                match fetch_tools(tag) {
-                    Ok(tools) => {
-                        export_missing = Some((export, error));
-                        (tag, tools)
-                    }
-                    Err(_) => return Err(tools_not_published(release, export, &error)),
-                }
-            }
-            Err(error) => return Err(tools_not_published(release, export, &error)),
-        },
-    };
-    let recorded = recorded_as(tools_tag);
+        .map_err(|error| fetch_failed(release, error))?;
 
     progress.report(Stage::Fetch, "Unpacking the 64-bit patch's source.");
     let staging = root.join(format!("{fork_commit}.partial"));
     // Dropped first, so a folder that was being replaced can never look finished.
     remove(&marker).map_err(unpack_failed)?;
     remove(&staging).map_err(unpack_failed)?;
-    let written = (|| {
-        upstream.write_files_of(fork, &FROM_THE_FORK, &staging)?;
-        upstream.write_files_of(tools, &FROM_THE_RELEASE, &staging)?;
-        missing(&staging)
-    })();
-    if let Err(detail) = written {
+    if let Err(detail) = upstream.write_files_of(fork, &FROM_THE_FORK, &staging) {
         let _ = remove(&staging);
-        if let Some((export, error)) = &export_missing {
-            return Err(tools_not_published(release, export, error));
-        }
         return Err(unpack_failed(format!(
-            "{fork} and {tools_tag} ({tools}) into {}: {detail}",
+            "{fork} into {}: {detail}",
             staging.display()
         )));
     }
 
-    if let Err(error) = check_against_the_lock(&staging, fork_commit, release) {
-        let _ = remove(&staging);
-        return Err(error);
+    // The tools of one place, beside the fork's files: fetched, written, all there, and their
+    // lock vouching for the source.
+    let tools_at = |tools_tag: &str, exported: bool| -> Result<(), BoundaryError> {
+        let tools = upstream
+            .fetch_foreign_commit(
+                cache.fork_url(),
+                &format!("refs/tags/{tools_tag}"),
+                &format!("refs/civ5vp/patch64/tags/{}", sanitize(tools_tag)),
+                &format!("the 64-bit patch's tag {tools_tag}"),
+            )
+            .map_err(|error| {
+                if exported {
+                    tools_not_published(release, tools_tag, &error)
+                } else {
+                    fetch_failed(release, error)
+                }
+            })?;
+        upstream
+            .write_files_of(tools, &FROM_THE_RELEASE, &staging)
+            .map_err(|detail| {
+                unpack_failed(format!(
+                    "{tools_tag} ({tools}) into {}: {detail}",
+                    staging.display()
+                ))
+            })?;
+        missing(&staging).map_err(|detail| tools_not_there(release, tools_tag, &detail))?;
+        check_against_the_lock(&staging, fork_commit, release)
+    };
+    // The first place that holds them is the one; with none, the last one's refusal is the
+    // one said - the place the release itself names, when it names one.
+    let mut found = None;
+    let mut refusal = None;
+    for (tools_tag, exported) in &places {
+        match tools_at(tools_tag, *exported) {
+            Ok(()) => {
+                found = Some(*tools_tag);
+                break;
+            }
+            Err(error) => {
+                // What this place wrote, out of the next one's way.
+                if let Err(detail) = remove(&staging.join(TOOLS_ROOT)) {
+                    let _ = remove(&staging);
+                    return Err(unpack_failed(detail));
+                }
+                refusal = Some(error);
+            }
+        }
     }
+    let Some(tools_tag) = found else {
+        let _ = remove(&staging);
+        return Err(refusal.unwrap_or_else(|| unpack_failed("no place was tried".to_owned())));
+    };
+    let recorded = recorded_as(tools_tag);
 
     remove(&folder).map_err(unpack_failed)?;
     fs::rename(&staging, &folder)
@@ -414,6 +429,18 @@ fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
             .to_owned(),
     };
     BoundaryError::new(message, error.log_detail())
+}
+
+/// The tag is there and the build tools are not in it.
+fn tools_not_there(release: &Patch64Release, tag: &str, detail: &str) -> BoundaryError {
+    BoundaryError::new(
+        format!(
+            "The 64-bit patch {} does not have its build tools at the tag {tag}, so its DLL \
+             cannot be compiled.",
+            release.label
+        ),
+        format!("the 64-bit patch's tag {tag}: {detail}"),
+    )
 }
 
 /// Whether a fetch failed because what was asked for is not there, rather than because the
