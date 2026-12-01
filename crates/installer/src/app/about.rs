@@ -24,7 +24,7 @@ pub const NOTICE_OK: &str = "OK, now go away";
 pub const NOTICE_MENU_NO: &str = "Nah";
 pub const ABOUT_CAPTION: &str = "About and licences";
 /// The installer's own repository, first in About.
-pub const INSTALLER_GITHUB_LABEL: &str = "Civ 5 VP Installer on GitHub";
+pub const INSTALLER_GITHUB_LABEL: &str = "Vox Populi Launcher on GitHub";
 pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
 pub const BUILD_TOOLS_DECLINE: &str = "Not now";
@@ -200,7 +200,7 @@ impl InstallerApp {
             }
             ui.add_space(4.0);
             ui.label(format!(
-                "Civilization 5 VP Installer v{}",
+                "Vox Populi Launcher v{}",
                 crate::update::CURRENT_VERSION
             ));
             // Whether this is the newest, as far as it could be asked: said either way, and

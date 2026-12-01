@@ -27,7 +27,10 @@ const DESKTOP_FILE_NAME: &str = "civ5vp-installer.desktop";
 /// The line that says a desktop entry is this module's own.
 const OURS: &str = "X-Civ5vpInstaller-MenuEntry=true";
 /// The shortcut on Windows.
-const SHORTCUT_FILE_NAME: &str = "Civ 5 VP Installer.lnk";
+const SHORTCUT_FILE_NAME: &str = "Vox Populi Launcher.lnk";
+/// The shortcut's name before the program was renamed (2026-12-01). Only this module ever
+/// wrote it, so it is the installer's own: replaced by the new one, never left beside it.
+const OLD_SHORTCUT_FILE_NAME: &str = "Civ 5 VP Installer.lnk";
 const VERSION_FILE_NAME: &str = "version.txt";
 const ICON_FILE_NAME: &str = "civ5vp-installer.png";
 
@@ -120,6 +123,11 @@ impl MenuPlaces {
         })
     }
 
+    /// Where the shortcut of the old name would be: beside the new one.
+    fn old_shortcut(&self) -> PathBuf {
+        self.entry.with_file_name(OLD_SHORTCUT_FILE_NAME)
+    }
+
     pub fn state(&self) -> MenuEntryState {
         match self.kind {
             MenuKind::Desktop => match std::fs::read_to_string(&self.entry) {
@@ -131,7 +139,9 @@ impl MenuPlaces {
                 Err(_) => MenuEntryState::Absent,
             },
             // The shortcut's name is the installer's own, and only this writes it.
-            MenuKind::Shortcut if self.entry.exists() => MenuEntryState::Present,
+            MenuKind::Shortcut if self.entry.exists() || self.old_shortcut().exists() => {
+                MenuEntryState::Present
+            }
             MenuKind::Shortcut => MenuEntryState::Absent,
         }
     }
@@ -161,7 +171,51 @@ pub fn add_menu_entry(
             write(&icon, ICON)?;
             write(&places.entry, desktop_entry(&kept, &icon).as_bytes())
         }
-        MenuKind::Shortcut => write_shortcut(&places.entry, &kept),
+        MenuKind::Shortcut => {
+            write_shortcut(&places.entry, &kept)?;
+            remove_old_shortcut(places)
+        }
+    }
+}
+
+/// The shortcut of the old name gone, the new one standing in its place.
+fn remove_old_shortcut(places: &MenuPlaces) -> Result<(), MenuEntryError> {
+    let old = places.old_shortcut();
+    match std::fs::remove_file(&old) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(failed(&old, &error)),
+        _ => Ok(()),
+    }
+}
+
+/// The installer's entry as this version writes it: under the program's present name, and
+/// opening the kept copy. An entry written by an older version - under the old name - is
+/// written again. A line for the log when it was.
+fn entry_up_to_date(places: &MenuPlaces) -> Option<String> {
+    let kept = places.kept_copy();
+    match places.kind {
+        MenuKind::Desktop => {
+            let icon = places.kept_folder.join(ICON_FILE_NAME);
+            let wanted = desktop_entry(&kept, &icon);
+            if std::fs::read_to_string(&places.entry).ok()? == wanted {
+                return None;
+            }
+            Some(match write(&places.entry, wanted.as_bytes()) {
+                Ok(()) => "menu entry: written again as this version writes it".to_owned(),
+                Err(error) => format!("menu entry: could not be written again: {}", error.0),
+            })
+        }
+        MenuKind::Shortcut => {
+            if !places.old_shortcut().exists() {
+                return None;
+            }
+            Some(
+                match write_shortcut(&places.entry, &kept).and_then(|()| remove_old_shortcut(places))
+                {
+                    Ok(()) => format!("menu entry: the shortcut is {SHORTCUT_FILE_NAME} now"),
+                    Err(error) => format!("menu entry: the shortcut was not renamed: {}", error.0),
+                },
+            )
+        }
     }
 }
 
@@ -178,7 +232,13 @@ pub fn remove_menu_entry(places: &MenuPlaces) -> Result<bool, MenuEntryError> {
             )));
         }
         MenuEntryState::Present => {
-            std::fs::remove_file(&places.entry).map_err(|error| failed(&places.entry, &error))?;
+            if places.entry.exists() {
+                std::fs::remove_file(&places.entry)
+                    .map_err(|error| failed(&places.entry, &error))?;
+            }
+            if places.kind == MenuKind::Shortcut {
+                remove_old_shortcut(places)?;
+            }
         }
         MenuEntryState::Absent => {}
     }
@@ -197,6 +257,16 @@ pub fn refresh_menu_entry(places: &MenuPlaces, running: &Path, version: &str) ->
     if places.state() != MenuEntryState::Present {
         return None;
     }
+    let rewritten = entry_up_to_date(places);
+    let replaced = refresh_kept_copy(places, running, version);
+    match (rewritten, replaced) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The kept-copy half of [`refresh_menu_entry`].
+fn refresh_kept_copy(places: &MenuPlaces, running: &Path, version: &str) -> Option<String> {
     let kept = places.kept_copy();
     let version_file = places.kept_folder.join(VERSION_FILE_NAME);
     let kept_version = std::fs::read_to_string(&version_file).unwrap_or_default();
@@ -272,9 +342,9 @@ fn desktop_entry(kept: &Path, icon: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Civ 5 VP Installer\n\
-         GenericName=Civilization V Vox Populi Installer\n\
-         Comment=Install and play the Community Patch and Vox Populi for Civilization V\n\
+         Name=Vox Populi Launcher\n\
+         GenericName=Civilization V Vox Populi installer and launcher\n\
+         Comment=Install, update and play Vox Populi and Civ 5 mods\n\
          Exec={}\n\
          Icon={}\n\
          Terminal=false\n\
@@ -318,7 +388,7 @@ fn write_shortcut(shortcut: &Path, target: &Path) -> Result<(), MenuEntryError> 
     write(shortcut, &bytes)
 }
 
-const SHORTCUT_DESCRIPTION: &str = "Install and play Vox Populi for Civilization V";
+const SHORTCUT_DESCRIPTION: &str = "Install, update and play Vox Populi and Civ 5 mods";
 
 /// The longest target a shortcut's environment block holds, without its closing zero.
 const SHORTCUT_LONGEST_TARGET: usize = 259;

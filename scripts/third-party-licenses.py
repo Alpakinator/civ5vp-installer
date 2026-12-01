@@ -167,7 +167,7 @@ def main() -> int:
         "",
         "THE LIBRARIES THE INSTALLER IS BUILT FROM",
         "",
-        "The Civilization 5 VP Installer is built from these Rust libraries. Each is its authors'",
+        "Vox Populi Launcher is built from these Rust libraries. Each is its authors'",
         "work, under the licence named beside it; the licences' texts follow the list.",
         "",
     ]

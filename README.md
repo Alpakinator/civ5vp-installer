@@ -1,7 +1,9 @@
-# Civ 5 VP Installer
+# Vox Populi Launcher
 
-One small program that installs [Vox Populi / Community Patch](https://github.com/LoneGazebo/Community-Patch-DLL)
-for Sid Meier's Civilization V. Download it, run it, click **Install**, then **Play** -
+*Formerly Civ 5 VP Installer.*
+
+One small program that installs, updates and plays [Vox Populi / Community Patch](https://github.com/LoneGazebo/Community-Patch-DLL)
+and your mods for Sid Meier's Civilization V. Download it, run it, click **Install**, then **Play** -
 that's the whole process.
 
 ## What it does for you

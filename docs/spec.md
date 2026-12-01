@@ -1,4 +1,4 @@
-# Spec - Civ 5 VP Installer
+# Spec - Vox Populi Launcher
 
 **Status:** ready-for-agent
 **Vocabulary:** all capitalized terms are defined in `CONTEXT.md`. Decisions marked ADR-N are recorded in `docs/adr/`.
@@ -14,7 +14,7 @@ Installing Community Patch / Vox Populi today is painful in every scenario excep
 
 ## Solution
 
-A single-file executable - **Civ 5 VP Installer** - for Windows and Linux, styled as if it were part of Civilization V itself (the Vox Populi Civilopedia's Civ V look, Populi type - ADR-0003, with the game's own painting read from the player's installation - ADR-0012). The user picks a Version (Release, latest development, or any ref - or their own Local Repo), a Flavor (Community Patch only / Vox Populi / for a Modpack, neither), and toggles (EUI, 43 Civs). The installer fetches sources incrementally so nothing is downloaded twice, **compiles the DLL itself** with a bootstrapped, pinned clang toolchain wherever the selected sources do not already carry one built from them (no Visual Studio, no Docker, no Python on the user's machine), and deploys via Sync into the game's MODS, DLC, and Text Folders - deterministically, with stale files removed and everything outside the Claimed Folders untouched. Failed downloads or builds leave the existing installation intact. Uninstall restores an unmodded game.
+A single-file executable - **Vox Populi Launcher** (named Civ 5 VP Installer until 1.0.0 - ADR-0033) - for Windows and Linux, styled as if it were part of Civilization V itself (the Vox Populi Civilopedia's Civ V look, Populi type - ADR-0003, with the game's own painting read from the player's installation - ADR-0012). The user picks a Version (Release, latest development, or any ref - or their own Local Repo), a Flavor (Community Patch only / Vox Populi / for a Modpack, neither), and toggles (EUI, 43 Civs). The installer fetches sources incrementally so nothing is downloaded twice, **compiles the DLL itself** with a bootstrapped, pinned clang toolchain wherever the selected sources do not already carry one built from them (no Visual Studio, no Docker, no Python on the user's machine), and deploys via Sync into the game's MODS, DLC, and Text Folders - deterministically, with stale files removed and everything outside the Claimed Folders untouched. Failed downloads or builds leave the existing installation intact. Uninstall restores an unmodded game.
 
 ## User Stories
 

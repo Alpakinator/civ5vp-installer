@@ -6,10 +6,10 @@
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Civ 5 VP Installer
+Vox Populi Launcher - install, update and play Vox Populi and Civ 5 mods
 
 USAGE:
-    civ5vp-installer                          Run the installer window
+    civ5vp-installer                          Open the window
     civ5vp-installer --screenshot <dir>       Render every screen to PNG and exit
 
 OPTIONS:

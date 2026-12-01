@@ -1183,7 +1183,7 @@ impl InstallerApp {
             // below is read, so a click there discards this frame and redraws it at once.
             let tile = deco::header(
                 ui,
-                ["Civilization 5", emblem(&self.flavor), "Installer"],
+                ["Civilization 5", emblem(&self.flavor), "Launcher"],
                 Some(&format!("v{}", crate::update::CURRENT_VERSION)),
             );
             self.community_links(ui, &tile);

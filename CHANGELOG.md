@@ -90,6 +90,9 @@ publishes binaries for.
 
 ### Changed
 
+- The program is called **Vox Populi Launcher** now (it was Civ 5 VP Installer). An app-menu
+  entry or Start-menu shortcut of the old name is renamed at start, and updates, downloads
+  and the data folder are unchanged (ADR-0033).
 - The top bar: the tile is a large hexagon whose two upright sides are as tall as the band
   between the bar's two lines, so the lines run into its corners and its sloping sides carry
   them on, up over the band and down under it - one gold line, the same two rows of it all

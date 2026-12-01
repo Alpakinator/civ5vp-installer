@@ -204,3 +204,53 @@ fn an_awkward_folder_name_is_written_so_the_menu_reads_it_back() {
     let entry = read(&places.entry);
     assert!(entry.contains("my \\\"games\\\" 100%%/app/civ5vp-installer\"\n"), "{entry}");
 }
+
+/// An entry an older installer wrote, under the old name: written again under the new one at
+/// the next start, not left as it was.
+#[cfg(unix)]
+#[test]
+fn an_entry_of_the_old_name_is_written_again_at_start() {
+    let home = Home::new();
+    let places = home.places();
+    add_menu_entry(&places, &home.downloaded(), "1.0.0").unwrap();
+    let written = read(&places.entry);
+    fs::write(
+        &places.entry,
+        written.replace("Name=Vox Populi Launcher", "Name=Civ 5 VP Installer"),
+    )
+    .unwrap();
+
+    let line = refresh_menu_entry(&places, &places.kept_copy(), "1.0.0");
+
+    assert!(line.is_some(), "the log says so");
+    assert_eq!(read(&places.entry), written);
+    assert!(read(&places.entry).contains("Name=Vox Populi Launcher\n"));
+    // Once written, a start leaves it be.
+    assert_eq!(refresh_menu_entry(&places, &places.kept_copy(), "1.0.0"), None);
+}
+
+/// The Windows shortcut of the old name is the installer's own: a start puts the new one in
+/// its place, and removing the entry takes out whichever is there.
+#[test]
+fn a_shortcut_of_the_old_name_is_replaced_by_the_new_one() {
+    let home = Home::new();
+    let programs = home.temp.path().join("Programs");
+    fs::create_dir_all(&programs).unwrap();
+    let places = MenuPlaces::shortcut(home.store().root().join("app"), &programs);
+    add_menu_entry(&places, &home.downloaded(), "1.0.0").unwrap();
+    let old = programs.join("Civ 5 VP Installer.lnk");
+    fs::rename(&places.entry, &old).unwrap();
+    assert_eq!(places.state(), MenuEntryState::Present, "the old one is ours too");
+
+    let line = refresh_menu_entry(&places, &places.kept_copy(), "1.0.0");
+
+    assert!(line.is_some());
+    assert!(!old.exists(), "not left beside the new one");
+    assert_eq!(places.entry.file_name().unwrap(), "Vox Populi Launcher.lnk");
+    assert!(places.entry.is_file());
+
+    fs::rename(&places.entry, &old).unwrap();
+    remove_menu_entry(&places).unwrap();
+    assert!(!old.exists() && !places.entry.exists());
+    assert_eq!(places.state(), MenuEntryState::Absent);
+}

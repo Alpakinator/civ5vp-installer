@@ -898,21 +898,21 @@ fn the_emblem_names_what_the_selection_installs() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
     // A first launch suggests Vox Populi.
-    harness.get_by_label("Civilization 5 VP Installer");
+    harness.get_by_label("Civilization 5 VP Launcher");
 
     pick_flavor(&mut harness, "Community Patch only");
     harness.step();
-    harness.get_by_label("Civilization 5 CBP Installer");
+    harness.get_by_label("Civilization 5 CBP Launcher");
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
     pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
     harness.step();
-    harness.get_by_label("Civilization 5 MOD Installer");
+    harness.get_by_label("Civilization 5 MOD Launcher");
 
     pick_flavor(&mut harness, "Community Patch + Vox Populi");
     harness.step();
-    harness.get_by_label("Civilization 5 VP Installer");
+    harness.get_by_label("Civilization 5 VP Launcher");
 }
 
 /// "Neither" exists only as a modpack, and the screen never lets the two disagree: picking
@@ -2475,7 +2475,7 @@ fn about_says_the_licences() {
     settle(&mut harness);
     assert!(
         harness
-            .query_by_label_contains(concat!("Civilization 5 VP Installer v", env!("CARGO_PKG_VERSION")))
+            .query_by_label_contains(concat!("Vox Populi Launcher v", env!("CARGO_PKG_VERSION")))
             .is_some()
     );
     assert!(harness.query_by_label_contains("under the Apache-2.0 licence").is_some());

@@ -57,7 +57,7 @@ pub fn run(options: &ScreenshotOptions) -> Result<(), String> {
 
     let native_options = crate::native_options(
         egui::ViewportBuilder::default()
-            .with_title("Civ 5 VP Installer - rendering screenshots")
+            .with_title("Vox Populi Launcher - rendering screenshots")
             .with_inner_size(first.size)
             // No window is shown: this runs unattended, including from a script.
             .with_visible(false),

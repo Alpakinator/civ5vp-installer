@@ -1,4 +1,4 @@
-# Coding Standards - Civ 5 VP Installer
+# Coding Standards - Vox Populi Launcher
 
 The invariants that make this project's architecture hold. Each one traces to `docs/spec.md` or an ADR; the trace is given so a reviewer can check the rule against its source rather than take it on faith.
 

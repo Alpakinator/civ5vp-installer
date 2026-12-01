@@ -99,7 +99,7 @@ fn run_app() -> Result<(), String> {
     }
     let native_options = civ5vp_installer::native_options(
         viewport
-            .with_title("Civ 5 VP Installer")
+            .with_title("Vox Populi Launcher")
             .with_inner_size(cli::DEFAULT_SIZE)
             // The layout is designed down to this size and no further; below it the
             // activity log would have no room left.
