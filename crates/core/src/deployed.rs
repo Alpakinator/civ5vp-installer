@@ -29,7 +29,7 @@ pub enum DeploymentState {
     NewerPatch64 { installed: String, newest: String },
 }
 
-fn record_path(work_dir: &Path) -> PathBuf {
+pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
     work_dir.join(RECORD_FILE_NAME)
 }
 

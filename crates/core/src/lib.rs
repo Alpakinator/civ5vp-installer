@@ -30,6 +30,7 @@
 )]
 
 mod boundaries;
+mod cache_check;
 mod checkout;
 mod civ5proj;
 mod claimed;
@@ -63,6 +64,9 @@ pub use boundaries::{
     MaterializedSource, MergeReport, ModRegistration, ModTick, ModpackAssembler,
     ModpackDatabaseJob, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
     RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
+};
+pub use cache_check::{
+    CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};

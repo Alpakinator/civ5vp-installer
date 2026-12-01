@@ -23,8 +23,10 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 # GameData XML parsing for the mods' .xml updates. Pure Rust, no C toolchain (rule 17).
 quick-xml = "0.38"
 
+# The digest of a table, for telling whether two of the game's cache databases hold the same
+# data - and the Core's shared test support names its fixture 64-bit patch's files by it.
+sha2 = "0.10"
+
 [dev-dependencies]
 # Temporary fixture-database and scratch directories for the tests.
 tempfile = "3.27"
-# The Core's shared test support names its fixture 64-bit patch's files by SHA-256.
-sha2 = "0.10"

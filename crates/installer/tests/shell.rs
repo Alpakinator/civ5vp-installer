@@ -3106,6 +3106,111 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     );
 }
 
+/// In the developers' section: the game's cache, its last start against the start before
+/// (a request from the thread, 2026-12-01). Off until the game has started twice with this
+/// install, and it names the database that came out differently.
+#[test]
+fn the_games_cache_is_compared_with_the_start_before() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let cache = game.documents_folder().join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    // A start of the game: both databases written afresh, `second`s after a fixed day.
+    let start = |second: u64, debug: &str| {
+        for (name, contents) in [
+            ("Civ5CoreDatabase.db", "core"),
+            ("Civ5DebugDatabase.db", debug),
+        ] {
+            let path = cache.join(name);
+            fs::write(&path, contents).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(
+                    std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + second),
+                )
+                .unwrap();
+        }
+    };
+    let button = civ5vp_installer::COMPARE_GAME_CACHE;
+    let off = |harness: &mut Harness<'_, InstallerApp>| {
+        harness.get_by_label(button).accesskit_node().is_disabled()
+    };
+
+    start(10, "debug");
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness.get_by_label("For mod developers").click_accesskit();
+    wait_for_label(&mut harness, button);
+    assert!(off(&mut harness), "one start is nothing to compare");
+
+    // The game started again: seen within a few seconds, with the section on screen.
+    start(20, "debug");
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while off(&mut harness) {
+        assert!(std::time::Instant::now() < deadline, "the second start was never seen");
+        std::thread::sleep(Duration::from_millis(50));
+        harness.step();
+    }
+    harness.get_by_label(button).click_accesskit();
+    wait_for_label(
+        &mut harness,
+        "Civ5DebugDatabase.db: the same as at the start before",
+    );
+    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
+    assert!(harness.query_all_by_label_contains("A difference is expected").next().is_none());
+
+    // And once more, one of the two built differently.
+    start(30, "debug, with something else in it");
+    harness.get_by_label(button).click_accesskit();
+    wait_for_label(
+        &mut harness,
+        "Civ5DebugDatabase.db: not the same as at the start before",
+    );
+    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
+    wait_for_label(&mut harness, "A difference is expected");
+}
+
+/// Reset to defaults, under the patch's options: every option back to what the release ships it
+/// with - its option set, not the patch's bare defaults - and nothing to do while they all are.
+#[test]
+fn the_patch_options_are_reset_to_what_the_release_ships() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
+    harness
+        .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
+        .click_accesskit();
+    wait_for_label(&mut harness, "The patch is not installed yet");
+    let reset = civ5vp_installer::PATCH64_RESET_OPTIONS;
+    assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
+
+    // Two changes: one option on that ships off, one off that the release's set ships on.
+    harness.get_by_label("Visual additions").click_accesskit();
+    harness.step();
+    harness.get_by_label("Server draws the units").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(is_ticked(&mut harness, "Visual additions"));
+    assert!(!is_ticked(&mut harness, "Server draws the units"));
+    assert!(!harness.get_by_label(reset).accesskit_node().is_disabled());
+
+    harness.get_by_label(reset).click_accesskit();
+    harness.step();
+    harness.step();
+
+    assert!(!is_ticked(&mut harness, "Visual additions"));
+    assert!(is_ticked(&mut harness, "Server draws the units"));
+    assert!(is_ticked(&mut harness, "Server draws the map's terrain"));
+    assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
+    let written = fs::read_to_string(game.documents_folder().join("VP64Options.ini")).unwrap();
+    assert!(written.contains("EnableVisualAdditions = 0"), "{written}");
+    assert!(written.contains("ServerUnits = 1"), "{written}");
+}
+
 /// When the game is closed, the Play animation is played in reverse: the tracery runs back
 /// from where all of it stood - not from however long the game was on - at the speed it was
 /// drawn, down to nothing. `CIV5VP_TRACERY_FRAMES=<folder>` writes a picture every quarter

@@ -20,6 +20,8 @@ pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
 /// The link beside a failed patch's reports: they go to the patch's developers.
+/// Under the patch's options: every one back to what the release ships it with.
+pub const PATCH64_RESET_OPTIONS: &str = "Reset to defaults";
 pub const PATCH64_REPORT_LINK: &str = "Report it to the patch's developers";
 
 /// Where the lookup of the patch's releases is.
@@ -549,9 +551,39 @@ impl InstallerApp {
                 }
             }
         }
-        if let (Some((state, value)), Ok(folders)) = (set, &self.resolved) {
-            match self.core.set_patch64_option(folders, &state.option, value) {
-                Ok(line) => crate::log_detail(&line),
+        // Every option back to what this release ships it with (owner, 2026-12-01).
+        ui.add_space(6.0);
+        let as_shipped = sections
+            .iter()
+            .flat_map(|section| &section.options)
+            .all(Patch64OptionState::is_as_shipped);
+        let reset = deco::button(
+            ui,
+            editable && !as_shipped,
+            egui::Button::new(PATCH64_RESET_OPTIONS),
+        )
+        .tip(if as_shipped {
+            "Every option is as this release of the patch ships it."
+        } else if self.game_running {
+            "Close the game to change them."
+        } else {
+            "Sets every option back to what this release of the patch ships with."
+        })
+        .clicked();
+        let done = match (&self.resolved, &self.patch64_options) {
+            (Ok(folders), _) if set.is_some() => set.map(|(state, value)| {
+                self.core
+                    .set_patch64_option(folders, &state.option, value)
+                    .map(|line| vec![line])
+            }),
+            (Ok(folders), Patch64Options::Ready { tree, .. }) if reset => {
+                Some(self.core.reset_patch64_options(folders, tree))
+            }
+            _ => None,
+        };
+        if let (Some(done), Ok(folders)) = (done, &self.resolved) {
+            match done {
+                Ok(lines) => lines.iter().for_each(|line| crate::log_detail(line)),
                 Err(error) => {
                     crate::log_detail(&error.log_detail());
                     self.launch_note = Some((error.user_message(), true));

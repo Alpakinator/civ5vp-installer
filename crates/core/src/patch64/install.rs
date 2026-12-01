@@ -243,6 +243,29 @@ impl Core {
         ))
     }
 
+    /// Set every option of `tree` back to what the release ships it with (owner, 2026-12-01):
+    /// its option set where that names the option, the patch's default elsewhere - what the
+    /// patch's own installer leaves in a file that set nothing. The switch's options are
+    /// the switch's and stay. Only the lines that differ are written; what was, one line each.
+    /// Never while the game runs, as for one option.
+    pub fn reset_patch64_options(
+        &self,
+        folders: &GameFolders,
+        tree: &[super::Patch64OptionGroup],
+    ) -> Result<Vec<String>, InstallError> {
+        let mut written = Vec::new();
+        for section in self.patch64_option_values(folders, tree) {
+            for state in section.options.iter().filter(|state| !state.is_as_shipped()) {
+                written.push(self.set_patch64_option(
+                    folders,
+                    &state.option,
+                    state.shipped_value(),
+                )?);
+            }
+        }
+        Ok(written)
+    }
+
     /// How the patch stands in the game right now.
     pub fn patch64_status(&self, folders: &GameFolders) -> Patch64Status {
         let Some((_, home)) = installed_home(folders) else {

@@ -24,6 +24,20 @@ pub struct Patch64OptionState {
     pub in_effect: bool,
 }
 
+impl Patch64OptionState {
+    /// The value this release of the patch ships the option with: what its option set
+    /// writes at an install, or the patch's default where the set leaves it alone.
+    pub fn shipped_value(&self) -> i32 {
+        self.option.installs_as.unwrap_or(self.option.default)
+    }
+
+    /// Whether it stands as the release ships it. An option of the switch always does: it
+    /// is the switch's, not the player's.
+    pub fn is_as_shipped(&self) -> bool {
+        self.option.locked || self.value == self.shipped_value()
+    }
+}
+
 /// One section's options as they stand now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Patch64OptionSection {

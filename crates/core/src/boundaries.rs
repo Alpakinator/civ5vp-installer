@@ -567,6 +567,18 @@ pub trait ModpackAssembler: Send + Sync {
         progress: &ProgressReporter,
     ) -> Result<MergeReport, BoundaryError>;
 
+    /// Every table of `database` by name, sorted, with a digest of its shape and its rows -
+    /// the rows in an order of their own values, so two files that hold the same data give the
+    /// same digests however each is laid out. What else the schema holds - indexes, triggers,
+    /// views - is one entry of its own. Read-only. An assembler with no SQLite engine has
+    /// none to give, and two files are then told apart byte for byte only.
+    fn table_digests(
+        &self,
+        _database: &std::path::Path,
+    ) -> Result<Vec<(String, String)>, BoundaryError> {
+        Ok(Vec::new())
+    }
+
     /// The mods `mods_database` (the game's `cache/Civ5ModsDatabase.db`) has ticked in the Mods
     /// menu, sorted; `None` when there is no such file. Read-only.
     fn read_mod_ticks(

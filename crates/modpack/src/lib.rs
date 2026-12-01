@@ -34,6 +34,7 @@
 
 mod apply;
 mod cache;
+mod digest;
 mod dump;
 mod gamedata;
 mod ticks;
@@ -68,6 +69,10 @@ impl Default for SqliteModpackAssembler {
 impl ModpackAssembler for SqliteModpackAssembler {
     fn cache_state(&self, gameplay_db: &Path) -> Result<CacheState, BoundaryError> {
         cache::cache_state(gameplay_db)
+    }
+
+    fn table_digests(&self, database: &Path) -> Result<Vec<(String, String)>, BoundaryError> {
+        digest::table_digests(database)
     }
 
     fn merge_and_dump(

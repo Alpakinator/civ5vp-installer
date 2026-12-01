@@ -31,7 +31,8 @@ mod mod_tip;
 mod patch64;
 mod proton;
 pub use patch64::{
-    PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE,
+    PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, PATCH64_RESET_OPTIONS, SIXTY_FOUR_BIT_CHOICE,
+    THIRTY_TWO_BIT_CHOICE,
 };
 use patch64::{Patch64Options, Patch64Releases};
 
@@ -390,6 +391,11 @@ pub struct InstallerApp {
     /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
     game_checked: Option<Instant>,
+    /// How many starts of the game its cache can be compared over, and when that was last
+    /// looked at: at start, when the game closes, and while the developers' section is open.
+    cache_starts: Option<(Instant, civ5vp_core::CacheStarts)>,
+    /// What "Compare the game's cache" last found, until the game starts again.
+    cache_comparison: Option<civ5vp_core::CacheComparison>,
     /// The game's Mods menu is to be read for the player's changes: at start, and each time
     /// the game closes.
     game_changes_due: bool,
@@ -678,6 +684,8 @@ impl InstallerApp {
             game_running: false,
             launch_started: None,
             game_checked: None,
+            cache_starts: None,
+            cache_comparison: None,
             game_changes_due: true,
             launch_note: None,
             cancelled: false,
@@ -794,6 +802,8 @@ impl InstallerApp {
             game_running: false,
             launch_started: None,
             game_checked: Some(Instant::now()),
+            cache_starts: None,
+            cache_comparison: None,
             game_changes_due: false,
             launch_note: None,
             cancelled: false,
@@ -2103,6 +2113,8 @@ impl InstallerApp {
                     check_report(ui, report);
                 }
             });
+            ui.add_space(8.0);
+            self.game_cache_check(ui);
         });
         self.developer_open = open;
         if chosen {
@@ -2168,6 +2180,87 @@ impl InstallerApp {
             ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
         }
         output.inner
+    }
+
+    /// Note what the game's last start left in its cache, if that is not noted yet. Never
+    /// while the game runs: it is writing the files.
+    fn note_game_cache(&mut self) {
+        if self.game_running {
+            return;
+        }
+        if let Ok(folders) = &self.resolved {
+            self.cache_starts = Some((Instant::now(), self.core.note_game_cache(folders)));
+        }
+    }
+
+    /// In the developers' section (owner, 2026-12-01, a request from the thread): whether the
+    /// game built the same two databases at its last start as at the start before. A cache
+    /// that comes out differently from the same install is a find; one that does not rules
+    /// the cache out.
+    fn game_cache_check(&mut self, ui: &mut egui::Ui) {
+        use civ5vp_core::{CacheComparison, CacheStarts};
+        // An install empties the cache and a start fills it: looked at again every few
+        // seconds while this is on screen.
+        if !self.game_running
+            && self
+                .cache_starts
+                .is_none_or(|(looked, _)| looked.elapsed() >= GAME_POLL)
+        {
+            self.note_game_cache();
+        }
+        let starts = self.cache_starts.map(|(_, starts)| starts);
+        let why_not = if self.game_running {
+            Some("Close the game first: it is writing them.")
+        } else if self.busy() {
+            Some("Not while an install is running.")
+        } else {
+            match starts {
+                Some(CacheStarts::Two) => None,
+                Some(CacheStarts::One) => Some(
+                    "The game has been started once since the last install. Start it once \
+                     more: the second start is compared with the first.",
+                ),
+                Some(CacheStarts::NoCache) => Some(
+                    "The game has not been started since the last install, which empties \
+                     the cache. Start it twice: the second start is compared with the first.",
+                ),
+                None => Some("The game's folders are not found yet."),
+            }
+        };
+        let clicked = deco::button(ui, why_not.is_none(), egui::Button::new(COMPARE_GAME_CACHE))
+            .tip_when_disabled(why_not.unwrap_or_default())
+            .clicked();
+        ui.label(
+            egui::RichText::new(
+                "The game builds Civ5CoreDatabase.db and Civ5DebugDatabase.db in its cache \
+                 folder at every start. This compares the ones of its last start with the \
+                 ones of the start before: with the same install and the same mods loaded \
+                 they should be the same. It changes nothing.",
+            )
+            .small()
+            .color(theme::PARCHMENT_DIM),
+        );
+        if clicked && let Ok(folders) = &self.resolved {
+            let comparison = self.core.compare_game_cache(folders);
+            crate::log_detail(&format!("the game's cache against the start before: {comparison:?}"));
+            self.cache_comparison = Some(comparison);
+        }
+        if let Some(CacheComparison::Compared(files)) = &self.cache_comparison {
+            ui.add_space(4.0);
+            let mut differs = false;
+            for file in files {
+                let (line, colour) = cache_verdict_line(file);
+                differs |= colour != theme::LAUREL;
+                ui.label(egui::RichText::new(line).color(colour));
+            }
+            if differs {
+                ui.label(
+                    egui::RichText::new(CACHE_DIFFERENCE_NOTE)
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+            }
+        }
     }
 
     /// The Details: the run's steps, under the bar and part of the card (owner, 2026-12-01),
@@ -2306,6 +2399,9 @@ impl InstallerApp {
                 // now and not the 64-bit patch's settings in it: put in at this start, not
                 // only at the next Play from here.
                 self.settle_patch64_switch();
+                // And what its last start left in its cache, if that was while the installer
+                // was closed.
+                self.note_game_cache();
             }
             if self.game_running {
                 // It is up: from here on the process list says whether it runs.
@@ -2320,6 +2416,9 @@ impl InstallerApp {
                 // The game may have made its first config.ini, or the patch switched itself
                 // off: the switch is settled again, and the line under the card re-read.
                 self.settle_patch64_switch();
+                // What this start left in its cache is noted, for holding the next against.
+                self.cache_comparison = None;
+                self.note_game_cache();
             }
         }
         if self.game_changes_due && self.game_checked.is_some() && !self.game_running {
@@ -3755,6 +3854,13 @@ pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";
+/// In the developers' section: the game's cache, its last start against the start before.
+pub const COMPARE_GAME_CACHE: &str = "Compare the game's cache with the start before";
+const CACHE_DIFFERENCE_NOTE: &str = "A difference is expected when other mods were loaded at one \
+                                     of the two starts, or - with mods through the Mods menu - \
+                                     when they were loaded at only one of them. With the same \
+                                     mods loaded both times, the game built its cache \
+                                     differently from the same files.";
 /// Under the bar: what opens the run's steps.
 pub const DETAILS: &str = "Details";
 const DETAILS_TIP: &str = "Every step of the run, as it happens.";
@@ -3902,6 +4008,52 @@ const ENTRIES_SHOWN: usize = 6;
 /// What Check found (ticket 24), under its status line. Each finding of the game's check is in
 /// red like an install's, with where it is written and the names a letter or two from it - the
 /// typo's other half, usually. Then the `.modinfo` files that are not what ModBuddy would build.
+/// One database of the game's cache against the start before: the line, and its colour.
+fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::Color32) {
+    use civ5vp_core::DatabaseVerdict;
+    /// How many differing tables are named before the rest are counted.
+    const NAMED: usize = 8;
+    let name = &file.file;
+    match &file.verdict {
+        DatabaseVerdict::Same => (
+            format!("{name}: the same as at the start before, byte for byte."),
+            theme::LAUREL,
+        ),
+        DatabaseVerdict::SameData => (
+            format!(
+                "{name}: the same data as at the start before. The file is laid out \
+                 differently, which changes nothing for the game."
+            ),
+            theme::LAUREL,
+        ),
+        DatabaseVerdict::Different { tables } if tables.is_empty() => (
+            format!("{name}: not the same as at the start before."),
+            theme::EMBER,
+        ),
+        DatabaseVerdict::Different { tables } => {
+            let named = tables.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            let more = match tables.len().saturating_sub(NAMED) {
+                0 => String::new(),
+                more => format!(" and {more} more (all of them are in the log)"),
+            };
+            (
+                format!(
+                    "{name}: not the same as at the start before. {} table{} differ{}: \
+                     {named}{more}.",
+                    tables.len(),
+                    if tables.len() == 1 { "" } else { "s" },
+                    if tables.len() == 1 { "s" } else { "" },
+                ),
+                theme::EMBER,
+            )
+        }
+        DatabaseVerdict::Unreadable(why) => (
+            format!("{name}: cannot be read as a database. {why}"),
+            theme::EMBER,
+        ),
+    }
+}
+
 fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
     use civ5vp_core::DataCheck;
     let spot = |spot: &civ5vp_core::SourceSpot| format!("{}:{}", spot.file, spot.line);

@@ -11,6 +11,14 @@ publishes binaries for.
 - A compile says which compiler and which C++ it is, among the steps of the run: "The compiler is
   Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
 
+- "Reset to defaults" under the 64-bit patch's options: every option back to what the
+  release of the patch ships it with.
+- For mod developers: "Compare the game's cache with the start before". The game builds
+  Civ5CoreDatabase.db and Civ5DebugDatabase.db at every start; the installer notes what each
+  start left, and this says whether the last start built the same two as the one before -
+  byte for byte, or the same data in another layout - and names the tables that differ. Off
+  until the game has started twice since the last install.
+
 ### Changed
 
 - The steps of a run are part of the card now, under the bar, and folded until asked for:

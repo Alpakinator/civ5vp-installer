@@ -111,7 +111,7 @@ pub struct UninstallOutcome {
 pub struct Core {
     pub(crate) source_provider: Box<dyn SourceProvider>,
     pub(crate) toolchain_runner: Box<dyn ToolchainRunner>,
-    modpack_assembler: Box<dyn ModpackAssembler>,
+    pub(crate) modpack_assembler: Box<dyn ModpackAssembler>,
     pub(crate) work_dir: PathBuf,
 }
 
