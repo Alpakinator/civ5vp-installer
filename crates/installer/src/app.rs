@@ -2361,7 +2361,7 @@ impl InstallerApp {
                     self.mod_parts_open.remove(*id);
                 }
                 self.launch_note = Some((
-                    format!("\"{}\" is in the trash, from where it can be put back.", removal.folder),
+                    format!("\"{}\" is in the trash.", removal.folder),
                     false,
                 ));
                 self.refresh_launch_list();
@@ -4682,7 +4682,7 @@ fn removal_question(
         .filter(|other| *other != name)
         .collect();
     let mut question = format!(
-        "Move its folder, \"{}\", to the trash? It can be put back from there.",
+        "Move its folder, \"{}\", to the trash?",
         removal.folder
     );
     if !others.is_empty() {
@@ -4907,8 +4907,7 @@ pub const REMOVE_MOD: &str = "Remove";
 const REMOVE_MOD_TIP: &str = if cfg!(windows) {
     "Shows its folder in Explorer, selected, to delete there - to the Recycle Bin."
 } else {
-    "Moves its folder out of the MODS folder to the trash, after a question. It can be put \
-     back from the trash."
+    "Moves its folder out of the MODS folder to the trash, after a question."
 };
 /// The two answers to that question.
 pub const KEEP_MOD: &str = "Keep it";

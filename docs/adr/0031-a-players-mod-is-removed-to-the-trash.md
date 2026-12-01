@@ -20,8 +20,8 @@ in MODS itself, which has no folder to take - MODS is never moved.
 **To the trash or not at all** (owner, 2026-12-01). The installer never deletes a mod, and
 never lets one be deleted outright in its place.
 
-- **Linux and the other free desktops:** Remove asks under the row which folder goes and that
-  it can be put back from the trash - **Keep it** on the left, **Move to the trash** on the
+- **Linux and the other free desktops:** Remove asks under the row which folder goes to the
+  trash - no more than that: players know what a trash is (owner) - **Keep it** on the left, **Move to the trash** on the
   right - and nothing moves before the second click. The folder goes to the trash of the
   freedesktop.org Trash specification, which every file manager there shares. A folder on the
   home folder's disk goes to the home trash; one on another disk - the game's Steam library
