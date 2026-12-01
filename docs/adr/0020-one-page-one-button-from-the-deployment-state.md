@@ -35,7 +35,8 @@ One page, one column, in this order:
   Uninstall, Storage.
 - **For mod developers**, folded: the Local Repo, Debug, Install from the checkout, Check and
   its report.
-- **Activity.**
+- The run's steps ("Details") are the card's, under the bar, folded until asked for (owner,
+  2026-12-01). Until then they were a section of their own, Activity, at the foot of the page.
 
 The game folders come out of the fold only while the installer cannot find the game.
 

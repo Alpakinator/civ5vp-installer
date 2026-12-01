@@ -147,10 +147,7 @@ impl InstallerApp {
             MenuEntryState::Foreign => return,
         };
         menu.note = Some(match result {
-            Ok(said) => {
-                self.activity.push(format!("Menu: {said}"));
-                (said, false)
-            }
+            Ok(said) => (said, false),
             Err(error) => {
                 let message = error.user_message();
                 crate::log_detail(&format!("menu entry: {message}"));

@@ -117,7 +117,7 @@ One face, **Populi** (embedded, ADR-0003, OFL): the Civilopedia's own, Jost adap
 
 | Style    | Size  | Colour           | Use |
 | -------- | ----- | ---------------- | --- |
-| Heading  | 19 px | Heading          | Section headings ("More options", "Activity"). |
+| Heading  | 19 px | Heading          | Section headings ("More options", "About and licences"). |
 | Wordmark | 17 px, 2.5 px tracking, capitals | Parchment bright | The top bar's words. |
 | Emblem   | as fits | Engraved       | The letters on the hex tile and on the dropdown's emblems (The emblem, below). |
 | Body     | 16 px | Parchment        | Everything conversational. |
@@ -501,11 +501,14 @@ What a click changes glides into place; what was clicked does not move (`motion.
 - Page margin: 20 px either side and below; 10 px between the top bar and the page.
 - Panels: 10 px internal padding; 6 px between panels.
 - Buttons: minimum 150 × 30 px for the primary action.
-- The activity log takes the height that remains and scrolls inside itself, pinned to the
-  newest line.
+- The activity log is the Details of the card, folded until asked for (owner, 2026-12-01): a
+  small "Details" on a plate with a fold's marker, at the right end of the row under the bar
+  while a run is on and centred under what it came to afterwards. Unfolded, the lines stand on
+  one plate right under that row, eight lines tall, scrolling inside themselves, pinned to the
+  newest line. There is no Activity section at the foot of the page.
 
 ## Screen composition
 
 Every screen is the top bar, then panels, over the painting: the card, the two folding panels
-(More options, For mod developers) and Activity (ADR-0020). Outside a panel there is only the
+(More options, For mod developers) and About and licences (ADR-0020). Outside a panel there is only the
 newer-installer notice, on its plate. No surface is left in an unthemed colour.

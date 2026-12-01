@@ -38,14 +38,6 @@ use patch64::{Patch64Options, Patch64Releases};
 /// The page's scroll area, by name: the held click reads and sets its offset.
 const PAGE_SCROLL: &str = "page";
 
-/// How many lines of the Activity log the panel is always tall enough to hold.
-///
-/// A fixed promise rather than a leftover. The log was previously sized from whatever height
-/// the widgets above had not taken, and because the whole page sits in one `ScrollArea` that
-/// is near zero on a full page - so it collapsed to a single line exactly when an install had
-/// the most to report. Pinning it to the window bottom instead was tried and rejected: at the
-/// design size it leaves too little for the configuration panels, which then clip mid-border.
-/// The page scrolls, so a fixed height here is always honoured, if sometimes below the fold.
 /// How often the Dev-mode branch line re-reads `HEAD`. Short enough that switching branch in
 /// another window and looking back here feels immediate; long enough that the cost is a file
 /// read a second, of a file the operating system already has in memory.
@@ -77,7 +69,9 @@ const GAME_POLL: Duration = Duration::from_secs(2);
 /// The widest the page's one column gets: wider, a short list stretches across the screen.
 const PAGE_WIDTH: f32 = 860.0;
 
-const MIN_ACTIVITY_LINES: f32 = 5.0;
+/// How many lines the Details under the bar are always tall enough to hold: a fixed promise,
+/// whatever else the page holds. They scroll within themselves beyond that.
+const MIN_ACTIVITY_LINES: f32 = 8.0;
 
 /// Presentation state, not domain state - deliberately not public.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +321,11 @@ pub struct InstallerApp {
     /// does not exist.
     extra_mods_stated: bool,
     activity: Vec<String>,
+    /// The Details under the bar, unfolded: the lines of `activity`. Folded until asked for
+    /// (owner, 2026-12-01).
+    details_open: bool,
+    /// What Clear stored data did, said in the Storage section.
+    store_note: Option<String>,
     status: Status,
     running: Option<RunningInstall>,
     /// What the clock beside "Installing…" reads in a preview, which has no run to time.
@@ -649,6 +648,8 @@ impl InstallerApp {
             extra_mods_picked,
             extra_mods_stated: false,
             activity: Vec::new(),
+            details_open: false,
+            store_note: None,
             status: Status::Ready,
             running: None,
             preview_elapsed: None,
@@ -750,6 +751,8 @@ impl InstallerApp {
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
             activity: Vec::new(),
+            details_open: false,
+            store_note: None,
             status: Status::Ready,
             running: None,
             preview_elapsed: None,
@@ -1041,7 +1044,8 @@ impl InstallerApp {
     }
 
     /// The page, top to bottom: the card - what is installed, the one button, your mods - then
-    /// More options and the developers' section, folded, then the activity log.
+    /// More options and the developers' section, folded. The activity log is the card's, under
+    /// the bar (`details`).
     fn contents(&mut self, ui: &mut egui::Ui) {
         if let Some(tag) = &self.newer_installer {
             // One sentence and a link, no auto-update machinery.
@@ -1090,9 +1094,6 @@ impl InstallerApp {
                     self.developer_section(ui);
                     ui.add_space(6.0);
                     self.about_section(ui);
-                    if !self.activity.is_empty() {
-                        self.activity_panel(ui);
-                    }
                 },
             );
         });
@@ -1551,7 +1552,12 @@ impl InstallerApp {
                         }
                     }));
                     self.cancel_button(ui, middle);
+                    // At the row's right end: what opens every step of the run.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.details_toggle(ui);
+                    });
                 });
+                self.details(ui);
                 // Clear of the rule over the mod list, which the button would stand on.
                 ui.add_space(6.0);
             }
@@ -1577,6 +1583,24 @@ impl InstallerApp {
                     });
                 });
             }
+        }
+        // After a run its steps stay a click away, under what it came to.
+        if !matches!(self.status, Status::Installing | Status::Checking)
+            && !self.activity.is_empty()
+        {
+            ui.add_space(4.0);
+            deco::centered_row(ui, "details", |ui| self.details_toggle(ui));
+            self.details(ui);
+        }
+    }
+
+    /// The word that opens the Details: every step of the run, folded until asked for.
+    fn details_toggle(&mut self, ui: &mut egui::Ui) {
+        let toggle = deco::detail_toggle(ui, DETAILS, self.details_open).tip(DETAILS_TIP);
+        if toggle.clicked() {
+            self.details_open = !self.details_open;
+            // What follows changes height: lay the page out again now.
+            ui.ctx().request_discard("the details opened or closed");
         }
     }
 
@@ -2146,37 +2170,41 @@ impl InstallerApp {
         output.inner
     }
 
-    /// The Activity log, at the foot of the page.
+    /// The Details: the run's steps, under the bar and part of the card (owner, 2026-12-01),
+    /// gliding open and shut.
     ///
-    /// Its height is [`MIN_ACTIVITY_LINES`] lines of the style it actually renders in - not a
-    /// pixel constant - so it keeps its promise at any font scale. Scrolls within itself,
-    /// stuck to the newest line.
-    fn activity_panel(&self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
+    /// Their height is [`MIN_ACTIVITY_LINES`] lines of the style they actually render in - not
+    /// a pixel constant - so it keeps its promise at any font scale. They scroll within
+    /// themselves, stuck to the newest line.
+    fn details(&self, ui: &mut egui::Ui) {
         let line = ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
         let room = line * MIN_ACTIVITY_LINES;
-        deco::panel(ui, Some("Activity"), |ui| {
-            Self::keeping_the_wheel_inside(
-                ui,
-                egui::ScrollArea::vertical()
-                    .max_height(room)
-                    // The default minimum (64) would override `room` and make the panel taller
-                    // than the height it promises.
-                    .min_scrolled_height(room)
-                    .stick_to_bottom(true),
-                |ui| {
-                    ui.set_min_width(ui.available_width());
-                    for line in &self.activity {
-                        ui.label(
-                            egui::RichText::new(line)
-                                .small()
-                                .color(theme::PARCHMENT_DIM),
-                        );
-                    }
-                },
-            );
+        crate::motion::reveal(ui, "details", self.details_open, |ui| {
+            ui.add_space(4.0);
+            deco::blocking_rays(ui, |ui| {
+                deco::plate_block(ui, |ui| {
+                    Self::keeping_the_wheel_inside(
+                        ui,
+                        egui::ScrollArea::vertical()
+                            .max_height(room)
+                            // The default minimum (64) would override `room` and make the
+                            // plate taller than the height it promises.
+                            .min_scrolled_height(room)
+                            .stick_to_bottom(true),
+                        |ui| {
+                            ui.set_min_width(ui.available_width());
+                            for line in &self.activity {
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .small()
+                                        .color(theme::PARCHMENT_DIM),
+                                );
+                            }
+                        },
+                    );
+                });
+            });
         });
-        ui.add_space(6.0);
     }
 
     /// A `Browse` click: ask the Core where to open, apply any correction it hands back,
@@ -3059,11 +3087,10 @@ impl InstallerApp {
                     match self.store.clear() {
                         Ok(()) => {
                             self.store_size = None;
-                            self.activity.push(
-                                "Storage: Cleared the installer's stored data. The next \
-                                     install will download and set up everything again. Your \
-                                     saved copy of the game's Lua engine was kept - it is the \
-                                     only one there is."
+                            self.store_note = Some(
+                                "Cleared. The next install will download and set up \
+                                 everything again. Your saved copy of the game's Lua engine \
+                                 was kept - it is the only one there is."
                                     .to_owned(),
                             );
                         }
@@ -3079,6 +3106,9 @@ impl InstallerApp {
                     self.store_size = None;
                 }
             });
+            if let Some(note) = &self.store_note {
+                ui.label(egui::RichText::new(note).small().color(theme::LAUREL));
+            }
             ui.label(
                 egui::RichText::new(
                     "Clearing never touches the game or its mods - only the folder of the \
@@ -3725,6 +3755,9 @@ pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";
+/// Under the bar: what opens the run's steps.
+pub const DETAILS: &str = "Details";
+const DETAILS_TIP: &str = "Every step of the run, as it happens.";
 pub const CANCELLED_NOTE: &str = "Cancelled. Your game is unchanged.";
 const CANCEL_TIP: &str = "Stops the install. Nothing of the game has been changed yet, and what \
                           is already downloaded is kept for the next time.";

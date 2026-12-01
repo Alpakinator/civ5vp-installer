@@ -8,15 +8,19 @@ publishes binaries for.
 
 ### Added
 
-- A compile says which compiler and which C++ it is, in the activity log: "The compiler is
+- A compile says which compiler and which C++ it is, among the steps of the run: "The compiler is
   Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
 
 ### Changed
 
-- Compiling the 64-bit DLL reads the build tools of the patch where its release says they
-  are: under the tag `export/x64-...` that the release's manifest leads to, no longer at the
-  release's own tag first. 0.1b5h3's tag does not hold them. Without that tag the release's
-  own is read, and when neither holds them the result says which tag is missing.
+- The steps of a run are part of the card now, under the bar, and folded until asked for:
+  "Details", at the right end of the row with "Installing…" and Cancel, and under the result
+  afterwards. The Activity section at the foot of the page is gone. What Set up Proton, the
+  menu entry and Clear stored data did is said in their own sections only.
+- Compiling the 64-bit DLL looks for the build tools of the patch in a second place when the
+  release's own tag does not hold them: the tag `export/x64-...` that the release's manifest
+  leads to. 0.1b5h3 keeps them there, and now compiles. When neither tag holds them, the result
+  says which tag is missing, where it used to say the source could not be unpacked.
 
 ## 1.0.0 - 2026-11-30
 

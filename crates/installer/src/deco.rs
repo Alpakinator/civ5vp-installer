@@ -187,6 +187,69 @@ pub fn plate_row<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R
         .inner
 }
 
+/// A whole-width plate under several lines: what the Details under the bar open to.
+pub fn plate_block<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(plate_fill())
+        .corner_radius(NOTE_RADIUS)
+        .inner_margin(egui::Margin::symmetric(
+            NOTE_PADDING.x as i8,
+            NOTE_PADDING.y as i8,
+        ))
+        .show(ui, contents)
+        .inner
+}
+
+/// A small word on a plate with a fold's marker before it - pointing right while folded, down
+/// while open - that opens what is kept under it: the Details under the bar (owner,
+/// 2026-12-01). Brightens under the pointer, as everything clickable does.
+pub fn detail_toggle(ui: &mut egui::Ui, caption: &str, open: bool) -> egui::Response {
+    let galley = egui::WidgetText::from(egui::RichText::new(caption).small()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Small,
+    );
+    let marker = galley.size().y;
+    let size = vec2(marker + galley.size().x, galley.size().y) + 2.0 * NOTE_PADDING;
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, open, caption)
+    });
+    ray_block(ui, RayBlock::rect(rect));
+    if ui.is_rect_visible(rect) {
+        let ink = if response.hovered() {
+            theme::GOLD_BRIGHT
+        } else {
+            theme::PARCHMENT_DIM
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, NOTE_RADIUS, plate_fill());
+        let middle = pos2(rect.left() + NOTE_PADDING.x + 0.35 * marker, rect.center().y);
+        let r = 0.26 * marker;
+        let points = if open {
+            vec![
+                middle + vec2(-r, -0.6 * r),
+                middle + vec2(r, -0.6 * r),
+                middle + vec2(0.0, 0.9 * r),
+            ]
+        } else {
+            vec![
+                middle + vec2(-0.6 * r, -r),
+                middle + vec2(0.9 * r, 0.0),
+                middle + vec2(-0.6 * r, r),
+            ]
+        };
+        painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
+        painter.galley_with_override_text_color(
+            rect.min + vec2(NOTE_PADDING.x + marker, NOTE_PADDING.y),
+            galley,
+            ink,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// The plate under something on the page that is more than a line of text - the Storage
 /// section, its heading and what it opens to. Shrinks to its contents as a note's plate does.
 pub fn plate_frame() -> egui::Frame {

@@ -223,6 +223,16 @@ fn wait_for_the_install_to_finish(harness: &mut Harness<'_, InstallerApp>) {
 
 /// Press Install: the developers' "Install from the checkout" when the checkout is the source,
 /// otherwise the page's one button, whatever it reads - Install, Update, Apply changes, Rebuild.
+/// Unfold the Details under the bar: the run's steps are folded until asked for.
+fn open_the_details(harness: &mut Harness<'_, InstallerApp>) {
+    // Laid out unseen on its first frame, as everything placed on a centre line is.
+    harness.step();
+    harness.step();
+    harness.get_by_label("Details").click_accesskit();
+    harness.step();
+    harness.step();
+}
+
 fn click_install(harness: &mut Harness<'_, InstallerApp>) {
     use egui_kittest::kittest::NodeT as _;
     if harness
@@ -419,6 +429,18 @@ fn clicking_install_deploys_the_community_patch() {
         !game.mods_folder().join("(2) Vox Populi").exists(),
         "Community Patch only should not have deployed Vox Populi",
     );
+
+    // The run's steps are part of the card, under what it came to, and folded until asked
+    // for (owner, 2026-12-01): no section of their own at the foot of the page.
+    assert!(harness.query_by_label("Activity").is_none());
+    assert!(
+        harness
+            .query_all_by_label_contains("Installing into the game:")
+            .next()
+            .is_none(),
+        "the steps should be folded away until Details is clicked",
+    );
+    open_the_details(&mut harness);
 
     // Progress from the Core reached the shell, including the last line of Sync - the one
     // that arrives in the same breath as the result.
@@ -1456,6 +1478,7 @@ fn a_failed_run_says_it_stopped_rather_than_that_it_finished() {
 
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
+    open_the_details(&mut harness);
     wait_for_label(&mut harness, "Stopped after");
 
     assert!(
@@ -1987,6 +2010,24 @@ fn every_screen_matches_its_baseline() {
         results.add(harness.try_snapshot_options(screen.file_stem(), &options));
     }
     results.unwrap();
+}
+
+/// The Details, unfolded under the bar: the run's steps on a plate of the card, with nothing
+/// between them and the row that opens them (owner, 2026-12-01).
+#[test]
+fn the_details_open_under_the_bar() {
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            InstallerApp::preview(Screen::Installing),
+        );
+    harness.run();
+    assert!(harness.query_by_label("Activity").is_none());
+    harness.get_by_label("Details").click_accesskit();
+    harness.run();
+    harness.snapshot_options("installing-details", &options);
 }
 
 /// A checkout named once is pre-filled forever - even after the player switches back to the
@@ -3302,6 +3343,8 @@ fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
     let before = files_under(&game.mods_folder());
 
     click_install(&mut harness);
+    // The run's steps are a click away while it runs, at the end of the row under the bar.
+    open_the_details(&mut harness);
     // The build is waiting, as a compile does for minutes.
     wait_for_label(&mut harness, "Writing a placeholder DLL");
     // The button is measured unseen on its first frame, then drawn on the bar's middle.

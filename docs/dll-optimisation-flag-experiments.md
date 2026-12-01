@@ -94,7 +94,7 @@ Unlike clang-cl, `lld-link` cannot ignore a flag silently: an argument it does n
 
 ## 3. The runs
 
-Each line is a complete `dll-flags.txt`. Put the file beside the installer executable, run a build, and confirm the Activity panel prints `Building with optimisation flags from ...` with the flags you wrote - if it does not, the file is in the wrong directory and you are re-testing the default. The flag set is part of the Build Fingerprint, so changing it invalidates the sidecar beside the deployed DLL and forces a real rebuild - including when you remove the file and go back to the default. Inside the build, changing the flags also changes the build manifest, so no objects are carried over from the previous run.
+Each line is a complete `dll-flags.txt`. Put the file beside the installer executable, run a build, and confirm the Details under the bar print `Building with optimisation flags from ...` with the flags you wrote - if it does not, the file is in the wrong directory and you are re-testing the default. The flag set is part of the Build Fingerprint, so changing it invalidates the sidecar beside the deployed DLL and forces a real rebuild - including when you remove the file and go back to the default. Inside the build, changing the flags also changes the build manifest, so no objects are carried over from the previous run.
 
 Test order matters: establish that your procedure can detect a crash before you trust it to report a success.
 

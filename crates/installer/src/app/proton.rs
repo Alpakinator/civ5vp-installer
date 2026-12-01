@@ -251,10 +251,7 @@ impl InstallerApp {
         // What the button did stays in view, though the fold's default follows the setup.
         self.proton.open = Some(true);
         self.proton.note = Some(match result {
-            Ok(()) => {
-                self.activity.push(format!("Proton: {success}"));
-                (success.to_string(), false)
-            }
+            Ok(()) => (success.to_string(), false),
             Err(message) => {
                 crate::log_detail(&format!("proton setup: {message}"));
                 (message, true)
