@@ -12,6 +12,12 @@
 //! Wine has shut down. A Play in between makes Steam say the game is already running, so that
 //! process counts as the game too: found by its name, then told from other games' by its
 //! arguments.
+//!
+//! Not the one before it: on every start Steam first runs the game's install scripts, in a
+//! launcher of the same name and the same app, marked `Install=1` - the small Steam window -
+//! which ends about three seconds later, before the game's own launcher begins. Counted as the
+//! game, its end was the game closing, and the main button turned back and on again (owner,
+//! 2026-12-01; Steam's `console_log.txt`).
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -57,16 +63,23 @@ fn steam_has_the_game_up(system: &mut System) -> bool {
 const STEAMS_LAUNCHER: &str = "reaper";
 
 /// Whether these are the arguments of Steam's launcher for Civilization V:
-/// `reaper SteamLaunch AppId=8930 -- <the game's command>`. Only what stands before the `--`
-/// is Steam's; after it comes the command, whose words are anyone's.
+/// `reaper SteamLaunch AppId=8930 -- <the game's command>`, and not of its install scripts,
+/// `reaper SteamLaunch AppId=8930 Install=1 -- ...`. Only what stands before the `--` is
+/// Steam's; after it comes the command, whose words are anyone's.
 fn launches_the_game(arguments: &[std::ffi::OsString]) -> bool {
     let game = format!("AppId={}", crate::reveal::CIVILIZATION_V_APP_ID);
-    let mut steams = arguments
+    let steams: Vec<&std::ffi::OsString> = arguments
         .iter()
         .skip(1)
-        .take_while(|argument| argument.as_os_str() != "--");
-    steams.next().is_some_and(|verb| verb.as_os_str() == "SteamLaunch")
-        && steams.any(|argument| argument.as_os_str() == game.as_str())
+        .take_while(|argument| argument.as_os_str() != "--")
+        .collect();
+    steams
+        .first()
+        .is_some_and(|verb| verb.as_os_str() == "SteamLaunch")
+        && steams.iter().any(|argument| argument.as_os_str() == game.as_str())
+        && !steams
+            .iter()
+            .any(|argument| argument.to_string_lossy().starts_with("Install="))
 }
 
 /// Whether the Steam client is running (ADR-0024): it holds the game's launch options in
@@ -112,6 +125,10 @@ mod tests {
             "/home/someone/.local/share/Steam/steamrt64/reaper SteamLaunch AppId=289070 -- proton",
             // Another game's command that happens to say it.
             "/steamrt64/reaper SteamLaunch AppId=4000 -- some-tool AppId=8930",
+            // The game's install scripts, which Steam runs and ends before the game.
+            "/home/someone/.local/share/Steam/steamrt64/reaper SteamLaunch AppId=8930 Install=1 \
+             -- /lib/SteamLinuxRuntime_4/_v2-entry-point --verb=run -- proton run \
+             iscriptevaluator.exe evaluatorscript_8930.vdf",
             "reaper",
             "reaper AppId=8930",
         ] {

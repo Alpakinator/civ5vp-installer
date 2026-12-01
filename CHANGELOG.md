@@ -51,6 +51,9 @@ publishes binaries for.
 
 ### Fixed
 
+- On Linux, the main button turned back for a moment just after Play, as if the game had
+  closed, and then on again. Steam runs the game's install scripts first - the small Steam
+  window - and the installer took their end for the game's. They are told apart now.
 - "64-bit patch options" took most of a second to open, and several under load: the options
   are read out of the patch installer's compiled script, and the search for its text decoded up
   to 200 KB at every one of its 440,000 bytes before looking at the first character. It now
