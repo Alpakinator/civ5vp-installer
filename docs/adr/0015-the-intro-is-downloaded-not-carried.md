@@ -1,5 +1,7 @@
 # The Vox Populi intro is downloaded when it is wanted, not carried in the binary
 
+**Superseded by ADR-0032: the intro is gone from the installer and its files from the project.**
+
 ADR-0009 had each build carry the intro its game can play: the WMV in the Windows exe, the WebM
 in the Linux binary. That was 10.3 MB of a 38.7 MB Windows exe and 2.2 MB of the Linux binary,
 for an option most players leave unticked, and the largest single thing in either.

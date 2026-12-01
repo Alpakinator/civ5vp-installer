@@ -6,7 +6,6 @@ use civ5vp_core::{
     BoundaryError, InstallationSource, MaterializedSource, ProgressReporter, SourceProvider,
 };
 
-use crate::intro::IntroCache;
 use crate::local;
 use crate::luajit::LuaJitCache;
 use crate::mods::ModsCache;
@@ -21,12 +20,10 @@ use crate::upstream::UpstreamCache;
 ///
 /// The LuaJIT checkout rides along on the same boundary rather than getting one of its own: it
 /// is source code fetched from a git remote into the App Data Store, which is exactly what this
-/// boundary already means. The Vox Populi intro rides along for the same reason: a pinned file
-/// fetched into the App Data Store when a configuration needs it.
+/// boundary already means.
 pub struct InstallationSources {
     upstream: UpstreamCache,
     luajit: LuaJitCache,
-    intro: IntroCache,
     /// Where a 64-bit Deployment's patch is downloaded to. Without one the patch's releases
     /// are still listed, from GitHub, but none can be installed.
     patch64: Option<Patch64Cache>,
@@ -35,11 +32,10 @@ pub struct InstallationSources {
 }
 
 impl InstallationSources {
-    pub fn new(upstream: UpstreamCache, luajit: LuaJitCache, intro: IntroCache) -> Self {
+    pub fn new(upstream: UpstreamCache, luajit: LuaJitCache) -> Self {
         Self {
             upstream,
             luajit,
-            intro,
             patch64: None,
             mods: None,
         }
@@ -134,13 +130,6 @@ impl SourceProvider for InstallationSources {
 
     fn materialize_luajit(&self, progress: &ProgressReporter) -> Result<PathBuf, BoundaryError> {
         self.luajit.materialize(progress)
-    }
-
-    fn fetch_vox_populi_intro(
-        &self,
-        progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
-        self.intro.fetch(progress)
     }
 
     fn patch64_releases(

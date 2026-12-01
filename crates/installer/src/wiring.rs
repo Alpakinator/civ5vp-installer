@@ -10,12 +10,24 @@ use std::path::Path;
 
 use civ5vp_core::{AppDataStore, Core};
 use civ5vp_sources::{
-    InstallationSources, IntroCache, LuaJitCache, Patch64Cache, UPSTREAM_URL, UpstreamCache,
+    InstallationSources, LuaJitCache, Patch64Cache, UPSTREAM_URL, UpstreamCache,
 };
 use civ5vp_toolchain::BootstrappedToolchain;
 
 /// A Core over the real boundaries, everything installer-owned inside the App Data Store.
 pub fn core(store: &AppDataStore) -> Core {
+    // The Vox Populi intro an earlier installer downloaded, kept here: the intro is gone
+    // (ADR-0032), and no copy of it is kept on the player's machine either.
+    let old_intros = store.root().join("intro-cache");
+    if old_intros.exists() {
+        match std::fs::remove_dir_all(&old_intros) {
+            Ok(()) => crate::log_detail(&format!("removed {}", old_intros.display())),
+            Err(error) => crate::log_detail(&format!(
+                "could not remove {}: {error}",
+                old_intros.display()
+            )),
+        }
+    }
     core_at(store.root())
 }
 
@@ -27,12 +39,11 @@ pub fn core_at(root: &Path) -> Core {
     // and have different lifetimes, and the Upstream Cache empties its working tree on every
     // Version switch.
     let luajit = LuaJitCache::new(root.join("luajit-cache"));
-    let intro = IntroCache::new(root.join("intro-cache"));
     // The 64-bit patch's installers, each unpacked once (ADR-0022).
     let patch64 = Patch64Cache::new(root.join("patch64-cache"));
     Core::new(
         Box::new(
-            InstallationSources::new(upstream, luajit, intro)
+            InstallationSources::new(upstream, luajit)
                 .with_patch64(patch64)
                 // The catalogue's mods, each downloaded and unpacked here before it goes
                 // into the MODS folder (ADR-0028).

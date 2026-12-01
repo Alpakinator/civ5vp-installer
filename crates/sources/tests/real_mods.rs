@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use civ5vp_core::{ProgressReporter, SourceProvider};
 use civ5vp_sources::{
-    InstallationSources, IntroCache, LuaJitCache, ModsCache, UPSTREAM_URL, UpstreamCache,
+    InstallationSources, LuaJitCache, ModsCache, UPSTREAM_URL, UpstreamCache,
 };
 
 fn scratch() -> PathBuf {
@@ -59,7 +59,6 @@ fn every_mod_of_the_catalogue_is_downloaded_and_is_that_mod() {
     let sources = InstallationSources::new(
         UpstreamCache::new(store.join("upstream-cache"), UPSTREAM_URL),
         LuaJitCache::new(store.join("luajit")),
-        IntroCache::new(store.join("intro")),
     )
     .with_mods(ModsCache::new(store.join("mods-cache")));
 
@@ -109,7 +108,6 @@ fn a_link_gives_the_installer_a_mod() {
     let sources = InstallationSources::new(
         UpstreamCache::new(store.join("upstream-cache"), UPSTREAM_URL),
         LuaJitCache::new(store.join("luajit")),
-        IntroCache::new(store.join("intro")),
     )
     .with_mods(ModsCache::new(store.join("mods-cache")));
     let asked = civ5vp_core::CatalogueMod {

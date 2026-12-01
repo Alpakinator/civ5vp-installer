@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use civ5vp_core::{ProgressReporter, SourceProvider, Version};
 use civ5vp_sources::{
-    InstallationSources, IntroCache, LuaJitCache, Patch64Cache, UPSTREAM_URL, UpstreamCache,
+    InstallationSources, LuaJitCache, Patch64Cache, UPSTREAM_URL, UpstreamCache,
 };
 
 /// `built.fork_commit` in 0.1b5h2's `manifest.json`: Release-5.5 and 38 commits of the patch's.
@@ -67,7 +67,6 @@ fn sources(store: &Path) -> InstallationSources {
     InstallationSources::new(
         UpstreamCache::new(store.join("upstream-cache"), UPSTREAM_URL),
         LuaJitCache::new(store.join("luajit")),
-        IntroCache::new(store.join("intro")),
     )
     .with_patch64(Patch64Cache::new(store.join("patch64-cache")))
 }

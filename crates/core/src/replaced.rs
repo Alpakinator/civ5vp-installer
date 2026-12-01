@@ -76,6 +76,8 @@ impl ReplacedFile {
     /// while these are true of any build of the replacement the installer could produce. The
     /// movie is the exception, because it is not produced at all - the installer downloads a
     /// pinned file, so "is it ours" is "is it one of the intros it has written".
+    /// No installer writes it any more (ADR-0032); the answer is for the intros already in
+    /// players' games.
     pub(crate) fn is_a_replacement(self, bytes: &[u8]) -> bool {
         match self {
             Self::LuaEngine => looks_like_luajit(bytes),
@@ -167,11 +169,11 @@ pub fn silent_theme() -> Vec<u8> {
 /// ([`crate::SourceProvider::fetch_vox_populi_intro`]). The Core knows both only by length and
 /// hash, which is all it needs to tell them from the game's own movie.
 ///
-/// Every intro an installer build has written, as (length, FNV-1a 64): both platforms'
-/// encodings, so each build knows the other's as its own too. The 0.1.8 Linux build wrote
-/// the WMV, and a game still holding it must not have it banked as the original. A re-edited
-/// intro is added here, never swapped in: a game still holding the previous edit, with no
-/// backup taken, would otherwise have it banked as the original.
+/// Every intro an installer build has written, as (length, FNV-1a 64): the WMV and the WebM
+/// that the builds from 0.1.8 to 1.0.0 put over the game's movie when asked. The intro is
+/// gone from the installer and its files from the project (ADR-0032); what is kept is only
+/// how to know one in a player's game, so it is never banked as the original, and the
+/// original the installer saved goes back in its place.
 const INSTALLER_INTROS: [(u64, u64); 2] = [
     (10_260_377, 0xb754_2b65_805f_2955),
     (2_180_033, 0x5422_afd8_683f_07aa),
@@ -206,7 +208,7 @@ fn looks_like_luajit(bytes: &[u8]) -> bool {
 /// An unreadable file answers `false`, so the caller carries on to the copy it was going to
 /// make and reports that failure properly, rather than this check turning an I/O problem into
 /// a silent refusal that looks like success.
-fn file_is_a_replacement(file: ReplacedFile, path: &Path) -> bool {
+pub(crate) fn file_is_a_replacement(file: ReplacedFile, path: &Path) -> bool {
     // The game's own movie is 86 MB and the intros are 10 and 2; reading the first only to
     // find it is the wrong length would cost every Deployment a pointless read of the
     // largest file here.
@@ -423,10 +425,11 @@ mod tests {
         );
     }
 
-    /// The movie lands where the executable looks for it - Brave New World's English video, by
-    /// its full name - and only the intro itself counts as the installer's own.
+    /// The movie is put back where the executable looks for it - Brave New World's English
+    /// video, by its full name - and nothing but an intro an earlier installer wrote counts as
+    /// the installer's own: not another file of an intro's length, nor the silent theme.
     #[test]
-    fn the_opening_movie_is_brave_new_worlds_and_only_the_intro_is_ours() {
+    fn the_opening_movie_is_brave_new_worlds_and_only_an_old_intro_is_ours() {
         let folders = GameFolders {
             mods: PathBuf::from("/documents/MODS"),
             dlc: PathBuf::from("/game/Assets/DLC"),
@@ -437,26 +440,11 @@ mod tests {
             ReplacedFile::OpeningMovie.path_in(&folders),
             PathBuf::from("/game/Assets/DLC/Expansion2/Civ5XP2_Opening_Movie_en_US.wmv")
         );
-
-        let intro = &include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.webm")[..];
-        assert!(ReplacedFile::OpeningMovie.is_a_replacement(intro));
-        let mut edited = intro.to_vec();
-        edited[intro.len() / 2] ^= 0xff;
-        assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&edited));
-        assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&silent_theme()));
-        assert!(!ReplacedFile::MenuTheme.is_a_replacement(intro));
-    }
-
-    /// Both platforms' intros are recognised by every build - the pinned lengths and hashes
-    /// are those of the files in `assets/intro/`, so neither can drift from its asset.
-    #[test]
-    fn every_build_knows_both_intros_as_its_own() {
-        for intro in [
-            &include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.wmv")[..],
-            &include_bytes!("../../../assets/intro/Civ5XP2_Opening_Movie_en_US.webm")[..],
-        ] {
-            assert!(ReplacedFile::OpeningMovie.is_a_replacement(intro));
+        for (length, _) in INSTALLER_INTROS {
+            let same_length = vec![0x5a_u8; usize::try_from(length).unwrap_or_default()];
+            assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&same_length));
         }
+        assert!(!ReplacedFile::OpeningMovie.is_a_replacement(&silent_theme()));
     }
 
     /// LuaJIT's own export names, as they appear in a real build. Used to make the test

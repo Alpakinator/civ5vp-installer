@@ -22,8 +22,8 @@ ureq = { version = "3.3", default-features = false, features = ["rustls"] }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["deflate"] }
 flate2 = "1"
 serde_json = "1"
-# Pins the downloaded Vox Populi intro (`intro.rs`), as the toolchain pins its downloads -
-# the same crate, already in the binary through `civ5vp-toolchain`.
+# Fingerprints the 64-bit patch's unpacked packs (`patch64_source.rs`), as the toolchain pins
+# its downloads - the same crate, already in the binary through `civ5vp-toolchain`.
 sha2 = "0.10"
 # The Vox Populi 64-bit patch ships only as an Inno Setup installer (ADR-0022): its packs and
 # its own lists of them are read out of that installer in-process, as the toolchain reads the

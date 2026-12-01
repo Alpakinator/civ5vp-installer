@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::configuration::{
     BuildConfiguration, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
-    InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Version,
+    InstallationSource, LuaJitEngine, MenuTheme, Version,
 };
 use crate::detect::{self, Detection, FolderRejected, SearchLocations};
 
@@ -329,11 +329,6 @@ impl Settings {
             "menu-theme-silent",
             on_off(configuration.menu_theme == MenuTheme::Silent),
         );
-        write_line(
-            &mut text,
-            "opening-movie-vp",
-            on_off(configuration.opening_movie == OpeningMovie::VoxPopuli),
-        );
         write_line(&mut text, "dll-source", configuration.dll_source.token());
         write_line(&mut text, "patch64", &configuration.patch64.token());
         if !configuration.extra_mods.is_empty() {
@@ -620,12 +615,8 @@ fn read_configuration(values: &Values) -> Option<InstallConfiguration> {
     } else {
         MenuTheme::Stock
     };
-    // Absent means Stock, for the same reason.
-    let opening_movie = if values.get("opening-movie-vp") == Some("on") {
-        OpeningMovie::VoxPopuli
-    } else {
-        OpeningMovie::Stock
-    };
+    // `opening-movie-vp`, in a file from an installer that offered the Vox Populi intro, is
+    // read past: the intro is gone (ADR-0032), and the next install puts the game's movie back.
     // Anything but an explicit "always-compile" - including a file written before the line
     // existed - reads as the default. That is the right way round: an older file records an
     // installer that always compiled, and reading it as "compile always" would keep a
@@ -662,7 +653,6 @@ fn read_configuration(values: &Values) -> Option<InstallConfiguration> {
         extra_mods,
         luajit,
         menu_theme,
-        opening_movie,
         dll_source,
         patch64,
     })

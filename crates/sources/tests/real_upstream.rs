@@ -25,7 +25,7 @@ use civ5vp_core::{
     GameFolders, InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine,
     ProgressReporter, Stage, ToolchainRunner, Version,
 };
-use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, UPSTREAM_URL, UpstreamCache};
+use civ5vp_sources::{InstallationSources, LuaJitCache, UPSTREAM_URL, UpstreamCache};
 
 /// The ceiling for a first materialization.
 ///
@@ -208,7 +208,6 @@ fn a_real_release_installs_end_to_end() {
         Box::new(InstallationSources::new(
             UpstreamCache::new(root.join("upstream-cache"), UPSTREAM_URL),
             LuaJitCache::new(root.join("luajit-cache")),
-            IntroCache::new(root.join("intro-cache")),
         )),
         Box::new(MarkerToolchainRunner),
         Box::new(UnusedModpackAssembler),
@@ -227,7 +226,6 @@ fn a_real_release_installs_end_to_end() {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         // A Release would otherwise deploy the DLL it ships, and this checks the built one.
         dll_source: DllSource::AlwaysCompile,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,

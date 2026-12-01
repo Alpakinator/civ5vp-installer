@@ -42,7 +42,7 @@ use std::process::{Command, Stdio};
 
 use civ5vp_core::{
     BuildConfiguration, Core, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration,
-    InstallError, InstallMode, InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie,
+    InstallError, InstallMode, InstallationSource, LuaJitEngine, MenuTheme,
     ProgressReporter,
 };
 use civ5vp_modpack::SqliteModpackAssembler;
@@ -129,7 +129,6 @@ fn configuration(tree: &Path, flavor: Flavor, mode: InstallMode) -> InstallConfi
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: MenuTheme::Stock,
-        opening_movie: OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }

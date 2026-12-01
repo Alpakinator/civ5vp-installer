@@ -1,5 +1,7 @@
 # The Linux build writes the Vox Populi intro as WebM, under the game's `.wmv` name
 
+**Superseded by ADR-0032: the intro is gone from the installer and its files from the project.**
+
 The 0.1.8 intro (ASF: WMV2 video, WMA2 audio, the format the game's own movie is in) played
 on Windows. Under Proton it played as colour bars and a noise square.
 

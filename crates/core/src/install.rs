@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::BUILT_DLL_FILE_NAME;
 use crate::boundaries::{
-    BoundaryError, BuildRequest, LuaJitBuildRequest, MaterializedSource, ModpackAssembler,
+    BuildRequest, LuaJitBuildRequest, MaterializedSource, ModpackAssembler,
     SourceProvider, ToolchainRunner,
 };
 use crate::claimed::{ClaimedFile, ClaimedFolder, GameFolders};
@@ -33,8 +33,6 @@ struct Built<'a> {
     modpack: Option<&'a crate::modpack::AssembledModpack>,
     /// The LuaJIT engine, when the configuration opted into it.
     luajit: Option<&'a Path>,
-    /// The Vox Populi intro, when the configuration plays it.
-    intro: Option<&'a [u8]>,
     /// The 64-bit patch, downloaded and checked, when the configuration puts it in.
     patch64: Option<&'a crate::patch64::install::Prepared>,
 }
@@ -278,13 +276,6 @@ impl Core {
         plan: &Plan,
         progress: &ProgressReporter,
     ) -> Result<InstallOutcome, InstallError> {
-        // First of all: a few megabytes that fail fast, rather than after a DLL build. Before
-        // Sync like everything else, so a failed download leaves the game's movie as it was.
-        let intro = if plan.configuration.plays_the_vox_populi_intro() {
-            Some(self.fetch_vox_populi_intro(progress)?)
-        } else {
-            None
-        };
         // A Modpack of only the player's own mods takes nothing from the Installation Source:
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
@@ -393,7 +384,6 @@ impl Core {
                 from_source: from_source.as_ref(),
                 modpack: staged_modpack.as_ref(),
                 luajit: built_luajit.as_deref(),
-                intro: intro.as_deref(),
                 patch64: patch64.as_ref(),
             },
             progress,
@@ -865,7 +855,6 @@ impl Core {
             from_source,
             modpack: staged_modpack,
             luajit: built_luajit,
-            intro,
             patch64,
         } = *built;
         progress.report(Stage::Sync, "Installing into the game.");
@@ -1025,7 +1014,7 @@ impl Core {
         // (ADR-0006), so it happens only once everything the installer owns is already right.
         let engine = self.settle_engine(plan, built_luajit, progress)?;
         self.settle_menu_theme(plan, progress)?;
-        self.settle_opening_movie(plan, intro, progress)?;
+        self.settle_opening_movie(plan, progress)?;
 
         clear_game_cache(&plan.folders, progress)?;
 
@@ -1106,50 +1095,11 @@ impl Core {
         )
     }
 
-    /// The Vox Populi intro, from the Installation Sources boundary.
-    ///
-    /// Checked against the intros the installer knows by length and hash before anything is
-    /// written: one it did not recognise could never be told apart from the game's own movie
-    /// again, and would be banked as the original by the next install.
-    fn fetch_vox_populi_intro(&self, progress: &ProgressReporter) -> Result<Vec<u8>, InstallError> {
-        let path = self
-            .source_provider
-            .fetch_vox_populi_intro(progress)
-            .map_err(InstallError::Fetch)?;
-        let unusable = |detail: String| {
-            InstallError::Fetch(BoundaryError::new(
-                "The downloaded Vox Populi intro is not usable. Try again, or untick the intro \
-                 swap.",
-                detail,
-            ))
-        };
-        let intro = std::fs::read(&path)
-            .map_err(|error| unusable(format!("read {}: {error}", path.display())))?;
-        if !ReplacedFile::OpeningMovie.is_a_replacement(&intro) {
-            return Err(unusable(format!(
-                "{} ({} bytes) is not an intro this installer wrote",
-                path.display(),
-                intro.len()
-            )));
-        }
-        Ok(intro)
-    }
-
-    /// Bring the game's opening movie into line with the configuration: `intro` is the Vox
-    /// Populi one when the configuration plays it.
-    fn settle_opening_movie(
-        &self,
-        plan: &Plan,
-        intro: Option<&[u8]>,
-        progress: &ProgressReporter,
-    ) -> Result<(), InstallError> {
-        self.settle_carried_replacement(
-            plan,
-            ReplacedFile::OpeningMovie,
-            intro,
-            "Installed the Vox Populi intro. Your original was saved.",
-            progress,
-        )
+    /// Put the game's opening movie back where an earlier installer swapped in the Vox Populi
+    /// intro, which this one no longer offers (ADR-0032): the original it saved goes back, and
+    /// with none saved the movie is left as it is.
+    fn settle_opening_movie(&self, plan: &Plan, progress: &ProgressReporter) -> Result<(), InstallError> {
+        self.settle_carried_replacement(plan, ReplacedFile::OpeningMovie, None, "", progress)
     }
 
     /// Bring a Replaced File that needs nothing built into line with the configuration:
@@ -1179,8 +1129,24 @@ impl Core {
                     ),
                 );
             }
-            if backups.restore(file, &destination)? == Restored::FromBackup {
-                progress.report(Stage::Sync, format!("Put the game's {what} back."));
+            match backups.restore(file, &destination)? {
+                Restored::FromBackup => {
+                    progress.report(Stage::Sync, format!("Put the game's {what} back."));
+                }
+                // The installer's file in the game with no original saved - the App Data
+                // Store was cleared while it was in: only Steam has the game's own.
+                Restored::NothingToRestore
+                    if crate::replaced::file_is_a_replacement(file, &destination) =>
+                {
+                    progress.report(
+                        Stage::Sync,
+                        format!(
+                            "The game's {what} is still the one the installer put in, and the \
+                             original was not saved. Verify the game's files in Steam to restore it."
+                        ),
+                    );
+                }
+                Restored::NothingToRestore => {}
             }
             return Ok(());
         };

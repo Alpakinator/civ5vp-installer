@@ -30,7 +30,6 @@ fn vox_populi_modpack() -> InstallConfiguration {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }
@@ -312,33 +311,6 @@ fn a_mods_deployment_removes_a_modpack() {
     assert!(!game.game_root().join("DLC/VP_MODPACK").exists());
     assert!(outcome.removed.contains(&ClaimedFolder::Modpack));
     assert!(game.game_root().join("MODS/(2) Vox Populi").is_dir());
-}
-
-/// The Vox Populi intro is not part of the pack: the game finds its opening movie by a fixed
-/// path in the Game Installation. A Modpack Deployment has to put it there all the same.
-#[test]
-fn a_modpack_deployment_installs_the_vox_populi_intro_too() {
-    let game = modpack_game();
-    let movie = "Assets/DLC/Expansion2/Civ5XP2_Opening_Movie_en_US.wmv";
-    game.plant(movie, "Brave New World's own opening movie");
-    let core = core_over(&game, FixtureModpackAssembler::ignored());
-
-    let configuration = InstallConfiguration {
-        opening_movie: civ5vp_core::OpeningMovie::VoxPopuli,
-        ..vox_populi_modpack()
-    };
-    let plan = core.plan(&configuration, &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::silent()).unwrap();
-
-    // The WMV on Windows, the WebM Proton plays everywhere else (ADR-0009).
-    let encoding = if cfg!(windows) { "wmv" } else { "webm" };
-    let intro = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../assets/intro/Civ5XP2_Opening_Movie_en_US.{encoding}"
-        )),
-    )
-    .unwrap();
-    assert!(std::fs::read(game.game_root().join(movie)).unwrap() == intro);
 }
 
 /// No pristine cache, no Modpack - and the game untouched, with a sentence telling the
@@ -1638,41 +1610,6 @@ fn the_build_will_not_bake_a_second_dll() {
         );
         assert_eq!(game.files(), before, "rule 7: the game is untouched");
     }
-}
-
-/// Without the Community Patch the Vox Populi intro has no place: a saved configuration that
-/// still asks for it deploys nothing, and an intro swapped in earlier goes the way it goes when
-/// the box is cleared - the choice itself survives for when a Flavor with it is picked again.
-#[test]
-fn neither_treats_the_vox_populi_intro_as_cleared() {
-    let game = modpack_game();
-    plant_players_own_mods(&game);
-    let movie = "Assets/DLC/Expansion2/Civ5XP2_Opening_Movie_en_US.wmv";
-    let original = "Brave New World's own opening movie";
-    game.plant(movie, original);
-    let core = core_over(&game, FixtureModpackAssembler::ignored());
-    let neither = InstallConfiguration {
-        opening_movie: civ5vp_core::OpeningMovie::VoxPopuli,
-        ..own_mods_only_modpack()
-    };
-
-    // Never swapped: left alone.
-    let plan = core.plan(&neither, &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::silent()).unwrap();
-    assert_eq!(game.read(movie), original);
-
-    // Swapped by an earlier install: put back.
-    let swapped = InstallConfiguration {
-        opening_movie: civ5vp_core::OpeningMovie::VoxPopuli,
-        ..vox_populi_modpack()
-    };
-    let plan = core.plan(&swapped, &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::silent()).unwrap();
-    assert!(std::fs::read(game.game_root().join(movie)).unwrap() != original.as_bytes());
-
-    let plan = core.plan(&neither, &game.folders()).unwrap();
-    core.execute(&plan, &ProgressReporter::silent()).unwrap();
-    assert_eq!(game.read(movie), original);
 }
 
 /// A small mod in MODS carrying these files.

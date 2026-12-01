@@ -80,7 +80,7 @@ pub use parts::{ModPart, ModParts, mod_parts, set_mod_part};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
 pub use configuration::{
     BuildConfiguration, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,
-    InstallationSource, LuaJitEngine, MenuTheme, OpeningMovie, Patch64Choice, Version,
+    InstallationSource, LuaJitEngine, MenuTheme, Patch64Choice, Version,
 };
 pub use deployed::DeploymentState;
 pub use detect::{

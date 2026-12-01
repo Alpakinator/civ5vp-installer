@@ -77,7 +77,6 @@ fn local_repo(checkout: &Path) -> InstallConfiguration {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     }

@@ -58,13 +58,6 @@ impl SourceProvider for ModsFrom {
         self.rest.materialize_luajit(progress)
     }
 
-    fn fetch_vox_populi_intro(
-        &self,
-        progress: &ProgressReporter,
-    ) -> Result<PathBuf, BoundaryError> {
-        self.rest.fetch_vox_populi_intro(progress)
-    }
-
     fn fetch_catalogue_mod(
         &self,
         listed: &CatalogueMod,

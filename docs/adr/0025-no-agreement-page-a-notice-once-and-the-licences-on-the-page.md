@@ -70,5 +70,5 @@ changed dependency means running the script again.
 
 ## Not settled here
 
-The intro video in `assets/intro` has no recorded origin or licence, so "About and licences"
-does not name it; it must, once the owner has said where it is from.
+The intro video in `assets/intro` had no recorded origin or licence, so "About and licences"
+did not name it. Settled since by taking it out (ADR-0032).

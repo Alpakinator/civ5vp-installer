@@ -15,7 +15,7 @@ use civ5vp_core::{
     GameFolders, InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine,
     ProgressReporter, Stage, ToolchainRunner, Version,
 };
-use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, UpstreamCache};
+use civ5vp_sources::{InstallationSources, LuaJitCache, UpstreamCache};
 use support::UpstreamFixture;
 
 /// What the fake toolchain runner writes where the Built DLL would go.
@@ -94,8 +94,6 @@ fn a_release_from_the_upstream_cache_installs_end_to_end() {
         Box::new(InstallationSources::new(
             UpstreamCache::new(fixture.cache_root(), fixture.url()),
             LuaJitCache::new(fixture.cache_root().join("luajit")),
-            // The fast suite stays offline; nothing here plays the intro.
-            IntroCache::with_url_base(fixture.cache_root().join("intro"), "http://127.0.0.1:9"),
         )),
         Box::new(MarkerToolchainRunner),
         Box::new(UnusedModpackAssembler),
@@ -112,7 +110,6 @@ fn a_release_from_the_upstream_cache_installs_end_to_end() {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     };
@@ -146,8 +143,6 @@ fn switching_version_between_installs_removes_what_the_new_version_dropped() {
         Box::new(InstallationSources::new(
             UpstreamCache::new(fixture.cache_root(), fixture.url()),
             LuaJitCache::new(fixture.cache_root().join("luajit")),
-            // The fast suite stays offline; nothing here plays the intro.
-            IntroCache::with_url_base(fixture.cache_root().join("intro"), "http://127.0.0.1:9"),
         )),
         Box::new(MarkerToolchainRunner),
         Box::new(UnusedModpackAssembler),
@@ -165,7 +160,6 @@ fn switching_version_between_installs_removes_what_the_new_version_dropped() {
             extra_mods: Vec::new(),
             luajit: LuaJitEngine::Stock,
             menu_theme: civ5vp_core::MenuTheme::Stock,
-            opening_movie: civ5vp_core::OpeningMovie::Stock,
             dll_source: DllSource::ShippedWhenCurrent,
             patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
         };

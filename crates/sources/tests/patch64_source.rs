@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use civ5vp_core::{Patch64Release, ProgressReporter, SourceProvider, Version};
-use civ5vp_sources::{InstallationSources, IntroCache, LuaJitCache, Patch64Cache, UpstreamCache};
+use civ5vp_sources::{InstallationSources, LuaJitCache, Patch64Cache, UpstreamCache};
 use support::{Patch64ForkFixture, UNCHANGED_ART_BYTES, materialized_files};
 
 fn release(tag: &str) -> Patch64Release {
@@ -34,7 +34,6 @@ fn sources(fixture: &Patch64ForkFixture, fork_url: &str) -> InstallationSources 
     InstallationSources::new(
         UpstreamCache::new(store.join("upstream-cache"), fixture.url()),
         LuaJitCache::new(store.join("luajit")),
-        IntroCache::with_url_base(store.join("intro"), "http://127.0.0.1:9"),
     )
     .with_patch64(Patch64Cache::new(store.join("patch64-cache")).with_fork_url(fork_url))
 }

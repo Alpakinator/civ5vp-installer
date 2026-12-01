@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use civ5vp_core::{
     BuildConfiguration, ClaimedFile, ClaimedFolder, Core, DllSource, Eui, Flavor, FortyThreeCivs,
     GameFolders, InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine, MenuTheme,
-    OpeningMovie, ProgressReporter, ReplacedFile,
+    ProgressReporter, ReplacedFile,
 };
 use proptest::prelude::*;
 use support::{
@@ -268,10 +268,9 @@ fn configuration() -> impl Strategy<Value = InstallConfiguration> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
-        any::<bool>(),
     )
         .prop_map(
-            |(flavor, civs, modpack, luajit, silent, intro)| InstallConfiguration {
+            |(flavor, civs, modpack, luajit, silent)| InstallConfiguration {
                 source: InstallationSource::LocalRepo {
                     path: miniature_repo(),
                 },
@@ -297,11 +296,6 @@ fn configuration() -> impl Strategy<Value = InstallConfiguration> {
                     MenuTheme::Silent
                 } else {
                     MenuTheme::Stock
-                },
-                opening_movie: if intro {
-                    OpeningMovie::VoxPopuli
-                } else {
-                    OpeningMovie::Stock
                 },
                 dll_source: DllSource::ShippedWhenCurrent,
                 patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,

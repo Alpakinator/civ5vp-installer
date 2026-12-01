@@ -54,6 +54,11 @@ publishes binaries for.
   byte for byte, or the same data in another layout - and names the tables that differ. Off
   until the game has started twice since the last install.
 
+### Removed
+
+- The Vox Populi intro: the option, its download and its files. A game that has it gets
+  Brave New World's own movie back at the next install or Uninstall (ADR-0032).
+
 ### Fixed
 
 - On Linux, the main button turned back for a moment just after Play, as if the game had

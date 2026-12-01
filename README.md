@@ -104,7 +104,7 @@ the 64-bit patch are the work of their authors under the GPL, downloaded when yo
 GitHub's and Discord's marks are theirs, and only mark the links to them.
 
 The installer writes to the mod folders it manages and the game's cache, and - only when you
-choose them - a few files in the game folder (the 64-bit patch, the LuaJIT engine, the intro)
+choose them - a few files in the game folder (the 64-bit patch, the LuaJIT engine)
 and, on Linux, the game's Steam launch options. **Uninstall** removes what it installed, and
 **Undo** removes the Proton setup. The
 page's **About and licences** lists every licence, those of the libraries the installer is

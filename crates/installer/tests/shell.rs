@@ -795,18 +795,14 @@ fn a_second_game_dll_comes_back_when_the_first_is_unticked() {
     assert!(harness.query_by_label(reason).is_none());
 }
 
-/// Neither takes nothing from the Installation Source and has no use for the Vox Populi intro,
-/// so both are greyed out where they stand, and both are as the player left them when a Flavor
-/// with the Community Patch comes back.
+/// Neither takes nothing from the Installation Source, so its rows are greyed out where they
+/// stand, and as the player left them when a Flavor with the Community Patch comes back.
 #[test]
-fn neither_greys_out_the_source_and_the_intro_and_keeps_them() {
+fn neither_greys_out_the_source_and_keeps_it() {
     use egui_kittest::kittest::NodeT as _;
     let game = TempGame::new();
-    let intro = "Swap the intro for the Vox Populi one";
     let source_rows = ["Compile the DLL myself"];
     let mut harness = harness_over(game.launch(&game.locations()));
-    harness.step();
-    harness.get_by_label(intro).click_accesskit();
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
@@ -817,8 +813,6 @@ fn neither_greys_out_the_source_and_the_intro_and_keeps_them() {
     pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
     harness.step();
     harness.step();
-    assert!(harness.get_by_label(intro).accesskit_node().is_disabled());
-    assert!(is_ticked(&mut harness, intro), "the tick is kept for later");
     for row in source_rows {
         assert!(
             harness.get_by_label(row).accesskit_node().is_disabled(),
@@ -829,8 +823,6 @@ fn neither_greys_out_the_source_and_the_intro_and_keeps_them() {
     pick_flavor(&mut harness, "Community Patch + Vox Populi");
     harness.step();
     harness.step();
-    assert!(!harness.get_by_label(intro).accesskit_node().is_disabled());
-    assert!(is_ticked(&mut harness, intro));
     for row in source_rows {
         assert!(!harness.get_by_label(row).accesskit_node().is_disabled());
     }
@@ -1578,7 +1570,6 @@ fn a_remembered_development_version_opens_on_the_newest_release() {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     });
@@ -1619,7 +1610,6 @@ fn the_newest_release_is_always_shown_as_the_latest_one() {
         extra_mods: Vec::new(),
         luajit: LuaJitEngine::Stock,
         menu_theme: civ5vp_core::MenuTheme::Stock,
-        opening_movie: civ5vp_core::OpeningMovie::Stock,
         dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
         patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
     });

@@ -341,23 +341,9 @@ access and table-heavy loops are unchanged within noise. Tables keyed by long st
 only in characters PUC's hash skips are about twice as slow, as they are in PUC, and still about
 nine times faster than PUC itself.
 
-## 8. The Vox Populi intro (only when opted into)
+## 8. The Vox Populi intro - removed
 
-Downloaded only when the configuration swaps the intro in, and kept in the App Data Store
-(`intro-cache/`) so it is downloaded once per machine. Each build fetches the one encoding its
-game plays (**ADR-0009**); why it is downloaded rather than carried is **ADR-0015**.
-
-| | |
-| --- | --- |
-| **From** | `https://raw.githubusercontent.com/Alpakinator/civ5vp-installer/<commit>/assets/intro/<file>` |
-| **Commit** | `f5b92a61e0a7ed2e3ee7a571b9c36ed8aa17b8a4` (0.1.8, which added the WebM) |
-| **Windows build** | `Civ5XP2_Opening_Movie_en_US.wmv` - 10,260,377 bytes, SHA-256 `0b8dd45ea2812dd8a590fbb775005920074534905559cc8ff807beb320d8664e` |
-| **Linux build** | `Civ5XP2_Opening_Movie_en_US.webm` - 2,180,033 bytes, SHA-256 `78dc48f0b9258c1ce62a9823e8aaeaa46d3c70e254d4832456bb899b490ade16` |
-
-The files are this project's own `assets/intro/`, unchanged since that commit; a test pins each
-build's length and hash to the asset (`crates/sources/src/intro.rs`). A raw file at a commit is
-byte-stable, unlike a generated archive, but it is checked by SHA-256 anyway, because the bytes
-arrive over a different route than a git fetch's self-verifying objects.
+No longer downloaded, nor anywhere in this project (ADR-0032).
 
 ## 9. The 64-bit toolchain (only when the 64-bit DLL is compiled)
 

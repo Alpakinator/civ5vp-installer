@@ -221,21 +221,6 @@ pub enum MenuTheme {
     Silent,
 }
 
-/// Which intro the game plays at startup.
-///
-/// `VoxPopuli` replaces Brave New World's opening movie with the Vox Populi intro the
-/// installer carries - the third Replaced File of ADR-0006. Independent of the Install Mode:
-/// the game finds its movie by a fixed path in the Game Installation, never through a mod or
-/// the Modpack, so either way of installing reaches it the same way.
-///
-/// The default leaves the game alone, as [`MenuTheme`] does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OpeningMovie {
-    #[default]
-    Stock,
-    VoxPopuli,
-}
-
 /// Whether the 64-bit patch goes in over Vox Populi (ADR-0022): the game core DLL then runs
 /// in a separate 64-bit program, so a long game no longer runs the 32-bit game out of memory.
 ///
@@ -311,9 +296,6 @@ pub struct InstallConfiguration {
     /// Unlike [`Self::luajit`] this needs nothing built: the replacement is a few constants
     /// and a run of zeros, so it never pulls in the Toolchain.
     pub menu_theme: MenuTheme,
-    /// Whether to play the Vox Populi intro at startup. Opt-in; see ADR-0006. Like
-    /// [`Self::menu_theme`] it builds nothing.
-    pub opening_movie: OpeningMovie,
     /// Whether a current Shipped DLL may be deployed instead of compiling one.
     pub dll_source: DllSource,
     /// Whether the 64-bit patch goes in over Vox Populi, and which (ADR-0022).
@@ -321,16 +303,6 @@ pub struct InstallConfiguration {
 }
 
 impl InstallConfiguration {
-    /// Should the Vox Populi intro be in place after this Deployment?
-    ///
-    /// Not with Own Mods Only, whatever [`Self::opening_movie`] says: a Vox Populi intro has no
-    /// place in a game without it. That is the same as the box being clear, so an intro swapped
-    /// in earlier goes back. The field itself stays as it was, and the choice returns with a
-    /// Flavor that has the Community Patch.
-    pub fn plays_the_vox_populi_intro(&self) -> bool {
-        self.opening_movie == OpeningMovie::VoxPopuli && self.flavor.includes_community_patch()
-    }
-
     /// Will this configuration have to compile something?
     ///
     /// The one question that decides whether the Toolchain Bootstrap's multi-gigabyte
