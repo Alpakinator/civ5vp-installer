@@ -93,4 +93,47 @@ fn a_43_civ_pack_holds_what_vox_populis_dll_leaves() {
     for (table, rows) in &live_ids {
         assert_eq!(built_ids.get(table), Some(rows), "IDs of {table}");
     }
+
+    // And every other table, whole: nothing else the DLL does at load is missing. Not the
+    // tables the engine fills itself, which no dump carries, nor SQLite's statistics.
+    let engine_owned = [
+        "DownloadableContent",
+        "MapScripts",
+        "MapScriptOptions",
+        "MapScriptOptionPossibleValues",
+        "MapScriptRequiredDLC",
+        "ApplicationInfo",
+        "ScannedFiles",
+        "sqlite_stat1",
+    ];
+    let tables: Vec<String> = live
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let rows_of = |db: &Connection, table: &str| -> Vec<String> {
+        let mut statement = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let columns = statement.column_count();
+        let mut rows: Vec<String> = statement
+            .query_map([], |row| {
+                Ok((0..columns)
+                    .map(|i| format!("{:?}", row.get_ref(i).unwrap()))
+                    .collect::<Vec<_>>()
+                    .join("|"))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        rows
+    };
+    let mut differing = Vec::new();
+    for table in tables.iter().filter(|table| !engine_owned.contains(&table.as_str())) {
+        if rows_of(&built, table) != rows_of(&live, table) {
+            differing.push(table.clone());
+        }
+    }
+    assert!(differing.is_empty(), "tables that differ from the game's: {differing:?}");
 }
