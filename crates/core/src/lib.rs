@@ -47,6 +47,7 @@ mod layout;
 mod md5;
 mod menu_entry;
 mod modinfo;
+mod parts;
 mod modpack;
 mod patch64;
 mod plan;
@@ -73,6 +74,7 @@ pub use catalogue::{
     CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, SaveVerdict, catalogue,
 };
 pub use checkout::{CheckoutRef, current_ref};
+pub use parts::{ModPart, ModParts, mod_parts, set_mod_part};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};
 pub use configuration::{
     BuildConfiguration, DllSource, Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode,

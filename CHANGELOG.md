@@ -16,7 +16,14 @@ publishes binaries for.
   which is kept, and the installer then says what that means for your saved games - nothing,
   for a mod that does not affect them; that saves made with the old version will not load, when
   the version changed. **Revert** puts the version before back. A mod you put in MODS yourself
-  is never replaced (ADR-0028).
+  is never replaced (ADR-0028). Misc Tweaks for VP joins the list, from its author's GitHub.
+- **Parts** of a mod: a mod made of several database files - Misc Tweaks for VP is eighteen -
+  has "Parts" beside its name, and under it a tick for each file. Untick what you do not want,
+  as you would delete the file by hand; the installer takes its line out of the mod's
+  .modinfo and keeps the files, and ticking it again puts the mod back exactly as it was. A
+  part can be left out when nothing else in the mod uses what it adds: one that another part
+  uses takes that part with it, and one the mod's Lua needs stays. Worked out from the mod's
+  files, the same way for every mod (ADR-0029).
 - A compile says which compiler and which C++ it is, among the steps of the run: "The compiler is
   Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
 

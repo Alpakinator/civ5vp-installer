@@ -33,3 +33,9 @@ name = (visual) Unit Scaling and Formation for VP
 by = N.Core
 id = 9f801bd1-a762-4fa6-b2d0-b3245c8fb464
 download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5gdGk1j4/%28visual%29%20Unit%20Scaling%20and%20Formation%20for%20VP%20%28v%2012%29?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
+
+[misc-tweaks]
+name = Misc Tweaks for VP
+by = azum4roll
+id = 8562c016-f5bb-79a3-b37e-a73cba215fe9
+download = https://github.com/azum4roll/Misc-Tweaks-for-VP/archive/refs/heads/main.zip

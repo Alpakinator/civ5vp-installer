@@ -36,12 +36,22 @@ pub struct LaunchMod {
     pub folder: String,
     /// What its `.modinfo` says of it for a player.
     pub details: ModDetails,
+    /// How many of its parts are on, and how many it has (ADR-0029): the database files its
+    /// `.modinfo` has the game run. `None` for a mod with fewer than two.
+    pub parts: Option<(usize, usize)>,
     /// Its `.modinfo`.
     modinfo: PathBuf,
     /// What it cannot run without, as ID and name.
     needs: Vec<(String, String)>,
     /// What it cannot run beside, as ID and name.
     blocks: Vec<(String, String)>,
+}
+
+impl LaunchMod {
+    /// The mod's folder: where its `.modinfo` is.
+    pub fn root(&self) -> &Path {
+        self.modinfo.parent().unwrap_or(Path::new(""))
+    }
 }
 
 /// What a mod's `.modinfo` says of it for a player: what the game's Mods menu shows beside a
@@ -500,6 +510,7 @@ fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
         name,
         folder: relative,
         details,
+        parts: path.parent().and_then(crate::parts::counts),
         modinfo: path.to_path_buf(),
         needs: named(modinfo::dependencies(text)),
         blocks: named(modinfo::blocks(text)),

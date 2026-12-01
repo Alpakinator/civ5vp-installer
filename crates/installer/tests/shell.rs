@@ -3660,3 +3660,62 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     wait_for_exact_label(&mut harness, &format!("{} 2", civ5vp_installer::REVERT_MOD));
     version.store(1, Ordering::SeqCst);
 }
+
+/// The parts of a mod (ADR-0029): a mod of several database files has "Parts" beside its
+/// name, and under it a tick for each. Unticking one takes its line out of the `.modinfo`,
+/// and with it the parts that use what it adds; ticking everything again leaves the mod byte
+/// for byte what it was. A made-up mod - the rule is the same for every mod.
+#[test]
+fn the_parts_of_a_mod_are_left_out_and_put_back() {
+    let game = TempGame::new();
+    let root = game.mods_folder().join("A Mod (v 3)");
+    fs::create_dir_all(&root).unwrap();
+    for (file, sql) in [
+        ("Units.sql", "INSERT INTO Units (Type, Class) VALUES ('UNIT_NEW', 'UNITCLASS_WARRIOR');"),
+        ("Promotions.sql", "INSERT INTO Unit_FreePromotions (UnitType, PromotionType) VALUES ('UNIT_NEW', 'PROMOTION_SHOCK_1');"),
+        ("Costs.sql", "UPDATE Units SET Cost = 40 WHERE Type = 'UNIT_WARRIOR';"),
+    ] {
+        fs::write(root.join(file), sql).unwrap();
+    }
+    let modinfo = root.join("A Mod.modinfo");
+    let came = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+        <Mod id=\"aaaaaaaa-0000-0000-0000-0000000000a1\" version=\"3\">\n\
+        \t<Properties>\n\t\t<Name>A Mod</Name>\n\t</Properties>\n\
+        \t<Actions>\n\t\t<OnModActivated>\n\
+        \t\t\t<UpdateDatabase>Units.sql</UpdateDatabase>\n\
+        \t\t\t<UpdateDatabase>Promotions.sql</UpdateDatabase>\n\
+        \t\t\t<UpdateDatabase>Costs.sql</UpdateDatabase>\n\
+        \t\t</OnModActivated>\n\t</Actions>\n</Mod>\n";
+    fs::write(&modinfo, came).unwrap();
+    let runs = |file: &str| fs::read_to_string(&modinfo).unwrap().contains(file);
+    let toggle = |parts: &str| format!("{}: {parts}, A Mod", civ5vp_installer::MOD_PARTS);
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    // Read off the thread that draws: there a moment after the list is.
+    wait_for_exact_label(&mut harness, &toggle("3"));
+    assert!(harness.query_by_label("Costs").is_none(), "folded until asked for");
+    harness.get_by_label(&toggle("3")).click_accesskit();
+    wait_for_exact_label(&mut harness, "Costs");
+
+    // One nothing else uses goes out alone.
+    harness.get_by_label("Costs").click_accesskit();
+    wait_for_exact_label(&mut harness, &toggle("2 of 3"));
+    assert!(!runs("Costs.sql") && runs("Units.sql") && runs("Promotions.sql"));
+    assert!(root.join("Costs.sql").is_file(), "the file itself stays");
+    assert!(!is_ticked(&mut harness, "Costs"));
+
+    // One that another uses takes it along, and says so.
+    harness.get_by_label("Units").click_accesskit();
+    wait_for_exact_label(&mut harness, &toggle("0 of 3"));
+    wait_for_label(&mut harness, "Went out with it, since they use it: Promotions.");
+    assert!(!runs("Units.sql") && !runs("Promotions.sql"));
+
+    // And comes back with what it uses.
+    harness.get_by_label("Promotions").click_accesskit();
+    wait_for_exact_label(&mut harness, &toggle("2 of 3"));
+    wait_for_label(&mut harness, "Came back with it, since it uses them: Units.");
+    harness.get_by_label("Costs").click_accesskit();
+    wait_for_exact_label(&mut harness, &toggle("3"));
+    assert_eq!(fs::read_to_string(&modinfo).unwrap(), came, "byte for byte what it was");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 4, "and nothing left beside it");
+}

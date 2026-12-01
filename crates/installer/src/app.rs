@@ -7,6 +7,7 @@
 //! the Core's detection functions. Every sentence this file puts on screen either came out of
 //! the Core or is a fixed label.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -475,6 +476,17 @@ pub struct InstallerApp {
     catalogue: Vec<civ5vp_core::CatalogueEntry>,
     /// "Mods to download", unfolded.
     catalogue_open: bool,
+    /// The parts of the player's mods (ADR-0029), by mod ID, each with the mod it was read
+    /// of: worked out off the thread that draws, and again when the mod has changed.
+    mod_parts: BTreeMap<String, (PartsOf, civ5vp_core::ModParts)>,
+    mod_parts_reading: Background<Vec<(String, PartsOf, civ5vp_core::ModParts)>>,
+    /// A part being left out or put back.
+    mod_part_setting: Background<PartSet>,
+    /// The mods whose parts are unfolded, by ID.
+    mod_parts_open: BTreeSet<String>,
+    /// What the last change of a part carried with it, or why it was refused: the mod's ID,
+    /// the line, and whether it is a failure.
+    mod_parts_note: Option<(String, String, bool)>,
     /// Where the page is drawn, from its first frame on: what a thread wakes when it is done.
     drawn_on: Option<egui::Context>,
     /// How many starts of the game its cache can be compared over, and when that was last
@@ -779,6 +791,11 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            mod_parts: BTreeMap::new(),
+            mod_parts_reading: Background::default(),
+            mod_part_setting: Background::default(),
+            mod_parts_open: BTreeSet::new(),
+            mod_parts_note: None,
             drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
@@ -905,6 +922,11 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            mod_parts: BTreeMap::new(),
+            mod_parts_reading: Background::default(),
+            mod_part_setting: Background::default(),
+            mod_parts_open: BTreeSet::new(),
+            mod_parts_note: None,
             drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
@@ -1232,6 +1254,7 @@ impl InstallerApp {
     fn main_card(&mut self, ui: &mut egui::Ui) {
         self.poll_launch(ui);
         self.poll_extra_mods(ui);
+        self.poll_mod_parts(ui);
         self.poll_versions(ui);
         self.poll_patch64_releases(ui);
         // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
@@ -1871,6 +1894,7 @@ impl InstallerApp {
                 }
                 _ => None,
             });
+            let mut parts_toggled = false;
             // A ticked mod that can no longer be ticked can still be unticked.
             let response = ui
                 .horizontal(|ui| {
@@ -1913,9 +1937,31 @@ impl InstallerApp {
                             }
                         }
                     }
+                    // A mod of several database files, some of which can be left out
+                    // (ADR-0029).
+                    if let Some(parts) = self.parts_to_choose(listed) {
+                        let all = parts.parts.len();
+                        let on = parts.parts.iter().filter(|part| part.on).count();
+                        let caption = if on == all {
+                            format!("{MOD_PARTS}: {all}")
+                        } else {
+                            format!("{MOD_PARTS}: {on} of {all}")
+                        };
+                        let open = self.mod_parts_open.contains(&listed.id);
+                        let toggle = deco::detail_toggle(ui, &caption, open).tip(MOD_PARTS_TIP);
+                        // Each toggle is the mod's, for a screen reader as for the eye.
+                        let spoken = format!("{caption}, {}", listed.name);
+                        ui.ctx().accesskit_node_builder(toggle.id, |node| {
+                            node.set_label(spoken.clone());
+                        });
+                        parts_toggled = toggle.clicked();
+                    }
                     response
                 })
                 .inner;
+            if parts_toggled && !self.mod_parts_open.remove(&listed.id) {
+                self.mod_parts_open.insert(listed.id.clone());
+            }
             if response.changed() {
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.
@@ -1931,6 +1977,9 @@ impl InstallerApp {
                     note_under_mod(ui, &note.note);
                 }
             }
+            if self.mod_parts_open.contains(&listed.id) {
+                self.mod_parts_list(ui, listed);
+            }
         }
         if let Some((key, ask)) = mod_asked {
             self.start_mod_run(&key, ask);
@@ -1943,6 +1992,170 @@ impl InstallerApp {
         // A tick can tick or untick others, or change what the pack can carry; redraw now.
         ui.ctx().request_discard("the ticks follow each other");
         true
+    }
+
+    /// The parts of the player's mods, kept as the mods are now: what a reading or a change
+    /// finished with is taken in, and a mod whose parts are not known, or are known of a mod
+    /// that has changed since, is read - every SQL, XML and Lua file of it, so on a thread of
+    /// its own.
+    fn poll_mod_parts(&mut self, ui: &egui::Ui) {
+        if let Some(read) = self.mod_parts_reading.take() {
+            for (id, of, parts) in read {
+                self.mod_parts.insert(id, (of, parts));
+            }
+        }
+        if let Some(set) = self.mod_part_setting.take() {
+            let label = |file: &String| {
+                set.read
+                    .1
+                    .parts
+                    .iter()
+                    .find(|part| &part.file == file)
+                    .map_or_else(|| file.clone(), civ5vp_core::ModPart::label)
+            };
+            let mut note = match &set.outcome {
+                Ok(carried) if carried.is_empty() => None,
+                Ok(carried) => {
+                    let names: Vec<String> = carried.iter().map(label).collect();
+                    Some((
+                        if set.on {
+                            format!("Came back with it, since it uses them: {}.", names.join(", "))
+                        } else {
+                            format!("Went out with it, since they use it: {}.", names.join(", "))
+                        },
+                        false,
+                    ))
+                }
+                Err(why) => Some((why.clone(), true)),
+            };
+            if set.outcome.is_ok() && self.install_mode == InstallMode::Modpack {
+                let built = "A modpack built before holds the parts it was built with, until \
+                             it is built again.";
+                note = Some(match note {
+                    Some((said, failed)) => (format!("{said} {built}"), failed),
+                    None => (built.to_owned(), false),
+                });
+            }
+            self.mod_parts_note = note.map(|(said, failed)| (set.id.clone(), said, failed));
+            self.mod_parts.insert(set.id, set.read);
+            // The `.modinfo` has changed: the list, and what a pack would carry, follow.
+            self.refresh_launch_list();
+            self.refresh_extra_mods();
+        }
+        if self.launch_stated || !self.mod_parts_reading.due(Duration::ZERO) {
+            return;
+        }
+        let wanted: Vec<(String, PartsOf, PathBuf)> = self
+            .launch_list
+            .own_mods()
+            .filter_map(|listed| {
+                let of = parts_of(listed)?;
+                (self.mod_parts.get(&listed.id).map(|(known, _)| known) != Some(&of))
+                    .then(|| (listed.id.clone(), of, listed.root().to_path_buf()))
+            })
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.mod_parts_reading.start(ui.ctx(), move || {
+            wanted
+                .into_iter()
+                .map(|(id, of, root)| {
+                    let parts = civ5vp_core::mod_parts(&root);
+                    (id, of, parts)
+                })
+                .collect()
+        });
+    }
+
+    /// The parts of `listed`, when they are known of the mod as it is now and there is a
+    /// choice among them.
+    fn parts_to_choose(&self, listed: &civ5vp_core::LaunchMod) -> Option<&civ5vp_core::ModParts> {
+        let of = parts_of(listed)?;
+        self.mod_parts
+            .get(&listed.id)
+            .filter(|(known, parts)| *known == of && parts.offers_a_choice())
+            .map(|(_, parts)| parts)
+    }
+
+    /// Under a mod's line, unfolded: its parts, a tick each (ADR-0029). One that cannot be
+    /// left out is greyed, with the reason under the pointer.
+    fn mod_parts_list(&mut self, ui: &mut egui::Ui, listed: &civ5vp_core::LaunchMod) {
+        let Some(parts) = self.parts_to_choose(listed).cloned() else {
+            return;
+        };
+        let why_not = self.why_no_mod_download().or_else(|| {
+            (!self.mod_part_setting.due(Duration::ZERO)).then_some("One moment.")
+        });
+        let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
+        let mut asked: Option<(String, bool)> = None;
+        egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: indent as i8,
+                ..egui::Margin::ZERO
+            })
+            .show(ui, |ui| {
+                let _ = ui
+                    .label(
+                        egui::RichText::new(MOD_PARTS_NOTE)
+                            .small()
+                            .color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
+                // Two columns for a long list, down the first and then the second.
+                let columns = if parts.parts.len() > 6 { 2 } else { 1 };
+                let rows = parts.parts.len().div_ceil(columns);
+                ui.columns(columns, |column| {
+                    for (at, part) in parts.parts.iter().enumerate() {
+                        let ui = &mut column[at / rows];
+                        let mut ticked = part.on;
+                        let enabled = part.fixed.is_none() && why_not.is_none();
+                        let response = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                deco::checkbox(ui, &mut ticked, &part.label())
+                            })
+                            .inner
+                            .tip_with(|| part_tip(part, why_not));
+                        if response.changed() {
+                            asked = Some((part.file.clone(), ticked));
+                        }
+                    }
+                });
+                if let Some((_, said, failed)) = self
+                    .mod_parts_note
+                    .as_ref()
+                    .filter(|(id, ..)| *id == listed.id)
+                {
+                    let colour = if *failed { theme::EMBER } else { theme::PARCHMENT_DIM };
+                    let _ = ui
+                        .label(egui::RichText::new(said.as_str()).small().color(colour))
+                        .blocks_rays(ui);
+                }
+            });
+        let (Some((file, on)), Some(of)) = (asked, parts_of(listed)) else {
+            return;
+        };
+        self.look_for_the_game();
+        if self.game_running || self.game_starting() || self.busy() {
+            return;
+        }
+        let (id, root) = (listed.id.clone(), listed.root().to_path_buf());
+        self.mod_parts_note = None;
+        self.mod_part_setting.start(ui.ctx(), move || {
+            let outcome = civ5vp_core::set_mod_part(&root, &file, on).map_err(|error| {
+                crate::log_detail(&error.log_detail());
+                error.user_message()
+            });
+            let parts = civ5vp_core::mod_parts(&root);
+            let (folder, version, ..) = of;
+            let now_on = parts.parts.iter().filter(|part| part.on).count();
+            PartSet {
+                id,
+                read: ((folder, version, now_on, parts.parts.len()), parts),
+                outcome,
+                on,
+            }
+        });
     }
 
     /// Why a mod of the catalogue cannot be downloaded, updated or taken back right now.
@@ -4264,6 +4477,15 @@ pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";
+/// Beside a mod of several database files: unfolds its parts (ADR-0029). Followed by how many
+/// there are, and how many of them are on when not all.
+pub const MOD_PARTS: &str = "Parts";
+const MOD_PARTS_TIP: &str = "The database files this mod is made of. One that nothing else in \
+                             the mod uses can be left out.";
+const MOD_PARTS_NOTE: &str = "Untick what you do not want. A part can be left out when nothing \
+                              else in the mod uses what it adds; the mod's files stay as they \
+                              are. Choose before you start a game: a saved game expects the \
+                              parts it was made with, and in multiplayer everyone needs the same.";
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 pub const DOWNLOAD_MOD: &str = "Download";
@@ -4466,6 +4688,27 @@ fn dir_there(ctx: &egui::Context, path: &Path) -> bool {
     })
 }
 
+/// Which mod a reading of parts is of: its folder, its version, and how many of its parts
+/// are on and how many it has. Any of them changed, and the parts are read again.
+type PartsOf = (String, u32, usize, usize);
+
+fn parts_of(listed: &civ5vp_core::LaunchMod) -> Option<PartsOf> {
+    listed
+        .parts
+        .map(|(on, all)| (listed.folder.clone(), listed.version, on, all))
+}
+
+/// A part left out or put back, worked out off the thread that draws: the mod's ID, its
+/// parts as they are now and what they are of, and the others the change carried with it -
+/// or why it was refused.
+struct PartSet {
+    id: String,
+    read: (PartsOf, civ5vp_core::ModParts),
+    outcome: Result<Vec<String>, String>,
+    /// Whether the part was put back, and not left out.
+    on: bool,
+}
+
 /// What a click on a mod of the catalogue asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModAsk {
@@ -4473,6 +4716,40 @@ enum ModAsk {
     Download,
     /// The version the last update replaced, back.
     Revert,
+}
+
+/// What stands under the pointer on a part of a mod: why it stays, or what goes with it.
+fn part_tip(part: &civ5vp_core::ModPart, why_not: Option<&str>) -> String {
+    let names = |files: &[String]| -> String {
+        files
+            .iter()
+            .map(|file| {
+                civ5vp_core::ModPart {
+                    file: file.clone(),
+                    ..part.clone()
+                }
+                .label()
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some(fixed) = &part.fixed {
+        return fixed.clone();
+    }
+    let mut said = match (part.used_by.is_empty(), part.uses.is_empty()) {
+        (true, true) => "Nothing else in this mod uses what it adds.".to_owned(),
+        (false, true) => format!("Goes out together with what uses it: {}.", names(&part.used_by)),
+        (true, false) => format!("Comes back together with what it uses: {}.", names(&part.uses)),
+        (false, false) => format!(
+            "Goes out together with what uses it: {}. Comes back together with what it uses: {}.",
+            names(&part.used_by),
+            names(&part.uses)
+        ),
+    };
+    if let Some(why_not) = why_not {
+        said = format!("{why_not} {said}");
+    }
+    said
 }
 
 /// What a download of a mod of the catalogue did, as the card says it, and whether that is a

@@ -267,6 +267,29 @@ fn tree_digest(root: &Path) -> Result<Vec<(String, String)>, InstallError> {
     }
     let mut found = Vec::new();
     walk(root, root, &mut found)?;
+    // With parts left out (ADR-0029) the mod is compared as it came: the `.modinfo` kept
+    // beside the one the game reads stands for it.
+    if let Some((modinfo, kept)) = crate::parts::as_it_came(root) {
+        let name_of = |path: &Path| {
+            path.strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        let (modinfo, kept) = (name_of(&modinfo), name_of(&kept));
+        if let Some(digest) = found
+            .iter()
+            .find(|(name, _)| *name == kept)
+            .map(|(_, digest)| digest.clone())
+        {
+            found.retain(|(name, _)| *name != kept);
+            for (name, held) in &mut found {
+                if *name == modinfo {
+                    held.clone_from(&digest);
+                }
+            }
+        }
+    }
     found.sort();
     Ok(found)
 }
@@ -480,6 +503,8 @@ impl Core {
             tree::remove_if_present(&self.previous_of(key, older))?;
         }
         let old_folder = kept[at].folder.clone();
+        // The parts left out of the one there are left out of the new one too.
+        let left_out = crate::parts::left_out(&current);
         move_folder(&current, &self.previous_of(key, &old_folder))?;
         if destination.exists() {
             // Nothing is lost: what was there is put back before the refusal.
@@ -493,6 +518,7 @@ impl Core {
             ));
         }
         move_folder(&unpacked, &destination)?;
+        crate::parts::leave_out(&destination, &left_out)?;
         kept[at] = Kept {
             key: key.to_owned(),
             folder,

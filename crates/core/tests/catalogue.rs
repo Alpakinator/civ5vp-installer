@@ -351,3 +351,68 @@ fn a_download_that_is_another_mod_is_refused() {
     assert!(bench.mods().is_empty());
     assert_eq!(bench.standing(&listed().key), CatalogueStanding::NotDownloaded);
 }
+
+/// What the author has now: a mod of two database files that use nothing of each other, the
+/// second holding `contents`.
+fn author_has_two_parts(bench: &Bench, version: u32, contents: &str) {
+    let folder = bench
+        .game
+        .work_dir()
+        .join("the-authors")
+        .join(format!("parts-{version}-{}", contents.len()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("A Mod.modinfo"),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Mod id=\"{}\" version=\"{version}\">\n\
+             \t<Properties>\n\t\t<Name>A Mod</Name>\n\
+             \t\t<AffectsSavedGames>1</AffectsSavedGames>\n\t</Properties>\n\
+             \t<Actions>\n\t\t<OnModActivated>\n\
+             \t\t\t<UpdateDatabase>Costs.sql</UpdateDatabase>\n\
+             \t\t\t<UpdateDatabase>Combat.sql</UpdateDatabase>\n\
+             \t\t</OnModActivated>\n\t</Actions>\n</Mod>\n",
+            listed().id
+        ),
+    )
+    .unwrap();
+    fs::write(folder.join("Costs.sql"), "UPDATE Units SET Cost = 40;").unwrap();
+    fs::write(folder.join("Combat.sql"), contents).unwrap();
+    *bench.offered.lock().unwrap() = folder;
+}
+
+/// A part left out (ADR-0029) is the player's choice, not a change of the mod: asked again
+/// with nothing new at its author's the mod is still the newest, and a new version comes in
+/// with the same part left out.
+#[test]
+fn parts_left_out_are_no_update_and_stay_out_through_one() {
+    let bench = Bench::new();
+    author_has_two_parts(&bench, 3, "UPDATE Units SET Combat = 9;");
+    bench.download(&listed().key).unwrap();
+    let in_mods = |version: u32| bench.game.game_root().join(format!("MODS/A Mod (v {version})"));
+    civ5vp_core::set_mod_part(&in_mods(3), "Combat.sql", false).unwrap();
+
+    assert!(matches!(
+        bench.download(&listed().key).unwrap(),
+        CatalogueOutcome::AlreadyNewest { version: 3, .. }
+    ));
+    let on = |version: u32| -> Vec<String> {
+        civ5vp_core::mod_parts(&in_mods(version))
+            .parts
+            .into_iter()
+            .filter(|part| part.on)
+            .map(|part| part.file)
+            .collect()
+    };
+    assert_eq!(on(3), ["Costs.sql"], "and the choice was not undone by asking");
+
+    author_has_two_parts(&bench, 4, "UPDATE Units SET Combat = 10;");
+    assert!(matches!(
+        bench.download(&listed().key).unwrap(),
+        CatalogueOutcome::Updated { from: 3, to: 4, .. }
+    ));
+    assert_eq!(on(4), ["Costs.sql"]);
+    assert_eq!(
+        fs::read_to_string(in_mods(4).join("Combat.sql")).unwrap(),
+        "UPDATE Units SET Combat = 10;"
+    );
+}
