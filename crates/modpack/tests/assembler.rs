@@ -68,6 +68,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         scratch_dir: dir.join("scratch"),
         text_tags: Vec::new(),
         owners: Vec::new(),
+        post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
     }
 }
@@ -1286,4 +1287,77 @@ fn rows_are_named_by_their_types_and_new_tables_are_watched() {
             owned("Beta", "Gamma", "Alpha_Settings", "SETTING_SPEED", "Value"),
         ]
     );
+}
+
+// ---------------------------------------------------------------- the DLL's post-processing
+
+/// The pack holds what the DLL would leave at load, in its order: the Remapper's tables
+/// renumbered (one with a negative ID left alone), `PostDefines` resolved against the new IDs,
+/// `ResourceUsage` set, and the DLL's own constants last, over whatever the data said.
+#[test]
+fn the_pack_holds_what_the_dll_does_at_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job_in(dir.path(), &[]);
+    job.post_processing = Some(civ5vp_core::DllPostProcessing::community_patch(43));
+    create_db(
+        &job.gameplay_base,
+        "CREATE TABLE Remapper ('name' TEXT);\
+         INSERT INTO Remapper VALUES ('Units'), ('Signed'), ('Missing');\
+         CREATE TABLE Units (ID integer PRIMARY KEY, Type text UNIQUE);\
+         INSERT INTO Units VALUES (0, 'UNIT_A'), (4, 'UNIT_B'), (9, 'UNIT_C');\
+         CREATE TABLE Signed (ID integer PRIMARY KEY, Type text);\
+         INSERT INTO Signed VALUES (-1, 'NONE'), (5, 'SIGNED_A');\
+         CREATE TABLE Defines (Name text PRIMARY KEY, Value);\
+         INSERT INTO Defines VALUES ('MAX_MAJOR_CIVS', 22), ('KEPT', 7);\
+         CREATE TABLE PostDefines (Name text, Key text, \"Table\" text);\
+         INSERT INTO PostDefines VALUES ('UNIT_LAST', 'UNIT_C', 'Units'), ('NOWHERE', 'X', 'Missing');\
+         CREATE TABLE Resources (Type text, ResourceUsage integer, Happiness integer);\
+         INSERT INTO Resources VALUES ('RESOURCE_IRON', 0, 0), ('RESOURCE_SILK', 0, 4), ('RESOURCE_MARBLE', 0, 0);\
+         CREATE TABLE Unit_ResourceQuantityRequirements (UnitType text, ResourceType text);\
+         INSERT INTO Unit_ResourceQuantityRequirements VALUES ('UNIT_C', 'RESOURCE_IRON');\
+         CREATE TABLE Building_ResourceQuantityRequirements (BuildingType text, ResourceType text);\
+         INSERT INTO Building_ResourceQuantityRequirements VALUES ('BUILDING_X', 'RESOURCE_MARBLE');",
+    );
+    create_db(&job.text_base, "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);");
+    SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap();
+
+    let db = Connection::open(job.scratch_dir.join("gameplay.db")).unwrap();
+    let rows = |query: &str| -> Vec<(String, i64)> {
+        db.prepare(query)
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        rows("SELECT Type, ID FROM Units ORDER BY ID"),
+        [("UNIT_A".to_owned(), 0), ("UNIT_B".to_owned(), 1), ("UNIT_C".to_owned(), 2)]
+    );
+    assert_eq!(
+        rows("SELECT Type, ID FROM Signed ORDER BY ID"),
+        [("NONE".to_owned(), -1), ("SIGNED_A".to_owned(), 5)],
+        "a table with a negative ID is not renumbered"
+    );
+    let defines: std::collections::BTreeMap<String, i64> =
+        rows("SELECT Name, Value FROM Defines").into_iter().collect();
+    assert_eq!(defines["UNIT_LAST"], 2, "after the renumbering");
+    assert!(!defines.contains_key("NOWHERE"));
+    assert_eq!(defines["MAX_MAJOR_CIVS"], 43);
+    assert_eq!(defines["MAX_MINOR_CIVS"], 20);
+    assert_eq!(defines["MAX_CITY_RADIUS"], 5);
+    assert_eq!(defines["KEPT"], 7);
+    assert_eq!(
+        rows("SELECT Type, ResourceUsage FROM Resources ORDER BY Type"),
+        [
+            ("RESOURCE_IRON".to_owned(), 1),
+            ("RESOURCE_MARBLE".to_owned(), 1),
+            ("RESOURCE_SILK".to_owned(), 2),
+        ]
+    );
+    // And the dump the game loads says the same.
+    let dumped = fs::read_to_string(&job.gameplay_dump).unwrap();
+    assert!(dumped.contains("<Name>MAX_MAJOR_CIVS</Name>"), "{dumped}");
 }

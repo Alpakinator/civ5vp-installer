@@ -66,6 +66,10 @@ publishes binaries for.
 
 ### Fixed
 
+- A 43-civ modpack offers 43 civilizations: Advanced Setup no longer stops at 22 players,
+  and map scripts no longer take civs 23 to 43 for city states. A pack now holds what the
+  game's DLL does to the data when it loads - its constants, its renumbered IDs - which Lua had
+  read from the pack before the DLL ran (ADR-0035).
 - The button says Play the moment an install or a modpack build finishes, not what it said
   before it for up to two seconds.
 - On Linux, the main button turned back for a moment just after Play, as if the game had

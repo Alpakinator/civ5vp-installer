@@ -78,6 +78,9 @@ not run for this audit.
 - **Runtime database processing is not simulated.** The DLL performs ID remapping
   and other database post-processing when the game loads. The upstream Maker
   runs inside that environment; the offline tests do not exercise the game engine.
+  *Since settled (ADR-0035):* the build does the DLL's post-processing itself, and a
+  43-civ pack's database matched the one VP 5.5's DLL left in the game, define for
+  define and ID for ID.
 - **No independent in-game output comparison was available at audit time.** A
   full comparison needs a pack generated in-game from the same release, DLC set,
   language, and extra mods. Tests and code review cannot establish equivalent

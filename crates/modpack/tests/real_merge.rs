@@ -43,6 +43,7 @@ fn the_real_vox_populi_merge_runs_dry() {
         scratch_dir: out.join("scratch"),
         text_tags: Vec::new(),
         owners: Vec::new(),
+        post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
     };
     let (sender, receiver) = std::sync::mpsc::channel();

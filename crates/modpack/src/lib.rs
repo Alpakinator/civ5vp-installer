@@ -37,6 +37,7 @@ mod cache;
 mod digest;
 mod dump;
 mod gamedata;
+mod postprocess;
 mod ticks;
 mod validate;
 mod watch;
@@ -134,6 +135,11 @@ impl ModpackAssembler for SqliteModpackAssembler {
         } else {
             Vec::new()
         };
+        // What the pack's DLL would do at load, so the dump already holds it.
+        if let Some(post) = &job.post_processing {
+            progress.report(job.stage, "Doing what the game's DLL does to the data when it loads.");
+            postprocess::apply(&gameplay, post).map_err(validation_error)?;
+        }
 
         let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
         dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;

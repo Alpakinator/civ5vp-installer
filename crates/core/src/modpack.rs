@@ -793,6 +793,25 @@ fn overwritten_lines(overwritten: &[crate::OverwrittenValue], order_known: bool)
         .collect()
 }
 
+/// What the DLL the pack runs does to the database at load, for the merge to do first: the
+/// Community Patch's, for its number of majors; the game's own, where nothing brings one; and
+/// nothing for a player's mod that brings its own DLL, whose doings are not known.
+fn pack_post_processing(
+    configuration: &InstallConfiguration,
+    settled: &Settled<'_>,
+) -> Option<crate::DllPostProcessing> {
+    match settled.selection.dll_owner {
+        Some(DllOwner::CommunityPatch) => Some(crate::DllPostProcessing::community_patch(
+            match configuration.forty_three_civs {
+                crate::FortyThreeCivs::Enabled => 43,
+                crate::FortyThreeCivs::Disabled => 22,
+            },
+        )),
+        Some(DllOwner::Mod(_)) => None,
+        None => Some(crate::DllPostProcessing::stock()),
+    }
+}
+
 /// `A, B and C`, or `A, B and 3 more` past `limit` names.
 fn named_list(names: &[&str], limit: usize) -> String {
     if names.len() > limit {
@@ -1302,6 +1321,8 @@ pub(crate) fn assemble(
             return Err(not_bakeable(name, from, reason));
         }
     }
+    // Settled here, while the selection is: which DLL the pack runs decides it.
+    let post_processing = pack_post_processing(&plan.configuration, &settled);
     // Never a reason to stop - mods replace each other's files on purpose - but it should
     // outlast the run. Against what is really staged, unlike the picker's note.
     let managed_files: Vec<(String, ShadowingFiles)> = staged_mods
@@ -1406,6 +1427,7 @@ pub(crate) fn assemble(
         scratch_dir: work_dir.join("modpack-scratch"),
         text_tags: text_tags_in(&staged_scripts)?,
         owners,
+        post_processing,
         stage: Stage::Modpack,
     };
     let merged = assembler
@@ -1626,6 +1648,7 @@ fn run_data_check(
         scratch_dir: scratch.join("databases"),
         text_tags: Vec::new(),
         owners,
+        post_processing: None,
         stage: Stage::Check,
     };
     tree::create_dir_all(scratch)?;

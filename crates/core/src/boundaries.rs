@@ -438,6 +438,10 @@ pub struct ModpackDatabaseJob {
     /// mods both change come back in [`MergeReport::overwritten`]. Shorter than `updates`
     /// leaves the rest unnamed.
     pub owners: Vec<Option<String>>,
+    /// What the game DLL the pack runs does to the database each time the game loads it, done
+    /// after the updates so the dump holds what the DLL would leave: `None` for a check, which
+    /// dumps nothing the game loads, and for a DLL whose doings are not known.
+    pub post_processing: Option<DllPostProcessing>,
     /// Where the full gameplay dump is written (`Override/CIV5Units.xml` in the stage).
     pub gameplay_dump: PathBuf,
     /// Where the localization dump is written (`Override/CIV5Units_Mongol.xml`).
@@ -450,6 +454,74 @@ pub struct ModpackDatabaseJob {
     /// The stage the merge's progress lines belong to: [`crate::Stage::Modpack`] for a pack,
     /// [`crate::Stage::Check`] when a Mods Deployment only checks its data.
     pub stage: crate::Stage,
+}
+
+/// What a game DLL does to the gameplay database each time the game loads it - its
+/// `CvDllDatabaseUtility::PerformDatabasePostProcessing`, in this order: IDs renumbered (Vox
+/// Populi's DLL only), `PostDefines` resolved, `ResourceUsage` set, and its own constants
+/// written into `Defines`.
+///
+/// A pack must already hold the result: Lua's `GameDefines` keeps the first value it reads all
+/// session, and reads the pack's before the DLL has run - a 43-civ pack with the stock
+/// `MAX_MAJOR_CIVS` stops Advanced Setup at 22 players.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DllPostProcessing {
+    /// `DatabaseRemapper`: each table the `Remapper` table names renumbered 0..n-1.
+    pub remap_ids: bool,
+    /// A resource a building needs counts as strategic too, not only one a unit needs.
+    pub building_resource_usage: bool,
+    /// The DLL's own constants, as `Defines` rows.
+    pub defines: Vec<(String, i64)>,
+}
+
+impl DllPostProcessing {
+    /// The game's own DLL (Firaxis): the players' constants, no renumbering.
+    pub fn stock() -> Self {
+        Self {
+            remap_ids: false,
+            building_resource_usage: false,
+            defines: players(22),
+        }
+    }
+
+    /// The Community Patch's DLL, 32- or 64-bit, built for `major_civs` majors (22, or 43 with
+    /// 43 Civs): `CvDLLUtilDefines.h` and `CvDefines.h`.
+    pub fn community_patch(major_civs: i64) -> Self {
+        let mut defines = players(major_civs);
+        defines.extend(
+            [
+                ("NUM_CITY_PLOTS", 37),
+                ("MIN_CITY_RADIUS", 2),
+                ("MAX_CITY_RADIUS", 5),
+                ("CITY_HOME_PLOT", 0),
+                ("MAX_CITY_DIAMETER", 11),
+                ("CITY_PLOTS_RADIUS", 3),
+                ("CITY_PLOTS_DIAMETER", 7),
+            ]
+            .map(|(name, value)| (name.to_owned(), value)),
+        );
+        Self {
+            remap_ids: true,
+            building_resource_usage: true,
+            defines,
+        }
+    }
+}
+
+/// The player and team constants every DLL writes: 63 civilizations and the barbarians.
+fn players(major_civs: i64) -> Vec<(String, i64)> {
+    [
+        ("MAX_CIV_PLAYERS", 63),
+        ("MAX_CIV_TEAMS", 63),
+        ("MAX_MAJOR_CIVS", major_civs),
+        ("MAX_MINOR_CIVS", 63 - major_civs),
+        ("MAX_PLAYERS", 64),
+        ("MAX_TEAMS", 64),
+        ("BARBARIAN_PLAYER", 63),
+        ("BARBARIAN_TEAM", 63),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .to_vec()
 }
 
 /// One string the merge added to the localization database: present after the mods'

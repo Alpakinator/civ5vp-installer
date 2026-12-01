@@ -1944,6 +1944,11 @@ fn a_picked_extra_mod_is_baked_in_after_the_managed_set() {
         [None, None, None, Some("Even More Bonuses".to_owned())],
         "only the player's mod is named, for telling two of them apart"
     );
+    assert_eq!(
+        jobs[0].post_processing,
+        Some(civ5vp_core::DllPostProcessing::community_patch(22)),
+        "the pack holds what the Community Patch's DLL does at load"
+    );
     assert!(
         game.game_root()
             .join("MODS/Even More Bonuses/Data/MoreBonuses.sql")
@@ -2543,5 +2548,33 @@ fn values_two_mods_both_change_are_said_and_the_pack_still_installs() {
                 .to_owned()
         ),
         "{heads_ups:#?}"
+    );
+}
+
+/// A 43-civ pack holds the 43-civ DLL's constants - what Advanced Setup and the map scripts
+/// read through `GameDefines` - and a pack with no DLL in it the game's own.
+#[test]
+fn the_pack_holds_the_constants_of_the_dll_it_runs() {
+    let game = modpack_game();
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let core = core_over(&game, assembler);
+    let mut configuration = vox_populi_modpack();
+    configuration.forty_three_civs = civ5vp_core::FortyThreeCivs::Enabled;
+    let plan = core.plan(&configuration, &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+    assert_eq!(
+        jobs.lock().unwrap()[0].post_processing,
+        Some(civ5vp_core::DllPostProcessing::community_patch(43))
+    );
+
+    let game = modpack_game();
+    plant_mod_with_files(&game, "Alpha", &["A.lua"]);
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let core = core_over(&game, assembler);
+    let plan = core.plan(&neither(&["Alpha"]), &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+    assert_eq!(
+        jobs.lock().unwrap()[0].post_processing,
+        Some(civ5vp_core::DllPostProcessing::stock())
     );
 }
