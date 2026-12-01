@@ -1,0 +1,76 @@
+# The mods the installer offers to download into the MODS folder (ADR-0028), chosen by the
+# installer's author from the Vox Populi mods forum for being well made and kept up.
+#
+# One block a mod. `key` in brackets is the installer's own name for it and never changes;
+# `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
+# link that comes to hold something else is refused; `download` is where its author keeps
+# the newest version.
+#
+# What a download must be - the same for every mod, with nothing here that knows one mod
+# from another. A mod that does not fit is its author's to fix, not the installer's:
+#   - an HTTPS address that needs no account. A GitHub repository, given as
+#     `https://github.com/<owner>/<repository>`: its latest release when it has released
+#     anything; else its newest tag, by the version number in the tags' names; and the head
+#     of its default branch only when it has neither. Each is the repository as it was
+#     there. Or a shared Dropbox folder (any `dl=` is made `dl=1`),
+#     or a .zip or .7z anywhere a program is let in;
+#   - GitHub says when there is another version without a download, so the installer shows
+#     "Update" only then. Dropbox says nothing that can be relied on, so a mod kept there has
+#     "Check for update", which downloads it to see;
+#   - in it one mod: the mod's files, or one folder of them, or one .zip or .7z of them (a
+#     .7z packed the usual way, LZMA or LZMA2, or with Deflate) - and nothing beside it;
+#   - one .modinfo, with the ID given here. The same ID for every version, a higher version
+#     number for each one, and AffectsSavedGames set truthfully: what the installer says
+#     about saved games on an update is read from those.
+
+#
+# Every installer also fetches this file from the repository's `catalogue` branch, at start and
+# every half hour, and offers the mods of that copy (ADR-0036): a mod added there reaches every
+# player without a release. Raise `revision` with every change - a fetched list is used only
+# while its revision is not behind the one an installer was built with - and raise `format`
+# only when older installers could misread the file; they then keep the list they have.
+
+format = 1
+revision = 1
+
+[more-wonders]
+name = (overhaul) More Wonders for VP
+by = Infixo, adan_eslavo
+id = 3e151552-1683-4881-b736-8ee89226f599
+download = https://www.dropbox.com/scl/fo/bl3e4c895gw9e6x92yske/AG7jY7TRrgb0hkLoXyiEseY?rlkey=n1mi4oahfg6k0n2180msp1504&dl=1
+
+[enlightenment-era]
+name = (overhaul) Enlightenment Era for VP
+by = Hokath, CAYM, Pouakai, JFD, Janboruta, Sukritact, zwei833, Infixo
+id = 87b2deae-83cb-9b88-9017-79e741d3739c
+download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/AMIJNopJm5P110dZW64UfKw/%28overhaul%29%20Enlightenment%20Era%20for%20VP?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
+
+[unit-scaling]
+name = (visual) Unit Scaling and Formation for VP
+by = N.Core
+id = 9f801bd1-a762-4fa6-b2d0-b3245c8fb464
+download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5gdGk1j4/%28visual%29%20Unit%20Scaling%20and%20Formation%20for%20VP%20%28v%2012%29?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
+
+[misc-tweaks]
+name = Misc Tweaks for VP
+by = azum4roll
+id = 8562c016-f5bb-79a3-b37e-a73cba215fe9
+download = https://github.com/azum4roll/Misc-Tweaks-for-VP
+
+[ingame-editor-plus]
+name = InGame Editor+
+by = DonQuiche, N.Core, Alpakinator
+id = 170c8ed1-b516-4fe2-b571-befeac39d220
+download = https://github.com/Alpakinator/InGame-Editor-Plus
+
+[promotion-tree]
+name = UI - Promotion Tree for VP
+by = William Howard, Amir Kamal, UndeadDevel, Alpakinator
+id = 1f0a153b-26ae-4496-a2c0-a106d9b43c95
+download = https://github.com/Alpakinator/UI-Promotion_Tree_for_VP
+
+[nuclear-gandhi]
+name = Nuclear Gandhi icons
+by = Alpakinator
+id = 2c0b8e3b-64c4-4964-ac18-d7e479ed2eab
+download = https://github.com/Alpakinator/Nuclear-Gandhi-icons
