@@ -157,6 +157,18 @@ pub enum CatalogueOutcome {
     },
 }
 
+/// What a removal of a mod takes out of the MODS folder (ADR-0031): see
+/// [`Core::mod_to_remove`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModToRemove {
+    /// The top-level folder of MODS, by name.
+    pub folder: String,
+    /// The same, as a path.
+    pub path: PathBuf,
+    /// Every mod in it, by ID and name: the one asked for, and any that share its folder.
+    pub mods: Vec<(String, String)>,
+}
+
 /// One mod the installer put in MODS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Kept {
@@ -629,6 +641,108 @@ impl Core {
             to: new.version,
             saves,
         })
+    }
+
+    /// The folder of the MODS folder a removal of mod `id` takes, and the mods in it (ADR-0031):
+    /// the mod's own top-level folder, whole, with any other mod that shares it. Refused for a
+    /// mod the installer deploys - Uninstall's - for a Claimed Folder, and for a mod whose files
+    /// lie loose in MODS itself, which has no folder to take.
+    pub fn mod_to_remove(&self, folders: &GameFolders, list: &LaunchList, id: &str) -> Result<ModToRemove, InstallError> {
+        let Some(found) = list.mods().iter().find(|found| found.id == id) else {
+            return Err(refusal(
+                "That mod is not in your MODS folder any more.".to_owned(),
+                format!("remove: no mod {id} in the list"),
+            ));
+        };
+        if !list.own_mods().any(|own| own.id == id) {
+            return Err(refusal(
+                format!("{} is one the installer puts in. Uninstall takes it out.", found.name),
+                format!("remove: {id} is managed"),
+            ));
+        }
+        let top = found.folder.split('/').next().unwrap_or_default();
+        let single = Path::new(top).components().count() == 1
+            && matches!(
+                Path::new(top).components().next(),
+                Some(std::path::Component::Normal(_))
+            );
+        if top.is_empty() || !single {
+            return Err(refusal(
+                format!(
+                    "The files of {} lie loose in the MODS folder, not in a folder of their own, \
+                     so there is no folder to move to the trash. Remove them by hand.",
+                    found.name
+                ),
+                format!("remove: {id} is at {:?}", found.folder),
+            ));
+        }
+        if crate::claimed::ClaimedFolder::ALL
+            .iter()
+            .any(|claimed| claimed.folder_names().contains(&top))
+        {
+            return Err(refusal(
+                format!("\"{top}\" is a folder the installer puts in. Uninstall takes it out."),
+                format!("remove: {top} is a Claimed Folder"),
+            ));
+        }
+        let path = folders.mods.join(top);
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() || metadata.file_type().is_symlink() => {}
+            _ => {
+                return Err(refusal(
+                    format!("The folder \"{top}\" is not in your MODS folder any more."),
+                    format!("remove: {} is not a folder", path.display()),
+                ));
+            }
+        }
+        let names = list
+            .mods()
+            .iter()
+            .filter(|listed| listed.folder.split('/').next() == Some(top))
+            .map(|listed| (listed.id.clone(), listed.name.clone()))
+            .collect();
+        Ok(ModToRemove {
+            folder: top.to_owned(),
+            path,
+            mods: names,
+        })
+    }
+
+    /// Remove `to_remove` from the MODS folder by `to_trash`, which moves a folder to the
+    /// system's trash and nothing else (ADR-0031): the player's mods are never deleted outright.
+    /// A mod the installer downloaded is forgotten with its folder, and the version an update
+    /// had kept of it goes too. Never called while the game runs.
+    pub fn remove_mod(
+        &self,
+        to_remove: &ModToRemove,
+        to_trash: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), InstallError> {
+        to_trash(&to_remove.path).map_err(|why| {
+            refusal(
+                format!(
+                    "\"{}\" could not be moved to the trash, so it is still in your MODS folder: \
+                     {why}",
+                    to_remove.folder
+                ),
+                format!("remove: {}: {why}", to_remove.path.display()),
+            )
+        })?;
+        let mut kept = self.catalogue_kept();
+        let forgotten: Vec<Kept> = kept
+            .iter()
+            .filter(|mod_kept| mod_kept.folder == to_remove.folder)
+            .cloned()
+            .collect();
+        if !forgotten.is_empty() {
+            kept.retain(|mod_kept| mod_kept.folder != to_remove.folder);
+            self.write_catalogue_kept(&kept)?;
+            for mod_kept in &forgotten {
+                if let Some((_, older)) = &mod_kept.previous {
+                    tree::remove_if_present(&self.previous_of(&mod_kept.key, older))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Take the last update of the catalogue's mod `key` back: the version it replaced goes

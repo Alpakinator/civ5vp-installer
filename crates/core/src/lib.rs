@@ -73,7 +73,7 @@ pub use cache_check::{
 };
 pub use catalogue::{
     CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, CatalogueUpdate,
-    FetchedMod, SaveVerdict, catalogue,
+    FetchedMod, ModToRemove, SaveVerdict, catalogue,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use parts::{ModPart, ModParts, mod_parts, set_mod_part};

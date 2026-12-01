@@ -3878,3 +3878,50 @@ fn the_bars_links_scroll_by_the_knob_on_its_lower_rule() {
     let last = rect_of(&harness, links::PATCH64_GITHUB_LABEL);
     assert!(last.right() <= WINDOW[0] + 1.0, "the last link is in the window: {last:?}");
 }
+
+/// A mod of the player's is removed from its row (ADR-0031): Remove asks first, Keep it
+/// changes nothing, and Move to the trash hands its folder to the trash - here one of the
+/// test's own, never the player's - and the list follows. Not on Windows, where Remove shows
+/// the folder in Explorer instead.
+#[cfg(not(windows))]
+#[test]
+fn a_mod_is_removed_to_the_trash_after_a_question() {
+    let game = TempGame::new();
+    let root = game.mods_folder().join("Quest Log (v 2.9)");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Quest Log.modinfo"),
+        "<Mod id=\"aaaaaaaa-0000-0000-0000-0000000000b2\" version=\"2\">\
+         <Properties><Name>Quest Log</Name></Properties></Mod>",
+    )
+    .unwrap();
+    let trash = game.mods_folder().parent().unwrap().join("the-tests-trash");
+    let into = trash.clone();
+    let mut harness = harness_over(game.launch(&game.locations()).with_trash(Arc::new(
+        move |path: &Path| {
+            fs::create_dir_all(&into).unwrap();
+            fs::rename(path, into.join(path.file_name().unwrap())).map_err(|error| error.to_string())
+        },
+    )));
+    let remove = format!("{} Quest Log", civ5vp_installer::REMOVE_MOD);
+    wait_for_exact_label(&mut harness, &remove);
+    let question = "Move its folder, \"Quest Log (v 2.9)\", to the trash?";
+
+    harness.get_by_label(&remove).click_accesskit();
+    wait_for_label(&mut harness, question);
+    harness.get_by_label(civ5vp_installer::KEEP_MOD).click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label_contains(question).is_none());
+    assert!(root.join("Quest Log.modinfo").is_file(), "kept");
+
+    harness.get_by_label(&remove).click_accesskit();
+    wait_for_label(&mut harness, question);
+    harness
+        .get_by_label(civ5vp_installer::MOVE_MOD_TO_TRASH)
+        .click_accesskit();
+    wait_for_label(&mut harness, "is in the trash");
+    assert!(!root.exists(), "out of MODS");
+    assert!(trash.join("Quest Log (v 2.9)/Quest Log.modinfo").is_file(), "in the trash, whole");
+    assert!(harness.query_by_label("Quest Log").is_none(), "gone from the list");
+}

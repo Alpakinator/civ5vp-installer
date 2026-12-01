@@ -84,6 +84,11 @@ fn run_app() -> Result<(), String> {
     }
     let releases: Arc<dyn civ5vp_installer::update::SelfUpdate> =
         Arc::new(civ5vp_installer::update::Published::for_this_run());
+    // The system's trash, for a mod the player removes - on Linux. On Windows Remove shows the
+    // folder in Explorer instead (ADR-0031).
+    #[cfg(unix)]
+    let trash: civ5vp_installer::trash::Trash =
+        Arc::new(civ5vp_installer::trash::move_to_trash);
     // The window icon, by the two routes desktops actually use. `with_icon` carries the logo
     // on Windows and on X11; Wayland has no protocol for a client to set its own icon, so
     // there the compositor matches `app_id` against an installed desktop entry -
@@ -106,9 +111,14 @@ fn run_app() -> Result<(), String> {
         Box::new(move |_cc| {
             Ok(Box::new(
                 with_menu_entry(
-                    InstallerApp::launch(core, store, &locations)
-                        .with_self_update(releases)
-                        .with_game_launcher(civ5vp_installer::app::GameLauncher::real()),
+                    {
+                        let app = InstallerApp::launch(core, store, &locations)
+                            .with_self_update(releases)
+                            .with_game_launcher(civ5vp_installer::app::GameLauncher::real());
+                        #[cfg(unix)]
+                        let app = app.with_trash(trash);
+                        app
+                    },
                     menu,
                 ),
             ))

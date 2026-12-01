@@ -482,3 +482,114 @@ fn another_version_is_seen_from_its_mark_without_a_download() {
         [(key, CatalogueUpdate::Newest)]
     );
 }
+
+/// A file of the game's MODS folder, at `under` relative to the game's root.
+fn write_mod(bench: &Bench, under: &str, contents: &str) {
+    let path = bench.game.game_root().join(under);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+/// A stand-in trash for the tests: what is moved goes into `into`, never the player's trash.
+fn trash_into(into: &Path) -> impl FnOnce(&Path) -> Result<(), String> + '_ {
+    move |path: &Path| {
+        fs::create_dir_all(into).unwrap();
+        fs::rename(path, into.join(path.file_name().unwrap())).map_err(|error| error.to_string())
+    }
+}
+
+/// A mod is removed by its folder, whole, with any mod that shares it; one the installer
+/// downloaded is forgotten with it, and the version an update kept goes too (ADR-0031).
+#[test]
+fn a_mod_is_removed_to_the_trash_by_its_folder_and_forgotten() {
+    let bench = Bench::new();
+    let trash = bench.game.work_dir().join("the-trash");
+    bench.author_has(&listed().id, "More Wonders", 24, true, "wonders of 24");
+    bench.download(&listed().key).unwrap();
+    bench.author_has(&listed().id, "More Wonders", 25, true, "wonders of 25");
+    bench.download(&listed().key).unwrap();
+    assert_eq!(
+        bench.standing(&listed().key),
+        CatalogueStanding::Downloaded { version: 25, previous: Some(24) }
+    );
+    // Two mods of the player's in one folder.
+    for (file, id) in [("One", "11111111-0000-0000-0000-000000000001"), ("Two", ANOTHER_MOD)] {
+        write_mod(&bench,
+            &format!("MODS/Two Mods/{file}/{file}.modinfo"),
+            &format!("<Mod id=\"{id}\" version=\"1\"><Properties><Name>{file}</Name></Properties></Mod>"),
+        );
+    }
+    let folders = bench.game.folders();
+    let list = LaunchList::of(&folders);
+
+    let both = bench.core.mod_to_remove(&folders, &list, ANOTHER_MOD).unwrap();
+    assert_eq!(both.folder, "Two Mods");
+    let mut names: Vec<&str> = both.mods.iter().map(|(_, name)| name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["One", "Two"], "the folder's other mod goes with it, and is said to");
+    bench.core.remove_mod(&both, trash_into(&trash)).unwrap();
+    assert!(trash.join("Two Mods/One/One.modinfo").is_file(), "moved whole, not deleted");
+    assert_eq!(bench.mods(), ["More Wonders (v 25)"]);
+
+    let downloaded = bench
+        .core
+        .mod_to_remove(&folders, &LaunchList::of(&folders), &listed().id)
+        .unwrap();
+    bench.core.remove_mod(&downloaded, trash_into(&trash)).unwrap();
+    assert!(bench.mods().is_empty());
+    assert_eq!(bench.standing(&listed().key), CatalogueStanding::NotDownloaded);
+    // Downloaded again, it is a first download: nothing of before is offered back.
+    bench.download(&listed().key).unwrap();
+    assert_eq!(
+        bench.standing(&listed().key),
+        CatalogueStanding::Downloaded { version: 25, previous: None }
+    );
+}
+
+/// What is not a mod of the player's own, or has no folder of its own, is not removed - and a
+/// trash that refuses leaves the folder where it is.
+#[test]
+fn what_is_not_the_players_to_remove_is_refused() {
+    let bench = Bench::new();
+    let folders = bench.game.folders();
+    // Loose in MODS itself: no folder to take, and MODS is never taken.
+    write_mod(&bench,
+        "MODS/Loose.modinfo",
+        &format!("<Mod id=\"{ANOTHER_MOD}\" version=\"1\"><Properties><Name>Loose</Name></Properties></Mod>"),
+    );
+    let refused = bench
+        .core
+        .mod_to_remove(&folders, &LaunchList::of(&folders), ANOTHER_MOD)
+        .unwrap_err();
+    assert!(refused.user_message().contains("loose"), "{refused:?}");
+    fs::remove_file(bench.game.game_root().join("MODS/Loose.modinfo")).unwrap();
+
+    // A Claimed Folder - the installer's own, Uninstall's - by its name.
+    let claimed = civ5vp_core::ClaimedFolder::ALL[0].folder_names()[0];
+    write_mod(&bench,
+        &format!("MODS/{claimed}/Other.modinfo"),
+        &format!("<Mod id=\"{ANOTHER_MOD}\" version=\"1\"><Properties><Name>Other</Name></Properties></Mod>"),
+    );
+    let refused = bench
+        .core
+        .mod_to_remove(&folders, &LaunchList::of(&folders), ANOTHER_MOD)
+        .unwrap_err();
+    assert!(refused.user_message().contains("Uninstall"), "{refused:?}");
+    fs::remove_dir_all(bench.game.game_root().join("MODS").join(claimed)).unwrap();
+
+    // A mod that is there, and a trash that will not take it.
+    write_mod(&bench,
+        "MODS/Mine/Mine.modinfo",
+        &format!("<Mod id=\"{ANOTHER_MOD}\" version=\"1\"><Properties><Name>Mine</Name></Properties></Mod>"),
+    );
+    let mine = bench
+        .core
+        .mod_to_remove(&folders, &LaunchList::of(&folders), ANOTHER_MOD)
+        .unwrap();
+    let refused = bench
+        .core
+        .remove_mod(&mine, |_| Err("the disk is read-only".to_owned()))
+        .unwrap_err();
+    assert!(refused.user_message().contains("still in your MODS folder"), "{refused:?}");
+    assert_eq!(bench.mods(), ["Mine"]);
+}

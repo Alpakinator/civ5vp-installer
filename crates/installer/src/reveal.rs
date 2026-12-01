@@ -52,6 +52,39 @@ pub fn folder(folder: &Path) -> bool {
     }
 }
 
+/// Show `path` selected in its folder in Windows' Explorer: where a player deletes a mod, to
+/// the Recycle Bin, as Explorer's own Delete does (ADR-0031). Whether it could be started.
+#[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's second exception: the desktop's own file manager, off the install path"
+)]
+pub fn select(path: &Path) -> bool {
+    use std::os::windows::process::CommandExt as _;
+    if !path.exists() {
+        crate::log_detail(&format!("not showing {}: not there", path.display()));
+        return false;
+    }
+    // Explorer reads `/select,"<path>"` as one argument of its own syntax, which the usual
+    // quoting of a whole argument would break; a Windows path holds no `"`.
+    match Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => {
+            crate::log_detail(&format!("showed {} in Explorer", path.display()));
+            true
+        }
+        Err(error) => {
+            crate::log_detail(&format!("could not show {} in Explorer: {error}", path.display()));
+            false
+        }
+    }
+}
+
 /// Civilization V's Steam app ID.
 pub(crate) const CIVILIZATION_V_APP_ID: u32 = 8930;
 

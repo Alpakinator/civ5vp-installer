@@ -8,6 +8,11 @@ publishes binaries for.
 
 ### Added
 
+- **Remove**, beside each of your mods. On Linux, after a question, its folder goes from the
+  MODS folder to the desktop's trash - the trash of the disk the folder is on, where that is
+  not the home folder's - from where it can be put back. On Windows, it shows the folder
+  selected in Explorer, to delete there to the Recycle Bin. The installer never deletes a mod
+  outright; its own mods are Uninstall's (ADR-0031).
 - Three more mods to download: InGame Editor+, UI - Promotion Tree for VP and Nuclear Gandhi
   icons, from their repositories on GitHub.
 - **Update the installer**, beside the news of a newer version: one click downloads the new

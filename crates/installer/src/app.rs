@@ -503,6 +503,12 @@ pub struct InstallerApp {
     mod_part_setting: Background<PartSet>,
     /// The mods whose parts are unfolded, by ID.
     mod_parts_open: BTreeSet<String>,
+    /// A mod the player asked to remove (ADR-0031), by ID: what the removal would take, or why
+    /// it cannot, shown under its row until the player answers.
+    mod_removal: Option<(String, Result<civ5vp_core::ModToRemove, String>)>,
+    /// What moves a folder to the system's trash. Only the real binary passes the real one;
+    /// previews and tests have their own, and never reach the player's trash.
+    trash: crate::trash::Trash,
     /// What the last change of a part carried with it, or why it was refused: the mod's ID,
     /// the line, and whether it is a failure.
     mod_parts_note: Option<(String, String, bool)>,
@@ -820,6 +826,10 @@ impl InstallerApp {
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
             mod_parts_open: BTreeSet::new(),
+            mod_removal: None,
+            trash: Arc::new(|_: &std::path::Path| {
+                Err("there is no trash here to move it to".to_owned())
+            }),
             mod_parts_note: None,
             drawn_on: None,
             cache_starts: None,
@@ -957,6 +967,10 @@ impl InstallerApp {
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
             mod_parts_open: BTreeSet::new(),
+            mod_removal: None,
+            trash: Arc::new(|_: &std::path::Path| {
+                Err("there is no trash here to move it to".to_owned())
+            }),
             mod_parts_note: None,
             drawn_on: None,
             cache_starts: None,
@@ -1873,6 +1887,8 @@ impl InstallerApp {
         let picks = self.launch_picks.clone().unwrap_or_default();
         let mut changed = None;
         let mut mod_asked: Option<(String, ModAsk)> = None;
+        let mut removal_asked: Option<String> = None;
+        let mut removal_answer: Option<bool> = None;
         for listed in &mods {
             let mut ticked = picks.contains(&listed.id);
             let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
@@ -1996,6 +2012,22 @@ impl InstallerApp {
                         });
                         parts_toggled = toggle.clicked();
                     }
+                    // Out of MODS, to the system's trash, after a question (ADR-0031).
+                    let why_not = self.why_no_mod_download();
+                    let remove = deco::blocking_rays(ui, |ui| {
+                        deco::button(
+                            ui,
+                            why_not.is_none(),
+                            egui::Button::new(egui::RichText::new(REMOVE_MOD).small()),
+                        )
+                    })
+                    .tip(why_not.unwrap_or(REMOVE_MOD_TIP));
+                    ui.ctx().accesskit_node_builder(remove.id, |node| {
+                        node.set_label(format!("{REMOVE_MOD} {}", listed.name));
+                    });
+                    if remove.clicked() {
+                        removal_asked = Some(listed.id.clone());
+                    }
                     response
                 })
                 .inner;
@@ -2020,9 +2052,63 @@ impl InstallerApp {
             if self.mod_parts_open.contains(&listed.id) {
                 self.mod_parts_list(ui, listed);
             }
+            if let Some((asked, removal)) = &self.mod_removal
+                && *asked == listed.id
+            {
+                removal_answer = removal_answer.or(removal_question(ui, &listed.name, removal));
+            }
         }
         if let Some((key, ask)) = mod_asked {
             self.start_mod_run(&key, ask);
+        }
+        if let Some(id) = removal_asked {
+            let removal = match &self.resolved {
+                Ok(folders) => self
+                    .core
+                    .mod_to_remove(folders, &self.launch_list, &id)
+                    .map_err(|error| error.user_message().to_owned()),
+                Err(_) => Err("The game's folders are not found yet.".to_owned()),
+            };
+            // On Windows, shown in Explorer for the player to delete there: to the Recycle
+            // Bin, or after Explorer's own question - never by the installer (ADR-0031).
+            #[cfg(windows)]
+            {
+                self.launch_note = Some(match removal {
+                    Ok(removal) if crate::reveal::select(&removal.path) => (
+                        format!(
+                            "\"{}\" is selected in Explorer: delete it there, to the Recycle \
+                             Bin. The list here follows.",
+                            removal.folder
+                        ),
+                        false,
+                    ),
+                    Ok(removal) => (
+                        format!("Explorer could not be opened at \"{}\".", removal.folder),
+                        true,
+                    ),
+                    Err(why) => (why, true),
+                });
+            }
+            // Elsewhere, a question under the row, and then the trash. Asked again, the
+            // question goes.
+            #[cfg(not(windows))]
+            {
+                let again = self.mod_removal.as_ref().is_some_and(|(asked, _)| *asked == id);
+                self.mod_removal = (!again).then_some((id, removal));
+                ui.ctx().request_discard("the question under the mod");
+            }
+        }
+        match removal_answer {
+            Some(true) => {
+                self.remove_asked_mod();
+                ui.ctx().request_discard("the mod is gone from the list");
+                return true;
+            }
+            Some(false) => {
+                self.mod_removal = None;
+                ui.ctx().request_discard("the question under the mod");
+            }
+            None => {}
         }
         let Some(picks) = changed else {
             return false;
@@ -2246,6 +2332,45 @@ impl InstallerApp {
             Some("The game's folders are not found yet.")
         } else {
             None
+        }
+    }
+
+    /// Move the folder of the mod the player asked to remove to the system's trash, and take
+    /// it out of everything that knew it: the ticks, the parts, the list.
+    fn remove_asked_mod(&mut self) {
+        let Some((_, Ok(removal))) = self.mod_removal.take() else {
+            return;
+        };
+        if let Some(why) = self.why_no_mod_download() {
+            self.launch_note = Some((why.to_owned(), true));
+            return;
+        }
+        let trash = Arc::clone(&self.trash);
+        match self.core.remove_mod(&removal, |path| trash(path)) {
+            Ok(()) => {
+                crate::log_detail(&format!(
+                    "remove: {} to the trash, with {:?}",
+                    removal.folder, removal.mods
+                ));
+                let gone: BTreeSet<&String> = removal.mods.iter().map(|(id, _)| id).collect();
+                if let Some(picks) = &mut self.launch_picks {
+                    picks.retain(|id| !gone.contains(id));
+                }
+                for id in &gone {
+                    self.mod_parts.remove(*id);
+                    self.mod_parts_open.remove(*id);
+                }
+                self.launch_note = Some((
+                    format!("\"{}\" is in the trash, from where it can be put back.", removal.folder),
+                    false,
+                ));
+                self.refresh_launch_list();
+                self.remember();
+            }
+            Err(error) => {
+                crate::log_detail(&error.log_detail());
+                self.launch_note = Some((error.user_message().to_owned(), true));
+            }
         }
     }
 
@@ -3360,6 +3485,17 @@ impl InstallerApp {
             // the log, and the player finds out next launch.
             crate::log_detail(&problem.log_detail());
         }
+    }
+
+    /// Attach what moves a removed mod to the system's trash (ADR-0031). Only the real binary
+    /// passes [`crate::trash::move_to_trash`].
+    #[must_use]
+    pub fn with_trash(
+        mut self,
+        trash: crate::trash::Trash,
+    ) -> Self {
+        self.trash = trash;
+        self
     }
 
     /// Attach the installer's own releases: what is asked for a later version, and what
@@ -4525,6 +4661,57 @@ fn log_launch(outcome: &civ5vp_core::LaunchOutcome) {
 }
 
 /// A line of small print under a mod's row, lined up with its name.
+/// Under a mod the player asked to remove: what would go, and the two answers - or why it
+/// cannot. `Some(true)` to move it to the trash, `Some(false)` to keep it.
+fn removal_question(
+    ui: &mut egui::Ui,
+    name: &str,
+    removal: &Result<civ5vp_core::ModToRemove, String>,
+) -> Option<bool> {
+    let removal = match removal {
+        Ok(removal) => removal,
+        Err(why) => {
+            note_under_mod(ui, why);
+            return None;
+        }
+    };
+    let others: Vec<&str> = removal
+        .mods
+        .iter()
+        .map(|(_, other)| other.as_str())
+        .filter(|other| *other != name)
+        .collect();
+    let mut question = format!(
+        "Move its folder, \"{}\", to the trash? It can be put back from there.",
+        removal.folder
+    );
+    if !others.is_empty() {
+        question.push_str(&format!(" {} goes with it: it is in the same folder.", others.join(", ")));
+    }
+    note_under_mod(ui, &question);
+    let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.add_space(indent);
+        // Keeping it is what nothing changes: on the left (the default choice goes leftmost).
+        if deco::button(ui, true, egui::Button::new(egui::RichText::new(KEEP_MOD).small()))
+            .clicked()
+        {
+            answer = Some(false);
+        }
+        if deco::button(
+            ui,
+            true,
+            egui::Button::new(egui::RichText::new(MOVE_MOD_TO_TRASH).small()),
+        )
+        .clicked()
+        {
+            answer = Some(true);
+        }
+    });
+    answer
+}
+
 fn note_under_mod(ui: &mut egui::Ui, clause: &str) {
     let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
     egui::Frame::NONE
@@ -4715,6 +4902,17 @@ pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 pub const DOWNLOAD_MOD: &str = "Download";
 /// In About, where a later version could not be asked for.
 pub const ASK_AGAIN: &str = "Ask again";
+/// Beside each of the player's mods: asks whether to move its folder to the trash.
+pub const REMOVE_MOD: &str = "Remove";
+const REMOVE_MOD_TIP: &str = if cfg!(windows) {
+    "Shows its folder in Explorer, selected, to delete there - to the Recycle Bin."
+} else {
+    "Moves its folder out of the MODS folder to the trash, after a question. It can be put \
+     back from the trash."
+};
+/// The two answers to that question.
+pub const KEEP_MOD: &str = "Keep it";
+pub const MOVE_MOD_TO_TRASH: &str = "Move to the trash";
 /// Beside the news of a later version of the installer: downloads it and puts it in this
 /// one's place.
 pub const UPDATE_INSTALLER: &str = "Update the installer";
