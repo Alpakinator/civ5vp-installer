@@ -23,6 +23,16 @@
 #     number for each one, and AffectsSavedGames set truthfully: what the installer says
 #     about saved games on an update is read from those.
 
+#
+# Every installer also fetches this file from the repository's `catalogue` branch, at start and
+# every half hour, and offers the mods of that copy (ADR-0036): a mod added there reaches every
+# player without a release. Raise `revision` with every change - a fetched list is used only
+# while its revision is not behind the one an installer was built with - and raise `format`
+# only when older installers could misread the file; they then keep the list they have.
+
+format = 1
+revision = 1
+
 [more-wonders]
 name = (overhaul) More Wonders for VP
 by = Infixo, adan_eslavo

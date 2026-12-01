@@ -586,3 +586,83 @@ fn what_is_not_the_players_to_remove_is_refused() {
     assert!(refused.user_message().contains("still in your MODS folder"), "{refused:?}");
     assert_eq!(bench.mods(), ["Mine"]);
 }
+
+// ---------------------------------------------------------------- the list fetched (ADR-0036)
+
+fn offered(bench: &Bench) -> Vec<String> {
+    let folders = bench.game.folders();
+    bench
+        .core
+        .catalogue_mods(&folders, &LaunchList::of(&folders))
+        .into_iter()
+        .map(|entry| entry.listed.key)
+        .collect()
+}
+
+/// The built-in list with `revision` and one more mod.
+fn list_with_one_more(revision: u64) -> String {
+    let built_in = include_str!("../../../assets/mods-catalogue.txt");
+    let at = built_in.find("revision = ").unwrap();
+    let end = at + built_in[at..].find('\n').unwrap();
+    format!(
+        "{}revision = {revision}{}\n[added-later]\nname = Added Later\nby = Someone\n\
+         id = 11111111-2222-3333-4444-555555555555\ndownload = https://example.invalid/added.zip\n",
+        &built_in[..at],
+        &built_in[end..],
+    )
+}
+
+/// A list fetched from the repository is offered from then on - a mod added there reaches
+/// the player without a new installer - and kept for the next start.
+#[test]
+fn a_fetched_list_offers_its_mods() {
+    let bench = Bench::new();
+    let built_in = offered(&bench);
+    assert!(!built_in.contains(&"added-later".to_owned()));
+
+    let taken = bench.core.take_fetched_catalogue(&list_with_one_more(2));
+
+    assert!(
+        matches!(taken, civ5vp_core::CatalogueTaken::Kept { revision: 2, in_use: true, .. }),
+        "{taken:?}"
+    );
+    let now = offered(&bench);
+    assert_eq!(now.len(), built_in.len() + 1);
+    assert!(now.contains(&"added-later".to_owned()));
+    assert_eq!(
+        bench.core.take_fetched_catalogue(&list_with_one_more(2)),
+        civ5vp_core::CatalogueTaken::Unchanged
+    );
+}
+
+/// A list behind the one the installer was built with - fetched before an update of the
+/// installer - is kept but not offered: the newer built-in list is.
+#[test]
+fn a_fetched_list_behind_the_built_in_one_is_not_offered() {
+    let bench = Bench::new();
+    let taken = bench.core.take_fetched_catalogue(&list_with_one_more(0));
+    assert!(
+        matches!(taken, civ5vp_core::CatalogueTaken::Kept { in_use: false, .. }),
+        "{taken:?}"
+    );
+    assert!(!offered(&bench).contains(&"added-later".to_owned()));
+}
+
+/// A list this installer might misread - a later format - or one with no whole mod in it, a
+/// page of something else, is refused, and the list offered stays as it was.
+#[test]
+fn a_list_the_installer_cannot_read_is_refused() {
+    let bench = Bench::new();
+    let before = offered(&bench);
+    for text in [
+        list_with_one_more(5).replace("format = 1", "format = 2"),
+        "<html>404: Not Found</html>".to_owned(),
+    ] {
+        let taken = bench.core.take_fetched_catalogue(&text);
+        assert!(
+            matches!(taken, civ5vp_core::CatalogueTaken::Refused(_)),
+            "{taken:?}"
+        );
+        assert_eq!(offered(&bench), before);
+    }
+}

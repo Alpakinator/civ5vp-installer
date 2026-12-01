@@ -21,6 +21,14 @@ use crate::{modinfo, tree};
 /// The catalogue, as the installer is built with it.
 const CATALOGUE: &str = include_str!("../../../assets/mods-catalogue.txt");
 
+/// The catalogue's format this installer reads. A list that says a later one is not read: an
+/// installer that might misread it keeps the list it has (ADR-0036).
+const FORMAT: u64 = 1;
+
+/// The catalogue as last fetched from the installer's repository (ADR-0036), in the work
+/// directory: used while its revision is not behind the built-in one's.
+const FETCHED_FILE_NAME: &str = "mods-catalogue.txt";
+
 /// Under the work directory's backups, which Clear stored data keeps: without the record a
 /// mod the installer downloaded would be taken for the player's own from then on, and never
 /// updated again; and the version an update replaced is a backup like any other.
@@ -43,7 +51,40 @@ pub struct CatalogueMod {
     pub download: String,
 }
 
-/// The catalogue: every block of `text` that says all it must.
+/// A catalogue's text, read: its format, its revision, and its mods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Catalogue {
+    format: u64,
+    revision: u64,
+    mods: Vec<CatalogueMod>,
+}
+
+/// The catalogue: `format` and `revision` before the first block, then every block that says
+/// all it must. Without them a text is format 1, revision 0.
+fn read(text: &str) -> Catalogue {
+    let (mut format, mut revision) = (1, 0);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            break;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().parse().unwrap_or(u64::MAX);
+        match name.trim() {
+            "format" => format = value,
+            "revision" => revision = value,
+            _ => {}
+        }
+    }
+    Catalogue {
+        format,
+        revision,
+        mods: parse(text),
+    }
+}
+
+/// Every block of `text` that says all it must.
 fn parse(text: &str) -> Vec<CatalogueMod> {
     let mut mods: Vec<CatalogueMod> = Vec::new();
     let mut open: Option<CatalogueMod> = None;
@@ -81,9 +122,71 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
     mods
 }
 
-/// The mods the installer offers to download.
+/// The mods the installer is built to offer.
 pub fn catalogue() -> Vec<CatalogueMod> {
     parse(CATALOGUE)
+}
+
+/// What became of a catalogue fetched from the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogueTaken {
+    /// Kept: its revision and how many mods it lists. `in_use` when it is the one used now -
+    /// not behind the built-in list.
+    Kept { revision: u64, mods: usize, in_use: bool },
+    /// The same as the one kept already.
+    Unchanged,
+    /// Not kept, and why: a format this installer does not read, or no whole mod in it.
+    Refused(String),
+}
+
+impl Core {
+    /// The mods the installer offers: the catalogue last fetched, unless the built-in one is
+    /// of a later revision - an installer newer than the fetch - or the fetched one cannot be
+    /// read. Read from disk each time: it is a few kilobytes, asked for at a click.
+    pub(crate) fn offered_mods(&self) -> Vec<CatalogueMod> {
+        let built_in = read(CATALOGUE);
+        let fetched = std::fs::read_to_string(self.work_dir.join(FETCHED_FILE_NAME))
+            .ok()
+            .map(|text| read(&text))
+            .filter(|fetched| {
+                fetched.format <= FORMAT
+                    && !fetched.mods.is_empty()
+                    && fetched.revision >= built_in.revision
+            });
+        fetched.unwrap_or(built_in).mods
+    }
+
+    /// Keep `text`, a catalogue fetched from the installer's repository, for
+    /// [`Self::offered_mods`]: only one this installer reads whole. Written beside and renamed
+    /// over, so a write cut short never stands in for the list.
+    pub fn take_fetched_catalogue(&self, text: &str) -> CatalogueTaken {
+        let fetched = read(text);
+        if fetched.format > FORMAT {
+            return CatalogueTaken::Refused(format!(
+                "format {} - this installer reads format {FORMAT}",
+                fetched.format
+            ));
+        }
+        if fetched.mods.is_empty() {
+            return CatalogueTaken::Refused("no whole mod in it".to_owned());
+        }
+        let path = self.work_dir.join(FETCHED_FILE_NAME);
+        if std::fs::read_to_string(&path).is_ok_and(|kept| kept == text) {
+            return CatalogueTaken::Unchanged;
+        }
+        let partial = path.with_extension("partial");
+        let written = std::fs::create_dir_all(&self.work_dir)
+            .and_then(|()| std::fs::write(&partial, text))
+            .and_then(|()| std::fs::rename(&partial, &path));
+        if let Err(error) = written {
+            return CatalogueTaken::Refused(format!("could not keep it: {error}"));
+        }
+        CatalogueTaken::Kept {
+            revision: fetched.revision,
+            mods: fetched.mods.len(),
+            in_use: fetched.revision >= read(CATALOGUE).revision,
+        }
+    }
 }
 
 /// A mod of the catalogue as its source provider downloaded it.
@@ -397,7 +500,7 @@ impl Core {
     /// The catalogue, each mod with how it stands in `list` - the MODS folder as last read.
     pub fn catalogue_mods(&self, folders: &GameFolders, list: &LaunchList) -> Vec<CatalogueEntry> {
         let kept = self.catalogue_kept();
-        catalogue()
+        self.offered_mods()
             .into_iter()
             .map(|listed| {
                 let there = list.mods().iter().find(|found| found.id == listed.id);
@@ -433,7 +536,7 @@ impl Core {
     /// of where the mod is kept without downloading it: a few hundred bytes a mod, all asked
     /// at once. By key. Not for a thread that draws.
     pub fn catalogue_updates(&self, folders: &GameFolders) -> Vec<(String, CatalogueUpdate)> {
-        let listed = catalogue();
+        let listed = self.offered_mods();
         let kept: Vec<(CatalogueMod, Option<String>)> = self
             .catalogue_kept()
             .into_iter()
@@ -483,7 +586,7 @@ impl Core {
         folders: &GameFolders,
         progress: &ProgressReporter,
     ) -> Result<CatalogueOutcome, InstallError> {
-        let listed = catalogue()
+        let listed = self.offered_mods()
             .into_iter()
             .find(|listed| listed.key == key)
             .ok_or_else(|| {

@@ -1,5 +1,7 @@
 # A short list of mods the installer downloads into MODS, updates and takes back
 
+**The list itself is fetched from the repository since ADR-0036; what follows still holds for each mod in it.**
+
 The owner asked for a list of stable, well-made mods for Vox Populi that the installer itself
 downloads and puts into the MODS folder - and from there into a Modpack, for whoever builds
 one - with an Update button for each, a warning that an update may break saved games, a check

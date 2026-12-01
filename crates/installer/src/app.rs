@@ -193,10 +193,13 @@ pub enum Screen {
     MoreOptions,
     /// Vox Populi installed with the 64-bit patch, its options unfolded (ADR-0022).
     Patch64Options,
+    /// An older release installed while a newer one is out: the big button still plays what
+    /// is installed, and the update is the smaller button under it.
+    NewRelease,
 }
 
 impl Screen {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -210,6 +213,7 @@ impl Screen {
         Self::ChoosingFlavor,
         Self::MoreOptions,
         Self::Patch64Options,
+        Self::NewRelease,
     ];
 
     /// Used to name the PNG this screen renders to.
@@ -228,6 +232,7 @@ impl Screen {
             Self::ChoosingFlavor => "choosing-what-to-install",
             Self::MoreOptions => "more-options",
             Self::Patch64Options => "installed-64-bit-options",
+            Self::NewRelease => "new-release",
         }
     }
 }
@@ -365,6 +370,9 @@ pub struct InstallerApp {
     source_choice: SourceChoice,
     versions: VersionsState,
     picked_version: PickedVersion,
+    /// The Version and source the page opened with: a release newer than what is installed is
+    /// news only while the player has changed neither - see [`Self::main_button`].
+    opened_with: (PickedVersion, SourceChoice),
     /// Whether the picker also lists the individual changes around the newest Releases.
     /// Off by default - official Releases are the offer; this is the opt-in.
     show_unofficial: bool,
@@ -433,6 +441,10 @@ pub struct InstallerApp {
     /// What the last asking found. `None` until the first answer.
     installer_latest: Option<crate::update::Latest>,
     installer_asking: Background<crate::update::Latest>,
+    /// Where the mods catalogue is fetched from (ADR-0036): the repository, in the real
+    /// binary; nothing elsewhere, so no test reaches the network.
+    catalogue_feed: Option<CatalogueFeed>,
+    catalogue_fetching: Background<Result<String, String>>,
     /// How often it is asked.
     installer_asked_every: Duration,
     /// The version an update put in this program's place: running still is the one before,
@@ -757,6 +769,7 @@ impl InstallerApp {
         let mut app = Self {
             core,
             store,
+            opened_with: (picked_version.clone(), source_choice),
             source_choice,
             versions: VersionsState::NotAsked,
             picked_version,
@@ -799,6 +812,8 @@ impl InstallerApp {
             self_update: None,
             installer_latest: None,
             installer_asking: Background::default(),
+            catalogue_feed: None,
+            catalogue_fetching: Background::default(),
             installer_asked_every: INSTALLER_ASKED_EVERY,
             installer_updated: None,
             locations: locations.clone(),
@@ -873,6 +888,7 @@ impl InstallerApp {
         let mut app = Self {
             core,
             store,
+            opened_with: (PickedVersion::NewestRelease, SourceChoice::GitHub),
             source_choice: SourceChoice::GitHub,
             // A pre-loaded catalog: previews are pictures, they never open a socket.
             versions: VersionsState::Ready(placeholder::fixture_version_catalog()),
@@ -929,6 +945,8 @@ impl InstallerApp {
             self_update: None,
             installer_latest: None,
             installer_asking: Background::default(),
+            catalogue_feed: None,
+            catalogue_fetching: Background::default(),
             installer_asked_every: INSTALLER_ASKED_EVERY,
             installer_updated: None,
             // A preview never detects anything: the paths above are stated, not found.
@@ -1071,6 +1089,11 @@ impl InstallerApp {
                 };
                 app.patch64_installed_stated = installed;
                 app.patch64_options_open = true;
+            }
+            Screen::NewRelease => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::OtherVersion {
+                    installed: "Release-5.1".to_owned(),
+                });
             }
             Screen::Installed => {
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
@@ -1296,6 +1319,7 @@ impl InstallerApp {
         self.poll_mod_parts(ui);
         self.poll_mod_updates(ui);
         self.poll_installer_update(ui);
+        self.poll_catalogue(ui);
         self.poll_versions(ui);
         self.poll_patch64_releases(ui);
         // Every frame, after the choices have been read: a Flavor, a tick or the Modpack
@@ -1502,7 +1526,28 @@ impl InstallerApp {
         // its frames lock and its rays light, whatever it offered before. Nothing can be
         // installed under the running game anyway.
         let stands_in = something_installed && self.game_in_the_way();
-        let play = matches!(state, DeploymentState::Current) || stands_in;
+        // What the world brought, not the player: a new release of Vox Populi while the newest
+        // is the pick, or a new 64-bit patch. The big button stays Play - players press it to
+        // play, and an update can stop a game in progress loading - and the update is the
+        // smaller button under it (owner, 2026-12-02). What the player changed on the page,
+        // the big button does.
+        // A release installed, the newest picked, and neither changed since the page opened:
+        // the newer release came, the player did not ask for it. A player who has just switched
+        // to the newest, or away from their own checkout, gets it from the big button.
+        let news = match state {
+            DeploymentState::OtherVersion { installed }
+                if installed.starts_with("Release-")
+                    && self.picked_version == PickedVersion::NewestRelease
+                    && self.source_choice == SourceChoice::GitHub
+                    && self.opened_with
+                        == (PickedVersion::NewestRelease, SourceChoice::GitHub) =>
+            {
+                Some(format!("Update to {}", self.chosen_label()))
+            }
+            DeploymentState::NewerPatch64 { .. } => Some("Update the 64-bit patch".to_owned()),
+            _ => None,
+        };
+        let play = matches!(state, DeploymentState::Current) || stands_in || news.is_some();
         let label = match state {
             _ if self.busy() => match self.status {
                 Status::Checking => "Checking…".to_owned(),
@@ -1608,7 +1653,30 @@ impl InstallerApp {
                     crate::reveal::folder(pack);
                 }
             }
-            if something_installed && !stands_in && self.resolved.is_ok() && !self.busy() {
+            if let Some(update) = news.as_ref().filter(|_| self.resolved.is_ok() && !self.busy()) {
+                ui.add_space(2.0);
+                let why_not = if self.game_in_the_way() {
+                    Some(GAME_IN_THE_WAY.to_owned())
+                } else if !self.can_install() {
+                    Some("Looking up the newest release and the 64-bit patch…".to_owned())
+                } else {
+                    None
+                };
+                let button = deco::button(
+                    ui,
+                    why_not.is_none(),
+                    egui::Button::new(egui::RichText::new(update.as_str()).small()),
+                )
+                .tip(why_not.unwrap_or_else(|| {
+                    "Installs it in place of what is installed now. A game you are in the middle \
+                     of may not load with a new version: finish it first, or keep playing with \
+                     Play."
+                        .to_owned()
+                }));
+                if button.clicked() {
+                    self.start_install();
+                }
+            } else if something_installed && !stands_in && self.resolved.is_ok() && !self.busy() {
                 ui.add_space(2.0);
                 let quiet = deco::button(
                     ui,
@@ -3535,6 +3603,54 @@ impl InstallerApp {
         self
     }
 
+    /// Attach where the mods catalogue is fetched from (ADR-0036). Only the real binary passes
+    /// the repository.
+    #[must_use]
+    pub fn with_catalogue_feed(mut self, feed: CatalogueFeed) -> Self {
+        self.catalogue_feed = Some(feed);
+        self
+    }
+
+    /// Fetch the mods catalogue at the start and every half hour, off the thread that draws;
+    /// a list the Core keeps and uses is shown at once (ADR-0036). Every outcome goes to the
+    /// log only: a list that could not be fetched leaves the one there is.
+    fn poll_catalogue(&mut self, ui: &egui::Ui) {
+        if let Some(fetched) = self.catalogue_fetching.take() {
+            match fetched {
+                Ok(text) => match self.core.take_fetched_catalogue(&text) {
+                    civ5vp_core::CatalogueTaken::Kept {
+                        revision,
+                        mods,
+                        in_use,
+                    } => {
+                        crate::log_detail(&format!(
+                            "catalogue: kept revision {revision}, {mods} mods{}",
+                            if in_use { "" } else { " - behind this installer's, not used" }
+                        ));
+                        if in_use {
+                            self.refresh_catalogue();
+                            self.mod_updates_asking = Background::default();
+                        }
+                    }
+                    civ5vp_core::CatalogueTaken::Unchanged => {}
+                    civ5vp_core::CatalogueTaken::Refused(why) => {
+                        crate::log_detail(&format!("catalogue: not kept: {why}"));
+                    }
+                },
+                Err(error) => crate::log_detail(&format!("catalogue: not fetched: {error}")),
+            }
+        }
+        let Some(feed) = &self.catalogue_feed else {
+            return;
+        };
+        if self.busy() || !self.catalogue_fetching.due(CATALOGUE_FETCHED_EVERY) {
+            return;
+        }
+        let feed = Arc::clone(feed);
+        self.catalogue_fetching.start(ui.ctx(), move || feed());
+        ui.ctx().request_repaint_after(CATALOGUE_FETCHED_EVERY);
+    }
+
     /// How often the installer's releases are asked for a later version: for a test, which
     /// cannot wait half an hour.
     #[must_use]
@@ -4992,6 +5108,12 @@ const CHECK_MOD_TIP: &str = "Where this mod is kept does not say whether there i
                              one back.";
 /// How often the authors of the downloaded mods are asked for another version.
 const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// How often the mods catalogue is fetched again (ADR-0036).
+const CATALOGUE_FETCHED_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// Where the mods catalogue comes from: the repository's text, or why not.
+pub type CatalogueFeed = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 /// Followed by the version it goes back to.
 pub const REVERT_MOD: &str = "Revert to version";
 const UPDATE_MOD_TIP: &str = "Its author has a newer version. This downloads it and puts it in \

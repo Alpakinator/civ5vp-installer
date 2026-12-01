@@ -114,6 +114,9 @@ fn run_app() -> Result<(), String> {
                     {
                         let app = InstallerApp::launch(core, store, &locations)
                             .with_self_update(releases)
+                            .with_catalogue_feed(std::sync::Arc::new(
+                                civ5vp_installer::update::fetch_catalogue,
+                            ))
                             .with_game_launcher(civ5vp_installer::app::GameLauncher::real());
                         #[cfg(unix)]
                         let app = app.with_trash(trash);

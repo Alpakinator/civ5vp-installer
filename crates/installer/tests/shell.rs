@@ -4054,3 +4054,68 @@ fn a_modpack_in_the_way_is_uninstalled_from_the_notice() {
     }
     assert!(!pack.exists(), "the Modpack is uninstalled");
 }
+
+/// The mods catalogue fetched from the repository (ADR-0036): a mod added there is offered
+/// at once, with no new installer - and a list that cannot be fetched leaves the one there is.
+#[test]
+fn a_mod_added_to_the_fetched_catalogue_is_offered() {
+    let built_in = include_str!("../../../assets/mods-catalogue.txt");
+    let at = built_in.find("revision = ").unwrap();
+    let end = at + built_in[at..].find('\n').unwrap();
+    let fetched = format!(
+        "{}revision = 999{}\n[added-later]\nname = Added Later\nby = Someone\n\
+         id = 11111111-2222-3333-4444-555555555555\ndownload = https://example.invalid/added.zip\n",
+        &built_in[..at],
+        &built_in[end..],
+    );
+    let game = TempGame::new();
+    let mut harness = harness_over(
+        game.launch(&game.locations())
+            .with_catalogue_feed(std::sync::Arc::new(move || Ok(fetched.clone()))),
+    );
+    harness.step();
+    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    let added = format!("{} Added Later", civ5vp_installer::DOWNLOAD_MOD);
+    wait_for_exact_label(&mut harness, &added);
+    let first = civ5vp_core::catalogue().remove(0);
+    harness.get_by_label(&format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, first.name));
+
+    // Unreachable: the built-in list, nothing lost.
+    let game = TempGame::new();
+    let mut harness = harness_over(
+        game.launch(&game.locations())
+            .with_catalogue_feed(std::sync::Arc::new(|| Err("no network".to_owned()))),
+    );
+    harness.step();
+    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    wait_for_exact_label(
+        &mut harness,
+        &format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, first.name),
+    );
+    assert!(harness.query_by_label(&added).is_none());
+}
+
+/// A new release out while an older one is installed: the big button still reads Play and
+/// starts what is installed - players press it to play, and an update can keep a game in
+/// progress from loading - and the update is the smaller button under it (owner, 2026-12-02).
+#[test]
+fn a_new_release_does_not_take_the_play_button() {
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            InstallerApp::preview(Screen::NewRelease),
+        );
+    harness.run();
+    let labels = visible_labels(&mut harness);
+    assert!(labels.iter().any(|label| label == "Play"), "{labels:?}");
+    let update = labels
+        .iter()
+        .find(|label| label.starts_with("Update to "))
+        .unwrap_or_else(|| panic!("no update offered: {labels:?}"));
+    assert_eq!(update, "Update to Release-5.2");
+    assert!(
+        !labels.iter().any(|label| label == "Play what is installed"),
+        "one Play"
+    );
+}

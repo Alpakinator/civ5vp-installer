@@ -244,6 +244,17 @@ impl UpdateError {
     }
 }
 
+/// The mods catalogue as the repository has it now (ADR-0036): on a branch of its own, so a
+/// mod added there reaches every installer without a release, and the code's branches never
+/// change for it.
+pub const CATALOGUE_URL: &str =
+    "https://raw.githubusercontent.com/Alpakinator/civ5vp-installer/catalogue/mods-catalogue.txt";
+
+/// What the repository's catalogue says now, as text - the Core reads and checks it.
+pub fn fetch_catalogue() -> Result<String, String> {
+    get_text(CATALOGUE_URL).map_err(|error| format!("{CATALOGUE_URL}: {error}"))
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()

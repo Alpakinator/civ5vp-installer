@@ -8,6 +8,10 @@ publishes binaries for.
 
 ### Added
 
+- The list of mods to download is fetched from the installer's repository at start and every
+  half hour: a mod added there is offered at once, with no new installer to download. Without
+  a connection the last list fetched is offered, or the one the installer came with
+  (ADR-0036).
 - Two of your mods changing the same value - the same unit's strength, the same building's
   cost - is said after the install, with whose value the game gets in a modpack (ADR-0034).
 - Through the Mods menu, ticked mods sharing a file get the same note as in a modpack, and an
@@ -101,6 +105,9 @@ publishes binaries for.
 
 ### Changed
 
+- A new release of Vox Populi or of the 64-bit patch no longer takes the big button: it
+  still reads **Play** and starts what is installed, and **Update to …** is the smaller button
+  under it. The big button installs only what you changed on the page.
 - Same-named database files (`.sql`, `.xml` of game data) are no longer noted as a clash:
   each mod's runs (ADR-0034).
 - The program is called **Vox Populi Launcher** now (it was Civ 5 VP Installer). An app-menu
