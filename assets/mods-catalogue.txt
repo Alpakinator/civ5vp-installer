@@ -46,3 +46,21 @@ name = Misc Tweaks for VP
 by = azum4roll
 id = 8562c016-f5bb-79a3-b37e-a73cba215fe9
 download = https://github.com/azum4roll/Misc-Tweaks-for-VP
+
+[ingame-editor-plus]
+name = InGame Editor+
+by = DonQuiche, N.Core, Alpakinator
+id = 170c8ed1-b516-4fe2-b571-befeac39d220
+download = https://github.com/Alpakinator/InGame-Editor-Plus
+
+[promotion-tree]
+name = UI - Promotion Tree for VP
+by = William Howard, Amir Kamal, UndeadDevel, Alpakinator
+id = 1f0a153b-26ae-4496-a2c0-a106d9b43c95
+download = https://github.com/Alpakinator/UI-Promotion_Tree_for_VP
+
+[nuclear-gandhi]
+name = Nuclear Gandhi icons
+by = Alpakinator
+id = 2c0b8e3b-64c4-4964-ac18-d7e479ed2eab
+download = https://github.com/Alpakinator/Nuclear-Gandhi-icons

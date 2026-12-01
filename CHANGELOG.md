@@ -8,6 +8,8 @@ publishes binaries for.
 
 ### Added
 
+- Three more mods to download: InGame Editor+, UI - Promotion Tree for VP and Nuclear Gandhi
+  icons, from their repositories on GitHub.
 - **Update the installer**, beside the news of a newer version: one click downloads the new
   version from its release, checks it against what the release recorded, and puts it in the
   place of the one that is running; **Restart the installer** then starts it. Never by itself,
