@@ -38,11 +38,12 @@ msi = "0.10"
 flate2 = "1"
 lzxd = "0.2"
 
-# The portable LLVM release is a .tar.xz. `tar` reads the archive, `lzma-rs` does the xz
-# decode - both pure Rust. `xattr` is off: extended attributes are not wanted here and the
-# feature only widens the platform surface.
+# The portable LLVM release is a .tar.xz. `tar` reads the archive, `lzma-rust2` does the xz
+# decode, a block a thread - both pure Rust, and the second in the tree already for the mods'
+# .7z archives. `xattr` is off: extended attributes are not wanted here and the feature only
+# widens the platform surface.
 tar = { version = "0.4", default-features = false }
-lzma-rs = "0.3"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "optimization"] }
 
 # Neither ISO9660 nor UDF is a dependency. Both are volume descriptors at a fixed sector plus
 # fixed-layout directory records, we need four known paths out of them, and every candidate
@@ -50,6 +51,8 @@ lzma-rs = "0.3"
 # and `src/udf.rs` - the SDK image is UDF, whatever `docs/pinned-artifacts.md` says.
 
 [dev-dependencies]
+# The tests' own archives are packed by another hand than the one that unpacks them.
+lzma-rs = "0.3"
 # Temporary Toolchain Cache roots and staging directories for the tests.
 tempfile = "3.27"
 

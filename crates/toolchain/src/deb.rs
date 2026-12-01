@@ -142,8 +142,7 @@ fn decompress(name: &str, data: &[u8], package: &Path) -> Result<Vec<u8>, Toolch
     }
 
     let mut out = Vec::new();
-    let mut input = std::io::BufReader::new(data);
-    lzma_rs::xz_decompress(&mut input, &mut out).map_err(|error| {
+    std::io::Read::read_to_end(&mut lzma_rust2::XzReader::new(data, true), &mut out).map_err(|error| {
         ToolchainError::new(
             "A file the installer downloaded could not be unpacked. Clear the installer's \
              data folder and try again.",

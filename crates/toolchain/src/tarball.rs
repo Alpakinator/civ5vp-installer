@@ -1,14 +1,16 @@
 //! Unpacking the portable LLVM `.tar.xz`, in process and without a temporary copy of the
 //! 4.5 GB the archive expands to.
 //!
-//! xz decompression is push-shaped (`lzma-rs` writes into a sink) while `tar` is pull-shaped
-//! (it reads). A `std::io::pipe` and one worker thread join them, so the archive streams
-//! straight from the download into the extraction filter and only the members that are kept
-//! ever touch the disk.
+//! The archive is xz in several hundred blocks, each decoded on its own: `lzma-rust2` reads
+//! them on as many threads as the machine has, up to [`MOST_DECODERS`], and `tar` pulls the
+//! entries out of what they produce, so only the members that are kept ever touch the disk.
+//! One thread and another decoder took 130 s over the 1.5 GB of LLVM 19.1.7, the second
+//! longest step of a first compile after the link; eight threads take 12 (measured
+//! 2026-12-01), for 0.7 GB of memory while they run.
 
 use std::fs;
-use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use civ5vp_core::{ProgressReporter, Stage};
 
@@ -97,46 +99,55 @@ pub fn extract_llvm_keeping(
 
     let file = fs::File::open(archive)
         .map_err(|error| io_error("open the compiler archive", archive, &error))?;
-    let (pipe_reader, mut pipe_writer) =
-        std::io::pipe().map_err(|error| stream_error("open a decompression pipe", &error))?;
-
-    // The decompressor runs on its own thread and pushes into the pipe; this thread pulls the
-    // tar entries out of the other end.
-    let decoder = std::thread::spawn(move || {
-        let mut input = BufReader::new(file);
-        let result = lzma_rs::xz_decompress(&mut input, &mut pipe_writer);
-        // Dropping the writer is what tells the reader the archive ended; do it before the
-        // thread's result is collected so a decode failure cannot deadlock the reader.
-        let _ = pipe_writer.flush();
-        drop(pipe_writer);
-        result
-    });
-
-    // A failure reading the entries returns before the decoder is joined: dropping the pipe's
-    // read end stops the decoder too, and the tar error is the one that says what went wrong.
-    let kept = unpack_entries(pipe_reader, archive_root, destination, keep, progress)?;
-
-    match decoder.join() {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            return Err(ToolchainError::new(
-                "The compiler download came out damaged. Clear the installer's data folder \
-                 and try again.",
-                format!("xz decompression of {} failed: {error}", archive.display()),
-            ));
-        }
-        Err(_) => {
-            return Err(ToolchainError::new(
-                "The installer could not unpack the compiler.",
-                "the decompression thread stopped unexpectedly".to_string(),
-            ));
-        }
+    let damaged = |error: &dyn std::fmt::Display| {
+        ToolchainError::new(
+            "The compiler download came out damaged. Clear the installer's data folder and \
+             try again.",
+            format!("xz decompression of {} failed: {error}", archive.display()),
+        )
+    };
+    let decoders = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(MOST_DECODERS) as u32;
+    let decoder =
+        lzma_rust2::XzReaderMt::new(file, true, decoders).map_err(|error| damaged(&error))?;
+    // What the decoder refuses reaches `tar` as a failed read, and `tar` would say only that
+    // it could not read on: the decoder's own word is kept, and is the one that is said.
+    let refused = Arc::new(Mutex::new(None));
+    let reader = Decoded {
+        inner: decoder,
+        refused: Arc::clone(&refused),
+    };
+    let unpacked = unpack_entries(reader, archive_root, destination, keep, progress);
+    if let Some(error) = refused.lock().ok().and_then(|mut refused| refused.take()) {
+        return Err(damaged(&error));
     }
+    let kept = unpacked?;
 
     if kept == 0 {
         return Err(nothing_under_root(archive, archive_root));
     }
     Ok(kept)
+}
+
+/// As many threads as decode the archive at once, at most: each holds a block of it, and
+/// past eight the disk and `tar` are what is waited for.
+const MOST_DECODERS: usize = 8;
+
+/// What the xz decoder produces, with the first thing it refused kept for the caller.
+struct Decoded<R> {
+    inner: R,
+    refused: Arc<Mutex<Option<String>>>,
+}
+
+impl<R: std::io::Read> std::io::Read for Decoded<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buffer).inspect_err(|error| {
+            if let Ok(mut refused) = self.refused.lock() {
+                refused.get_or_insert_with(|| error.to_string());
+            }
+        })
+    }
 }
 
 fn nothing_under_root(archive: &Path, archive_root: &str) -> ToolchainError {
@@ -172,7 +183,7 @@ fn unpack_entries(
         if seen.is_multiple_of(2_000) {
             progress.report(
                 Stage::Build,
-                format!("Unpacking the compiler - {kept} files kept."),
+                format!("Unpacking the compiler - {seen} files looked through, {kept} kept."),
             );
         }
 
