@@ -160,7 +160,8 @@ the same code; nothing in the game gains until the code itself is moved on.
   own repository, which is not public, and the patch exports its folder `64bit/` into the fork
   under `export/x64-<the commit's first seven digits>`. 0.1b5h3's own tag is the fork commit and
   nothing more, so its tools are only there (`export/x64-76216dd`, pushed a day after the
-  release, once asked for). A place counts when it holds every file and its lock vouches for
+  release, once asked for). 0.1b6, the first release cut from that main branch, holds them at
+  its own tag again. A place counts when it holds every file and its lock vouches for
   the source; with none, the refusal is the last place's, naming its tag.
 - A DLL that cannot be compiled does not cost the player the install (owner, 2026-11-30): the
   source or build tools not published (0.1b5h3's were not, at its release), the tools not

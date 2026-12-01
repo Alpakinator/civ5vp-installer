@@ -195,3 +195,32 @@ fn release_0_1b5h3s_source_is_fetched_through_its_export_tag_and_matches_its_loc
             .is_file()
     );
 }
+
+/// `built.fork_commit` and `built.tools_commit` in 0.1b6's `manifest.json`: the first release
+/// cut from the main branch of the patch's repository, its own tag holding the folder
+/// `64bit/` again (2026-12-01).
+const B6_FORK_COMMIT: &str = "126d6de1a5a19f3cd556a7045314a57be31c8ffa";
+const B6_TOOLS_COMMIT: &str = "ce806d321975f0bace340cab5a250257204abcce";
+
+#[test]
+#[ignore = "downloads the 64-bit patch's source from GitHub"]
+fn release_0_1b6s_source_is_fetched_at_its_own_tag_and_matches_its_lock() {
+    let progress = ProgressReporter::silent();
+    let release = Patch64Cache::new(scratch("catalog-b6"))
+        .releases(&progress)
+        .unwrap()
+        .find("Release-5.5", "0.1b6")
+        .expect("0.1b6 for Vox Populi 5.5 is listed")
+        .clone();
+    let store = scratch("b6-empty-cache");
+    let started = Instant::now();
+    let folder = sources(&store)
+        .materialize_patch64_source(&release, B6_FORK_COMMIT, Some(B6_TOOLS_COMMIT), &progress)
+        .unwrap();
+    println!("the source of {}: {:.1?}, at {}", release.label, started.elapsed(), folder.display());
+
+    let lock = fs::read_to_string(folder.join("64bit/deps/dll.lock")).unwrap();
+    assert!(lock.contains(&format!("commit      = {B6_FORK_COMMIT}")));
+    let marker = fs::read_to_string(folder.with_extension("complete")).unwrap();
+    assert!(marker.contains(" 0.1b6 "), "read at its own tag: {marker}");
+}
