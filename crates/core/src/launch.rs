@@ -387,25 +387,46 @@ fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
 /// Each real folder is read once, so a link back up the tree ends there.
 fn read_mods(folder: &Path) -> Vec<LaunchMod> {
     let mut found: Vec<LaunchMod> = Vec::new();
-    let mut stack = vec![folder.to_path_buf()];
+    // Each folder to read, with where it really is. A folder's kind comes with its listing,
+    // and its real place follows from its parent's: only a link is asked about by itself. The
+    // page reads this tree every few seconds, and a MODS folder holds thousands of files - a
+    // question each, as it once was, is what made the page stutter on Windows (2026-12-01).
+    let mut stack = vec![(folder.to_path_buf(), std::fs::canonicalize(folder).ok())];
     let mut read: BTreeSet<PathBuf> = BTreeSet::new();
-    while let Some(dir) = stack.pop() {
-        if let Ok(real) = std::fs::canonicalize(&dir)
-            && !read.insert(real)
+    while let Some((dir, real)) = stack.pop() {
+        if let Some(real) = &real
+            && !read.insert(real.clone())
         {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-        paths.sort_unstable();
-        for path in paths {
-            let Ok(kind) = std::fs::metadata(&path).map(|meta| meta.file_type()) else {
-                continue;
+        let mut listed: Vec<(PathBuf, std::fs::FileType)> = entries
+            .flatten()
+            .filter_map(|entry| Some((entry.path(), entry.file_type().ok()?)))
+            .collect();
+        listed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        for (path, kind) in listed {
+            let (is_dir, real_child) = if kind.is_symlink() {
+                // Followed: what it leads to, and where that is.
+                let Ok(leads_to) = std::fs::metadata(&path) else {
+                    continue;
+                };
+                let is_dir = leads_to.is_dir();
+                (
+                    is_dir,
+                    is_dir.then(|| std::fs::canonicalize(&path).ok()).flatten(),
+                )
+            } else {
+                let real_child = match (&real, path.file_name()) {
+                    (Some(real), Some(name)) if kind.is_dir() => Some(real.join(name)),
+                    _ => None,
+                };
+                (kind.is_dir(), real_child)
             };
-            if kind.is_dir() {
-                stack.push(path);
+            if is_dir {
+                stack.push((path, real_child));
                 continue;
             }
             let is_modinfo = path

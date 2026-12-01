@@ -2,6 +2,7 @@
 //! before the one button that sets it up and the one that takes it out. What it changes and
 //! whether it may is the Core's; this draws it.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use civ5vp_core::{ProtonSetup, ProtonSetupError, ShimState};
@@ -19,7 +20,10 @@ pub const CLOSE_STEAM: &str = "Close Steam";
 #[derive(Default)]
 pub(super) struct ProtonState {
     pub setup: Option<Result<ProtonSetup, ProtonSetupError>>,
+    /// When it was last read; `None` has the next reading made in place, at once.
     pub checked: Option<Instant>,
+    /// The timer's reading, off the thread that draws: the setup, and whether Steam runs.
+    pub reading: super::Background<(Option<Result<ProtonSetup, ProtonSetupError>>, bool)>,
     pub steam_running: bool,
     /// What the last button said, and whether it went wrong.
     pub note: Option<(String, bool)>,
@@ -30,7 +34,7 @@ pub(super) struct ProtonState {
 impl InstallerApp {
     /// The fold, on Linux with the game under Proton only. Returns whether it was drawn.
     pub(super) fn proton_section(&mut self, ui: &mut egui::Ui) -> bool {
-        self.refresh_proton();
+        self.refresh_proton(ui.ctx());
         let Some(Ok(setup)) = self.proton.setup.clone() else {
             return false;
         };
@@ -48,20 +52,41 @@ impl InstallerApp {
         true
     }
 
-    fn refresh_proton(&mut self) {
-        if self
-            .proton
-            .checked
-            .is_some_and(|checked| checked.elapsed() < GAME_POLL)
-        {
-            return;
+    /// The first reading, and one asked for by a click, is made here; the timer's are made
+    /// on a thread of their own - listing the machine's processes for Steam takes tens of
+    /// milliseconds - and taken in when done.
+    fn refresh_proton(&mut self, ctx: &egui::Context) {
+        if let Some((setup, steam_running)) = self.proton.reading.take() {
+            // A click meanwhile asked for a reading in place: that one is the newer.
+            if self.proton.checked.is_some() {
+                self.proton.setup = setup;
+                self.proton.steam_running = steam_running;
+                self.proton.checked = Some(Instant::now());
+            }
         }
-        self.proton.checked = Some(Instant::now());
-        self.proton.setup = match &self.resolved {
-            Ok(folders) => Some(civ5vp_core::proton_setup(folders, &self.locations)),
-            Err(_) => None,
-        };
-        self.proton.steam_running = (self.launcher.steam_running)();
+        match self.proton.checked {
+            None => {
+                self.proton.reading.forget();
+                self.proton.checked = Some(Instant::now());
+                self.proton.setup = match &self.resolved {
+                    Ok(folders) => Some(civ5vp_core::proton_setup(folders, &self.locations)),
+                    Err(_) => None,
+                };
+                self.proton.steam_running = (self.launcher.steam_running)();
+            }
+            Some(checked) if checked.elapsed() >= GAME_POLL && self.proton.reading.due(GAME_POLL) => {
+                let folders = self.resolved.as_ref().ok().cloned();
+                let locations = self.locations.clone();
+                let steam_running = Arc::clone(&self.launcher.steam_running);
+                self.proton.reading.start(ctx, move || {
+                    (
+                        folders.map(|folders| civ5vp_core::proton_setup(&folders, &locations)),
+                        steam_running(),
+                    )
+                });
+            }
+            Some(_) => {}
+        }
     }
 
     fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {

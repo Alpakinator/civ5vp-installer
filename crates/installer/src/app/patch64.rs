@@ -279,13 +279,14 @@ impl InstallerApp {
                     }
                 }
                 self.patch64_status = None;
+        self.patch64_installed = None;
             }
             if matches!(status, Patch64Status::Failed { .. })
                 && let Ok(folders) = &self.resolved
                 && let Some(documents) = folders.mods.parent()
             {
                 let reports = documents.join("VP64").join("reports");
-                if reports.is_dir()
+                if super::dir_there(ui.ctx(), &reports)
                     && deco::button(
                         ui,
                         true,
@@ -314,6 +315,7 @@ impl InstallerApp {
             crate::log_detail(&format!("64-bit patch: {note}"));
         }
         self.patch64_status = None;
+        self.patch64_installed = None;
     }
 
     /// Under More options: which release of the patch, the newest by default.
@@ -386,14 +388,31 @@ impl InstallerApp {
         changed
     }
 
+    /// The release of the patch that is in the game, re-read every few seconds: the options'
+    /// section asks at every frame, and the answer is on the disk.
+    fn installed_patch64(&mut self) -> Option<Patch64Release> {
+        if let Some((found, when)) = &self.patch64_installed
+            && when.elapsed() < GAME_POLL
+        {
+            return found.clone();
+        }
+        let found = match (&self.resolved, self.patch64_catalog()) {
+            (Ok(folders), Some(catalog)) => self.core.installed_patch64_release(folders, catalog),
+            // Not known yet: asked again at the next frame, which costs nothing.
+            _ => return None,
+        };
+        self.patch64_installed = Some((found.clone(), Instant::now()));
+        found
+    }
+
     /// The installed patch's options, folded, under More options: a checkbox or a list for
     /// each, indented under the one it needs, greyed while that one is off.
     /// Whether it drew anything.
     pub(super) fn patch64_options_section(&mut self, ui: &mut egui::Ui) -> bool {
-        let installed = match (&self.resolved, self.patch64_catalog()) {
-            _ if self.patch64_installed_stated.is_some() => self.patch64_installed_stated.clone(),
-            (Ok(folders), Some(catalog)) => self.core.installed_patch64_release(folders, catalog),
-            _ => None,
+        let installed = if self.patch64_installed_stated.is_some() {
+            self.patch64_installed_stated.clone()
+        } else {
+            self.installed_patch64()
         };
         // The release 64-bit installs, when it is chosen and there is one - so its options can
         // be set before the install, which keeps whatever VP64Options.ini already sets - and

@@ -19,6 +19,18 @@ publishes binaries for.
   byte for byte, or the same data in another layout - and names the tables that differ. Off
   until the game has started twice since the last install.
 
+### Fixed
+
+- The page stuttered as it scrolled, worst on Windows. Every two or three seconds it listed
+  the machine's processes (is the game running, is Steam) and walked the whole MODS folder and
+  the modpack, a question to the disk for every file, on the thread that draws: 20 to 100 ms
+  at a time on a fast Linux machine, several times that on Windows. All of that is now read
+  on threads of their own, the walk asks once a folder and not once a file, and what the
+  page asked the disk at every frame it asks four times a second. Measured over a real game
+  for ten seconds: the slowest frame went from 98 ms to under 5, and an ordinary one from 1.9
+  ms to 0.9.
+- The geometry of the card's rays was worked out at every frame while no rays were shown.
+
 ### Changed
 
 - The steps of a run are part of the card now, under the bar, and folded until asked for:

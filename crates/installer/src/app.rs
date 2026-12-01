@@ -74,6 +74,68 @@ const PAGE_WIDTH: f32 = 860.0;
 /// whatever else the page holds. They scroll within themselves beyond that.
 const MIN_ACTIVITY_LINES: f32 = 8.0;
 
+/// Something re-read on a timer, off the thread that draws (2026-12-01): the list of the
+/// machine's processes, the MODS folder. Read where the page is drawn, each stopped every
+/// frame for as long as it took - tens of milliseconds every two or three seconds here, far
+/// more on Windows, where a question to the disk costs more - and that was the page
+/// stuttering as it scrolled. The first reading of each is still made in place, so the page
+/// is whole on its first frame.
+pub(crate) struct Background<T> {
+    pending: Option<Receiver<T>>,
+    started: Option<Instant>,
+}
+
+impl<T> Default for Background<T> {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            started: None,
+        }
+    }
+}
+
+impl<T: Send + 'static> Background<T> {
+    /// Nothing is being worked out, and the last was started `every` ago or more.
+    pub(crate) fn due(&self, every: Duration) -> bool {
+        self.pending.is_none()
+            && self
+                .started
+                .is_none_or(|started| started.elapsed() >= every)
+    }
+
+    /// Work it out on a thread of its own; the page is drawn again when it is done.
+    pub(crate) fn start(&mut self, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) {
+        let (sender, receiver) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+            ctx.request_repaint();
+        });
+        self.pending = Some(receiver);
+        self.started = Some(Instant::now());
+    }
+
+    /// What was worked out, once, when it is done.
+    pub(crate) fn take(&mut self) -> Option<T> {
+        match self.pending.as_ref()?.try_recv() {
+            Ok(found) => {
+                self.pending = None;
+                Some(found)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.pending = None;
+                None
+            }
+        }
+    }
+
+    /// Something newer was read in place meanwhile: what is being worked out is not wanted.
+    pub(crate) fn forget(&mut self) {
+        self.pending = None;
+    }
+}
+
 /// Presentation state, not domain state - deliberately not public.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Status {
@@ -391,6 +453,14 @@ pub struct InstallerApp {
     /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
     game_checked: Option<Instant>,
+    /// The timers' work, off the thread that draws: whether the game runs, the Launch list,
+    /// the extra mods and other packs, and the note of the game's cache.
+    game_probe: Background<bool>,
+    launch_listing: Background<civ5vp_core::LaunchList>,
+    extra_mods_listing: Background<(Vec<String>, civ5vp_core::ExtraModScan)>,
+    cache_noting: Background<civ5vp_core::CacheStarts>,
+    /// Where the page is drawn, from its first frame on: what a thread wakes when it is done.
+    drawn_on: Option<egui::Context>,
     /// How many starts of the game its cache can be compared over, and when that was last
     /// looked at: at start, when the game closes, and while the developers' section is open.
     cache_starts: Option<(Instant, civ5vp_core::CacheStarts)>,
@@ -419,6 +489,9 @@ pub struct InstallerApp {
     proton: proton::ProtonState,
     /// How the installed patch stands, and when that was read.
     patch64_status: Option<(civ5vp_core::Patch64Status, Instant)>,
+    /// The release of the patch that is in the game, as last read with the status above: the
+    /// options' section asks at every frame.
+    patch64_installed: Option<(Option<civ5vp_core::Patch64Release>, Instant)>,
     /// A preview's installed patch release, as its paths are illustrative.
     patch64_installed_stated: Option<civ5vp_core::Patch64Release>,
     /// The Core's word on what is installed, the configuration it was asked for, and when.
@@ -684,6 +757,11 @@ impl InstallerApp {
             game_running: false,
             launch_started: None,
             game_checked: None,
+            game_probe: Background::default(),
+            launch_listing: Background::default(),
+            extra_mods_listing: Background::default(),
+            cache_noting: Background::default(),
+            drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
             game_changes_due: true,
@@ -698,6 +776,7 @@ impl InstallerApp {
             patch64_options_open: false,
             proton: proton::ProtonState::default(),
             patch64_status: None,
+            patch64_installed: None,
             patch64_installed_stated: None,
             deployment: None,
             deployment_stated: None,
@@ -802,6 +881,11 @@ impl InstallerApp {
             game_running: false,
             launch_started: None,
             game_checked: Some(Instant::now()),
+            game_probe: Background::default(),
+            launch_listing: Background::default(),
+            extra_mods_listing: Background::default(),
+            cache_noting: Background::default(),
+            drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
             game_changes_due: false,
@@ -820,6 +904,7 @@ impl InstallerApp {
                 civ5vp_core::Patch64Status::NotInstalled,
                 Instant::now() + Duration::from_secs(3600),
             )),
+            patch64_installed: None,
             patch64_installed_stated: None,
             deployment: None,
             deployment_stated: Some(civ5vp_core::DeploymentState::NotInstalled),
@@ -994,6 +1079,9 @@ impl InstallerApp {
             // screenshot renderer, the kittest harness - runs plenty of before anyone looks.
             theme::apply(ui.ctx());
             self.skinned = true;
+        }
+        if self.drawn_on.is_none() {
+            self.drawn_on = Some(ui.ctx().clone());
         }
         self.poll();
         self.keep_art(ui.ctx());
@@ -1380,9 +1468,10 @@ impl InstallerApp {
             && !play
             && !self.busy()
             && self.resolved.as_ref().is_ok_and(|folders| {
-                civ5vp_core::ClaimedFolder::Modpack
-                    .path_in(folders)
-                    .is_dir()
+                dir_there(
+                    ui.ctx(),
+                    &civ5vp_core::ClaimedFolder::Modpack.path_in(folders),
+                )
             });
         let clicked = ui
             .vertical_centered(|ui| {
@@ -1416,7 +1505,7 @@ impl InstallerApp {
             .as_ref()
             .ok()
             .map(|folders| civ5vp_core::ClaimedFolder::Modpack.path_in(folders))
-            .filter(|pack| modpack && pack.is_dir() && !self.busy());
+            .filter(|pack| modpack && dir_there(ui.ctx(), pack) && !self.busy());
         ui.vertical_centered(|ui| {
             if let Some(pack) = &pack {
                 ui.add_space(2.0);
@@ -1676,7 +1765,7 @@ impl InstallerApp {
             .as_ref()
             .ok()
             .map(|folders| folders.mods.clone())
-            .filter(|folder| folder.is_dir());
+            .filter(|folder| dir_there(ui.ctx(), folder));
         // Wrapped: on a narrow window the link goes under the heading.
         ui.horizontal_wrapped(|ui| {
             let _ = ui
@@ -1753,7 +1842,8 @@ impl InstallerApp {
                     deco::checkbox(ui, &mut ticked, &listed.name)
                 })
                 .inner
-                .tip(mod_tip::job(listed, ui.style()));
+                // Made only under the pointer: a mod's whole description, marked up.
+                .tip_with(|| mod_tip::job(listed, ui.style()));
             if response.changed() {
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.
@@ -2184,12 +2274,17 @@ impl InstallerApp {
 
     /// Note what the game's last start left in its cache, if that is not noted yet. Never
     /// while the game runs: it is writing the files.
+    /// On a thread of its own: reading both databases takes a moment. What it found is taken
+    /// in by the next poll.
     fn note_game_cache(&mut self) {
-        if self.game_running {
+        if self.game_running || !self.cache_noting.due(Duration::ZERO) {
             return;
         }
-        if let Ok(folders) = &self.resolved {
-            self.cache_starts = Some((Instant::now(), self.core.note_game_cache(folders)));
+        if let (Ok(folders), Some(ctx)) = (&self.resolved, &self.drawn_on) {
+            let core = Arc::clone(&self.core);
+            let folders = folders.clone();
+            self.cache_noting
+                .start(ctx, move || core.note_game_cache(&folders));
         }
     }
 
@@ -2205,6 +2300,7 @@ impl InstallerApp {
             && self
                 .cache_starts
                 .is_none_or(|(looked, _)| looked.elapsed() >= GAME_POLL)
+            && self.cache_noting.due(GAME_POLL)
         {
             self.note_game_cache();
         }
@@ -2224,7 +2320,7 @@ impl InstallerApp {
                     "The game has not been started since the last install, which empties \
                      the cache. Start it twice: the second start is compared with the first.",
                 ),
-                None => Some("The game's folders are not found yet."),
+                None => Some("Looking at the game's cache."),
             }
         };
         let clicked = deco::button(ui, why_not.is_none(), egui::Button::new(COMPARE_GAME_CACHE))
@@ -2378,48 +2474,47 @@ impl InstallerApp {
     }
 
     /// Re-read the Launch list on the extra mods' timer, and look for a running game on its
-    /// own, shorter one.
+    /// own, shorter one. The first of each is read here; after that both are read on threads
+    /// of their own ([`Background`]) and taken in when they are done.
     fn poll_launch(&mut self, ui: &mut egui::Ui) {
-        if self
-            .launch_listed
-            .is_none_or(|listed| listed.elapsed() >= EXTRA_MODS_POLL)
+        if let Some(list) = self.launch_listing.take()
+            && !self.launch_stated
         {
-            self.refresh_launch_list();
+            self.launch_list = list;
+            self.launch_listed = Some(Instant::now());
         }
-        if self
-            .game_checked
-            .is_none_or(|checked| checked.elapsed() >= GAME_POLL)
-        {
-            let was_running = self.game_running;
-            let first_look = self.game_checked.is_none();
-            self.game_running = (self.launcher.is_running)();
-            self.game_checked = Some(Instant::now());
-            if first_look && !self.game_running {
-                // A game first started from Steam, the installer closed, has its config.ini
-                // now and not the 64-bit patch's settings in it: put in at this start, not
-                // only at the next Play from here.
-                self.settle_patch64_switch();
-                // And what its last start left in its cache, if that was while the installer
-                // was closed.
-                self.note_game_cache();
+        match self.launch_listed {
+            None => self.refresh_launch_list(),
+            Some(listed)
+                if listed.elapsed() >= EXTRA_MODS_POLL
+                    && !self.launch_stated
+                    && self.launch_listing.due(EXTRA_MODS_POLL) =>
+            {
+                if let Ok(folders) = &self.resolved {
+                    let folders = folders.clone();
+                    self.launch_listing
+                        .start(ui.ctx(), move || civ5vp_core::LaunchList::of(&folders));
+                }
             }
-            if self.game_running {
-                // It is up: from here on the process list says whether it runs.
-                self.launch_started = None;
+            Some(_) => {}
+        }
+
+        if let Some(running) = self.game_probe.take() {
+            self.game_seen(running, false);
+        }
+        match self.game_checked {
+            None => {
+                let running = (self.launcher.is_running)();
+                self.game_seen(running, true);
             }
-            // Closed: what the player ticked there is in its database now.
-            if was_running && !self.game_running {
-                // "Starting the game" was said of that run.
-                self.launch_note = None;
-                self.game_changes_due = true;
-                self.refresh_launch_list();
-                // The game may have made its first config.ini, or the patch switched itself
-                // off: the switch is settled again, and the line under the card re-read.
-                self.settle_patch64_switch();
-                // What this start left in its cache is noted, for holding the next against.
-                self.cache_comparison = None;
-                self.note_game_cache();
+            Some(checked) if checked.elapsed() >= GAME_POLL && self.game_probe.due(GAME_POLL) => {
+                let is_running = Arc::clone(&self.launcher.is_running);
+                self.game_probe.start(ui.ctx(), move || is_running());
             }
+            Some(_) => {}
+        }
+        if let Some(starts) = self.cache_noting.take() {
+            self.cache_starts = Some((Instant::now(), starts));
         }
         if self.game_changes_due && self.game_checked.is_some() && !self.game_running {
             self.game_changes_due = false;
@@ -2427,6 +2522,39 @@ impl InstallerApp {
         }
         if ui.ctx().input(|input| input.focused) {
             ui.ctx().request_repaint_after(GAME_POLL);
+        }
+    }
+
+    /// The game was looked for: `running` is what was found.
+    fn game_seen(&mut self, running: bool, first_look: bool) {
+        let was_running = self.game_running;
+        self.game_running = running;
+        self.game_checked = Some(Instant::now());
+        if first_look && !self.game_running {
+            // A game first started from Steam, the installer closed, has its config.ini
+            // now and not the 64-bit patch's settings in it: put in at this start, not
+            // only at the next Play from here.
+            self.settle_patch64_switch();
+            // And what its last start left in its cache, if that was while the installer
+            // was closed.
+            self.note_game_cache();
+        }
+        if self.game_running {
+            // It is up: from here on the process list says whether it runs.
+            self.launch_started = None;
+        }
+        // Closed: what the player ticked there is in its database now.
+        if was_running && !self.game_running {
+            // "Starting the game" was said of that run.
+            self.launch_note = None;
+            self.game_changes_due = true;
+            self.refresh_launch_list();
+            // The game may have made its first config.ini, or the patch switched itself
+            // off: the switch is settled again, and the line under the card re-read.
+            self.settle_patch64_switch();
+            // What this start left in its cache is noted, for holding the next against.
+            self.cache_comparison = None;
+            self.note_game_cache();
         }
     }
 
@@ -2460,6 +2588,7 @@ impl InstallerApp {
 
     fn refresh_launch_list(&mut self) {
         self.launch_listed = Some(Instant::now());
+        self.launch_listing.forget();
         if self.launch_stated {
             return;
         }
@@ -2490,6 +2619,7 @@ impl InstallerApp {
     /// Look for the game now, not as of the last poll: before something that must not run
     /// under it.
     fn look_for_the_game(&mut self) {
+        self.game_probe.forget();
         self.game_running = (self.launcher.is_running)();
         self.game_checked = Some(Instant::now());
     }
@@ -2501,8 +2631,7 @@ impl InstallerApp {
         };
         // Looked at again now, not two seconds ago: ticks written under a running game are
         // lost when it writes its database back.
-        self.game_running = (self.launcher.is_running)();
-        self.game_checked = Some(Instant::now());
+        self.look_for_the_game();
         if self.game_running || self.game_starting() {
             return;
         }
@@ -2591,12 +2720,37 @@ impl InstallerApp {
     /// is in a file manager when they change this, and egui repaints on regaining focus, which
     /// re-lists before the eye reaches the list.
     fn poll_extra_mods(&mut self, ui: &mut egui::Ui) {
-        let due = self
-            .extra_mods_listed
-            .is_none_or(|listed| listed.elapsed() >= EXTRA_MODS_POLL);
-        if due {
-            self.refresh_extra_mods();
+        if let Some((packs, scan)) = self.extra_mods_listing.take() {
+            self.other_packs = packs;
+            if !self.extra_mods_stated {
+                self.extra_mods_scan = scan;
+            }
+            self.settle_extra_mods();
             self.extra_mods_listed = Some(Instant::now());
+        }
+        match self.extra_mods_listed {
+            // The first is read here, so the list is there on the first frame.
+            None => {
+                self.refresh_extra_mods();
+                self.extra_mods_listed = Some(Instant::now());
+            }
+            Some(listed)
+                if listed.elapsed() >= EXTRA_MODS_POLL
+                    && self.extra_mods_listing.due(EXTRA_MODS_POLL) =>
+            {
+                if let Ok(folders) = &self.resolved {
+                    let core = Arc::clone(&self.core);
+                    let folders = folders.clone();
+                    let source = self.configuration().source;
+                    self.extra_mods_listing.start(ui.ctx(), move || {
+                        (
+                            civ5vp_core::other_packs(&folders),
+                            core.extra_mod_scan(&folders.mods, &source),
+                        )
+                    });
+                }
+            }
+            Some(_) => {}
         }
         if ui.ctx().input(|input| input.focused) {
             ui.ctx().request_repaint_after(EXTRA_MODS_POLL);
@@ -2605,6 +2759,7 @@ impl InstallerApp {
 
     /// Re-read the player's own MODS-folder mods, then settle the picks against them.
     fn refresh_extra_mods(&mut self) {
+        self.extra_mods_listing.forget();
         self.other_packs = match &self.resolved {
             Ok(folders) => civ5vp_core::other_packs(folders),
             Err(_) => Vec::new(),
@@ -3577,7 +3732,16 @@ impl InstallerApp {
             lines.push(activity_line(&event));
         }
 
-        let finished = match run.result.try_recv() {
+        let result = run.result.try_recv();
+        if !matches!(result, Err(TryRecvError::Empty)) {
+            // Whatever it came to, a run has changed what is on the disk: the folders the
+            // page remembers looking at are looked at again.
+            if let Some(ctx) = &self.drawn_on {
+                forget_folders(ctx);
+            }
+            self.patch64_installed = None;
+        }
+        let finished = match result {
             Ok(Ok(Finished::Check(report))) => {
                 self.status = Status::Checked(report);
                 self.reveal_result = true;
@@ -3825,7 +3989,7 @@ fn folder_field(ui: &mut egui::Ui, caption: &str, value: &mut String) -> FolderR
         // Live off the box rather than off the last resolved folders: a player who has just
         // pasted a path expects the button to work, and one who has half-typed one expects it
         // not to. `is_dir` answers both, and an empty box is simply not a folder.
-        let openable = Path::new(value.trim()).is_dir();
+        let openable = dir_there(ui.ctx(), Path::new(value.trim()));
         let open = deco::button(
             ui,
             openable,
@@ -4008,6 +4172,41 @@ const ENTRIES_SHOWN: usize = 6;
 /// What Check found (ticket 24), under its status line. Each finding of the game's check is in
 /// red like an install's, with where it is written and the names a letter or two from it - the
 /// typo's other half, usually. Then the `.modinfo` files that are not what ModBuddy would build.
+#[derive(Clone, Default)]
+struct Looked(std::collections::BTreeMap<PathBuf, (Instant, bool)>);
+
+fn folders_looked_at() -> egui::Id {
+    egui::Id::new("civ5vp-folders-looked-at")
+}
+
+/// What [`dir_there`] remembers is out of date: an install, an uninstall or a cancelled run
+/// has just changed what is on the disk.
+fn forget_folders(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove_temp::<Looked>(folders_looked_at()));
+}
+
+/// Whether `path` is a folder, as last looked at: asked of the disk again after a quarter of
+/// a second, not at every frame. What the page shows of a folder - a button to open it, a
+/// line about it - is drawn sixty times a second, and on Windows each asking costs.
+fn dir_there(ctx: &egui::Context, path: &Path) -> bool {
+    const FRESH: Duration = Duration::from_millis(250);
+    ctx.data_mut(|data| {
+        let looked = data.get_temp_mut_or_default::<Looked>(folders_looked_at());
+        if let Some((when, there)) = looked.0.get(path)
+            && when.elapsed() < FRESH
+        {
+            return *there;
+        }
+        // A handful of folders: one that grows is boxes being typed in.
+        if looked.0.len() > 64 {
+            looked.0.clear();
+        }
+        let there = path.is_dir();
+        looked.0.insert(path.to_path_buf(), (Instant::now(), there));
+        there
+    })
+}
+
 /// One database of the game's cache against the start before: the line, and its colour.
 fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::Color32) {
     use civ5vp_core::DatabaseVerdict;

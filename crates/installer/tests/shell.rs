@@ -3106,6 +3106,29 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     );
 }
 
+/// What a frame reads from the disk, for a tracing shim to count: an installed game, every
+/// section unfolded, then 200 frames between two marks.
+#[test]
+#[ignore = "a measurement: run under a file-access tracer"]
+fn what_a_frame_reads_from_the_disk() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    harness.get_by_label("More options").click_accesskit();
+    harness.run();
+    let _ = fs::metadata("/civ5vp-frames-begin");
+    let started = std::time::Instant::now();
+    for _ in 0..200 {
+        harness.step();
+    }
+    let took = started.elapsed();
+    let _ = fs::metadata("/civ5vp-frames-end");
+    println!("200 frames in {took:?}");
+}
+
 /// In the developers' section: the game's cache, its last start against the start before
 /// (a request from the thread, 2026-12-01). Off until the game has started twice with this
 /// install, and it names the database that came out differently.

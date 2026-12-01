@@ -667,6 +667,8 @@ pub trait Tip: Sized {
     fn tip(self, text: impl Into<egui::WidgetText>) -> Self;
     /// Explain this only while it cannot be used: why not.
     fn tip_when_disabled(self, text: impl Into<egui::WidgetText>) -> Self;
+    /// [`Tip::tip`] for a text that takes working out: made only while it is shown.
+    fn tip_with<W: Into<egui::WidgetText>>(self, text: impl FnOnce() -> W) -> Self;
 }
 
 impl Tip for egui::Response {
@@ -682,6 +684,13 @@ impl Tip for egui::Response {
             return self;
         }
         self.tip(text)
+    }
+
+    fn tip_with<W: Into<egui::WidgetText>>(self, text: impl FnOnce() -> W) -> Self {
+        if tip_shown(&self) {
+            show_tip(&self, text().into());
+        }
+        self
     }
 }
 
@@ -2149,11 +2158,15 @@ pub struct RayField(egui::layers::ShapeIdx, egui::layers::ShapeIdx);
 
 /// Reserve the rays' place under what `ui` holds next, and start noting what they stop at.
 pub fn ray_field(ui: &egui::Ui) -> RayField {
+    // While there are no rays - the game off, and none running back - nothing is noted, and
+    // `paint` works nothing out: the rays' geometry was a sixth of every frame for a picture
+    // that was not drawn (2026-12-01).
+    let layer = tracery_now(ui.ctx()).map(|_| ui.layer_id());
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             blocks_id(),
             RayBlocks {
-                layer: Some(ui.layer_id()),
+                layer,
                 blocks: Vec::new(),
             },
         );
@@ -2170,6 +2183,10 @@ impl RayField {
             .data_mut(|data| data.remove_temp::<RayBlocks>(blocks_id()))
             .unwrap_or_default()
             .blocks;
+        // No rays while the game is off (owner, 2026-11-30), and so nothing to work out.
+        if tracery_now(ui.ctx()).is_none() {
+            return;
+        }
         let drawn: Option<PlaqueDrawn> = ui.ctx().data(|data| data.get_temp(plaque_id()));
         let Some(PlaqueDrawn {
             rect: plaque,
