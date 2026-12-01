@@ -6,7 +6,15 @@
 //! mods, and that what Dropbox sends, the .7z in it included, is unpacked.
 //!
 //! ```bash
-//! cargo test --release -p civ5vp-sources --test real_mods -- --ignored --nocapture
+//! cargo test --release -p civ5vp-sources --test real_mods every_mod -- --ignored --nocapture
+//! ```
+//!
+//! And for a mod that is to be added: whether its link gives the installer a mod, and the
+//! block to put in `assets/mods-catalogue.txt` if it does.
+//!
+//! ```bash
+//! CIV5VP_MOD_LINK="https://github.com/<user>/<repo>/archive/refs/heads/main.zip" \
+//!   cargo test --release -p civ5vp-sources --test real_mods a_link -- --ignored --nocapture
 //! ```
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
@@ -81,4 +89,54 @@ fn every_mod_of_the_catalogue_is_downloaded_and_is_that_mod() {
             listed.key
         );
     }
+}
+
+/// What stands between `before` and `after` in `text`, the first time.
+fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
+    let rest = &text[text.find(before)? + before.len()..];
+    Some(rest[..rest.find(after)?].trim())
+}
+
+#[test]
+#[ignore = "downloads the mod at CIV5VP_MOD_LINK"]
+fn a_link_gives_the_installer_a_mod() {
+    let link = std::env::var("CIV5VP_MOD_LINK").expect("set CIV5VP_MOD_LINK");
+    let store = scratch();
+    let sources = InstallationSources::new(
+        UpstreamCache::new(store.join("upstream-cache"), UPSTREAM_URL),
+        LuaJitCache::new(store.join("luajit")),
+        IntroCache::new(store.join("intro")),
+    )
+    .with_mods(ModsCache::new(store.join("mods-cache")));
+    let asked = civ5vp_core::CatalogueMod {
+        key: "a-link".to_owned(),
+        name: "the mod at the link".to_owned(),
+        by: String::new(),
+        id: String::new(),
+        download: link.clone(),
+    };
+    let folder = sources
+        .fetch_catalogue_mod(&asked, &ProgressReporter::silent())
+        .unwrap_or_else(|error| panic!("{} ({})", error.message(), error.detail()));
+    let modinfo = fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "modinfo"))
+        .expect("a .modinfo at the top of the folder handed back");
+    let text = String::from_utf8_lossy(&fs::read(&modinfo).unwrap()).into_owned();
+    let tag = between(&text, "<Mod ", ">").expect("a <Mod> tag");
+    let id = between(tag, "id=\"", "\"").expect("an ID").to_ascii_lowercase();
+    let version = between(tag, "version=\"", "\"").expect("a version");
+    let name = between(&text, "<Name>", "</Name>").unwrap_or("?");
+    let by = between(&text, "<Authors>", "</Authors>").unwrap_or("?");
+    let saves = between(&text, "<AffectsSavedGames>", "</AffectsSavedGames>").unwrap_or("not said");
+    let (files, bytes) = files_under(&folder);
+    println!(
+        "It is a mod: {files} files, {} KiB, version {version}, AffectsSavedGames {saves}, in \
+         the folder \"{}\".\n\n[key-of-your-choosing]\nname = {name}\nby = {by}\nid = {id}\n\
+         download = {link}\n",
+        bytes / 1024,
+        folder.file_name().unwrap().to_string_lossy()
+    );
 }
