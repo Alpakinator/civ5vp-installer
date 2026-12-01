@@ -1,0 +1,632 @@
+//! The mods the installer offers to download (ADR-0028): a short list, chosen by hand, each
+//! kept where its author keeps it. A click downloads one into the MODS folder, where it is
+//! a mod like any the player put there - listed, ticked, baked into a Modpack. One the
+//! installer downloaded it can also update: the newest version goes in place of the one
+//! there, which is kept, so a version that turns out to break the player's saves can be
+//! taken back out.
+//!
+//! What is the installer's is said by a record among the Core's backups, not by the folder:
+//! a mod of the catalogue the player put in MODS by hand is the player's, and is never
+//! replaced.
+
+use std::path::{Path, PathBuf};
+
+use crate::claimed::GameFolders;
+use crate::error::InstallError;
+use crate::install::Core;
+use crate::launch::LaunchList;
+use crate::progress::{ProgressReporter, Stage};
+use crate::{modinfo, tree};
+
+/// The catalogue, as the installer is built with it.
+const CATALOGUE: &str = include_str!("../../../assets/mods-catalogue.txt");
+
+/// Under the work directory's backups, which Clear stored data keeps: without the record a
+/// mod the installer downloaded would be taken for the player's own from then on, and never
+/// updated again; and the version an update replaced is a backup like any other.
+const KEPT_FOLDER: &str = "catalogue";
+const RECORD_FILE_NAME: &str = "mods.txt";
+/// `<key>/<folder>`: the version an update replaced.
+const PREVIOUS_FOLDER: &str = "previous";
+
+/// One mod of the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueMod {
+    /// The installer's own name for it: never shown, never changed.
+    pub key: String,
+    pub name: String,
+    /// Its authors, as its `.modinfo` names them.
+    pub by: String,
+    /// The mod's ID, lowercase: what a download is held against.
+    pub id: String,
+    /// Where its newest version is downloaded from.
+    pub download: String,
+}
+
+/// The catalogue: every block of `text` that says all it must.
+fn parse(text: &str) -> Vec<CatalogueMod> {
+    let mut mods: Vec<CatalogueMod> = Vec::new();
+    let mut open: Option<CatalogueMod> = None;
+    let whole = |listed: &CatalogueMod| {
+        !listed.name.is_empty() && !listed.id.is_empty() && !listed.download.is_empty()
+    };
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(key) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            mods.extend(open.take().filter(whole));
+            open = Some(CatalogueMod {
+                key: key.trim().to_owned(),
+                name: String::new(),
+                by: String::new(),
+                id: String::new(),
+                download: String::new(),
+            });
+            continue;
+        }
+        let (Some(listed), Some((name, value))) = (open.as_mut(), line.split_once('=')) else {
+            continue;
+        };
+        let value = value.trim().to_owned();
+        match name.trim() {
+            "name" => listed.name = value,
+            "by" => listed.by = value,
+            "id" => listed.id = value.to_ascii_lowercase(),
+            "download" => listed.download = value,
+            _ => {}
+        }
+    }
+    mods.extend(open.filter(whole));
+    mods
+}
+
+/// The mods the installer offers to download.
+pub fn catalogue() -> Vec<CatalogueMod> {
+    parse(CATALOGUE)
+}
+
+/// How a mod of the catalogue stands in the MODS folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogueStanding {
+    /// Not there: it can be downloaded.
+    NotDownloaded,
+    /// There, and the installer put it there: it can be updated, and taken back to
+    /// `previous` - the version the last update replaced - while that is kept.
+    Downloaded { version: u32, previous: Option<u32> },
+    /// There, and the player put it there: theirs to keep up.
+    PlayersOwn { version: u32 },
+}
+
+/// A mod of the catalogue, and how it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueEntry {
+    pub listed: CatalogueMod,
+    pub standing: CatalogueStanding,
+}
+
+/// What an update means for saved games made with the version it replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveVerdict {
+    /// The mod says it does not affect saved games: they load as before.
+    Unaffected,
+    /// The mod affects saved games and its version changed. A save names each such mod by ID
+    /// and version, and the game loads it only with exactly those.
+    Breaks,
+    /// The mod affects saved games and its files changed under the same version number: the
+    /// game will load the saves, and what they then do is the mod's to say.
+    MayBreak,
+}
+
+/// What a download did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogueOutcome {
+    /// The mod was not in MODS, and is now.
+    Downloaded { name: String, version: u32 },
+    /// What is in MODS is what its author has now: nothing was changed.
+    AlreadyNewest { name: String, version: u32 },
+    /// Another version went in place of the one there, which is kept.
+    Updated {
+        name: String,
+        from: u32,
+        to: u32,
+        saves: SaveVerdict,
+    },
+}
+
+/// One mod the installer put in MODS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Kept {
+    key: String,
+    /// Its folder in MODS.
+    folder: String,
+    version: u32,
+    /// The version an update replaced, and its folder's name, kept under [`PREVIOUS_FOLDER`].
+    previous: Option<(u32, String)>,
+}
+
+fn record_text(kept: &[Kept]) -> String {
+    let mut text = String::new();
+    for mod_kept in kept {
+        text.push_str(&format!(
+            "mod\t{}\t{}\t{}\n",
+            mod_kept.key, mod_kept.version, mod_kept.folder
+        ));
+        if let Some((version, folder)) = &mod_kept.previous {
+            text.push_str(&format!("previous\t{}\t{version}\t{folder}\n", mod_kept.key));
+        }
+    }
+    text
+}
+
+fn parse_record(text: &str) -> Vec<Kept> {
+    let mut kept: Vec<Kept> = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(4, '\t');
+        let (kind, key, version, folder) =
+            (parts.next(), parts.next(), parts.next(), parts.next());
+        let (Some(kind), Some(key), Some(Ok(version)), Some(folder)) =
+            (kind, key, version.map(str::parse::<u32>), folder)
+        else {
+            continue;
+        };
+        match kind {
+            "mod" => kept.push(Kept {
+                key: key.to_owned(),
+                folder: folder.to_owned(),
+                version,
+                previous: None,
+            }),
+            "previous" => {
+                if let Some(mod_kept) = kept.iter_mut().find(|mod_kept| mod_kept.key == key) {
+                    mod_kept.previous = Some((version, folder.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    kept
+}
+
+/// What a mod's `.modinfo` says that an update turns on.
+struct Read {
+    id: String,
+    version: u32,
+    name: String,
+    affects_saves: bool,
+}
+
+fn read_mod(root: &Path) -> Result<Read, InstallError> {
+    let refused = |detail: String| {
+        refusal(
+            "The download is not a mod the game could load, so nothing was changed.".to_owned(),
+            detail,
+        )
+    };
+    let path = modinfo::find(root)?
+        .ok_or_else(|| refused(format!("{}: no .modinfo in it", root.display())))?;
+    let bytes = std::fs::read(&path).map_err(|cause| InstallError::Deployment {
+        action: "read",
+        path: path.clone(),
+        cause,
+    })?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let (Some(id), Some(version)) = (modinfo::mod_id(text), modinfo::mod_version(text)) else {
+        return Err(refused(format!("{}: no ID or version", path.display())));
+    };
+    Ok(Read {
+        id: id.trim().to_ascii_lowercase(),
+        version,
+        name: modinfo::mod_name(text).unwrap_or_default().trim().to_owned(),
+        // A mod that does not say is taken to: the game takes it so.
+        affects_saves: modinfo::property(text, "AffectsSavedGames").as_deref() != Some("0"),
+    })
+}
+
+/// The folder a mod is given in MODS: its name and version, as the game's own Mods folder
+/// names a mod it downloads, without what a Windows folder name cannot hold.
+fn folder_name(name: &str, version: u32) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|character| !character.is_control() && !"<>:\"/\\|?*".contains(*character))
+        .collect();
+    let clean = clean.trim().trim_end_matches('.').trim();
+    let clean = if clean.is_empty() { "Mod" } else { clean };
+    format!("{clean} (v {version})")
+}
+
+/// Every file under `root` with its bytes' checksum, sorted: two trees are the same mod when
+/// these are.
+fn tree_digest(root: &Path) -> Result<Vec<(String, String)>, InstallError> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        found: &mut Vec<(String, String)>,
+    ) -> Result<(), InstallError> {
+        for path in tree::sorted_entries(dir)? {
+            if path.is_dir() {
+                walk(root, &path, found)?;
+                continue;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let digest = crate::sha256::sha256_hex_of_file(&path).map_err(|cause| {
+                InstallError::Deployment {
+                    action: "read",
+                    path: path.clone(),
+                    cause,
+                }
+            })?;
+            found.push((relative, digest));
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    walk(root, root, &mut found)?;
+    found.sort();
+    Ok(found)
+}
+
+fn refusal(message: String, detail: impl Into<String>) -> InstallError {
+    InstallError::UnsupportedConfiguration {
+        message,
+        detail: detail.into(),
+    }
+}
+
+/// Move a folder: a rename where that is one, a copy and a removal across two disks - the
+/// installer's folder and the game's Documents are often on different ones.
+fn move_folder(from: &Path, to: &Path) -> Result<(), InstallError> {
+    tree::remove_if_present(to)?;
+    if let Some(parent) = to.parent() {
+        tree::create_dir_all(parent)?;
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    tree::copy_all(from, to)?;
+    tree::remove_if_present(from)
+}
+
+impl Core {
+    fn catalogue_kept_folder(&self) -> PathBuf {
+        self.work_dir
+            .join(crate::AppDataStore::KEPT_ON_CLEAR)
+            .join(KEPT_FOLDER)
+    }
+
+    fn catalogue_record(&self) -> PathBuf {
+        self.catalogue_kept_folder().join(RECORD_FILE_NAME)
+    }
+
+    fn catalogue_kept(&self) -> Vec<Kept> {
+        parse_record(&std::fs::read_to_string(self.catalogue_record()).unwrap_or_default())
+    }
+
+    fn write_catalogue_kept(&self, kept: &[Kept]) -> Result<(), InstallError> {
+        tree::create_dir_all(&self.catalogue_kept_folder())?;
+        tree::write_file(&self.catalogue_record(), record_text(kept).as_bytes())
+    }
+
+    fn previous_of(&self, key: &str, folder: &str) -> PathBuf {
+        self.catalogue_kept_folder()
+            .join(PREVIOUS_FOLDER)
+            .join(key)
+            .join(folder)
+    }
+
+    /// The catalogue, each mod with how it stands in `list` - the MODS folder as last read.
+    pub fn catalogue_mods(&self, folders: &GameFolders, list: &LaunchList) -> Vec<CatalogueEntry> {
+        let kept = self.catalogue_kept();
+        catalogue()
+            .into_iter()
+            .map(|listed| {
+                let there = list.mods().iter().find(|found| found.id == listed.id);
+                let ours = kept.iter().find(|mod_kept| {
+                    mod_kept.key == listed.key && folders.mods.join(&mod_kept.folder).is_dir()
+                });
+                let standing = match (there, ours) {
+                    (Some(found), Some(mod_kept))
+                        if found.folder.split('/').next() == Some(mod_kept.folder.as_str()) =>
+                    {
+                        CatalogueStanding::Downloaded {
+                            version: found.version,
+                            previous: mod_kept
+                                .previous
+                                .as_ref()
+                                .filter(|(_, folder)| {
+                                    self.previous_of(&listed.key, folder).is_dir()
+                                })
+                                .map(|(version, _)| *version),
+                        }
+                    }
+                    (Some(found), _) => CatalogueStanding::PlayersOwn {
+                        version: found.version,
+                    },
+                    (None, _) => CatalogueStanding::NotDownloaded,
+                };
+                CatalogueEntry { listed, standing }
+            })
+            .collect()
+    }
+
+    /// Download the newest version of the catalogue's mod `key` into the MODS folder: new
+    /// there, or in place of the version the installer put there before, which is kept to go
+    /// back to. A mod of that ID the player put in MODS is refused, never replaced. The MODS
+    /// folder is not touched before the download is whole, unpacked and seen to be that mod.
+    /// Never called while the game runs.
+    pub fn download_catalogue_mod(
+        &self,
+        key: &str,
+        folders: &GameFolders,
+        progress: &ProgressReporter,
+    ) -> Result<CatalogueOutcome, InstallError> {
+        let listed = catalogue()
+            .into_iter()
+            .find(|listed| listed.key == key)
+            .ok_or_else(|| {
+                refusal(
+                    "That mod is not one the installer offers.".to_owned(),
+                    format!("catalogue: no mod {key:?}"),
+                )
+            })?;
+        let mut kept = self.catalogue_kept();
+        let ours = kept
+            .iter()
+            .position(|mod_kept| mod_kept.key == key)
+            .filter(|at| folders.mods.join(&kept[*at].folder).is_dir());
+        // The player's own copy is the player's: found by its ID, wherever in MODS it is.
+        if let Some(theirs) = LaunchList::of(folders)
+            .mods()
+            .iter()
+            .find(|found| found.id == listed.id)
+            && ours.is_none_or(|at| theirs.folder.split('/').next() != Some(kept[at].folder.as_str()))
+        {
+            return Err(refusal(
+                format!(
+                    "{} is in your MODS folder already, in \"{}\", and the installer did not \
+                     put it there, so it is left as it is. Remove that folder to have the \
+                     installer download the mod and keep it up to date.",
+                    listed.name, theirs.folder
+                ),
+                format!("catalogue: {key} is the player's own, in {}", theirs.folder),
+            ));
+        }
+
+        let unpacked = match self.source_provider.fetch_catalogue_mod(&listed, progress) {
+            Ok(unpacked) => unpacked,
+            Err(_) if progress.is_cancelled() => return Err(InstallError::Cancelled),
+            Err(error) => return Err(InstallError::Fetch(error)),
+        };
+        // A download that is refused is not kept: it is of no use, and can be large.
+        let refused = |why: InstallError| {
+            let _ = tree::remove_if_present(&unpacked);
+            why
+        };
+        let new = read_mod(&unpacked).map_err(refused)?;
+        if new.id != listed.id {
+            return Err(refused(refusal(
+                format!(
+                    "What was downloaded for {} is another mod, so nothing was changed. Its \
+                     author may have moved it.",
+                    listed.name
+                ),
+                format!(
+                    "catalogue: {key} names mod {}, the download is {} ({})",
+                    listed.id, new.id, new.name
+                ),
+            )));
+        }
+        let name = if new.name.is_empty() {
+            listed.name.clone()
+        } else {
+            new.name.clone()
+        };
+        let folder = folder_name(&name, new.version);
+        let destination = folders.mods.join(&folder);
+        // From here the MODS folder is written, which is seconds and never left half done: a
+        // cancel that came before stops it, one that comes after is too late.
+        if !progress.commit() {
+            return Err(refused(InstallError::Cancelled));
+        }
+
+        let Some(at) = ours else {
+            // A folder of that name the installer did not make is not written over.
+            if destination.exists() {
+                return Err(refused(refusal(
+                    format!(
+                        "Your MODS folder already has a folder \"{folder}\" that the installer \
+                         did not put there, so {name} was not put in. Remove or rename it and \
+                         download again."
+                    ),
+                    format!("catalogue: {} exists", destination.display()),
+                )));
+            }
+            progress.report(Stage::Sync, format!("Putting {name} into your MODS folder."));
+            move_folder(&unpacked, &destination)?;
+            kept.retain(|mod_kept| mod_kept.key != key);
+            kept.push(Kept {
+                key: key.to_owned(),
+                folder,
+                version: new.version,
+                previous: None,
+            });
+            self.write_catalogue_kept(&kept)?;
+            return Ok(CatalogueOutcome::Downloaded {
+                name,
+                version: new.version,
+            });
+        };
+
+        let current = folders.mods.join(&kept[at].folder);
+        let old = read_mod(&current)?;
+        if tree_digest(&current)? == tree_digest(&unpacked)? {
+            tree::remove_if_present(&unpacked)?;
+            return Ok(CatalogueOutcome::AlreadyNewest {
+                name,
+                version: old.version,
+            });
+        }
+        progress.report(
+            Stage::Sync,
+            format!("Putting the new {name} into your MODS folder, and keeping the one there."),
+        );
+        // The one there is kept first; an older kept one makes way for it.
+        if let Some((_, older)) = &kept[at].previous {
+            tree::remove_if_present(&self.previous_of(key, older))?;
+        }
+        let old_folder = kept[at].folder.clone();
+        move_folder(&current, &self.previous_of(key, &old_folder))?;
+        if destination.exists() {
+            // Nothing is lost: what was there is put back before the refusal.
+            move_folder(&self.previous_of(key, &old_folder), &current)?;
+            return Err(refusal(
+                format!(
+                    "Your MODS folder already has a folder \"{folder}\" that the installer did \
+                     not put there, so {name} was not updated."
+                ),
+                format!("catalogue: {} exists", destination.display()),
+            ));
+        }
+        move_folder(&unpacked, &destination)?;
+        kept[at] = Kept {
+            key: key.to_owned(),
+            folder,
+            version: new.version,
+            previous: Some((old.version, old_folder)),
+        };
+        self.write_catalogue_kept(&kept)?;
+        let saves = match (old.affects_saves || new.affects_saves, old.version == new.version) {
+            (false, _) => SaveVerdict::Unaffected,
+            (true, false) => SaveVerdict::Breaks,
+            (true, true) => SaveVerdict::MayBreak,
+        };
+        Ok(CatalogueOutcome::Updated {
+            name,
+            from: old.version,
+            to: new.version,
+            saves,
+        })
+    }
+
+    /// Take the last update of the catalogue's mod `key` back: the version it replaced goes
+    /// into MODS again, and the one there is kept in its stead, so this can be undone the
+    /// same way. The versions: the one now in MODS, and the one taken out. Never called while
+    /// the game runs.
+    pub fn revert_catalogue_mod(
+        &self,
+        key: &str,
+        folders: &GameFolders,
+    ) -> Result<(u32, u32), InstallError> {
+        let nothing_kept = || {
+            refusal(
+                "There is no earlier version of that mod to go back to.".to_owned(),
+                format!("catalogue: nothing kept for {key:?}"),
+            )
+        };
+        let mut kept = self.catalogue_kept();
+        let at = kept
+            .iter()
+            .position(|mod_kept| mod_kept.key == key)
+            .ok_or_else(nothing_kept)?;
+        let (back_to, back_folder) = kept[at].previous.clone().ok_or_else(nothing_kept)?;
+        let stored = self.previous_of(key, &back_folder);
+        if !stored.is_dir() {
+            return Err(nothing_kept());
+        }
+        let (now, now_folder) = (kept[at].version, kept[at].folder.clone());
+        let current = folders.mods.join(&now_folder);
+        let destination = folders.mods.join(&back_folder);
+        // Out of MODS first, so the two never stand there together: the game would list both.
+        let aside = self
+            .catalogue_kept_folder()
+            .join(PREVIOUS_FOLDER)
+            .join(key)
+            .join(".taken-out");
+        move_folder(&current, &aside)?;
+        if let Err(error) = move_folder(&stored, &destination) {
+            move_folder(&aside, &current)?;
+            return Err(error);
+        }
+        move_folder(&aside, &self.previous_of(key, &now_folder))?;
+        kept[at] = Kept {
+            key: key.to_owned(),
+            folder: back_folder,
+            version: back_to,
+            previous: Some((now, now_folder)),
+        };
+        self.write_catalogue_kept(&kept)?;
+        Ok((back_to, now))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalogue_the_installer_is_built_with_is_whole() {
+        let mods = catalogue();
+        assert!(!mods.is_empty());
+        for listed in &mods {
+            assert!(listed.download.starts_with("https://"), "{}", listed.key);
+            assert_eq!(listed.id.len(), 36, "{}", listed.key);
+            assert_eq!(listed.id, listed.id.to_ascii_lowercase());
+            assert!(!listed.by.is_empty(), "{}", listed.key);
+        }
+        let mut keys: Vec<&str> = mods.iter().map(|listed| listed.key.as_str()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), mods.len(), "every key once");
+    }
+
+    #[test]
+    fn a_block_that_does_not_say_all_it_must_is_left_out() {
+        let mods = parse(
+            "# a comment\n[one]\nname = One\nid = ABC\ndownload = https://example.invalid/1\n\
+             [no-download]\nname = Two\nid = def\n[three]\nname = Three\nby = Someone\n\
+             id = ghi\ndownload = https://example.invalid/3\nunknown = kept out\n",
+        );
+        assert_eq!(
+            mods.iter().map(|listed| listed.key.as_str()).collect::<Vec<_>>(),
+            ["one", "three"]
+        );
+        assert_eq!(mods[0].id, "abc");
+        assert_eq!(mods[1].by, "Someone");
+    }
+
+    #[test]
+    fn a_record_is_read_back_as_it_was_written() {
+        let kept = vec![
+            Kept {
+                key: "one".to_owned(),
+                folder: "One (v 3)".to_owned(),
+                version: 3,
+                previous: Some((2, "One (v 2)".to_owned())),
+            },
+            Kept {
+                key: "two".to_owned(),
+                folder: "Two (v 1)".to_owned(),
+                version: 1,
+                previous: None,
+            },
+        ];
+        assert_eq!(parse_record(&record_text(&kept)), kept);
+        assert_eq!(parse_record("nonsense\nmod\tone\tnot a number\tfolder\n"), Vec::new());
+    }
+
+    #[test]
+    fn a_folder_is_named_as_windows_can_hold_it() {
+        assert_eq!(
+            folder_name("(overhaul) More Wonders for VP", 24),
+            "(overhaul) More Wonders for VP (v 24)"
+        );
+        assert_eq!(folder_name("What: a \"mod\"? <yes>.", 2), "What a mod yes (v 2)");
+        assert_eq!(folder_name("  ", 1), "Mod (v 1)");
+    }
+}

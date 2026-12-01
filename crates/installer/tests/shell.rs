@@ -39,7 +39,9 @@ fn harness_over(app: InstallerApp) -> Harness<'static, InstallerApp> {
     // Most of what these tests drive - the folders, the Version, the options, Uninstall - is
     // under More options, folded until a player unfolds it. Unfolded here the way they do.
     harness.step();
-    harness.get_by_label("More options").click();
+    // As a screen reader opens it: with a notice on the page, or the mods to download above,
+    // the fold can lie below the window, where a pointer click lands on nothing.
+    harness.get_by_label("More options").click_accesskit();
     // Its body glides open (motion.rs): let it, so what is in it can be clicked.
     settle(&mut harness);
     harness
@@ -804,7 +806,7 @@ fn neither_greys_out_the_source_and_the_intro_and_keeps_them() {
     let source_rows = ["Compile the DLL myself"];
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
-    harness.get_by_label(intro).click();
+    harness.get_by_label(intro).click_accesskit();
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
@@ -3605,4 +3607,56 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
             .is_none(),
         "the one before goes once the pointer leaves"
     );
+}
+
+/// A mod of the catalogue (ADR-0028): downloaded from the fold under the card into the MODS
+/// folder, where it is listed with the player's mods; updated from beside its name, with
+/// what that means for saved games said once it is known; and taken back to the version
+/// before. The download is the placeholder's stand-in mod - the real ones have their own
+/// test in the sources crate.
+#[test]
+fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
+    use std::sync::atomic::Ordering;
+    let version = &placeholder::STAND_IN_MOD_VERSION;
+    version.store(1, Ordering::SeqCst);
+    // Whichever mod the catalogue lists first: the list changes, and this must not with it.
+    let listed = civ5vp_core::catalogue().remove(0);
+    let game = TempGame::new();
+    fs::create_dir_all(game.mods_folder()).unwrap();
+    let folder = |version: u32| game.mods_folder().join(format!("{} (v {version})", listed.name));
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    assert!(harness.query_by_label(civ5vp_installer::UPDATE_MOD).is_none());
+
+    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    let download = format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, listed.name);
+    wait_for_exact_label(&mut harness, &download);
+    harness.get_by_label(&download).click_accesskit();
+    wait_for_label(&mut harness, "is in your MODS folder. Tick it to play with it.");
+    assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
+    // Listed with the player's mods now, and no longer offered below.
+    wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
+    assert!(harness.query_by_label(&download).is_none());
+    assert!(harness.query_by_label_contains(civ5vp_installer::REVERT_MOD).is_none());
+
+    // Nothing new at its author's: said, and nothing kept to go back to.
+    harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
+    wait_for_label(&mut harness, "is the newest there is already: version 1.");
+    assert!(harness.query_by_label_contains(civ5vp_installer::REVERT_MOD).is_none());
+
+    // Its author brings out version 2, of a mod that affects saved games.
+    version.store(2, Ordering::SeqCst);
+    harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
+    wait_for_label(&mut harness, "the game will not load them with this one");
+    assert!(folder(2).is_dir());
+    assert!(!folder(1).exists(), "never both in MODS: the game would list two");
+
+    let revert = format!("{} 1", civ5vp_installer::REVERT_MOD);
+    wait_for_exact_label(&mut harness, &revert);
+    harness.get_by_label(&revert).click_accesskit();
+    wait_for_label(&mut harness, "is back at version 1.");
+    assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
+    assert!(!folder(2).exists());
+    wait_for_exact_label(&mut harness, &format!("{} 2", civ5vp_installer::REVERT_MOD));
+    version.store(1, Ordering::SeqCst);
 }

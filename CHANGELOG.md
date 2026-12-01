@@ -8,6 +8,15 @@ publishes binaries for.
 
 ### Added
 
+- "Mods to download", under the links: a short list of well-made mods for Vox Populi - More
+  Wonders, Enlightenment Era, Unit Scaling and Formation to begin with - that the installer
+  downloads from where their authors keep them and puts in your MODS folder, where each is
+  listed with your mods to tick, and goes into a modpack like any other. A mod downloaded this
+  way has **Update** beside its name: the newest version takes the place of the one there,
+  which is kept, and the installer then says what that means for your saved games - nothing,
+  for a mod that does not affect them; that saves made with the old version will not load, when
+  the version changed. **Revert** puts the version before back. A mod you put in MODS yourself
+  is never replaced (ADR-0028).
 - A compile says which compiler and which C++ it is, among the steps of the run: "The compiler is
   Clang 18.1.8, building as C++14." for the DLL of Vox Populi, Clang 19.1.7 for the 64-bit one.
 

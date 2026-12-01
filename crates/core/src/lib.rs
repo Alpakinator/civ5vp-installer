@@ -31,6 +31,7 @@
 
 mod boundaries;
 mod cache_check;
+mod catalogue;
 mod checkout;
 mod civ5proj;
 mod claimed;
@@ -67,6 +68,9 @@ pub use boundaries::{
 };
 pub use cache_check::{
     CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,
+};
+pub use catalogue::{
+    CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, SaveVerdict, catalogue,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use claimed::{ClaimedFile, ClaimedFolder, DeploymentTarget, GameFolders};

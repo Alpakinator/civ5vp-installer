@@ -9,6 +9,7 @@ use civ5vp_core::{
 use crate::intro::IntroCache;
 use crate::local;
 use crate::luajit::LuaJitCache;
+use crate::mods::ModsCache;
 use crate::patch64::Patch64Cache;
 use crate::upstream::UpstreamCache;
 
@@ -29,6 +30,8 @@ pub struct InstallationSources {
     /// Where a 64-bit Deployment's patch is downloaded to. Without one the patch's releases
     /// are still listed, from GitHub, but none can be installed.
     patch64: Option<Patch64Cache>,
+    /// Where the catalogue's mods are downloaded to (ADR-0028). Without one none can be.
+    mods: Option<ModsCache>,
 }
 
 impl InstallationSources {
@@ -38,7 +41,14 @@ impl InstallationSources {
             luajit,
             intro,
             patch64: None,
+            mods: None,
         }
+    }
+
+    /// The same, downloading the catalogue's mods into `mods` (ADR-0028).
+    pub fn with_mods(mut self, mods: ModsCache) -> Self {
+        self.mods = Some(mods);
+        self
     }
 
     /// The same, downloading the 64-bit patch into `patch64` (ADR-0022).
@@ -49,6 +59,20 @@ impl InstallationSources {
 }
 
 impl SourceProvider for InstallationSources {
+    fn fetch_catalogue_mod(
+        &self,
+        listed: &civ5vp_core::CatalogueMod,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        match &self.mods {
+            Some(cache) => cache.fetch(listed, progress),
+            None => Err(BoundaryError::new(
+                "Mods cannot be downloaded here.",
+                "fetch_catalogue_mod: no ModsCache given to InstallationSources",
+            )),
+        }
+    }
+
     fn on_disk(&self, source: &InstallationSource) -> Option<PathBuf> {
         match source {
             InstallationSource::UpstreamCache { .. } => self.upstream.on_disk(),

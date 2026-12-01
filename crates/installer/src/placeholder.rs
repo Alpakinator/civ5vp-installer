@@ -59,7 +59,45 @@ pub fn core_holding_the_build(
 /// Serves a Local Repo exactly as it sits on disk - no git operation runs against it.
 pub struct DirectorySourceProvider;
 
+/// The version of the stand-in mod a catalogue download hands out: a test raises it to have
+/// the author bring out a new one.
+pub static STAND_IN_MOD_VERSION: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1);
+
 impl SourceProvider for DirectorySourceProvider {
+    /// A stand-in for the mod: its `.modinfo` and one file that says its version.
+    fn fetch_catalogue_mod(
+        &self,
+        listed: &civ5vp_core::CatalogueMod,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        let version = STAND_IN_MOD_VERSION.load(std::sync::atomic::Ordering::SeqCst);
+        progress.report(Stage::Fetch, format!("Downloading {}.", listed.name));
+        let folder = std::env::temp_dir()
+            .join(format!("civ5vp-stand-in-mods-{}", std::process::id()))
+            .join(&listed.key);
+        let written = (|| {
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(
+                folder.join(format!("{}.modinfo", listed.key)),
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Mod id=\"{}\" \
+                     version=\"{version}\">\n  <Properties>\n    <Name>{}</Name>\n    \
+                     <AffectsSavedGames>1</AffectsSavedGames>\n  </Properties>\n</Mod>\n",
+                    listed.id, listed.name
+                ),
+            )?;
+            std::fs::write(folder.join("version.txt"), version.to_string())
+        })();
+        written.map(|()| folder.clone()).map_err(|error: std::io::Error| {
+            BoundaryError::new(
+                "The stand-in mod could not be written.",
+                format!("{}: {error}", folder.display()),
+            )
+        })
+    }
+
     fn on_disk(&self, source: &InstallationSource) -> Option<PathBuf> {
         match source {
             InstallationSource::LocalRepo { path } => path.is_dir().then(|| path.clone()),

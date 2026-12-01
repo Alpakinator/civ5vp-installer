@@ -13,6 +13,14 @@ civ5vp-core = { path = "../core" }
 # HTTP. ureq is the same client the installer's update ping already uses; serde_json
 # because commit messages contain every escape a hand parser would fumble.
 ureq = { version = "3.3", default-features = false, features = ["rustls"] }
+
+# The mods of the catalogue (ADR-0028) come as their authors keep them: a folder Dropbox zips
+# on the way out - stored or deflated members, read by `zip.rs` with `flate2` - and inside
+# it, for some, a .7z. `sevenz-rust2` reads that in pure Rust over the `lzma-rust2` the
+# tree already holds. Of its optional codecs only Deflate is on - More Wonders' .7z is packed
+# with it (2026-12-01), and `flate2` is here anyway; the writer and the rest are left out.
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["deflate"] }
+flate2 = "1"
 serde_json = "1"
 # Pins the downloaded Vox Populi intro (`intro.rs`), as the toolchain pins its downloads -
 # the same crate, already in the binary through `civ5vp-toolchain`.

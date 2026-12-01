@@ -141,6 +141,21 @@ pub trait SourceProvider: Send + Sync {
         Ok(false)
     }
 
+    /// The newest version of a mod of the catalogue (ADR-0028), downloaded from where its
+    /// author keeps it and unpacked in the App Data Store: the folder that holds its
+    /// `.modinfo`, whatever that folder is called. Each call downloads afresh - what is there
+    /// now is the question. Nothing here touches the game.
+    fn fetch_catalogue_mod(
+        &self,
+        _listed: &crate::CatalogueMod,
+        _progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        Err(BoundaryError::new(
+            "Mods cannot be downloaded here.",
+            "fetch_catalogue_mod: this source provider has none",
+        ))
+    }
+
     /// The pinned LuaJIT source tree, fetched if it is not cached yet.
     ///
     /// Only called when the configuration opts into the LuaJIT engine, so a player on the

@@ -31,7 +31,13 @@ pub fn core_at(root: &Path) -> Core {
     // The 64-bit patch's installers, each unpacked once (ADR-0022).
     let patch64 = Patch64Cache::new(root.join("patch64-cache"));
     Core::new(
-        Box::new(InstallationSources::new(upstream, luajit, intro).with_patch64(patch64)),
+        Box::new(
+            InstallationSources::new(upstream, luajit, intro)
+                .with_patch64(patch64)
+                // The catalogue's mods, each downloaded and unpacked here before it goes
+                // into the MODS folder (ADR-0028).
+                .with_mods(civ5vp_sources::ModsCache::new(root.join("mods-cache"))),
+        ),
         Box::new(BootstrappedToolchain::new(root.join("toolchain-cache"))),
         Box::new(civ5vp_modpack::SqliteModpackAssembler::new()),
         root.to_path_buf(),

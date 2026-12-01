@@ -151,6 +151,9 @@ enum Status {
     },
     /// A Local Repo being checked (ticket 24).
     Checking,
+    /// A mod of the catalogue being downloaded, or taken back to its version before
+    /// (ADR-0028).
+    Downloading,
     /// What Check found.
     Checked(civ5vp_core::RepoCheck),
 }
@@ -247,6 +250,14 @@ enum Finished {
     },
     /// A Check of the Local Repo.
     Check(civ5vp_core::RepoCheck),
+    /// A mod of the catalogue downloaded, updated or taken back: what to say of it, and
+    /// whether that is a warning. `replaced`: a version in MODS made way for another, which
+    /// a Modpack built before does not hold.
+    Mod {
+        said: String,
+        warning: bool,
+        replaced: bool,
+    },
 }
 
 /// Which kind of Installation Source the player is using. Presentation state - the Core
@@ -459,6 +470,11 @@ pub struct InstallerApp {
     launch_listing: Background<civ5vp_core::LaunchList>,
     extra_mods_listing: Background<(Vec<String>, civ5vp_core::ExtraModScan)>,
     cache_noting: Background<civ5vp_core::CacheStarts>,
+    /// The mods the installer offers to download, each as it stands in the MODS folder
+    /// (ADR-0028): read again whenever the Launch list is.
+    catalogue: Vec<civ5vp_core::CatalogueEntry>,
+    /// "Mods to download", unfolded.
+    catalogue_open: bool,
     /// Where the page is drawn, from its first frame on: what a thread wakes when it is done.
     drawn_on: Option<egui::Context>,
     /// How many starts of the game its cache can be compared over, and when that was last
@@ -761,6 +777,8 @@ impl InstallerApp {
             launch_listing: Background::default(),
             extra_mods_listing: Background::default(),
             cache_noting: Background::default(),
+            catalogue: Vec::new(),
+            catalogue_open: false,
             drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
@@ -885,6 +903,8 @@ impl InstallerApp {
             launch_listing: Background::default(),
             extra_mods_listing: Background::default(),
             cache_noting: Background::default(),
+            catalogue: Vec::new(),
+            catalogue_open: false,
             drawn_on: None,
             cache_starts: None,
             cache_comparison: None,
@@ -1060,6 +1080,7 @@ impl InstallerApp {
             Status::Installed { summary, .. } => summary.clone(),
             Status::Failed { message } => message.clone(),
             Status::Checking => "Checking…".to_owned(),
+            Status::Downloading => "Downloading…".to_owned(),
             Status::Checked(report) => {
                 if report.is_clean() {
                     "Checked: nothing the game or ModBuddy would object to.".to_owned()
@@ -1181,6 +1202,9 @@ impl InstallerApp {
                     ui.add_space(6.0);
                     self.community_links(ui);
                     ui.add_space(6.0);
+                    if self.mods_to_download(ui) {
+                        ui.add_space(6.0);
+                    }
                     if self.proton_section(ui) {
                         ui.add_space(6.0);
                     }
@@ -1418,6 +1442,7 @@ impl InstallerApp {
         let label = match state {
             _ if self.busy() => match self.status {
                 Status::Checking => "Checking…".to_owned(),
+                Status::Downloading => "Downloading…".to_owned(),
                 _ => "Installing…".to_owned(),
             },
             DeploymentState::Current => "Play".to_owned(),
@@ -1625,7 +1650,7 @@ impl InstallerApp {
                     );
                 }
             }
-            Status::Installing | Status::Checking => {
+            Status::Installing | Status::Checking | Status::Downloading => {
                 ui.add_space(4.0);
                 deco::blocking_rays(ui, |ui| deco::progress(ui, None));
                 ui.add_space(2.0);
@@ -1684,8 +1709,7 @@ impl InstallerApp {
             }
         }
         // After a run its steps stay a click away, under what it came to.
-        if !matches!(self.status, Status::Installing | Status::Checking)
-            && !self.activity.is_empty()
+        if !self.busy() && !self.activity.is_empty()
         {
             ui.add_space(4.0);
             deco::centered_row(ui, "details", |ui| self.details_toggle(ui));
@@ -1801,6 +1825,7 @@ impl InstallerApp {
         }
         let picks = self.launch_picks.clone().unwrap_or_default();
         let mut changed = None;
+        let mut mod_asked: Option<(String, ModAsk)> = None;
         for listed in &mods {
             let mut ticked = picks.contains(&listed.id);
             let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
@@ -1836,14 +1861,61 @@ impl InstallerApp {
             if modpack && why.is_some() {
                 ticked = false;
             }
+            // One the installer downloaded can be updated from its author, and taken back to
+            // the version before (ADR-0028).
+            let kept = self.catalogue.iter().find_map(|entry| match entry.standing {
+                civ5vp_core::CatalogueStanding::Downloaded { previous, .. }
+                    if entry.listed.id == listed.id =>
+                {
+                    Some((entry.listed.key.clone(), previous))
+                }
+                _ => None,
+            });
             // A ticked mod that can no longer be ticked can still be unticked.
             let response = ui
-                .add_enabled_ui(why.is_none() || ticked, |ui| {
-                    deco::checkbox(ui, &mut ticked, &listed.name)
+                .horizontal(|ui| {
+                    let response = ui
+                        .add_enabled_ui(why.is_none() || ticked, |ui| {
+                            deco::checkbox(ui, &mut ticked, &listed.name)
+                        })
+                        .inner
+                        // Made only under the pointer: a mod's whole description, marked up.
+                        .tip_with(|| mod_tip::job(listed, ui.style()));
+                    if let Some((key, previous)) = &kept {
+                        let why_not = self.why_no_mod_download();
+                        let update = deco::blocking_rays(ui, |ui| {
+                            deco::button(
+                                ui,
+                                why_not.is_none(),
+                                egui::Button::new(egui::RichText::new(UPDATE_MOD).small()),
+                            )
+                        })
+                        .tip(why_not.unwrap_or(UPDATE_MOD_TIP));
+                        if update.clicked() {
+                            mod_asked = Some((key.clone(), ModAsk::Download));
+                        }
+                        if let Some(previous) = previous {
+                            let revert = deco::blocking_rays(ui, |ui| {
+                                deco::button(
+                                    ui,
+                                    why_not.is_none(),
+                                    egui::Button::new(
+                                        egui::RichText::new(format!(
+                                            "{REVERT_MOD} {previous}"
+                                        ))
+                                        .small(),
+                                    ),
+                                )
+                            })
+                            .tip(why_not.unwrap_or(REVERT_MOD_TIP));
+                            if revert.clicked() {
+                                mod_asked = Some((key.clone(), ModAsk::Revert));
+                            }
+                        }
+                    }
+                    response
                 })
-                .inner
-                // Made only under the pointer: a mod's whole description, marked up.
-                .tip_with(|| mod_tip::job(listed, ui.style()));
+                .inner;
             if response.changed() {
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.
@@ -1860,6 +1932,9 @@ impl InstallerApp {
                 }
             }
         }
+        if let Some((key, ask)) = mod_asked {
+            self.start_mod_run(&key, ask);
+        }
         let Some(picks) = changed else {
             return false;
         };
@@ -1868,6 +1943,145 @@ impl InstallerApp {
         // A tick can tick or untick others, or change what the pack can carry; redraw now.
         ui.ctx().request_discard("the ticks follow each other");
         true
+    }
+
+    /// Why a mod of the catalogue cannot be downloaded, updated or taken back right now.
+    fn why_no_mod_download(&self) -> Option<&'static str> {
+        if self.game_running || self.game_starting() {
+            Some("Close the game first: it has its mods open.")
+        } else if self.busy() {
+            Some("Wait for what is running to finish.")
+        } else if self.resolved.is_err() {
+            Some("The game's folders are not found yet.")
+        } else {
+            None
+        }
+    }
+
+    /// "Mods to download", folded, under the card (ADR-0028): the mods of the catalogue that
+    /// are not in the MODS folder yet, a button each. One that is there is in the list on the
+    /// card, as every mod is. Whether it drew anything.
+    fn mods_to_download(&mut self, ui: &mut egui::Ui) -> bool {
+        let offered: Vec<civ5vp_core::CatalogueMod> = self
+            .catalogue
+            .iter()
+            .filter(|entry| entry.standing == civ5vp_core::CatalogueStanding::NotDownloaded)
+            .map(|entry| entry.listed.clone())
+            .collect();
+        if offered.is_empty() {
+            return false;
+        }
+        let why_not = self.why_no_mod_download();
+        let mut asked = None;
+        let mut open = self.catalogue_open;
+        deco::fold(ui, MODS_TO_DOWNLOAD, &mut open, |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Mods for Vox Populi, picked for being well made and kept up. Download \
+                     gets the newest version from where its author keeps it and puts it in \
+                     your MODS folder, where it is listed with your mods to tick.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+            for listed in &offered {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let download = deco::button(
+                        ui,
+                        why_not.is_none(),
+                        egui::Button::new(DOWNLOAD_MOD),
+                    )
+                    .tip_when_disabled(why_not.unwrap_or_default());
+                    // Each button is the mod's, for a screen reader as for the eye.
+                    let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
+                    ui.ctx().accesskit_node_builder(download.id, |node| {
+                        node.set_label(spoken.clone());
+                    });
+                    if download.clicked() {
+                        asked = Some(listed.key.clone());
+                    }
+                    ui.label(listed.name.as_str());
+                    ui.label(
+                        egui::RichText::new(format!("by {}", listed.by))
+                            .small()
+                            .color(theme::PARCHMENT_DIM),
+                    );
+                });
+            }
+        });
+        self.catalogue_open = open;
+        if let Some(key) = asked {
+            self.start_mod_run(&key, ModAsk::Download);
+        }
+        true
+    }
+
+    /// Download the catalogue's mod `key` into the MODS folder, or take its last update
+    /// back: on a thread, with the bar and the steps an install has. Not under a running
+    /// game, which has its mods open.
+    fn start_mod_run(&mut self, key: &str, ask: ModAsk) {
+        self.look_for_the_game();
+        if self.game_running || self.game_starting() || self.busy() {
+            return;
+        }
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        let (progress_sender, progress) = channel();
+        let (result_sender, result) = channel();
+        let core = Arc::clone(&self.core);
+        let cancel = (ask == ModAsk::Download).then(civ5vp_core::CancelToken::default);
+        let token = cancel.clone();
+        let key = key.to_owned();
+        let name = self
+            .catalogue
+            .iter()
+            .find(|entry| entry.listed.key == key)
+            .map_or_else(|| key.clone(), |entry| entry.listed.name.clone());
+        std::thread::spawn(move || {
+            let reporter = ProgressReporter::to_channel(progress_sender);
+            let reporter = match token {
+                Some(token) => reporter.cancellable(token),
+                None => reporter,
+            };
+            let finished = match ask {
+                ModAsk::Download => core
+                    .download_catalogue_mod(&key, &folders, &reporter)
+                    .map(|outcome| {
+                        let (said, warning) = mod_outcome_said(&outcome);
+                        let replaced =
+                            matches!(outcome, civ5vp_core::CatalogueOutcome::Updated { .. });
+                        (said, warning, replaced)
+                    }),
+                ModAsk::Revert => core.revert_catalogue_mod(&key, &folders).map(|(now, was)| {
+                    (
+                        format!(
+                            "{name} is back at version {now}. Version {was} is kept: Update \
+                             brings the newest again."
+                        ),
+                        false,
+                        true,
+                    )
+                }),
+            };
+            let _ = result_sender.send(finished.map(|(said, warning, replaced)| Finished::Mod {
+                said,
+                warning,
+                replaced,
+            }));
+        });
+
+        self.activity.clear();
+        self.cancelled = false;
+        self.launch_note = None;
+        self.status = Status::Downloading;
+        self.running = Some(RunningInstall {
+            progress,
+            result,
+            started: std::time::Instant::now(),
+            cancel,
+        });
     }
 
     /// Everything a player rarely needs: the Version, the options, the folders, Uninstall,
@@ -2160,6 +2374,7 @@ impl InstallerApp {
                     let enabled = !self.busy() && !self.source_folder.trim().is_empty();
                     let why = match self.status {
                         Status::Installing => "Wait for the install to finish.",
+                        Status::Downloading => "Wait for the download to finish.",
                         Status::Checking => "Already checking.",
                         _ => "Pick your checkout's folder first.",
                     };
@@ -2482,6 +2697,7 @@ impl InstallerApp {
         {
             self.launch_list = list;
             self.launch_listed = Some(Instant::now());
+            self.refresh_catalogue();
         }
         match self.launch_listed {
             None => self.refresh_launch_list(),
@@ -2595,6 +2811,15 @@ impl InstallerApp {
         self.launch_list = match &self.resolved {
             Ok(folders) => civ5vp_core::LaunchList::of(folders),
             Err(_) => civ5vp_core::LaunchList::default(),
+        };
+        self.refresh_catalogue();
+    }
+
+    /// How each mod of the catalogue stands in the MODS folder as the Launch list has it.
+    fn refresh_catalogue(&mut self) {
+        self.catalogue = match &self.resolved {
+            Ok(folders) => self.core.catalogue_mods(folders, &self.launch_list),
+            Err(_) => Vec::new(),
         };
     }
 
@@ -3574,7 +3799,10 @@ impl InstallerApp {
 
     /// Whether a worker is running: nothing else may start meanwhile.
     fn busy(&self) -> bool {
-        matches!(self.status, Status::Installing | Status::Checking)
+        matches!(
+            self.status,
+            Status::Installing | Status::Checking | Status::Downloading
+        )
     }
 
     /// Check the Local Repo (ticket 24): the same worker shape as an install, and nothing is
@@ -3766,6 +3994,24 @@ impl InstallerApp {
                 self.installed_version_for = None;
                 // The configuration that worked is the one worth starting from next time.
                 self.remember();
+                true
+            }
+            Ok(Ok(Finished::Mod {
+                mut said,
+                warning,
+                replaced,
+            })) => {
+                self.status = Status::Ready;
+                if replaced && self.install_mode == InstallMode::Modpack {
+                    said.push_str(
+                        " A modpack built before still holds the version before, until it is \
+                         built again.",
+                    );
+                }
+                self.launch_note = Some((said, warning));
+                // What is in the MODS folder has changed: the list and the catalogue follow.
+                self.refresh_launch_list();
+                self.refresh_extra_mods();
                 true
             }
             // Not a failure: the player asked, and the game was not touched.
@@ -4018,6 +4264,19 @@ pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";
+/// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
+pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
+pub const DOWNLOAD_MOD: &str = "Download";
+/// Beside a mod the installer downloaded.
+pub const UPDATE_MOD: &str = "Update";
+/// Followed by the version it goes back to.
+pub const REVERT_MOD: &str = "Revert to version";
+const UPDATE_MOD_TIP: &str = "Downloads the newest version from its author and puts it in place \
+                              of this one, which is kept. A new version of a mod can stop saved \
+                              games made with this one from loading: once it is downloaded the \
+                              installer says whether it does, and Revert brings this one back.";
+const REVERT_MOD_TIP: &str = "Puts the version the last update replaced back in your MODS \
+                              folder. The one there now is kept, so this can be undone too.";
 /// In the developers' section: the game's cache, its last start against the start before.
 pub const COMPARE_GAME_CACHE: &str = "Compare the game's cache with the start before";
 const CACHE_DIFFERENCE_NOTE: &str = "A difference is expected when other mods were loaded at one \
@@ -4205,6 +4464,69 @@ fn dir_there(ctx: &egui::Context, path: &Path) -> bool {
         looked.0.insert(path.to_path_buf(), (Instant::now(), there));
         there
     })
+}
+
+/// What a click on a mod of the catalogue asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModAsk {
+    /// The newest version from its author: a first download, or an update.
+    Download,
+    /// The version the last update replaced, back.
+    Revert,
+}
+
+/// What a download of a mod of the catalogue did, as the card says it, and whether that is a
+/// warning - an update that stops the player's saves from loading.
+fn mod_outcome_said(outcome: &civ5vp_core::CatalogueOutcome) -> (String, bool) {
+    use civ5vp_core::{CatalogueOutcome, SaveVerdict};
+    match outcome {
+        CatalogueOutcome::Downloaded { name, version } => (
+            format!("{name}, version {version}, is in your MODS folder. Tick it to play with it."),
+            false,
+        ),
+        CatalogueOutcome::AlreadyNewest { name, version } => (
+            format!("{name} is the newest there is already: version {version}."),
+            false,
+        ),
+        CatalogueOutcome::Updated {
+            name,
+            from,
+            to,
+            saves: SaveVerdict::Unaffected,
+        } => (
+            format!(
+                "{name} is updated from version {from} to {to}. It does not affect saved \
+                 games: yours load as before."
+            ),
+            false,
+        ),
+        CatalogueOutcome::Updated {
+            name,
+            from,
+            to,
+            saves: SaveVerdict::Breaks,
+        } => (
+            format!(
+                "{name} is updated from version {from} to {to}. Saved games made with version \
+                 {from} ask for that version, and the game will not load them with this one. \
+                 \"{REVERT_MOD} {from}\" beside the mod puts it back."
+            ),
+            true,
+        ),
+        CatalogueOutcome::Updated {
+            name,
+            from,
+            to,
+            saves: SaveVerdict::MayBreak,
+        } => (
+            format!(
+                "{name} has changed and is still version {to}. It affects saved games, so \
+                 yours may not load as they did. \"{REVERT_MOD} {from}\" beside the mod puts \
+                 the files before back."
+            ),
+            true,
+        ),
+    }
 }
 
 /// One database of the game's cache against the start before: the line, and its colour.

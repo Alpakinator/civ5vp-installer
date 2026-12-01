@@ -1,0 +1,35 @@
+# The mods the installer offers to download into the MODS folder (ADR-0028), chosen by the
+# installer's author from the Vox Populi mods forum for being well made and kept up.
+#
+# One block a mod. `key` in brackets is the installer's own name for it and never changes;
+# `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
+# link that comes to hold something else is refused; `download` is where its author keeps
+# the newest version.
+#
+# What a download must be - the same for every mod, with nothing here that knows one mod
+# from another. A mod that does not fit is its author's to fix, not the installer's:
+#   - an HTTPS address that needs no account: a shared Dropbox folder (any `dl=` is made
+#     `dl=1`), or a .zip or .7z anywhere a program is let in;
+#   - in it one mod: the mod's files, or one folder of them, or one .zip or .7z of them (a
+#     .7z packed the usual way, LZMA or LZMA2, or with Deflate) - and nothing beside it;
+#   - one .modinfo, with the ID given here. The same ID for every version, a higher version
+#     number for each one, and AffectsSavedGames set truthfully: what the installer says
+#     about saved games on an update is read from those.
+
+[more-wonders]
+name = (overhaul) More Wonders for VP
+by = Infixo, adan_eslavo
+id = 3e151552-1683-4881-b736-8ee89226f599
+download = https://www.dropbox.com/scl/fo/bl3e4c895gw9e6x92yske/AG7jY7TRrgb0hkLoXyiEseY?rlkey=n1mi4oahfg6k0n2180msp1504&dl=1
+
+[enlightenment-era]
+name = (overhaul) Enlightenment Era for VP
+by = Hokath, CAYM, Pouakai, JFD, Janboruta, Sukritact, zwei833, Infixo
+id = 87b2deae-83cb-9b88-9017-79e741d3739c
+download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/AMIJNopJm5P110dZW64UfKw/%28overhaul%29%20Enlightenment%20Era%20for%20VP?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
+
+[unit-scaling]
+name = (visual) Unit Scaling and Formation for VP
+by = N.Core
+id = 9f801bd1-a762-4fa6-b2d0-b3245c8fb464
+download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5gdGk1j4/%28visual%29%20Unit%20Scaling%20and%20Formation%20for%20VP%20%28v%2012%29?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
