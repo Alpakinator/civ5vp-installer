@@ -39,8 +39,10 @@ pub const TOP_BAND: f32 = 38.0;
 /// hangs over the page.
 pub const TOP_BAR: f32 = 1.5 * TOP_BAND + 4.0;
 /// The gap between the top bar's lower rule and the first thing on the page: clear of the
-/// tile's lower point.
-pub const BELOW_TOP_BAR: f32 = TOP_BAND / 2.0 + 6.0;
+/// tile's lower point. Part of the page, so it scrolls away with it: what scrolls under the
+/// bar goes under at the rule itself, with no strip of the painting between (owner,
+/// 2026-12-01).
+pub const BELOW_TOP_BAR: f32 = TOP_BAND / 2.0 + 11.0;
 
 // ── The game's art ───────────────────────────────────────────────────────────
 
@@ -1288,7 +1290,8 @@ pub fn hairline(ui: &mut egui::Ui) {
 /// between two rules across the window. On the window's centre line the tile - a hexagon whose
 /// upright sides are the band's height, so the rules end in its corners and its frame is their
 /// way on, over the band and under it - and set out from it either side the wordmark, `before`
-/// and `after`, in the headings' gold and glow; `corner` at the right.
+/// and `after`, in the headings' gold and glow; `corner` at the left end. The band right of
+/// the wordmark is left free: [`HeaderTile::room`], for the links.
 ///
 /// The tile itself is painted by what this returns, after the page: its lower point hangs
 /// over what scrolls under the bar.
@@ -1301,6 +1304,9 @@ pub fn header(
     let (whole, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TOP_BAR), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+    // What comes next - the page that scrolls - begins at the bar's lower rule, not a row's
+    // spacing below it: the spacing would be a strip under the bar that nothing scrolls into.
+    ui.add_space(-ui.spacing().item_spacing.y);
     let ppp = ui.ctx().pixels_per_point();
     let bar = Rect::from_min_max(pos2(whole.left(), whole.bottom() - TOP_BAND), whole.max);
     let centre = pos2(bar.center().x.round_to_pixels(ppp), bar.center().y);
@@ -1353,22 +1359,90 @@ pub fn header(
         &before,
         centre.x - half_width - TILE_GAP - before.size().x + WORD_TRACKING,
     );
-    word(&after, centre.x + half_width + TILE_GAP);
+    let after_at = centre.x + half_width + TILE_GAP;
+    word(&after, after_at);
 
     if let Some(corner) = corner {
         let font = egui::TextStyle::Small.resolve(ui.style());
         painter.text(
-            pos2(bar.right() - f32::from(PAGE_MARGIN), centre.y),
-            egui::Align2::RIGHT_CENTER,
+            pos2(bar.left() + f32::from(PAGE_MARGIN), centre.y),
+            egui::Align2::LEFT_CENTER,
             corner,
             font,
             theme::PARCHMENT_DIM,
         );
     }
+    let room = Rect::from_min_max(
+        pos2(
+            after_at + after.size().x - WORD_TRACKING + BESIDE_WORDS,
+            bar.top() + RIM,
+        ),
+        pos2(bar.right() - f32::from(PAGE_MARGIN), bar.bottom() - RIM),
+    );
     HeaderTile {
         centre,
         emblem: emblem.to_owned(),
+        room,
     }
+}
+
+/// The air between the wordmark and what the band holds to its right.
+const BESIDE_WORDS: f32 = 18.0;
+/// The knob that rides the bar's lower rule: how short it may get, how far it stands out of
+/// the rule above and below, and how far from the rule the pointer still takes hold of it.
+const KNOB_SHORTEST: f32 = 28.0;
+const KNOB_PROUD: f32 = 1.0;
+const KNOB_REACH: f32 = 7.0;
+
+/// The scroll knob of what is in `room` of the top bar - [`HeaderTile::room`], or that run on
+/// to the window's edge - riding the bar's lower rule (owner, 2026-12-01): `whole` is how wide
+/// what scrolls there is, `offset` how far it is scrolled. A brighter length of the rule, as long as the share that shows, dragged along
+/// it or sent to where the rule is clicked. Nothing when all of it shows. Returns whether it
+/// moved `offset`.
+pub fn bar_scroll_knob(ui: &mut egui::Ui, room: Rect, whole: f32, offset: &mut f32) -> bool {
+    let shown = room.width();
+    if whole <= shown + 0.5 || shown <= KNOB_SHORTEST {
+        return false;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    let rule = room.bottom();
+    let length = (shown * shown / whole).max(KNOB_SHORTEST);
+    let (travel, most) = (shown - length, whole - shown);
+    let reach = Rect::from_min_max(
+        pos2(room.left(), rule - KNOB_REACH),
+        pos2(room.right(), rule + RIM + KNOB_REACH),
+    );
+    let response = ui
+        .interact(
+            reach,
+            ui.id().with("bar-scroll-knob"),
+            egui::Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let before = *offset;
+    if response.dragged() {
+        *offset += response.drag_delta().x * most / travel;
+    } else if response.clicked()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        *offset = (at.x - room.left() - length / 2.0) / travel * most;
+    }
+    *offset = offset.clamp(0.0, most);
+    let left = room.left() + travel * (*offset / most);
+    let knob = Rect::from_min_max(
+        pos2(left, rule - KNOB_PROUD),
+        pos2(left + length, rule + RIM + KNOB_PROUD),
+    )
+    .round_to_pixels(ppp);
+    let held = response.hovered() || response.dragged();
+    let painter = ui.painter();
+    painter.rect_filled(knob.expand(1.0), 3.0, Color32::from_black_alpha(150));
+    painter.rect_filled(
+        knob,
+        2.0,
+        if held { theme::HEADING } else { theme::GOLD_BRIGHT },
+    );
+    (*offset - before).abs() > f32::EPSILON
 }
 
 /// The top bar's tile, to be painted once the page under it has been: see [`header`].
@@ -1376,9 +1450,15 @@ pub fn header(
 pub struct HeaderTile {
     centre: Pos2,
     emblem: String,
+    room: Rect,
 }
 
 impl HeaderTile {
+    /// The band right of the wordmark, between the two rules: free, for the links.
+    pub fn room(&self) -> Rect {
+        self.room
+    }
+
     /// Paint the tile: the Civilopedia logo's enamel with the emblem engraved on it, inside
     /// one clean gold line - the rules' own, row for row, which it joins at its corners: the
     /// darker row outside, the bright one toward what it holds. No frames and no
@@ -3407,8 +3487,31 @@ impl LinkMark {
 /// the words (visual-language.md, *Link card*). Shaded as a line of the emblem dropdown: quiet
 /// at rest, lit under the pointer. Clicked, the caller opens the link.
 pub fn link_card(ui: &mut egui::Ui, label: &str, emblem: LinkEmblem) -> egui::Response {
+    link_card_tall(ui, label, emblem, CARD_RING)
+}
+
+/// A link card for the top bar: [`link_card`], as tall as the band has room for between its
+/// rules.
+pub fn bar_link_card(ui: &mut egui::Ui, label: &str, emblem: LinkEmblem) -> egui::Response {
+    link_card_tall(ui, label, emblem, BAR_CARD)
+}
+
+/// How wide [`bar_link_card`] draws `label`'s card.
+pub fn bar_link_card_width(ui: &egui::Ui, label: &str) -> f32 {
+    BAR_CARD + CARD_GAP + link_words(ui, label).size().x + CARD_END
+}
+
+/// A link card in the top bar: clear of each rule by two points.
+const BAR_CARD: f32 = TOP_BAND - 2.0 * RIM - 4.0;
+
+fn link_card_tall(
+    ui: &mut egui::Ui,
+    label: &str,
+    emblem: LinkEmblem,
+    tall: f32,
+) -> egui::Response {
     let words = link_words(ui, label);
-    let size = vec2(CARD_RING + CARD_GAP + words.size().x + CARD_END, CARD_RING);
+    let size = vec2(tall + CARD_GAP + words.size().x + CARD_END, tall);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let tones = tones_for(&response);
     let lit = tones != Tones::PANEL;

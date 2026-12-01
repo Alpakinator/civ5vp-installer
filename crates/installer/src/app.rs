@@ -1174,6 +1174,7 @@ impl InstallerApp {
                 ["Civilization 5", emblem(&self.flavor), "Installer"],
                 Some(&format!("v{}", crate::update::CURRENT_VERSION)),
             );
+            self.community_links(ui, &tile);
             // The whole page scrolls: the extra-mod list and a long activity
             // log can outgrow any window, and on small screens even the base layout does.
             // A click's control is held on its pixel while what it changed glides into place:
@@ -1244,8 +1245,6 @@ impl InstallerApp {
                         ui.add_space(6.0);
                     }
                     self.main_card(ui);
-                    ui.add_space(6.0);
-                    self.community_links(ui);
                     ui.add_space(6.0);
                     if self.mods_to_download(ui) {
                         ui.add_space(6.0);

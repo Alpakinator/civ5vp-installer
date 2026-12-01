@@ -1,6 +1,7 @@
-//! The community's own places, a click from the page: where more mods are, where Vox Populi and
-//! the 64-bit patch are made, and where their players talk. The Civilopedia's top bar has the
-//! same four; here each is a card with its place's mark (`deco::link_card`).
+//! The community's own places, a click from the page: where more mods are, beside the mod
+//! list; and in the top bar Vox Populi's forum, where it and the 64-bit patch are made, and
+//! where their players talk. The Civilopedia's top bar has the same places; here each is a card
+//! with its place's mark (`deco::link_card`).
 
 use super::InstallerApp;
 use crate::deco::{self, LinkEmblem, LinkMark, Tip as _};
@@ -10,6 +11,9 @@ pub const VOX_POPULI_MODS: &str = "https://forums.civfanatics.com/forums/mods-re
 /// CivFanatics, Civ5 - Creation & Customization: the game's mods at large.
 pub const CIV5_MODS: &str =
     "https://forums.civfanatics.com/forums/civ5-creation-customization.393/";
+/// CivFanatics, the Community Patch Project's forum: where Vox Populi is talked over, its
+/// releases announced and its changes proposed. The address the Civilopedia gives.
+pub const VOX_POPULI_FORUM: &str = "https://forums.civfanatics.com/forums/community-patch-project.497/";
 /// Where Vox Populi is made.
 pub const VOX_POPULI_GITHUB: &str = "https://github.com/LoneGazebo/Community-Patch-DLL";
 /// Vox Populi's Discord server, by the invitation the Civilopedia gives.
@@ -17,6 +21,7 @@ pub const DISCORD: &str = "https://discord.com/invite/KbgmCRU";
 
 pub const VOX_POPULI_MODS_LABEL: &str = "Vox Populi mods on CivFanatics";
 pub const CIV5_MODS_LABEL: &str = "Civ 5 mods on CivFanatics";
+pub const VOX_POPULI_FORUM_LABEL: &str = "Vox Populi on CivFanatics";
 pub const VOX_POPULI_GITHUB_LABEL: &str = "Vox Populi on GitHub";
 pub const PATCH64_GITHUB_LABEL: &str = "64-bit patch on GitHub";
 pub const DISCORD_LABEL: &str = "Vox Populi on Discord";
@@ -56,44 +61,88 @@ impl InstallerApp {
         }
     }
 
-    /// Under the card: where Vox Populi and the 64-bit patch are made, and the Discord. One
-    /// row, centred; on a window too narrow for the row, one card to a line.
-    pub(super) fn community_links(&self, ui: &mut egui::Ui) {
+    /// In the top bar, right of the wordmark: Vox Populi's forum on CivFanatics, its Discord,
+    /// and where it and the 64-bit patch are made, in that order (owner, 2026-12-01). One row, at the bar's right end; where the bar has
+    /// not the room for all of it, the row scrolls sideways - by the wheel, by dragging it, or
+    /// by its knob on the bar's lower rule.
+    pub(super) fn community_links(&self, ui: &mut egui::Ui, bar: &deco::HeaderTile) {
         const BETWEEN: f32 = 6.0;
         let patch64 = format!("https://github.com/{}", civ5vp_core::PATCH64_REPOSITORY);
         let cards = [
+            (
+                VOX_POPULI_FORUM_LABEL,
+                LinkMark::Torch,
+                Some("VP"),
+                VOX_POPULI_FORUM,
+            ),
+            (DISCORD_LABEL, LinkMark::Discord, None, DISCORD),
             (
                 VOX_POPULI_GITHUB_LABEL,
                 LinkMark::GitHub,
                 None,
                 VOX_POPULI_GITHUB,
             ),
+            // Last: the first to go out of sight where the bar is too short (owner,
+            // 2026-12-01).
             (
                 PATCH64_GITHUB_LABEL,
                 LinkMark::GitHub,
                 None,
                 patch64.as_str(),
             ),
-            (DISCORD_LABEL, LinkMark::Discord, None, DISCORD),
         ];
+        let room = bar.room();
+        if room.width() <= 0.0 {
+            return;
+        }
         let row: f32 = cards
             .iter()
-            .map(|(label, ..)| deco::link_card_width(ui, label))
+            .map(|(label, ..)| deco::bar_link_card_width(ui, label))
             .sum::<f32>()
             + BETWEEN * (cards.len() - 1) as f32;
-        if row <= ui.available_width() {
-            deco::centered_row(ui, "community-links", |ui| {
-                ui.spacing_mut().item_spacing.x = BETWEEN;
-                for (label, mark, letters, url) in cards {
-                    link(ui, label, LinkEmblem { mark, letters }, url);
-                }
-            });
-        } else {
+        let mut band = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("bar-links")
+                .max_rect(room)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        band.set_clip_rect(room.intersect(ui.clip_rect()));
+        band.spacing_mut().item_spacing.x = BETWEEN;
+        let row_of_cards = |ui: &mut egui::Ui| {
             for (label, mark, letters, url) in cards {
-                deco::centered_row(ui, label, |ui| {
-                    link(ui, label, LinkEmblem { mark, letters }, url);
-                });
+                let emblem = LinkEmblem { mark, letters };
+                if deco::bar_link_card(ui, label, emblem).tip(url).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
             }
+        };
+        if row <= room.width() {
+            band.add_space(room.width() - row);
+            row_of_cards(&mut band);
+            return;
+        }
+        // Too long for the bar: it runs on to the window's edge and out under it, not to a
+        // margin short of it, and the wheel turns it, the only way it goes.
+        let room = room.with_max_x(ui.max_rect().right());
+        let mut band = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("bar-links-running")
+                .max_rect(room)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        band.set_clip_rect(room.intersect(ui.clip_rect()));
+        band.spacing_mut().item_spacing.x = BETWEEN;
+        band.style_mut().always_scroll_the_only_direction = true;
+        let mut shown = egui::ScrollArea::horizontal()
+            .id_salt("bar-links-row")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .show(&mut band, row_of_cards);
+        let mut offset = shown.state.offset.x;
+        if deco::bar_scroll_knob(ui, room, shown.content_size.x, &mut offset) {
+            shown.state.offset.x = offset;
+            shown.state.store(ui.ctx(), shown.id);
+            ui.ctx().request_repaint();
         }
     }
 }

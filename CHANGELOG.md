@@ -80,6 +80,14 @@ publishes binaries for.
   them on, up over the band and down under it - one gold line, the same two rows of it all
   the way round. Its letters are half as large again, and "CIVILIZATION 5" and "INSTALLER"
   are in the headings' gold and glow.
+- The links to Vox Populi's and the 64-bit patch's repositories and to the Discord are in the
+  top bar, right of the wordmark, and no longer under the card, and before them a new one: Vox
+  Populi's forum on CivFanatics - the forum, the Discord, Vox Populi's repository, the 64-bit
+  patch's. The installer's version is at the bar's left end. Where the
+  bar has not the room for all four, the row scrolls sideways:
+  by the wheel, by dragging it, or by its knob, which rides the bar's lower gold line.
+- What scrolls under the top bar goes under at its lower line: the strip of the painting that
+  showed between the line and the page while scrolling is gone.
 - The steps of a run are part of the card now, under the bar, and folded until asked for:
   "Details", at the right end of the row with "Installing…" and Cancel, and under the result
   afterwards. The Activity section at the foot of the page is gone. What Set up Proton, the

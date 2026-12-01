@@ -1009,7 +1009,7 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
 
 /// The community's places are a click from the page: beside the mod list, the mods made for
 /// Vox Populi while the Community Patch is in what is chosen, and the game's mods at large
-/// with only the player's own; under the card, the two repositories and the Discord. A click
+/// with only the player's own; in the top bar, the two repositories and the Discord. A click
 /// asks the desktop to open the link.
 #[test]
 fn the_links_follow_what_is_chosen_and_open_their_place() {
@@ -1019,6 +1019,7 @@ fn the_links_follow_what_is_chosen_and_open_their_place() {
     wait_for_label(&mut harness, links::VOX_POPULI_MODS_LABEL);
     assert!(harness.query_by_label(links::CIV5_MODS_LABEL).is_none());
     for label in [
+        links::VOX_POPULI_FORUM_LABEL,
         links::VOX_POPULI_GITHUB_LABEL,
         links::PATCH64_GITHUB_LABEL,
         links::DISCORD_LABEL,
@@ -3835,4 +3836,45 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
         .click_accesskit();
     harness.step();
     assert!(releases.restarted.load(Ordering::SeqCst));
+}
+
+/// The links are in the top bar, right of the wordmark. A window too narrow for all four
+/// shows the first, and the rest come in when the knob on the bar's lower rule is dragged.
+#[test]
+fn the_bars_links_scroll_by_the_knob_on_its_lower_rule() {
+    use civ5vp_installer::links;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    let rect_of = |harness: &Harness<'_, InstallerApp>, label: &str| harness.get_by_label(label).rect();
+    let first = rect_of(&harness, links::VOX_POPULI_FORUM_LABEL);
+    let last = rect_of(&harness, links::PATCH64_GITHUB_LABEL);
+    assert!(first.right() < WINDOW[0], "the first link shows: {first:?}");
+    assert!(last.left() > WINDOW[0], "the last is out of the window: {last:?}");
+    assert!(first.top() < 80.0, "in the top bar: {first:?}");
+
+    // The rule is two points under the cards; the knob begins where the first card does.
+    let knob = egui::pos2(first.left() + 10.0, first.bottom() + 3.0);
+    harness.event(egui::Event::PointerMoved(knob));
+    harness.step();
+    harness.event(egui::Event::PointerButton {
+        pos: knob,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    for step in 1..=10 {
+        harness.event(egui::Event::PointerMoved(knob + egui::vec2(30.0 * step as f32, 0.0)));
+        harness.step();
+    }
+    harness.event(egui::Event::PointerButton {
+        pos: knob + egui::vec2(300.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.step();
+    let last = rect_of(&harness, links::PATCH64_GITHUB_LABEL);
+    assert!(last.right() <= WINDOW[0] + 1.0, "the last link is in the window: {last:?}");
 }
