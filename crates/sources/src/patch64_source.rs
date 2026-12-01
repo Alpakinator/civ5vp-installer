@@ -103,9 +103,15 @@ pub(crate) fn materialize(
     let root = cache.source_root();
     let folder = root.join(fork_commit);
     let marker = root.join(format!("{fork_commit}.complete"));
-    let tools_tag = export_tag.as_deref().unwrap_or(tag);
-    let recorded = format!("{fork_commit} {tools_tag} {LINE_ENDS}\n");
-    if folder.is_dir() && fs::read_to_string(&marker).is_ok_and(|text| text == recorded) {
+    let recorded_as = |tools_tag: &str| format!("{fork_commit} {tools_tag} {LINE_ENDS}\n");
+    let already_here = fs::read_to_string(&marker).is_ok_and(|text| {
+        export_tag
+            .iter()
+            .map(String::as_str)
+            .chain((!tag.is_empty()).then_some(tag))
+            .any(|tools_tag| text == recorded_as(tools_tag))
+    });
+    if folder.is_dir() && already_here {
         progress.report(Stage::Fetch, "The 64-bit patch's source is already here.");
         return Ok(folder);
     }
@@ -123,21 +129,40 @@ pub(crate) fn materialize(
             &format!("the 64-bit patch's source at {fork_commit}"),
         )
         .map_err(not_fetched)?;
-    // The build tools: at the tag the release's manifest leads to. Its GitHub tag is the older
-    // way, and the only one for a manifest that names no tools commit: 0.1b5h2's tag held the
-    // folder `64bit/` (it is the same commit as its export tag), 0.1b5h3's is the fork commit
-    // itself, which does not (2026-12-01).
-    let tools = upstream
-        .fetch_foreign_commit(
+    // The build tools: at the tag the release's manifest leads to. Its GitHub tag is the other
+    // place: the only one for a manifest that names no tools commit, and the one tried when
+    // the export tag is not there. 0.1b5h2's tag held the folder `64bit/` (it is the same
+    // commit as its export tag); 0.1b5h3's is the fork commit itself, which does not; and the
+    // patch means to cut its releases from its main branch, each tag holding all of it
+    // (its author, 2026-12-01).
+    let fetch_tools = |tools_tag: &str| {
+        upstream.fetch_foreign_commit(
             cache.fork_url(),
             &format!("refs/tags/{tools_tag}"),
             &format!("refs/civ5vp/patch64/tags/{}", sanitize(tools_tag)),
             &format!("the 64-bit patch's tag {tools_tag}"),
         )
-        .map_err(|error| match &export_tag {
-            Some(tag) => tools_not_published(release, tag, &error),
-            None => not_fetched(error),
-        })?;
+    };
+    // With the export tag missing: its name and what the fetch said, for the refusal should
+    // the release's tag not hold the tools either.
+    let mut export_missing = None;
+    let (tools_tag, tools) = match export_tag.as_deref() {
+        None => (tag, fetch_tools(tag).map_err(not_fetched)?),
+        Some(export) => match fetch_tools(export) {
+            Ok(tools) => (export, tools),
+            Err(error) if not_in_the_repository(&error) && !tag.is_empty() => {
+                match fetch_tools(tag) {
+                    Ok(tools) => {
+                        export_missing = Some((export, error));
+                        (tag, tools)
+                    }
+                    Err(_) => return Err(tools_not_published(release, export, &error)),
+                }
+            }
+            Err(error) => return Err(tools_not_published(release, export, &error)),
+        },
+    };
+    let recorded = recorded_as(tools_tag);
 
     progress.report(Stage::Fetch, "Unpacking the 64-bit patch's source.");
     let staging = root.join(format!("{fork_commit}.partial"));
@@ -151,6 +176,9 @@ pub(crate) fn materialize(
     })();
     if let Err(detail) = written {
         let _ = remove(&staging);
+        if let Some((export, error)) = &export_missing {
+            return Err(tools_not_published(release, export, error));
+        }
         return Err(unpack_failed(format!(
             "{fork} and {tools_tag} ({tools}) into {}: {detail}",
             staging.display()

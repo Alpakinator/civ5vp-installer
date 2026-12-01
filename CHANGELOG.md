@@ -15,8 +15,8 @@ publishes binaries for.
 
 - Compiling the 64-bit DLL reads the build tools of the patch where its release says they
   are: under the tag `export/x64-...` that the release's manifest leads to, no longer at the
-  release's own tag. 0.1b5h3's tag does not hold them. When the patch has not published that
-  tag, the result says which tag is missing.
+  release's own tag first. 0.1b5h3's tag does not hold them. Without that tag the release's
+  own is read, and when neither holds them the result says which tag is missing.
 
 ## 1.0.0 - 2026-11-30
 

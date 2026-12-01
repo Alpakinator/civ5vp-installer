@@ -163,3 +163,35 @@ fn release_0_1b5h2s_source_is_fetched_beside_release_5_5_and_matches_its_lock() 
         started.elapsed()
     );
 }
+
+/// `built.fork_commit` and `built.tools_commit` in 0.1b5h3's `manifest.json`. Its GitHub tag is
+/// the fork commit, with no `64bit/` folder; the tools are under `export/x64-76216dd`, which
+/// the patch pushed on 2026-12-01, a day after the release.
+const H3_FORK_COMMIT: &str = "79e4e810066d7a0c12007f0427eb7b93e28e54f0";
+const H3_TOOLS_COMMIT: &str = "76216dd32cccb997cde65a9644a453ad112da4bc";
+
+#[test]
+#[ignore = "downloads the 64-bit patch's source from GitHub"]
+fn release_0_1b5h3s_source_is_fetched_through_its_export_tag_and_matches_its_lock() {
+    let progress = ProgressReporter::silent();
+    let release = Patch64Cache::new(scratch("catalog-h3"))
+        .releases(&progress)
+        .unwrap()
+        .find("Release-5.5", "0.1b5h3")
+        .expect("0.1b5h3 for Vox Populi 5.5 is listed")
+        .clone();
+    let store = scratch("h3-empty-cache");
+    let started = Instant::now();
+    let folder = sources(&store)
+        .materialize_patch64_source(&release, H3_FORK_COMMIT, Some(H3_TOOLS_COMMIT), &progress)
+        .unwrap();
+    println!("the source of {}: {:.1?}, at {}", release.label, started.elapsed(), folder.display());
+
+    let lock = fs::read_to_string(folder.join("64bit/deps/dll.lock")).unwrap();
+    assert!(lock.contains(&format!("commit      = {H3_FORK_COMMIT}")));
+    assert!(
+        folder
+            .join("64bit/tools/x64-dll/closedlib-stubs/common/stublog.cpp")
+            .is_file()
+    );
+}

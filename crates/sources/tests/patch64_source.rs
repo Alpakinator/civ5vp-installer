@@ -371,3 +371,38 @@ fn a_tools_commit_that_was_not_published_is_said_to_be_missing() {
         error.detail()
     );
 }
+
+/// A release cut from the patch's main branch holds its build tools at its own tag. With no
+/// export tag pushed for it, they are read there.
+#[test]
+fn without_the_export_tag_the_tools_are_read_at_the_releases_tag() {
+    let fixture = Patch64ForkFixture::new();
+    let never_exported = "76216dd32cccb997cde65a9644a453ad112da4bc";
+    let provider = sources(&fixture, &fixture.url());
+    let request = || {
+        provider.materialize_patch64_source(
+            &release("0.1b5h2"),
+            &fixture.fork_commit(),
+            Some(never_exported),
+            &ProgressReporter::silent(),
+        )
+    };
+
+    let folder = request().unwrap();
+
+    assert!(folder.join("64bit/deps/dll.lock").is_file());
+    // And it is kept: asked for again with the repository gone, it is still the answer.
+    let offline = sources(&fixture, &fixture.unreachable_url());
+    assert_eq!(
+        offline
+            .materialize_patch64_source(
+                &release("0.1b5h2"),
+                &fixture.fork_commit(),
+                Some(never_exported),
+                &ProgressReporter::silent(),
+            )
+            .unwrap(),
+        folder
+    );
+}
+

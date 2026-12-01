@@ -157,8 +157,12 @@ the same code; nothing in the game gains until the code itself is moved on.
   `built.tools_commit` is a commit of the patch's own repository, which is not public, and
   the patch exports its folder `64bit/` into the fork under the tag `export/x64-<the commit's
   first seven digits>`. 0.1b5h2's GitHub tag was that same commit; 0.1b5h3's is the fork commit
-  itself, which holds no `64bit/`, and its export tag (`export/x64-76216dd`) was not pushed.
-  A manifest that names no tools commit is read at the release's tag, as before.
+  itself, which holds no `64bit/`; its export tag (`export/x64-76216dd`) was pushed a day
+  after the release, once asked for, and its source then matched its lock.
+  A manifest that names no tools commit is read at the release's tag, as before, and so is one
+  whose export tag is not there: the patch's author means to cut later releases from the main
+  branch of his repository, each tag holding all of it (2026-12-01), and may then export
+  nothing. When neither tag holds the tools, the refusal names the export tag.
 - A DLL that cannot be compiled does not cost the player the install (owner, 2026-11-30): the
   source or build tools not published (0.1b5h3's were not, at its release), the tools not
   downloaded, a failed compile - the pack's own DLL, the release's, goes in, and the reason is
