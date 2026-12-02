@@ -717,6 +717,7 @@ dependencies = [
  "egui",
  "egui-file-dialog",
  "egui_kittest",
+ "flate2",
  "image",
  "jiff",
  "sysinfo",

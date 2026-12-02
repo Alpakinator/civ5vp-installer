@@ -32,6 +32,9 @@ eframe = "0.36.2"
 egui = "0.36.2"
 # Writing the PNGs that `--screenshot` produces. Pure Rust; `png` only, no other decoders.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Deflating a bug report into a .zip (`report_zip.rs`, ADR-0037), and its CRC-32: the same
+# crate the sources crate reads zips with, already in the binary.
+flate2 = "1"
 # Readable UTC timestamps for support logs. Pure Rust, already brought in by gix;
 # std alone suffices because logs do not need local-time-zone data.
 # `tz-system`: the local time a trashed folder is noted with (the trash's own format).

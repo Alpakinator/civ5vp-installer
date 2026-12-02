@@ -505,6 +505,19 @@ pub struct InstallerApp {
     catalogue: Vec<civ5vp_core::CatalogueEntry>,
     /// "Mods to download", unfolded.
     catalogue_open: bool,
+    /// "Report a bug", unfolded (ADR-0037).
+    report_open: bool,
+    /// A report being packed, off the thread that draws: where it is, and what was left out.
+    report_making: Background<Result<(PathBuf, Vec<String>), String>>,
+    /// The last report made, or why not.
+    report_result: Option<Result<PathBuf, String>>,
+    /// Whether the game logs as Vox Populi asks for a report; `None` without its config.ini.
+    /// Read when the game is first looked for and again when it closes, not every frame.
+    bug_logging: Option<bool>,
+    /// Why the logging could not be switched, said under the switch.
+    bug_logging_note: Option<String>,
+    /// A recent crash of the game the player has not been told of: said under the card.
+    new_crash: Option<civ5vp_core::Crash>,
     /// Whether the author of each mod the installer downloaded has another version, by key,
     /// as far as the place it is kept says without a download: asked off the thread that
     /// draws, at the start and now and then.
@@ -835,6 +848,12 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            report_open: false,
+            report_making: Background::default(),
+            report_result: None,
+            bug_logging: None,
+            bug_logging_note: None,
+            new_crash: None,
             mod_updates: BTreeMap::new(),
             mod_updates_asking: Background::default(),
             mod_updates_every: MOD_UPDATES_EVERY,
@@ -978,6 +997,12 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            report_open: false,
+            report_making: Background::default(),
+            report_result: None,
+            bug_logging: None,
+            bug_logging_note: None,
+            new_crash: None,
             mod_updates: BTreeMap::new(),
             mod_updates_asking: Background::default(),
             mod_updates_every: MOD_UPDATES_EVERY,
@@ -1286,7 +1311,14 @@ impl InstallerApp {
                     }
                     self.main_card(ui);
                     ui.add_space(6.0);
+                    if self.new_crash.is_some() {
+                        self.crash_note(ui);
+                        ui.add_space(6.0);
+                    }
                     if self.mods_to_download(ui) {
+                        ui.add_space(6.0);
+                    }
+                    if self.report_a_bug(ui) {
                         ui.add_space(6.0);
                     }
                     if self.proton_section(ui) {
@@ -2535,6 +2567,236 @@ impl InstallerApp {
         true
     }
 
+    /// Whether the game has crashed since the player was last told, and whether it logs for a
+    /// report: read from the disk when the game is first looked for and when it closes.
+    fn read_game_reports(&mut self) {
+        let Ok(folders) = &self.resolved else {
+            return;
+        };
+        self.new_crash = self.core.new_crash(folders);
+        self.bug_logging = civ5vp_core::bug_logging(folders);
+        if let Some(crash) = &self.new_crash {
+            crate::log_detail(&format!("the game crashed: {}", crash.dump));
+        }
+    }
+
+    /// Pack a bug report on a thread of its own, into the installer's data folder.
+    fn start_report(&mut self, ui: &egui::Ui) {
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        if !self.report_making.due(Duration::ZERO) {
+            return;
+        }
+        if let Some(crash) = self.new_crash.take() {
+            self.core.crash_noted(&crash.dump);
+        }
+        self.report_open = true;
+        self.report_result = None;
+        let core = Arc::clone(&self.core);
+        let folder = self.store.root().join("bug-reports");
+        let about = format!(
+            "Made by Vox Populi Launcher {} on {}{}.\nMade at {}.",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            if cfg!(unix) {
+                " (the game runs under Proton)"
+            } else {
+                ""
+            },
+            jiff::Zoned::now().strftime("%Y-%m-%d %H:%M %Z"),
+        );
+        self.report_making.start(ui.ctx(), move || {
+            let parts = core.bug_report(&folders, &about, crate::log_file());
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            let path = folder.join(format!(
+                "VP bug report {}.zip",
+                jiff::Zoned::now().strftime("%Y-%m-%d %H-%M-%S")
+            ));
+            let skipped =
+                crate::report_zip::write(&parts, &path).map_err(|error| error.to_string())?;
+            Ok((path, skipped))
+        });
+    }
+
+    /// The game crashed and the player has not been told: one line under the card, with the
+    /// report a click away (ADR-0037).
+    fn crash_note(&mut self, ui: &mut egui::Ui) {
+        let Some(crash) = &self.new_crash else {
+            return;
+        };
+        if self.game_running || self.busy() {
+            return;
+        }
+        let when = jiff::Timestamp::try_from(crash.when).map_or_else(
+            |_| String::new(),
+            |stamp| {
+                stamp
+                    .to_zoned(jiff::tz::TimeZone::system())
+                    .strftime(" on %Y-%m-%d at %H:%M")
+                    .to_string()
+            },
+        );
+        let dump = crash.dump.clone();
+        let mut report = false;
+        let mut dismiss = false;
+        ui.vertical_centered(|ui| {
+            let _ = ui
+                .label(
+                    egui::RichText::new(format!(
+                        "The game crashed{when}. A bug report gives Vox Populi's developers what \
+                         they need to find out why."
+                    ))
+                    .color(theme::EMBER),
+                )
+                .blocks_rays(ui);
+            ui.horizontal(|ui| {
+                report = deco::button(ui, true, egui::Button::new(MAKE_BUG_REPORT)).clicked();
+                dismiss = deco::button(ui, true, egui::Button::new("Not now")).clicked();
+            });
+        });
+        if report {
+            self.start_report(ui);
+        } else if dismiss {
+            self.core.crash_noted(&dump);
+            self.new_crash = None;
+        }
+    }
+
+    /// "Report a bug", folded (ADR-0037): the game's logging as Vox Populi asks for it, and one
+    /// button that packs everything its bug reports ask for. Whether it drew anything.
+    fn report_a_bug(&mut self, ui: &mut egui::Ui) -> bool {
+        let Ok(folders) = self.resolved.clone() else {
+            return false;
+        };
+        if let Some(made) = self.report_making.take() {
+            self.report_result = Some(match made {
+                Ok((path, skipped)) => {
+                    crate::log_detail(&format!(
+                        "bug report: {}{}",
+                        path.display(),
+                        if skipped.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", left out: {}", skipped.join("; "))
+                        }
+                    ));
+                    Ok(path)
+                }
+                Err(error) => {
+                    crate::log_detail(&format!("bug report not made: {error}"));
+                    Err(error)
+                }
+            });
+        }
+        let making = !self.report_making.due(Duration::ZERO);
+        let mut open = self.report_open;
+        let mut make = false;
+        let mut switch = None;
+        deco::fold(ui, REPORT_A_BUG, &mut open, |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Vox Populi's developers can fix a bug when they have the game's logs, a \
+                     save from the turn before it, and for a crash the files the game wrote \
+                     about it. This puts them in one zip, with what is installed, to attach to a \
+                     report on their GitHub.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+            ui.add_space(4.0);
+            let running = self.game_in_the_way();
+            let mut on = self.bug_logging == Some(true);
+            let logging = ui
+                .add_enabled_ui(self.bug_logging.is_some() && !running, |ui| {
+                    deco::checkbox(ui, &mut on, BUG_LOGGING)
+                })
+                .inner
+                .tip(if running {
+                    "The game is running: it writes its settings back when it closes."
+                } else if self.bug_logging.is_none() {
+                    "Start the game once first: it writes its settings the first time."
+                } else {
+                    "Turns on the logs Vox Populi asks for, and an autosave every turn. Turn it \
+                     on before the bug happens: the logs only say what happened while it was on. \
+                     The AI logs make late turns a little slower and can grow large - turn it off \
+                     when you are done."
+                });
+            if logging.changed() {
+                switch = Some(on);
+            }
+            if let Some(note) = &self.bug_logging_note {
+                let _ = ui
+                    .label(egui::RichText::new(note.as_str()).small().color(theme::EMBER))
+                    .blocks_rays(ui);
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                make = deco::button(ui, !making, egui::Button::new(MAKE_BUG_REPORT))
+                    .tip_when_disabled("Packing the report…")
+                    .clicked();
+                ui.hyperlink_to("Vox Populi's bug reports", civ5vp_core::VP_ISSUES_URL);
+            });
+            match &self.report_result {
+                _ if making => {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new("Packing the report…").color(theme::PARCHMENT_DIM),
+                        )
+                        .blocks_rays(ui);
+                }
+                Some(Ok(path)) => {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!(
+                                "The report is in {}. Attach it to a new issue on Vox Populi's \
+                                 GitHub and say what happened. It holds file paths of your \
+                                 computer, with your user name in them.",
+                                path.display()
+                            ))
+                            .color(theme::LAUREL),
+                        )
+                        .blocks_rays(ui);
+                    if deco::button(ui, true, egui::Button::new("Show the report")).clicked() {
+                        crate::reveal::file(path);
+                    }
+                }
+                Some(Err(error)) => {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!("The report could not be made: {error}"))
+                                .color(theme::EMBER),
+                        )
+                        .blocks_rays(ui);
+                }
+                None => {}
+            }
+        });
+        self.report_open = open;
+        if let Some(on) = switch {
+            self.look_for_the_game();
+            if self.game_in_the_way() {
+                self.bug_logging_note = Some(
+                    "The game is running: it writes its settings back when it closes.".to_owned(),
+                );
+            } else {
+                match civ5vp_core::set_bug_logging(&folders, on) {
+                    Ok(()) => {
+                        let now = if on { "on" } else { "off" };
+                        crate::log_detail(&format!("bug logging {now}"));
+                        self.bug_logging_note = None;
+                    }
+                    Err(error) => self.bug_logging_note = Some(error),
+                }
+                self.bug_logging = civ5vp_core::bug_logging(&folders);
+            }
+        }
+        if make {
+            self.start_report(ui);
+        }
+        true
+    }
+
     /// Download the catalogue's mod `key` into the MODS folder, or take its last update
     /// back: on a thread, with the bar and the steps an install has. Not under a running
     /// game, which has its mods open.
@@ -3246,6 +3508,10 @@ impl InstallerApp {
         let was_running = self.game_running;
         self.game_running = running;
         self.game_checked = Some(Instant::now());
+        if !self.game_running && (first_look || was_running) {
+            // What the game last did: crashed, or changed its own settings.
+            self.read_game_reports();
+        }
         if first_look && !self.game_running {
             // A game first started from Steam, the installer closed, has its config.ini
             // now and not the 64-bit patch's settings in it: put in at this start, not
@@ -5084,6 +5350,10 @@ const MOD_PARTS_NOTE: &str = "Untick what you do not want. A part can be left ou
                               parts it was made with, and in multiplayer everyone needs the same.";
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
+/// The fold that makes bug reports (ADR-0037).
+pub const REPORT_A_BUG: &str = "Report a bug";
+pub const MAKE_BUG_REPORT: &str = "Make a bug report";
+pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";
 /// In About, where a later version could not be asked for.
 pub const ASK_AGAIN: &str = "Ask again";

@@ -4119,3 +4119,44 @@ fn a_new_release_does_not_take_the_play_button() {
         "one Play"
     );
 }
+
+/// A crash of the game, recent and not yet mentioned, is said under the card; "Make a bug
+/// report" packs one zip into the installer's data folder, and the crash is not said again
+/// (ADR-0037). The logging switch writes the game's settings.
+#[test]
+fn a_crash_is_said_and_a_bug_report_made() {
+    let game = TempGame::new();
+    let documents = game.documents_folder();
+    fs::create_dir_all(documents.join("Logs")).unwrap();
+    fs::write(documents.join("Logs/Lua.log"), "lua").unwrap();
+    fs::write(documents.join("config.ini"), "LoggingEnabled = 0\n").unwrap();
+    fs::create_dir_all(game.game_folder().join("crashlogs")).unwrap();
+    fs::write(game.game_folder().join("crashlogs/CvMiniDump_1.dmp"), "dump").unwrap();
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "The game crashed");
+    harness
+        .get_by_label(civ5vp_installer::MAKE_BUG_REPORT)
+        .click_accesskit();
+    wait_for_label(&mut harness, "The report is in");
+    let reports: Vec<_> = fs::read_dir(game.temp_path().join("app-data/bug-reports"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with("VP bug report ") && reports[0].ends_with(".zip"));
+    assert!(harness.query_by_label_contains("The game crashed").is_none());
+
+    harness.get_by_label(civ5vp_installer::BUG_LOGGING).click_accesskit();
+    harness.step();
+    let config = fs::read_to_string(documents.join("config.ini")).unwrap();
+    assert!(config.contains("LoggingEnabled = 1") && config.contains("AILog = 1"), "{config}");
+
+    // Told once: the next start says nothing of it.
+    let mut again = harness_over(game.launch(&game.locations()));
+    for _ in 0..10 {
+        again.step();
+    }
+    assert!(again.query_by_label_contains("The game crashed").is_none());
+}

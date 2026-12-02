@@ -52,6 +52,19 @@ pub fn folder(folder: &Path) -> bool {
     }
 }
 
+/// Show the file `path` in the file manager: selected in its folder on Windows, its folder
+/// opened elsewhere, where no file manager can be asked the same way.
+pub fn file(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        select(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path.parent().is_some_and(folder)
+    }
+}
+
 /// Show `path` selected in its folder in Windows' Explorer: where a player deletes a mod, to
 /// the Recycle Bin, as Explorer's own Delete does (ADR-0031). Whether it could be started.
 #[cfg(windows)]

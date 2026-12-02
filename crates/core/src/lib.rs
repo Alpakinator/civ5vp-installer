@@ -30,6 +30,7 @@
 )]
 
 mod boundaries;
+mod bug_report;
 mod cache_check;
 mod catalogue;
 mod checkout;
@@ -62,6 +63,9 @@ mod tree;
 mod versions;
 mod xml_scan;
 
+pub use bug_report::{
+    Crash, ReportPart, VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
+};
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
     DllPostProcessing, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler,

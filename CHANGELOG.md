@@ -8,6 +8,10 @@ publishes binaries for.
 
 ### Added
 
+- **Report a bug**: one click packs what Vox Populi's bug reports ask for - the logs, the
+  newest saves and crash files, what is installed, in the template's own words - into one zip
+  to attach. A switch turns on the logging the developers ask for. When the game has crashed,
+  the page says so under the card, with the report a click away (ADR-0037).
 - Mods to download are listed under the kinds the Vox Populi mods forum uses: UI, Visual,
   Custom Civ, Extension, New Feature.
 - The list of mods to download is fetched from the installer's repository at start and every

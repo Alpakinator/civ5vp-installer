@@ -80,7 +80,7 @@ fn unfinished(work_dir: &Path, folders: &GameFolders) -> bool {
 }
 
 /// The recorded configuration, when it was installed into these folders.
-fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
+pub(crate) fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
     let text = std::fs::read_to_string(record_path(work_dir)).ok()?;
     let mods = text
         .lines()
@@ -93,7 +93,7 @@ fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfigurati
 
 /// The 64-bit patch as it is in the game, whatever any record says: the patch's own
 /// installer can add it, and Vox Populi's can remove it, behind this one's back.
-fn patch64_on_disk(folders: &GameFolders) -> crate::Patch64Choice {
+pub(crate) fn patch64_on_disk(folders: &GameFolders) -> crate::Patch64Choice {
     match crate::patch64::install::installed_home(folders) {
         Some((_, home)) => crate::Patch64Choice::SixtyFourBit {
             release: crate::patch64::layer::installed_label(&home).unwrap_or_default(),
