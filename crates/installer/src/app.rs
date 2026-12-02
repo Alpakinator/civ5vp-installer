@@ -2557,7 +2557,8 @@ impl InstallerApp {
         deco::fold(ui, MODS_TO_DOWNLOAD, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "Mods for Vox Populi, picked for being well made and maintained. Download \
+                    "Mods for Vox Populi, picked for being well made and maintained (this \
+                     list will grow and change by itself). Download \
                      gets the newest version from where its author keeps it and puts it in \
                      your MODS folder, so it shows up in the list above with your other mods, \
                      and the launcher looks for its updates.",
