@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 use civ5vp_core::{
     AppDataStore, BrowseField, BrowseRequest, BuildConfiguration, CheckoutRef, Core, DllSource,
     Eui, Flavor, FolderRejected, FortyThreeCivs, GameFolders, InstallConfiguration, InstallError,
-    InstallMode, InstallationSource, LuaJitEngine, MenuTheme, Patch64Choice,
-    ProgressEvent, ProgressReporter, SaveCompatibility, SearchLocations, Settings, Version,
-    VersionCatalog, browse_start, home_directory, resolve_game_folders, start_up,
+    InstallMode, InstallationSource, LuaJitEngine, MenuTheme, Patch64Choice, ProgressEvent,
+    ProgressReporter, SaveCompatibility, SearchLocations, Settings, Version, VersionCatalog,
+    browse_start, home_directory, resolve_game_folders, start_up,
 };
 
 use crate::browse::{Browsing, FileSystemChoice};
@@ -1666,8 +1666,7 @@ impl InstallerApp {
                 if installed.starts_with("Release-")
                     && self.picked_version == PickedVersion::NewestRelease
                     && self.source_choice == SourceChoice::GitHub
-                    && self.opened_with
-                        == (PickedVersion::NewestRelease, SourceChoice::GitHub) =>
+                    && self.opened_with == (PickedVersion::NewestRelease, SourceChoice::GitHub) =>
             {
                 Some(format!("Update to {}", self.chosen_label()))
             }
@@ -1783,7 +1782,10 @@ impl InstallerApp {
                     crate::reveal::folder(pack);
                 }
             }
-            if let Some(update) = news.as_ref().filter(|_| self.resolved.is_ok() && !self.busy()) {
+            if let Some(update) = news
+                .as_ref()
+                .filter(|_| self.resolved.is_ok() && !self.busy())
+            {
                 ui.add_space(2.0);
                 let why_not = if self.game_in_the_way() {
                     Some(GAME_IN_THE_WAY.to_owned())
@@ -1927,16 +1929,18 @@ impl InstallerApp {
                 // One row (owner, 2026-11-30): the line on the left, Cancel on the bar's middle.
                 let middle = ui.cursor().left() + ui.available_width() / 2.0;
                 ui.horizontal(|ui| {
-                    deco::blocking_rays(ui, |ui| deco::plate_row(ui, |ui| {
-                        ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
-                        if let Some(elapsed) = elapsed {
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(elapsed_label(elapsed))
-                                    .color(theme::PARCHMENT_DIM),
-                            );
-                        }
-                    }));
+                    deco::blocking_rays(ui, |ui| {
+                        deco::plate_row(ui, |ui| {
+                            ui.label(egui::RichText::new(line).color(theme::GOLD_BRIGHT));
+                            if let Some(elapsed) = elapsed {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(elapsed_label(elapsed))
+                                        .color(theme::PARCHMENT_DIM),
+                                );
+                            }
+                        })
+                    });
                     self.cancel_button(ui, middle);
                     // At the row's right end: what opens every step of the run.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1993,8 +1997,7 @@ impl InstallerApp {
             }
         }
         // After a run its steps stay a click away, under what it came to.
-        if !self.busy() && !self.activity.is_empty()
-        {
+        if !self.busy() && !self.activity.is_empty() {
             ui.add_space(4.0);
             deco::centered_row(ui, "details", |ui| self.details_toggle(ui));
             self.details(ui);
@@ -2042,7 +2045,9 @@ impl InstallerApp {
         }
         let start = ui.cursor().left();
         let clicked = deco::blocking_rays(ui, |ui| {
-            deco::button(ui, enabled, egui::Button::new(label)).tip(tip).clicked()
+            deco::button(ui, enabled, egui::Button::new(label))
+                .tip(tip)
+                .clicked()
         });
         let width = ui.min_rect().right() - start;
         if known.is_none_or(|known| (known - width).abs() > 0.5) {
@@ -2050,7 +2055,8 @@ impl InstallerApp {
             ui.ctx().request_repaint();
         }
         if clicked && token.is_some_and(|token| token.cancel()) {
-            self.activity.push("Cancelling: stopping at the next safe point.".to_owned());
+            self.activity
+                .push("Cancelling: stopping at the next safe point.".to_owned());
         }
     }
 
@@ -2149,14 +2155,17 @@ impl InstallerApp {
             }
             // One the installer downloaded can be updated from its author, and taken back to
             // the version before (ADR-0028).
-            let kept = self.catalogue.iter().find_map(|entry| match entry.standing {
-                civ5vp_core::CatalogueStanding::Downloaded { previous, .. }
-                    if entry.listed.id == listed.id =>
-                {
-                    Some((entry.listed.key.clone(), previous))
-                }
-                _ => None,
-            });
+            let kept = self
+                .catalogue
+                .iter()
+                .find_map(|entry| match entry.standing {
+                    civ5vp_core::CatalogueStanding::Downloaded { previous, .. }
+                        if entry.listed.id == listed.id =>
+                    {
+                        Some((entry.listed.key.clone(), previous))
+                    }
+                    _ => None,
+                });
             let mut parts_toggled = false;
             // A ticked mod that can no longer be ticked can still be unticked.
             let response = ui
@@ -2203,10 +2212,8 @@ impl InstallerApp {
                                     ui,
                                     why_not.is_none(),
                                     egui::Button::new(
-                                        egui::RichText::new(format!(
-                                            "{REVERT_MOD} {previous}"
-                                        ))
-                                        .small(),
+                                        egui::RichText::new(format!("{REVERT_MOD} {previous}"))
+                                            .small(),
                                     ),
                                 )
                             })
@@ -2316,7 +2323,10 @@ impl InstallerApp {
             // question goes.
             #[cfg(not(windows))]
             {
-                let again = self.mod_removal.as_ref().is_some_and(|(asked, _)| *asked == id);
+                let again = self
+                    .mod_removal
+                    .as_ref()
+                    .is_some_and(|(asked, _)| *asked == id);
                 self.mod_removal = (!again).then_some((id, removal));
                 ui.ctx().request_discard("the question under the mod");
             }
@@ -2406,7 +2416,10 @@ impl InstallerApp {
                     let names: Vec<String> = carried.iter().map(label).collect();
                     Some((
                         if set.on {
-                            format!("Came back with it, since it uses them: {}.", names.join(", "))
+                            format!(
+                                "Came back with it, since it uses them: {}.",
+                                names.join(", ")
+                            )
                         } else {
                             format!("Went out with it, since they use it: {}.", names.join(", "))
                         },
@@ -2471,9 +2484,9 @@ impl InstallerApp {
         let Some(parts) = self.parts_to_choose(listed).cloned() else {
             return;
         };
-        let why_not = self.why_no_mod_download().or_else(|| {
-            (!self.mod_part_setting.due(Duration::ZERO)).then_some("One moment.")
-        });
+        let why_not = self
+            .why_no_mod_download()
+            .or_else(|| (!self.mod_part_setting.due(Duration::ZERO)).then_some("One moment."));
         let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
         let mut asked: Option<(String, bool)> = None;
         egui::Frame::NONE
@@ -2513,7 +2526,11 @@ impl InstallerApp {
                     .as_ref()
                     .filter(|(id, ..)| *id == listed.id)
                 {
-                    let colour = if *failed { theme::EMBER } else { theme::PARCHMENT_DIM };
+                    let colour = if *failed {
+                        theme::EMBER
+                    } else {
+                        theme::PARCHMENT_DIM
+                    };
                     let _ = ui
                         .label(egui::RichText::new(said.as_str()).small().color(colour))
                         .blocks_rays(ui);
@@ -2583,10 +2600,8 @@ impl InstallerApp {
                     self.mod_parts.remove(*id);
                     self.mod_parts_open.remove(*id);
                 }
-                self.launch_note = Some((
-                    format!("\"{}\" is in the trash.", removal.folder),
-                    false,
-                ));
+                self.launch_note =
+                    Some((format!("\"{}\" is in the trash.", removal.folder), false));
                 self.refresh_launch_list();
                 self.remember();
             }
@@ -2633,12 +2648,9 @@ impl InstallerApp {
                 for listed in group {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        let download = deco::button(
-                            ui,
-                            why_not.is_none(),
-                            egui::Button::new(DOWNLOAD_MOD),
-                        )
-                        .tip_when_disabled(why_not.unwrap_or_default());
+                        let download =
+                            deco::button(ui, why_not.is_none(), egui::Button::new(DOWNLOAD_MOD))
+                                .tip_when_disabled(why_not.unwrap_or_default());
                         // Each button is the mod's, for a screen reader as for the eye.
                         let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
                         ui.ctx().accesskit_node_builder(download.id, |node| {
@@ -2815,8 +2827,10 @@ impl InstallerApp {
                             shared.expected.code
                         ),
                     };
-                    self.shared_note =
-                        Some((format!("Opened. Its settings are now selected{added}. {next}"), false));
+                    self.shared_note = Some((
+                        format!("Opened. Its settings are now selected{added}. {next}"),
+                        false,
+                    ));
                     self.shared_expected = Some((shared.expected, false));
                     self.shared_dlc = shared.dlc_difference;
                 }
@@ -2855,10 +2869,7 @@ impl InstallerApp {
             );
             ui.add_space(4.0);
             let (line, colour) = match &self.pack_code {
-                Some(code) => (
-                    format!("Your modpack: {}", code.code),
-                    theme::GOLD_BRIGHT,
-                ),
+                Some(code) => (format!("Your modpack: {}", code.code), theme::GOLD_BRIGHT),
                 None if !self.pack_coding.due(Duration::ZERO) => {
                     ("Working out the code…".to_owned(), theme::PARCHMENT_DIM)
                 }
@@ -2867,14 +2878,12 @@ impl InstallerApp {
             let _ = ui
                 .label(egui::RichText::new(line).color(colour))
                 .blocks_rays(ui);
-            if let (Some((expected, built)), Some(code)) =
-                (&self.shared_expected, &self.pack_code)
+            if let (Some((expected, built)), Some(code)) = (&self.shared_expected, &self.pack_code)
             {
                 if expected.code == code.code {
                     let _ = ui
                         .label(
-                            egui::RichText::new("Matches the shared modpack.")
-                                .color(theme::LAUREL),
+                            egui::RichText::new("Matches the shared modpack.").color(theme::LAUREL),
                         )
                         .blocks_rays(ui);
                 } else if let Some(dlc) = &self.shared_dlc {
@@ -2927,9 +2936,7 @@ impl InstallerApp {
             });
             if !self.sharing.due(Duration::ZERO) {
                 let _ = ui
-                    .label(
-                        egui::RichText::new("Packing the modpack…").color(theme::PARCHMENT_DIM),
-                    )
+                    .label(egui::RichText::new("Packing the modpack…").color(theme::PARCHMENT_DIM))
                     .blocks_rays(ui);
             } else if !self.opening_shared.due(Duration::ZERO) {
                 let _ = ui
@@ -2963,7 +2970,17 @@ impl InstallerApp {
                 }
                 None => {}
             }
-            if let Some((note, failed)) = &self.shared_note {
+            // The note after opening a recipe says what to do next; once the built code
+            // matches the recipe's, that is done and "Matches the shared modpack." says so.
+            let matched = matches!(
+                (&self.shared_expected, &self.pack_code),
+                (Some((expected, _)), Some(code)) if expected.code == code.code
+            );
+            if let Some((note, failed)) = self
+                .shared_note
+                .as_ref()
+                .filter(|(_, failed)| *failed || !matched)
+            {
                 let colour = if *failed { theme::EMBER } else { theme::LAUREL };
                 let _ = ui
                     .label(egui::RichText::new(note.as_str()).color(colour))
@@ -3162,7 +3179,11 @@ impl InstallerApp {
             }
             if let Some(note) = &self.bug_logging_note {
                 let _ = ui
-                    .label(egui::RichText::new(note.as_str()).small().color(theme::EMBER))
+                    .label(
+                        egui::RichText::new(note.as_str())
+                            .small()
+                            .color(theme::EMBER),
+                    )
                     .blocks_rays(ui);
             }
             ui.add_space(4.0);
@@ -3261,14 +3282,15 @@ impl InstallerApp {
                 None => reporter,
             };
             let finished = match ask {
-                ModAsk::Download => core
-                    .download_catalogue_mod(&key, &folders, &reporter)
-                    .map(|outcome| {
-                        let (said, warning) = mod_outcome_said(&outcome);
-                        let replaced =
-                            matches!(outcome, civ5vp_core::CatalogueOutcome::Updated { .. });
-                        (said, warning, replaced)
-                    }),
+                ModAsk::Download => {
+                    core.download_catalogue_mod(&key, &folders, &reporter)
+                        .map(|outcome| {
+                            let (said, warning) = mod_outcome_said(&outcome);
+                            let replaced =
+                                matches!(outcome, civ5vp_core::CatalogueOutcome::Updated { .. });
+                            (said, warning, replaced)
+                        })
+                }
                 ModAsk::Revert => core.revert_catalogue_mod(&key, &folders).map(|(now, was)| {
                     (
                         format!(
@@ -3436,12 +3458,11 @@ impl InstallerApp {
         // back when the box is cleared - and the hover text names the one theme it touches,
         // because "the main menu music" is four different files in this game and silencing
         // the wrong one would look like the option did nothing.
-        let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
-            .tip(
-                "Replaces Brave New World's main menu theme with silence. Only that one \
+        let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music").tip(
+            "Replaces Brave New World's main menu theme with silence. Only that one \
                  theme, which is the one that plays with Vox Populi. Your original file is saved, \
                  and put back if you clear this box or uninstall.",
-            );
+        );
         if theme.changed() {
             chosen = true;
         }
@@ -3752,7 +3773,9 @@ impl InstallerApp {
         );
         if clicked && let Ok(folders) = &self.resolved {
             let comparison = self.core.compare_game_cache(folders);
-            crate::log_detail(&format!("the game's cache against the start before: {comparison:?}"));
+            crate::log_detail(&format!(
+                "the game's cache against the start before: {comparison:?}"
+            ));
             self.cache_comparison = Some(comparison);
         }
         if let Some(CacheComparison::Compared(files)) = &self.cache_comparison {
@@ -4311,10 +4334,7 @@ impl InstallerApp {
     /// Attach what moves a removed mod to the system's trash (ADR-0031). Only the real binary
     /// passes [`crate::trash::move_to_trash`].
     #[must_use]
-    pub fn with_trash(
-        mut self,
-        trash: crate::trash::Trash,
-    ) -> Self {
+    pub fn with_trash(mut self, trash: crate::trash::Trash) -> Self {
         self.trash = trash;
         self
     }
@@ -4350,7 +4370,11 @@ impl InstallerApp {
                     } => {
                         crate::log_detail(&format!(
                             "catalogue: kept revision {revision}, {mods} mods{}",
-                            if in_use { "" } else { " - behind this installer's, not used" }
+                            if in_use {
+                                ""
+                            } else {
+                                " - behind this installer's, not used"
+                            }
                         ));
                         if in_use {
                             self.refresh_catalogue();
@@ -4397,16 +4421,17 @@ impl InstallerApp {
         // Not reached, or a release whose file is still being uploaded: asked again soon,
         // so that neither stands for half an hour.
         let every = match self.installer_latest {
-            Some(crate::update::Latest::Unknown { .. } | crate::update::Latest::NotReady { .. }) => {
-                self.installer_asked_every.min(INSTALLER_ASKED_AGAIN_AFTER)
-            }
+            Some(
+                crate::update::Latest::Unknown { .. } | crate::update::Latest::NotReady { .. },
+            ) => self.installer_asked_every.min(INSTALLER_ASKED_AGAIN_AFTER),
             _ => self.installer_asked_every,
         };
         if self.busy() || self.installer_updated.is_some() || !self.installer_asking.due(every) {
             return;
         }
         let releases = Arc::clone(releases);
-        self.installer_asking.start(ui.ctx(), move || releases.look());
+        self.installer_asking
+            .start(ui.ctx(), move || releases.look());
         ui.ctx().request_repaint_after(every);
     }
 
@@ -4428,13 +4453,9 @@ impl InstallerApp {
                     .color(theme::GOLD_BRIGHT),
                 );
                 let why_not = self.busy().then_some("Wait for what is running to finish.");
-                restart = deco::button(
-                    ui,
-                    why_not.is_none(),
-                    egui::Button::new(RESTART_INSTALLER),
-                )
-                .tip_when_disabled(why_not.unwrap_or_default())
-                .clicked();
+                restart = deco::button(ui, why_not.is_none(), egui::Button::new(RESTART_INSTALLER))
+                    .tip_when_disabled(why_not.unwrap_or_default())
+                    .clicked();
             });
             if restart {
                 match releases.restart() {
@@ -5631,12 +5652,12 @@ fn removal_question(
         .map(|(_, other)| other.as_str())
         .filter(|other| *other != name)
         .collect();
-    let mut question = format!(
-        "Move its folder, \"{}\", to the trash?",
-        removal.folder
-    );
+    let mut question = format!("Move its folder, \"{}\", to the trash?", removal.folder);
     if !others.is_empty() {
-        question.push_str(&format!(" {} goes with it: it is in the same folder.", others.join(", ")));
+        question.push_str(&format!(
+            " {} goes with it: it is in the same folder.",
+            others.join(", ")
+        ));
     }
     note_under_mod(ui, &question);
     let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
@@ -5644,8 +5665,12 @@ fn removal_question(
     ui.horizontal(|ui| {
         ui.add_space(indent);
         // Keeping it is what nothing changes: on the left (the default choice goes leftmost).
-        if deco::button(ui, true, egui::Button::new(egui::RichText::new(KEEP_MOD).small()))
-            .clicked()
+        if deco::button(
+            ui,
+            true,
+            egui::Button::new(egui::RichText::new(KEEP_MOD).small()),
+        )
+        .clicked()
         {
             answer = Some(false);
         }
@@ -6228,8 +6253,14 @@ fn part_tip(part: &civ5vp_core::ModPart, why_not: Option<&str>) -> String {
     }
     let mut said = match (part.used_by.is_empty(), part.uses.is_empty()) {
         (true, true) => "Nothing else in this mod uses what it adds.".to_owned(),
-        (false, true) => format!("Goes out together with what uses it: {}.", names(&part.used_by)),
-        (true, false) => format!("Comes back together with what it uses: {}.", names(&part.uses)),
+        (false, true) => format!(
+            "Goes out together with what uses it: {}.",
+            names(&part.used_by)
+        ),
+        (true, false) => format!(
+            "Comes back together with what it uses: {}.",
+            names(&part.uses)
+        ),
         (false, false) => format!(
             "Goes out together with what uses it: {}. Comes back together with what it uses: {}.",
             names(&part.used_by),
@@ -6319,7 +6350,12 @@ fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::
             theme::EMBER,
         ),
         DatabaseVerdict::Different { tables } => {
-            let named = tables.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            let named = tables
+                .iter()
+                .take(NAMED)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
             let more = match tables.len().saturating_sub(NAMED) {
                 0 => String::new(),
                 more => format!(" and {more} more (all of them are in the log)"),
@@ -6547,7 +6583,10 @@ mod tests {
         let headed: Vec<(String, Vec<&str>)> = by_heading(&mods)
             .into_iter()
             .map(|(heading, group)| {
-                (heading, group.iter().map(|listed| listed.key.as_str()).collect())
+                (
+                    heading,
+                    group.iter().map(|listed| listed.key.as_str()).collect(),
+                )
             })
             .collect();
         assert_eq!(

@@ -882,8 +882,16 @@ fn through_the_mods_menu_a_shared_file_gets_a_note_too() {
         )
         .unwrap();
         fs::write(mods.join(name).join("Shared.lua"), "-- fixture").unwrap();
-        fs::write(mods.join(name).join("Changes.sql"), "UPDATE Units SET Cost = 1;").unwrap();
-        fs::write(mods.join(name).join("Units.xml"), "<GameData><Units/></GameData>").unwrap();
+        fs::write(
+            mods.join(name).join("Changes.sql"),
+            "UPDATE Units SET Cost = 1;",
+        )
+        .unwrap();
+        fs::write(
+            mods.join(name).join("Units.xml"),
+            "<GameData><Units/></GameData>",
+        )
+        .unwrap();
     }
     let note = "Shares Shared.lua with Beta: only one copy is used";
 
@@ -1340,7 +1348,9 @@ fn the_luajit_checkbox_reaches_the_configuration() {
         "replacing a game file must never be the default",
     );
 
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
+    harness
+        .get_by_label("Use the LuaJIT engine")
+        .click_accesskit();
     harness.step();
     assert_eq!(
         remembered_configuration(&game).luajit,
@@ -1365,7 +1375,9 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     harness.step();
     assert!(harness.query_by_label(note).is_none());
 
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
+    harness
+        .get_by_label("Use the LuaJIT engine")
+        .click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label(note).is_none(), "installing as mods");
@@ -1385,7 +1397,9 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     harness.step();
     harness.get_by_label(note);
 
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
+    harness
+        .get_by_label("Use the LuaJIT engine")
+        .click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label(note).is_none(), "LuaJIT cleared");
@@ -2454,7 +2468,11 @@ fn the_first_run_notice_is_read_once() {
             .query_by_label_contains("not made or endorsed by Firaxis Games or 2K")
             .is_some()
     );
-    assert!(harness.query_by_label_contains("without warranty").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("without warranty")
+            .is_some()
+    );
     // The page is all there under it.
     assert!(harness.query_by_label("Mods to install").is_some());
     assert!(harness.query_by_label("About and licences").is_some());
@@ -2463,7 +2481,11 @@ fn the_first_run_notice_is_read_once() {
     harness.step();
     harness.step();
     assert!(harness.query_by_label("Before you start").is_none());
-    assert!(game.store().load().is_ok_and(|settings| settings.notice_read));
+    assert!(
+        game.store()
+            .load()
+            .is_ok_and(|settings| settings.notice_read)
+    );
 
     let mut again = harness_over(game.first_launch(&game.locations()));
     again.step();
@@ -2502,7 +2524,11 @@ fn build_tools_are_asked_about_before_their_first_download() {
     harness.step();
     assert!(harness.query_by_label("Not now").is_none());
     assert!(!game.mods_folder().join("(1) Community Patch").exists());
-    assert!(game.store().load().is_ok_and(|settings| !settings.build_tools_agreed));
+    assert!(
+        game.store()
+            .load()
+            .is_ok_and(|settings| !settings.build_tools_agreed)
+    );
 
     click_install(&mut harness);
     harness.step();
@@ -2513,7 +2539,11 @@ fn build_tools_are_asked_about_before_their_first_download() {
     harness.step();
     wait_for_the_install_to_finish(&mut harness);
     assert!(game.mods_folder().join("(1) Community Patch").exists());
-    assert!(game.store().load().is_ok_and(|settings| settings.build_tools_agreed));
+    assert!(
+        game.store()
+            .load()
+            .is_ok_and(|settings| settings.build_tools_agreed)
+    );
     assert!(harness.query_by_label("Not now").is_none());
 }
 
@@ -2551,9 +2581,21 @@ fn about_says_the_licences() {
             .query_by_label_contains(concat!("Vox Populi Launcher v", env!("CARGO_PKG_VERSION")))
             .is_some()
     );
-    assert!(harness.query_by_label_contains("under the Apache-2.0 licence").is_some());
-    assert!(harness.query_by_label_contains("GPL-3.0-or-later").is_some());
-    assert!(harness.query_by_label_contains("SIL Open Font License").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("under the Apache-2.0 licence")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("GPL-3.0-or-later")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("SIL Open Font License")
+            .is_some()
+    );
 
     harness
         .get_by_label("The libraries' licences")
@@ -2593,7 +2635,10 @@ fn the_libraries_licences_are_as_tall_as_the_window() {
     let tall = lines_shown(1400.0);
     assert!(short >= 10, "{short} lines in a 700-point window");
     // 700 points more window is 29 lines more of this type.
-    assert!(tall >= short + 25, "{tall} lines in a 1400-point window, {short} in a 700-point one");
+    assert!(
+        tall >= short + 25,
+        "{tall} lines in a 1400-point window, {short} in a 700-point one"
+    );
 }
 
 /// The installer puts itself in the player's app menu when asked, from a copy it keeps, and
@@ -2625,11 +2670,16 @@ fn the_installer_adds_itself_to_the_menu_and_takes_itself_out() {
             .is_some()
     );
 
-    harness.get_by_label("Add to the app menu").click_accesskit();
+    harness
+        .get_by_label("Add to the app menu")
+        .click_accesskit();
     harness.step();
     harness.step();
     assert_eq!(places.state(), civ5vp_core::MenuEntryState::Present);
-    assert_eq!(fs::read_to_string(places.kept_copy()).unwrap(), "the installer");
+    assert_eq!(
+        fs::read_to_string(places.kept_copy()).unwrap(),
+        "the installer"
+    );
     // Under the button, and in the activity list.
     assert!(
         harness
@@ -2663,14 +2713,22 @@ fn the_first_run_notice_offers_the_menu_entry() {
         game.first_launch(&game.locations())
             .with_menu_entry(places, game.temp_path().join("civ5vp-installer")),
     );
-    assert!(harness.query_by_label_contains("To find the installer again later").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("To find the installer again later")
+            .is_some()
+    );
     // In the notice and under More options.
     assert_eq!(harness.query_all_by_label("Add to the app menu").count(), 2);
 
     let mut without = harness_over(game.first_launch(&game.locations()));
     without.step();
     assert!(without.query_by_label("Add to the app menu").is_none());
-    assert!(without.query_by_label_contains("To find the installer again later").is_none());
+    assert!(
+        without
+            .query_by_label_contains("To find the installer again later")
+            .is_none()
+    );
 }
 
 /// "Nah" beside the notice's offer puts the offer away - not the notice - and adds nothing;
@@ -2703,9 +2761,20 @@ fn nah_puts_the_menu_offer_away_and_adds_nothing() {
     harness.step();
     harness.step();
     assert!(harness.query_by_label("Nah").is_none());
-    assert!(harness.query_by_label_contains("To find the installer again later").is_none());
-    assert!(harness.query_by_label("Before you start").is_some(), "the notice stays");
-    assert_eq!(harness.query_all_by_label("Add to the app menu").count(), 1, "More options'");
+    assert!(
+        harness
+            .query_by_label_contains("To find the installer again later")
+            .is_none()
+    );
+    assert!(
+        harness.query_by_label("Before you start").is_some(),
+        "the notice stays"
+    );
+    assert_eq!(
+        harness.query_all_by_label("Add to the app menu").count(),
+        1,
+        "More options'"
+    );
     assert_eq!(places().state(), civ5vp_core::MenuEntryState::Absent);
     assert!(!game.store().root().join("app").exists());
     assert!(
@@ -2721,7 +2790,11 @@ fn nah_puts_the_menu_offer_away_and_adds_nothing() {
     again.step();
     assert!(again.query_by_label("Before you start").is_some());
     assert!(again.query_by_label("Nah").is_none());
-    assert!(again.query_by_label_contains("To find the installer again later").is_none());
+    assert!(
+        again
+            .query_by_label_contains("To find the installer again later")
+            .is_none()
+    );
 }
 
 /// The main button is round, and round to the pointer: a click in a corner of the square it
@@ -2792,7 +2865,11 @@ fn play_is_off_from_the_click_until_the_game_has_closed() {
     harness.get_by_label("Play").click_accesskit();
     harness.step();
     harness.step();
-    assert_eq!(starts.load(Ordering::SeqCst), 1, "a second click starts nothing");
+    assert_eq!(
+        starts.load(Ordering::SeqCst),
+        1,
+        "a second click starts nothing"
+    );
 
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
@@ -2914,8 +2991,7 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     plant_mod(&game, "Solo Mod", SOLO, None);
     {
         let (launcher, _, _) = recording_launcher();
-        let mut harness =
-            harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+        let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
         enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
         pick_flavor(&mut harness, "Community Patch only");
         click_install(&mut harness);
@@ -2933,7 +3009,11 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     // stays ticked, as a player leaves it.
     let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
     let text = fs::read_to_string(&database).unwrap();
-    assert!(text.lines().any(|line| line.starts_with(BASE) && line.ends_with(" 1")), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with(BASE) && line.ends_with(" 1")),
+        "{text}"
+    );
     let unticked: String = text
         .lines()
         .map(|line| {
@@ -3088,7 +3168,10 @@ fn thirty_two_bit_is_pre_selected_and_the_64_bit_patch_is_one_click() {
 
     let mut next = harness_over(game.launch(&game.nowhere()));
     wait_for_label(&mut next, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
-    assert!(is_ticked(&mut next, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE));
+    assert!(is_ticked(
+        &mut next,
+        civ5vp_installer::SIXTY_FOUR_BIT_CHOICE
+    ));
 }
 
 /// One click on the card's 64-bit choice, as a player who wants the patch makes it.
@@ -3214,9 +3297,7 @@ fn the_games_cache_is_compared_with_the_start_before() {
                 .write(true)
                 .open(&path)
                 .unwrap()
-                .set_modified(
-                    std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + second),
-                )
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + second))
                 .unwrap();
         }
     };
@@ -3236,7 +3317,10 @@ fn the_games_cache_is_compared_with_the_start_before() {
     start(20, "debug");
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     while off(&mut harness) {
-        assert!(std::time::Instant::now() < deadline, "the second start was never seen");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the second start was never seen"
+        );
         std::thread::sleep(Duration::from_millis(50));
         harness.step();
     }
@@ -3245,8 +3329,16 @@ fn the_games_cache_is_compared_with_the_start_before() {
         &mut harness,
         "Civ5DebugDatabase.db: the same as at the start before",
     );
-    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
-    assert!(harness.query_all_by_label_contains("A difference is expected").next().is_none());
+    wait_for_label(
+        &mut harness,
+        "Civ5CoreDatabase.db: the same as at the start before",
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("A difference is expected")
+            .next()
+            .is_none()
+    );
 
     // And once more, one of the two built differently.
     start(30, "debug, with something else in it");
@@ -3255,7 +3347,10 @@ fn the_games_cache_is_compared_with_the_start_before() {
         &mut harness,
         "Civ5DebugDatabase.db: not the same as at the start before",
     );
-    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
+    wait_for_label(
+        &mut harness,
+        "Civ5CoreDatabase.db: the same as at the start before",
+    );
     wait_for_label(&mut harness, "A difference is expected");
 }
 
@@ -3276,7 +3371,9 @@ fn the_patch_options_are_reset_to_what_the_release_ships() {
     // Two changes: one option on that ships off, one off that the release's set ships on.
     harness.get_by_label("Visual additions").click_accesskit();
     harness.step();
-    harness.get_by_label("Server draws the units").click_accesskit();
+    harness
+        .get_by_label("Server draws the units")
+        .click_accesskit();
     harness.step();
     harness.step();
     assert!(is_ticked(&mut harness, "Visual additions"));
@@ -3320,7 +3417,10 @@ fn the_play_animation_runs_back_when_the_game_closes() {
     for _ in 0..120 {
         harness.step();
     }
-    assert!(tracery_stands(&harness.ctx).is_none(), "no rays over an Install button");
+    assert!(
+        tracery_stands(&harness.ctx).is_none(),
+        "no rays over an Install button"
+    );
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     harness.step();
@@ -3330,7 +3430,10 @@ fn the_play_animation_runs_back_when_the_game_closes() {
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     wait_for_exact_label(&mut harness, "Play");
-    assert!(tracery_stands(&harness.ctx).is_none(), "nor after an install");
+    assert!(
+        tracery_stands(&harness.ctx).is_none(),
+        "nor after an install"
+    );
     // The game on: the rays and their tracery are drawn.
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
@@ -3371,7 +3474,9 @@ fn the_play_animation_runs_back_when_the_game_closes() {
         }
         stood.push(stands);
     }
-    let first = *stood.first().expect("the tracery runs back once the game is closed");
+    let first = *stood
+        .first()
+        .expect("the tracery runs back once the game is closed");
     assert!(
         first < 10.0,
         "it runs back from where all of it stood, not from {on_for} s: {first}"
@@ -3387,7 +3492,10 @@ fn the_play_animation_runs_back_when_the_game_closes() {
         (frames_taken / 60.0 - first).abs() < 0.2,
         "{frames_taken} frames for {first} s"
     );
-    assert!(tracery_stands(&harness.ctx).is_none(), "and then it is gone");
+    assert!(
+        tracery_stands(&harness.ctx).is_none(),
+        "and then it is gone"
+    );
 }
 
 /// A click's control stays on its pixel while what the click changed glides into place above it
@@ -3487,11 +3595,18 @@ fn proton_setup_that_cannot_be_made_says_why() {
         );
     settle(&mut harness);
     wait_for_label(&mut harness, "Linux: set up Proton");
-    assert!(harness.query_by_label_contains("could not find Steam's settings").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("could not find Steam's settings")
+            .is_none()
+    );
     harness
         .get_by_label("Linux: set up Proton")
         .click_accesskit();
-    wait_for_label(&mut harness, "could not find Steam's settings for your account");
+    wait_for_label(
+        &mut harness,
+        "could not find Steam's settings for your account",
+    );
 }
 
 /// On Linux the page offers Proton Setup open while it is missing, says what it changes, and
@@ -3522,11 +3637,9 @@ fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out()
     settle(&mut harness);
     let shim = game.game_folder().join("msimg32.dll");
     assert!(fs::read(&shim).unwrap().starts_with(b"MZ"));
-    assert!(
-        fs::read_to_string(&config).unwrap().contains(
-            "\"PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\\\"msimg32=n,b\\\" gamemoderun %command%\""
-        )
-    );
+    assert!(fs::read_to_string(&config).unwrap().contains(
+        "\"PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\\\"msimg32=n,b\\\" gamemoderun %command%\""
+    ));
     wait_for_label(&mut harness, "Proton is set up.");
 
     harness.get_by_label("Undo").click_accesskit();
@@ -3548,8 +3661,7 @@ fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
         game.temp_path().join("app-data"),
         Arc::clone(&held),
     ));
-    let app =
-        InstallerApp::launch(core, game.store(), &game.locations()).with_notices_settled();
+    let app = InstallerApp::launch(core, game.store(), &game.locations()).with_notices_settled();
     let mut harness = harness_over(app);
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch only");
@@ -3563,11 +3675,20 @@ fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
     // The button is measured unseen on its first frame, then drawn on the bar's middle.
     harness.step();
     harness.step();
-    assert!(!harness.get_by_label("Cancel").accesskit_node().is_disabled());
+    assert!(
+        !harness
+            .get_by_label("Cancel")
+            .accesskit_node()
+            .is_disabled()
+    );
     harness.get_by_label("Cancel").click_accesskit();
     wait_for_label(&mut harness, "Cancelled. Your game is unchanged.");
 
-    assert_eq!(files_under(&game.mods_folder()), before, "nothing reached the game");
+    assert_eq!(
+        files_under(&game.mods_folder()),
+        before,
+        "nothing reached the game"
+    );
     assert!(harness.query_by_label("Cancel").is_none());
     assert!(harness.query_by_label("Installing…").is_none());
     wait_for_label(&mut harness, "Cancelled after");
@@ -3577,7 +3698,12 @@ fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     wait_for_exact_label(&mut harness, "Play");
-    assert!(harness.query_all_by_label_contains("Cancelled.").next().is_none());
+    assert!(
+        harness
+            .query_all_by_label_contains("Cancelled.")
+            .next()
+            .is_none()
+    );
     assert!(
         files_under(&game.mods_folder())
             .iter()
@@ -3624,8 +3750,14 @@ fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
 
     harness.get_by_label("Set up Proton").click_accesskit();
     settle(&mut harness);
-    wait_for_label(&mut harness, "Set up, but the game's Proton is too old to use it.");
-    wait_for_label(&mut harness, "They work once the game runs under a newer Proton.");
+    wait_for_label(
+        &mut harness,
+        "Set up, but the game's Proton is too old to use it.",
+    );
+    wait_for_label(
+        &mut harness,
+        "They work once the game runs under a newer Proton.",
+    );
 
     // The player picks a newer Proton and runs the game: the card is read again.
     fs::write(&version, "11.0-100\n").unwrap();
@@ -3706,7 +3838,10 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     let listed = civ5vp_core::catalogue().remove(0);
     let game = TempGame::new();
     fs::create_dir_all(game.mods_folder()).unwrap();
-    let folder = |version: u32| game.mods_folder().join(format!("{} (v {version})", listed.name));
+    let folder = |version: u32| {
+        game.mods_folder()
+            .join(format!("{} (v {version})", listed.name))
+    };
     // The authors asked several times a second, where a player's installer asks every half hour.
     let mut harness = harness_over(
         game.launch(&game.locations())
@@ -3714,17 +3849,29 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     );
     harness.step();
     let offers_no_update = |harness: &mut Harness<'_, InstallerApp>| {
-        harness.query_by_label(civ5vp_installer::UPDATE_MOD).is_none()
-            && harness.query_by_label(civ5vp_installer::CHECK_MOD).is_none()
+        harness
+            .query_by_label(civ5vp_installer::UPDATE_MOD)
+            .is_none()
+            && harness
+                .query_by_label(civ5vp_installer::CHECK_MOD)
+                .is_none()
     };
     assert!(offers_no_update(&mut harness));
 
-    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD)
+        .click_accesskit();
     let download = format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, listed.name);
     wait_for_exact_label(&mut harness, &download);
     harness.get_by_label(&download).click_accesskit();
-    wait_for_label(&mut harness, "is in your MODS folder. Tick it to play with it.");
-    assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
+    wait_for_label(
+        &mut harness,
+        "is in your MODS folder. Tick it to play with it.",
+    );
+    assert_eq!(
+        fs::read_to_string(folder(1).join("version.txt")).unwrap(),
+        "1"
+    );
     // Listed with the player's mods now, no longer offered below - and with no "Update":
     // it is the newest there is (the owner took the button for news of a newer one,
     // 2026-12-01).
@@ -3732,7 +3879,10 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(25));
         harness.step();
-        assert!(offers_no_update(&mut harness), "nothing newer, nothing offered");
+        assert!(
+            offers_no_update(&mut harness),
+            "nothing newer, nothing offered"
+        );
     }
 
     // Its author brings out version 2, of a mod that affects saved games: seen without a
@@ -3740,16 +3890,24 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     version.store(2, Ordering::SeqCst);
     wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
     assert!(folder(1).is_dir(), "seen, not downloaded");
-    harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::UPDATE_MOD)
+        .click_accesskit();
     wait_for_label(&mut harness, "the game will not load them with this one");
     assert!(folder(2).is_dir());
-    assert!(!folder(1).exists(), "never both in MODS: the game would list two");
+    assert!(
+        !folder(1).exists(),
+        "never both in MODS: the game would list two"
+    );
 
     let revert = format!("{} 1", civ5vp_installer::REVERT_MOD);
     wait_for_exact_label(&mut harness, &revert);
     harness.get_by_label(&revert).click_accesskit();
     wait_for_label(&mut harness, "is back at version 1.");
-    assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
+    assert_eq!(
+        fs::read_to_string(folder(1).join("version.txt")).unwrap(),
+        "1"
+    );
     assert!(!folder(2).exists());
     wait_for_exact_label(&mut harness, &format!("{} 2", civ5vp_installer::REVERT_MOD));
     // And the version put back is not the newest: "Update" is there again.
@@ -3767,9 +3925,18 @@ fn the_parts_of_a_mod_are_left_out_and_put_back() {
     let root = game.mods_folder().join("A Mod (v 3)");
     fs::create_dir_all(&root).unwrap();
     for (file, sql) in [
-        ("Units.sql", "INSERT INTO Units (Type, Class) VALUES ('UNIT_NEW', 'UNITCLASS_WARRIOR');"),
-        ("Promotions.sql", "INSERT INTO Unit_FreePromotions (UnitType, PromotionType) VALUES ('UNIT_NEW', 'PROMOTION_SHOCK_1');"),
-        ("Costs.sql", "UPDATE Units SET Cost = 40 WHERE Type = 'UNIT_WARRIOR';"),
+        (
+            "Units.sql",
+            "INSERT INTO Units (Type, Class) VALUES ('UNIT_NEW', 'UNITCLASS_WARRIOR');",
+        ),
+        (
+            "Promotions.sql",
+            "INSERT INTO Unit_FreePromotions (UnitType, PromotionType) VALUES ('UNIT_NEW', 'PROMOTION_SHOCK_1');",
+        ),
+        (
+            "Costs.sql",
+            "UPDATE Units SET Cost = 40 WHERE Type = 'UNIT_WARRIOR';",
+        ),
     ] {
         fs::write(root.join(file), sql).unwrap();
     }
@@ -3789,7 +3956,10 @@ fn the_parts_of_a_mod_are_left_out_and_put_back() {
     let mut harness = harness_over(game.launch(&game.locations()));
     // Read off the thread that draws: there a moment after the list is.
     wait_for_exact_label(&mut harness, &toggle("3"));
-    assert!(harness.query_by_label("Costs").is_none(), "folded until asked for");
+    assert!(
+        harness.query_by_label("Costs").is_none(),
+        "folded until asked for"
+    );
     harness.get_by_label(&toggle("3")).click_accesskit();
     wait_for_exact_label(&mut harness, "Costs");
 
@@ -3803,17 +3973,31 @@ fn the_parts_of_a_mod_are_left_out_and_put_back() {
     // One that another uses takes it along, and says so.
     harness.get_by_label("Units").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("0 of 3"));
-    wait_for_label(&mut harness, "Went out with it, since they use it: Promotions.");
+    wait_for_label(
+        &mut harness,
+        "Went out with it, since they use it: Promotions.",
+    );
     assert!(!runs("Units.sql") && !runs("Promotions.sql"));
 
     // And comes back with what it uses.
     harness.get_by_label("Promotions").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("2 of 3"));
-    wait_for_label(&mut harness, "Came back with it, since it uses them: Units.");
+    wait_for_label(
+        &mut harness,
+        "Came back with it, since it uses them: Units.",
+    );
     harness.get_by_label("Costs").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("3"));
-    assert_eq!(fs::read_to_string(&modinfo).unwrap(), came, "byte for byte what it was");
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 4, "and nothing left beside it");
+    assert_eq!(
+        fs::read_to_string(&modinfo).unwrap(),
+        came,
+        "byte for byte what it was"
+    );
+    assert_eq!(
+        fs::read_dir(&root).unwrap().count(),
+        4,
+        "and nothing left beside it"
+    );
 }
 
 /// The installer's releases as a test has them: what asking finds, set by the test, and what
@@ -3838,13 +4022,17 @@ impl civ5vp_installer::update::SelfUpdate for ReleasesOfATest {
         tag: &str,
         progress: &civ5vp_core::ProgressReporter,
     ) -> Result<(), civ5vp_installer::update::UpdateError> {
-        progress.report(civ5vp_core::Stage::Fetch, "Downloading the new installer (1.0 MB).");
+        progress.report(
+            civ5vp_core::Stage::Fetch,
+            "Downloading the new installer (1.0 MB).",
+        );
         self.updated_to.lock().unwrap().push(tag.to_owned());
         Ok(())
     }
 
     fn restart(&self) -> Result<(), String> {
-        self.restarted.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.restarted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -3878,8 +4066,16 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
     // It could not be asked: said in About as that, with a way to ask again - and no news.
     harness.get_by_label("About and licences").click_accesskit();
     wait_for_label(&mut harness, "could not be asked");
-    assert!(harness.query_by_label(civ5vp_installer::ASK_AGAIN).is_some());
-    assert!(harness.query_by_label("This is the newest version.").is_none());
+    assert!(
+        harness
+            .query_by_label(civ5vp_installer::ASK_AGAIN)
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label("This is the newest version.")
+            .is_none()
+    );
     assert!(harness.query_by_label(news).is_none());
 
     // Asked and answered: the newest.
@@ -3903,7 +4099,10 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
         std::thread::sleep(Duration::from_millis(25));
         harness.step();
     }
-    assert!(releases.updated_to.lock().unwrap().is_empty(), "never by itself");
+    assert!(
+        releases.updated_to.lock().unwrap().is_empty(),
+        "never by itself"
+    );
 
     harness
         .get_by_label(civ5vp_installer::UPDATE_INSTALLER)
@@ -3911,7 +4110,10 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
     wait_for_label(&mut harness, "Updated to v9.9.9.");
     assert_eq!(*releases.updated_to.lock().unwrap(), ["v9.9.9"]);
     assert!(harness.query_by_label(news).is_none());
-    assert!(!releases.restarted.load(Ordering::SeqCst), "nor started by itself");
+    assert!(
+        !releases.restarted.load(Ordering::SeqCst),
+        "nor started by itself"
+    );
 
     harness
         .get_by_label(civ5vp_installer::RESTART_INSTALLER)
@@ -3927,11 +4129,15 @@ fn the_bars_links_scroll_by_the_knob_on_its_lower_rule() {
     use civ5vp_installer::links;
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
-    let rect_of = |harness: &Harness<'_, InstallerApp>, label: &str| harness.get_by_label(label).rect();
+    let rect_of =
+        |harness: &Harness<'_, InstallerApp>, label: &str| harness.get_by_label(label).rect();
     let first = rect_of(&harness, links::VOX_POPULI_FORUM_LABEL);
     let last = rect_of(&harness, links::PATCH64_GITHUB_LABEL);
     assert!(first.right() < WINDOW[0], "the first link shows: {first:?}");
-    assert!(last.left() > WINDOW[0], "the last is out of the window: {last:?}");
+    assert!(
+        last.left() > WINDOW[0],
+        "the last is out of the window: {last:?}"
+    );
     assert!(first.top() < 80.0, "in the top bar: {first:?}");
 
     // The rule is two points under the cards; the knob begins where the first card does.
@@ -3946,7 +4152,9 @@ fn the_bars_links_scroll_by_the_knob_on_its_lower_rule() {
     });
     harness.step();
     for step in 1..=10 {
-        harness.event(egui::Event::PointerMoved(knob + egui::vec2(30.0 * step as f32, 0.0)));
+        harness.event(egui::Event::PointerMoved(
+            knob + egui::vec2(30.0 * step as f32, 0.0),
+        ));
         harness.step();
     }
     harness.event(egui::Event::PointerButton {
@@ -3958,7 +4166,10 @@ fn the_bars_links_scroll_by_the_knob_on_its_lower_rule() {
     harness.step();
     harness.step();
     let last = rect_of(&harness, links::PATCH64_GITHUB_LABEL);
-    assert!(last.right() <= WINDOW[0] + 1.0, "the last link is in the window: {last:?}");
+    assert!(
+        last.right() <= WINDOW[0] + 1.0,
+        "the last link is in the window: {last:?}"
+    );
 }
 
 /// A mod of the player's is removed from its row (ADR-0031): Remove asks first, Keep it
@@ -3982,7 +4193,8 @@ fn a_mod_is_removed_to_the_trash_after_a_question() {
     let mut harness = harness_over(game.launch(&game.locations()).with_trash(Arc::new(
         move |path: &Path| {
             fs::create_dir_all(&into).unwrap();
-            fs::rename(path, into.join(path.file_name().unwrap())).map_err(|error| error.to_string())
+            fs::rename(path, into.join(path.file_name().unwrap()))
+                .map_err(|error| error.to_string())
         },
     )));
     let remove = format!("{} Quest Log", civ5vp_installer::REMOVE_MOD);
@@ -3991,7 +4203,9 @@ fn a_mod_is_removed_to_the_trash_after_a_question() {
 
     harness.get_by_label(&remove).click_accesskit();
     wait_for_label(&mut harness, question);
-    harness.get_by_label(civ5vp_installer::KEEP_MOD).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::KEEP_MOD)
+        .click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label_contains(question).is_none());
@@ -4004,8 +4218,14 @@ fn a_mod_is_removed_to_the_trash_after_a_question() {
         .click_accesskit();
     wait_for_label(&mut harness, "is in the trash");
     assert!(!root.exists(), "out of MODS");
-    assert!(trash.join("Quest Log (v 2.9)/Quest Log.modinfo").is_file(), "in the trash, whole");
-    assert!(harness.query_by_label("Quest Log").is_none(), "gone from the list");
+    assert!(
+        trash.join("Quest Log (v 2.9)/Quest Log.modinfo").is_file(),
+        "in the trash, whole"
+    );
+    assert!(
+        harness.query_by_label("Quest Log").is_none(),
+        "gone from the list"
+    );
 }
 
 /// About opens with the installer's own repository, a card as the community's places are.
@@ -4058,7 +4278,10 @@ fn a_modpack_in_the_way_is_uninstalled_from_the_notice() {
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
     click_install(&mut harness);
-    wait_for_label(&mut harness, "with a Modpack installed the game no longer has one");
+    wait_for_label(
+        &mut harness,
+        "with a Modpack installed the game no longer has one",
+    );
 
     // The notice's, above the one under More options.
     harness
@@ -4095,11 +4318,17 @@ fn a_mod_added_to_the_fetched_catalogue_is_offered() {
             .with_catalogue_feed(std::sync::Arc::new(move || Ok(fetched.clone()))),
     );
     harness.step();
-    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD)
+        .click_accesskit();
     let added = format!("{} Added Later", civ5vp_installer::DOWNLOAD_MOD);
     wait_for_exact_label(&mut harness, &added);
     let first = civ5vp_core::catalogue().remove(0);
-    harness.get_by_label(&format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, first.name));
+    harness.get_by_label(&format!(
+        "{} {}",
+        civ5vp_installer::DOWNLOAD_MOD,
+        first.name
+    ));
 
     // Unreachable: the built-in list, nothing lost.
     let game = TempGame::new();
@@ -4108,7 +4337,9 @@ fn a_mod_added_to_the_fetched_catalogue_is_offered() {
             .with_catalogue_feed(std::sync::Arc::new(|| Err("no network".to_owned()))),
     );
     harness.step();
-    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD)
+        .click_accesskit();
     wait_for_exact_label(
         &mut harness,
         &format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, first.name),
@@ -4152,7 +4383,11 @@ fn a_crash_is_said_and_a_bug_report_made() {
     fs::write(documents.join("Logs/Lua.log"), "lua").unwrap();
     fs::write(documents.join("config.ini"), "LoggingEnabled = 0\n").unwrap();
     fs::create_dir_all(game.game_folder().join("crashlogs")).unwrap();
-    fs::write(game.game_folder().join("crashlogs/CvMiniDump_1.dmp"), "dump").unwrap();
+    fs::write(
+        game.game_folder().join("crashlogs/CvMiniDump_1.dmp"),
+        "dump",
+    )
+    .unwrap();
 
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, "The game crashed");
@@ -4167,12 +4402,21 @@ fn a_crash_is_said_and_a_bug_report_made() {
         .collect();
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(reports[0].starts_with("VP bug report ") && reports[0].ends_with(".zip"));
-    assert!(harness.query_by_label_contains("The game crashed").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("The game crashed")
+            .is_none()
+    );
 
-    harness.get_by_label(civ5vp_installer::BUG_LOGGING).click_accesskit();
+    harness
+        .get_by_label(civ5vp_installer::BUG_LOGGING)
+        .click_accesskit();
     harness.step();
     let config = fs::read_to_string(documents.join("config.ini")).unwrap();
-    assert!(config.contains("LoggingEnabled = 1") && config.contains("AILog = 1"), "{config}");
+    assert!(
+        config.contains("LoggingEnabled = 1") && config.contains("AILog = 1"),
+        "{config}"
+    );
 
     // Told once: the next start says nothing of it.
     let mut again = harness_over(game.launch(&game.locations()));
@@ -4239,9 +4483,9 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
     wait_for_label(&mut harness, "Saved as ");
-    let shared = sharer
-        .temp_path()
-        .join(format!("app-data/shared-modpacks/Vox Populi modpack {code}.zip"));
+    let shared = sharer.temp_path().join(format!(
+        "app-data/shared-modpacks/Vox Populi modpack {code}.zip"
+    ));
     assert!(shared.is_file(), "{}", shared.display());
 
     let friend = TempGame::new();
@@ -4267,6 +4511,14 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     wait_for_label(&mut harness, "Done: the modpack is built.");
     wait_for_label(&mut harness, "Matches the shared modpack.");
     wait_for_label(&mut harness, &format!("Your modpack: {code}"));
+    // Its "Press Build the modpack" note is done with once the codes match (seen in the
+    // Windows VM, 2026-12-03: it stayed under "Matches the shared modpack.").
+    assert!(
+        harness
+            .query_by_label_contains("Opened. Its settings")
+            .is_none(),
+        "the note about opening stays after the codes match"
+    );
 }
 
 /// A shared modpack opened by a friend with an older release installed (a player's report,
@@ -4323,7 +4575,10 @@ fn a_shared_modpack_opened_over_an_older_release_is_built_from_the_big_button() 
     let installed = configuration_text(&friend, "Release-5.1", civ5vp_core::InstallMode::Mods);
     fs::write(
         friend.temp_path().join("app-data/deployed.txt"),
-        format!("{installed}mods-folder = {}\n", friend.mods_folder().display()),
+        format!(
+            "{installed}mods-folder = {}\n",
+            friend.mods_folder().display()
+        ),
     )
     .unwrap();
     configuration_text(&friend, "Release-5.2", civ5vp_core::InstallMode::Mods);
@@ -4372,8 +4627,16 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     };
     let sharer = TempGame::new();
     plant_what_a_modpack_build_needs(&sharer);
-    plant(&sharer, "Common Mod", "11111111-2222-3333-4444-555555555555");
-    plant(&sharer, "Shared Mod", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    plant(
+        &sharer,
+        "Common Mod",
+        "11111111-2222-3333-4444-555555555555",
+    );
+    plant(
+        &sharer,
+        "Shared Mod",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    );
     let mut harness = harness_over(sharer.launch(&sharer.locations()));
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
@@ -4404,7 +4667,11 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     // The friend has the one mod they have in common, and a pack built with it.
     let friend = TempGame::new();
     plant_what_a_modpack_build_needs(&friend);
-    plant(&friend, "Common Mod", "11111111-2222-3333-4444-555555555555");
+    plant(
+        &friend,
+        "Common Mod",
+        "11111111-2222-3333-4444-555555555555",
+    );
     drop(build_with(&friend, "Common Mod"));
     let mut harness = harness_over(friend.launch(&friend.locations()));
     wait_for_exact_label(&mut harness, "Play");
@@ -4496,7 +4763,9 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
     wait_for_label(&mut harness, "Opened. Its settings are now selected");
     wait_for_exact_label(&mut harness, "Build the modpack");
     assert!(
-        !visible_labels(&mut harness).iter().any(|label| label == "Play"),
+        !visible_labels(&mut harness)
+            .iter()
+            .any(|label| label == "Play"),
         "the recipe taken for the pack in the game"
     );
     click_install(&mut harness);
@@ -4608,10 +4877,15 @@ fn choosing_64_bit_points_out_the_patchs_extras() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
-    assert!(harness
-        .query_by_label_contains("The patch has optional extras")
-        .is_none());
-    assert!(harness.query_by_label("Visual additions").is_none(), "folded until 64-bit");
+    assert!(
+        harness
+            .query_by_label_contains("The patch has optional extras")
+            .is_none()
+    );
+    assert!(
+        harness.query_by_label("Visual additions").is_none(),
+        "folded until 64-bit"
+    );
 
     choose_64_bit(&mut harness);
     wait_for_label(&mut harness, "The patch has optional extras");
@@ -4625,9 +4899,11 @@ fn choosing_64_bit_points_out_the_patchs_extras() {
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(harness
-        .query_by_label_contains("The patch has optional extras")
-        .is_none());
+    assert!(
+        harness
+            .query_by_label_contains("The patch has optional extras")
+            .is_none()
+    );
 }
 
 /// A modpack build stopped by a file of Vox Populi's own says so, and hovering the message
@@ -4641,9 +4917,11 @@ fn hovering_a_failure_shows_what_can_fix_it() {
             InstallerApp::preview(Screen::FailedInVoxPopuli),
         );
     harness.run();
-    assert!(harness
-        .query_by_label_contains("Clear stored data")
-        .is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Clear stored data")
+            .is_none()
+    );
     harness
         .get_by_label_contains("not one of your mods")
         .hover();
@@ -4663,7 +4941,10 @@ fn an_install_turns_the_frames_into_line_and_leaves_them_there() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
-    assert!(frames_in_line(&harness.ctx) < 0.01, "at rest before anything is installed");
+    assert!(
+        frames_in_line(&harness.ctx) < 0.01,
+        "at rest before anything is installed"
+    );
 
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch only");

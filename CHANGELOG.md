@@ -17,7 +17,8 @@ publishes binaries for.
   why, instead of being hidden.
 - A shared modpack opened over a pack of the same choices showed **Play**, or "Update to …"
   over "Play what is installed", with no way to build it: the main button now reads **Build
-  the modpack** until the pack in the game has the shared pack's code.
+  the modpack** until the pack in the game has the shared pack's code. Once it has, the note
+  saying to press it goes away.
 
 ### Changed
 
