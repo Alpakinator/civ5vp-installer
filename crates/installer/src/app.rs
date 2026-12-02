@@ -2559,7 +2559,8 @@ impl InstallerApp {
                 egui::RichText::new(
                     "Mods for Vox Populi, picked for being well made and maintained. Download \
                      gets the newest version from where its author keeps it and puts it in \
-                     your MODS folder, where it is listed with your mods to tick.",
+                     your MODS folder, so it shows up in the list above with your other mods, \
+                     and the launcher looks for its updates.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
