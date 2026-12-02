@@ -96,6 +96,17 @@ pub enum InstallError {
 
 impl InstallError {
     /// The sentence shown in the UI.
+    /// Steps that can fix it, longer than [`Self::user_message`]: the page shows them when the
+    /// message is hovered.
+    pub fn help(&self) -> Option<String> {
+        match self {
+            Self::Fetch(error) | Self::Build(error) | Self::Modpack(error) => {
+                error.help().map(str::to_owned)
+            }
+            _ => None,
+        }
+    }
+
     pub fn user_message(&self) -> String {
         match self {
             Self::Fetch(err) => err.message().to_owned(),

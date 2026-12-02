@@ -32,6 +32,8 @@
     reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
 )]
 
+/// The steps that take a new copy of the game's data, said with a failing file of an installed mod.
+pub use apply::FRESH_BASE_STEPS;
 mod apply;
 mod cache;
 mod digest;
@@ -123,11 +125,11 @@ impl ModpackAssembler for SqliteModpackAssembler {
             watch::prepare(&gameplay).map_err(validation_error)?;
         }
         for (index, update) in job.updates.iter().enumerate() {
+            let owner = job.owners.get(index).and_then(Option::as_deref);
             if watching {
-                let owner = job.owners.get(index).and_then(Option::as_deref);
                 watch::set_owner(&gameplay, owner).map_err(validation_error)?;
             }
-            apply::apply_update(update, &mut gameplay, &mut text, &reporter)?;
+            apply::apply_update(update, owner, &mut gameplay, &mut text, &reporter)?;
         }
         let overwritten = if watching {
             watch::set_owner(&gameplay, None).map_err(validation_error)?;

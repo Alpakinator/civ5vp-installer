@@ -42,6 +42,7 @@ use crate::gamedata::{self, Element};
 /// Apply one update file, routing per its content, reporting one progress line per file.
 pub(crate) fn apply_update(
     path: &Path,
+    owner: Option<&str>,
     gameplay: &mut Connection,
     text: &mut Connection,
     progress: &Reporter<'_>,
@@ -60,31 +61,31 @@ pub(crate) fn apply_update(
         Some("sql") => {
             progress.report(format!("Applying {name}."));
             let sql = fs::read_to_string(path)
-                .map_err(|error| file_error(&name, format!("read: {error}")))?;
+                .map_err(|error| file_error(path, &name, owner, format!("read: {error}")))?;
             gameplay
                 .execute_batch(&sql)
-                .map_err(|error| file_error(&name, error.to_string()))
+                .map_err(|error| file_error(path, &name, owner, error.to_string()))
         }
         Some("xml") => {
             progress.report(format!("Applying {name}."));
             let bytes =
-                fs::read(path).map_err(|error| file_error(&name, format!("read: {error}")))?;
-            let document = gamedata::parse(&bytes).map_err(|detail| file_error(&name, detail))?;
+                fs::read(path).map_err(|error| file_error(path, &name, owner, format!("read: {error}")))?;
+            let document = gamedata::parse(&bytes).map_err(|detail| file_error(path, &name, owner, detail))?;
 
             // One transaction per database per file: the merge either takes the whole file
             // or fails it, and a hundred thousand single-row autocommits would crawl.
             let gameplay_tx = gameplay
                 .transaction()
-                .map_err(|error| file_error(&name, error.to_string()))?;
+                .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
             let text_tx = text
                 .transaction()
-                .map_err(|error| file_error(&name, error.to_string()))?;
+                .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
             apply_gamedata(&document, &gameplay_tx, &text_tx, &name, progress)
-                .map_err(|detail| file_error(&name, detail))?;
+                .map_err(|detail| file_error(path, &name, owner, detail))?;
             gameplay_tx
                 .commit()
                 .and_then(|()| text_tx.commit())
-                .map_err(|error| file_error(&name, error.to_string()))
+                .map_err(|error| file_error(path, &name, owner, error.to_string()))
         }
         _ => {
             // Not a database update at all - .lua, .dds and friends are the Core's problem.
@@ -94,13 +95,69 @@ pub(crate) fn apply_update(
     }
 }
 
-fn file_error(file_name: &str, detail: String) -> BoundaryError {
-    BoundaryError::new(
-        format!(
-            "Building the Modpack failed while applying {file_name} - remove or update that mod and try again."
+/// What a player can do when `file_name` fails: for one of their mods, take it out or get its
+/// newer version; for a file of what the launcher installs (`owner` none), nothing about mods
+/// helps - the copy of the game's data the pack is built on can, so the steps that take a new
+/// copy come with it (owner, 2026-12-02, after Vox Populi 5.5's own WorkerPlanner.sql failed
+/// for a player and the message sent them looking for a mod).
+fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String) -> BoundaryError {
+    let reason = plain_reason(&detail);
+    match owner {
+        Some(owner) => BoundaryError::new(
+            format!(
+                "Building the Modpack failed in {file_name}, part of your mod \"{owner}\"{reason}. \
+                 Remove or update that mod and try again."
+            ),
+            detail,
         ),
-        detail,
-    )
+        None => BoundaryError::new(
+            format!(
+                "Building the Modpack failed in {file_name}, part of {} and not one of your \
+                 mods{reason}. Hover over this for what can fix it.",
+                installed_part(path)
+            ),
+            detail,
+        )
+        .with_help(FRESH_BASE_STEPS),
+    }
+}
+
+/// The steps that take a new copy of the game's data for the pack to be built on.
+pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of your game's own \
+    data, which the launcher took from the game once. If that copy already holds part of Vox \
+    Populi or another mod, Vox Populi's own files fail on it. To take a new copy:\n\
+    1. Under More options, Storage, press Clear stored data. Your game is not touched.\n\
+    2. Start Civilization V once without mods or modpacks, to the main menu, and quit it. A \
+    modpack the launcher built is taken out with Uninstall.\n\
+    3. Build the modpack again.";
+
+/// What SQLite's complaint means, in a player's words, after a colon; nothing for the rest.
+fn plain_reason(detail: &str) -> &'static str {
+    if detail.contains("UNIQUE constraint failed") {
+        ": it adds rows that are already there"
+    } else if detail.contains("no such table") {
+        ": a table it needs is not there"
+    } else if detail.contains("no such column") {
+        ": a column it needs is not there"
+    } else {
+        ""
+    }
+}
+
+/// The installed mod `path` is in, by its folder - "(1) Community Patch" - or what the
+/// launcher installs, when no folder says.
+fn installed_part(path: &Path) -> String {
+    path.components()
+        .filter_map(|part| part.as_os_str().to_str())
+        .find(|part| {
+            part.starts_with('(')
+                && part[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+                && part.contains(") ")
+        })
+        .map_or_else(
+            || "what the launcher installs".to_owned(),
+            |folder| format!("\"{folder}\""),
+        )
 }
 
 fn apply_gamedata(

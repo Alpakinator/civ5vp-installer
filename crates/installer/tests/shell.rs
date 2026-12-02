@@ -4289,3 +4289,27 @@ fn choosing_64_bit_points_out_the_patchs_extras() {
         .query_by_label_contains("The patch has optional extras")
         .is_none());
 }
+
+/// A modpack build stopped by a file of Vox Populi's own says so, and hovering the message
+/// shows the steps that take a new copy of the game's data (owner, 2026-12-02).
+#[test]
+fn hovering_a_failure_shows_what_can_fix_it() {
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            InstallerApp::preview(Screen::FailedInVoxPopuli),
+        );
+    harness.run();
+    assert!(harness
+        .query_by_label_contains("Clear stored data")
+        .is_none());
+    harness
+        .get_by_label_contains("not one of your mods")
+        .hover();
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    harness.get_by_label_contains("Clear stored data");
+}

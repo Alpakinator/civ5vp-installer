@@ -16,6 +16,7 @@ use crate::progress::ProgressReporter;
 pub struct BoundaryError {
     message: String,
     detail: String,
+    help: Option<String>,
 }
 
 impl BoundaryError {
@@ -23,7 +24,20 @@ impl BoundaryError {
         Self {
             message: message.into(),
             detail: detail.into(),
+            help: None,
         }
+    }
+
+    /// With steps that can fix it, longer than the message: shown when the message is hovered.
+    #[must_use]
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    /// The steps that can fix it, when there are some to say.
+    pub fn help(&self) -> Option<&str> {
+        self.help.as_deref()
     }
 
     /// A sentence a non-programmer can act on.

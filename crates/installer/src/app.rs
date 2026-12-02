@@ -154,6 +154,8 @@ enum Status {
         message: String,
         /// The failure is fixed by uninstalling first: Uninstall is offered beside it.
         uninstall_first: bool,
+        /// Steps that can fix it, shown when the message is hovered.
+        help: Option<String>,
     },
     /// A Local Repo being checked (ticket 24).
     Checking,
@@ -196,10 +198,13 @@ pub enum Screen {
     /// An older release installed while a newer one is out: the big button still plays what
     /// is installed, and the update is the smaller button under it.
     NewRelease,
+    /// A modpack build stopped by a file of Vox Populi's own: the message says whose, and its
+    /// hover the steps that can fix it.
+    FailedInVoxPopuli,
 }
 
 impl Screen {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -214,6 +219,7 @@ impl Screen {
         Self::MoreOptions,
         Self::Patch64Options,
         Self::NewRelease,
+        Self::FailedInVoxPopuli,
     ];
 
     /// Used to name the PNG this screen renders to.
@@ -233,6 +239,7 @@ impl Screen {
             Self::MoreOptions => "more-options",
             Self::Patch64Options => "installed-64-bit-options",
             Self::NewRelease => "new-release",
+            Self::FailedInVoxPopuli => "failed-in-vox-populi",
         }
     }
 }
@@ -1216,12 +1223,23 @@ impl InstallerApp {
                     FileSystemChoice::Fake(placeholder::preview_file_system()),
                 ));
             }
+            Screen::FailedInVoxPopuli => {
+                app.status = Status::Failed {
+                    message: "Building the Modpack failed in WorkerPlanner.sql, part of \
+                              \"(1) Community Patch\" and not one of your mods: it adds rows \
+                              that are already there. Hover over this for what can fix it."
+                        .to_owned(),
+                    uninstall_first: false,
+                    help: Some(civ5vp_modpack::FRESH_BASE_STEPS.to_owned()),
+                };
+            }
             Screen::Failed => {
                 app.status = Status::Failed {
                     message: "Could not download the mod files. Check your internet connection \
                               and try again."
                         .to_owned(),
                     uninstall_first: false,
+                    help: None,
                 };
             }
         }
@@ -1913,7 +1931,9 @@ impl InstallerApp {
             // card stays the player's.
             Status::Checked(_) => {}
             Status::Failed {
-                uninstall_first, ..
+                uninstall_first,
+                help,
+                ..
             } => {
                 // The message says "Click Uninstall": the button is here, not three panels
                 // down under More options (owner, 2026-12-01).
@@ -1922,7 +1942,10 @@ impl InstallerApp {
                 ui.add_space(4.0);
                 deco::blocking_rays(ui, |ui| {
                     deco::notice(ui, theme::EMBER, |ui| {
-                        ui.label(line.clone());
+                        let said = ui.label(line.clone());
+                        if let Some(help) = help {
+                            let _ = said.tip(help.as_str());
+                        }
                         // The full detail is in the log file; these put it in
                         // reach without raw compiler output ever entering the panel.
                         uninstall = self.support_buttons(ui, &line, offer);
@@ -4365,6 +4388,7 @@ impl InstallerApp {
                                       the installer and open it again."
                                 .to_owned(),
                             uninstall_first: false,
+                            help: None,
                         };
                     }
                 }
@@ -4938,6 +4962,7 @@ impl InstallerApp {
                             self.status = Status::Failed {
                                 message: problem.user_message(),
                                 uninstall_first: false,
+                                help: None,
                             };
                         }
                     }
@@ -5110,6 +5135,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: explanation.clone(),
                     uninstall_first: false,
+                    help: None,
                 };
                 return;
             }
@@ -5123,6 +5149,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: error.user_message(),
                     uninstall_first: false,
+                    help: None,
                 };
                 return;
             }
@@ -5188,6 +5215,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: explanation.clone(),
                     uninstall_first: false,
+                    help: None,
                 };
                 return;
             }
@@ -5199,6 +5227,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: error.user_message(),
                     uninstall_first: false,
+                    help: None,
                 };
                 return;
             }
@@ -5236,6 +5265,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: explanation.clone(),
                     uninstall_first: false,
+                    help: None,
                 };
                 return;
             }
@@ -5408,6 +5438,7 @@ impl InstallerApp {
                 self.status = Status::Failed {
                     message: error.user_message(),
                     uninstall_first: error.asks_for_uninstall(),
+                    help: error.help(),
                 };
                 true
             }
@@ -5419,6 +5450,7 @@ impl InstallerApp {
                     message: "This stopped unexpectedly - check the log for what happened."
                         .to_owned(),
                     uninstall_first: false,
+                    help: None,
                 };
                 true
             }

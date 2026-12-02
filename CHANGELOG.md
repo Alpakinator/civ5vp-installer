@@ -82,6 +82,10 @@ publishes binaries for.
 
 ### Fixed
 
+- A modpack build stopped by a database file says whose file it was. One of Vox Populi's own -
+  as `WorkerPlanner.sql` was for a player on 1.0.0 - no longer says to remove "that mod": it says
+  it is not one of yours, and hovering the message shows the steps that take a new copy of the
+  game's data the pack is built on.
 - A 43-civ modpack offers 43 civilizations: Advanced Setup no longer stops at 22 players,
   and map scripts no longer take civs 23 to 43 for city states. A pack now holds what the
   game's DLL does to the data when it loads - its constants, its renumbered IDs - which Lua had

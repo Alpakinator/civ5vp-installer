@@ -1361,3 +1361,57 @@ fn the_pack_holds_what_the_dll_does_at_load() {
     let dumped = fs::read_to_string(&job.gameplay_dump).unwrap();
     assert!(dumped.contains("<Name>MAX_MAJOR_CIVS</Name>"), "{dumped}");
 }
+
+/// A file that fails says whose it is, in a player's words: one of the player's mods is theirs
+/// to take out or update; a file of what the launcher installs - Vox Populi 5.5's own
+/// WorkerPlanner.sql failed for a player on rows the base already had - is not, and comes with
+/// the steps that take a new copy of the game's data (owner, 2026-12-02).
+#[test]
+fn a_failing_file_says_whose_it_is_and_what_can_fix_it() {
+    let failing = |folder: &str, owner: Option<&str>| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = job_in(dir.path(), &[]);
+        create_db(
+            &job.gameplay_base,
+            "CREATE TABLE InterfaceModes (Type text UNIQUE);
+             INSERT INTO InterfaceModes VALUES ('INTERFACEMODE_WORKER_PLANNER');",
+        );
+        create_db(&job.text_base, "");
+        let file = dir.path().join(folder).join("WorkerPlanner.sql");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            "INSERT INTO InterfaceModes (Type) VALUES ('INTERFACEMODE_WORKER_PLANNER');",
+        )
+        .unwrap();
+        job.updates = vec![file];
+        job.owners = vec![owner.map(str::to_owned)];
+        SqliteModpackAssembler::new()
+            .merge_and_dump(&job, &ProgressReporter::silent())
+            .unwrap_err()
+    };
+
+    let installed = failing("(1) Community Patch/Database Changes", None);
+    assert!(
+        installed.message().contains(
+            "WorkerPlanner.sql, part of \"(1) Community Patch\" and not one of your mods: \
+             it adds rows that are already there"
+        ),
+        "{}",
+        installed.message()
+    );
+    assert!(installed.message().contains("Hover over this"));
+    assert!(installed.help().unwrap().contains("Clear stored data"));
+    assert!(installed.detail().contains("UNIQUE constraint failed"));
+
+    let theirs = failing("My Mod (v 2)/SQL", Some("My Mod"));
+    assert!(
+        theirs
+            .message()
+            .contains("part of your mod \"My Mod\": it adds rows that are already there"),
+        "{}",
+        theirs.message()
+    );
+    assert!(theirs.message().contains("Remove or update that mod"));
+    assert!(theirs.help().is_none(), "taking that mod out is the step");
+}
