@@ -230,11 +230,18 @@ inner frame's piece stands on the face's edge** in the last three columns and is
 leaves: each strip rises to the round end of the strip above it - the last, with none above, to
 the top - and its foot sweeps under its neighbour the same way. Together they are the whole box
 with nothing over, and nothing of either reaches outside the frames.
-**At rest the frames stand out of line**: the outer one turned 20.25 degrees anticlockwise, the
-inner one as far the other way, their marks half a step apart, the two pieces 40 degrees from
-each other. Each piece is fixed to its own frame and lies across both, so the turning frames
+**At rest the frames stand out of line**: the outer one turned 78.75 degrees anticlockwise, the
+inner one as far the other way (owner, 2026-12-02: a much longer way to travel than the 20.25
+before), their marks half a step apart, the two pieces 157.5 degrees from each other - less than
+a quarter turn each, or a piece would pass through the other frame's. Each piece is fixed to its own frame and lies across both, so the turning frames
 carry them towards each other, and they fit from that side only: side meets side in all three
 steps at once, and neither frame can turn further.
+**An install turns them too** (owner, 2026-12-02): into line in proportion to how far it has
+come - the share of the time the same install took last time, every choice on the page the same,
+waiting at 95% past it; with nothing remembered, a share for each step it reaches - each change
+followed in 0.6 s. Finished, they stay in line, and Play then only lights them; once the game has
+them in line the install lets go, so closing the game turns them back to rest as before. A
+failed or cancelled install, or an uninstall, turns them back to rest.
 
 **The face is this release's wonder** (owner, 2026-11-30): a circle cut from the painting of
 the game's Wonder Completed popup at the painting's whole height, at 82% of its light (100%
@@ -290,7 +297,7 @@ game's art.
 gold lines are drawn over the rays (owner, 2026-11-30, after the leading of an Art Deco
 skylight): Gold bright at 62%, only where a ray shows; 2 px along a ray's edges and 0.5 px
 within it, a frame round finer leading.
-0. **The medallion's two frames turn into line**, each its own way by the same 20.25 degrees,
+0. **The medallion's two frames turn into line**, each its own way by the same 78.75 degrees,
    in 0.7 s, from rest, gathering speed, to a dead stop as their two pieces fit: their marks
    come to stand on the rays' edges, one line across both frames, and marks and pieces light in
    the tracery's gold as they arrive. Nothing else is drawn until they have.

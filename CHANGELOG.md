@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Changed
+
+- The main button's two frames rest much further out of line - 79 degrees each, where they
+  were 20 - and an install turns them into line as it goes: by the share of the time the same
+  install took last time, or step by step the first time. Once it is done they stay in line,
+  and Play lights them.
+
 ## 1.1.0 - 2026-12-02
 
 ### Added

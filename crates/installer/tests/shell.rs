@@ -4313,3 +4313,31 @@ fn hovering_a_failure_shows_what_can_fix_it() {
     }
     harness.get_by_label_contains("Clear stored data");
 }
+
+/// The main button's frames turn into line as an install runs, by the share of last time's
+/// length gone, and stay in line once it finishes (owner, 2026-12-02). The length is
+/// remembered for the next install of the same.
+#[test]
+fn an_install_turns_the_frames_into_line_and_leaves_them_there() {
+    use civ5vp_installer::deco::frames_in_line;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    assert!(frames_in_line(&harness.ctx) < 0.01, "at rest before anything is installed");
+
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    for _ in 0..60 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        frames_in_line(&harness.ctx) > 0.99,
+        "in line after the install, not {}",
+        frames_in_line(&harness.ctx)
+    );
+    let times = fs::read_to_string(game.temp_path().join("app-data/install-times.txt")).unwrap();
+    assert_eq!(times.lines().count(), 1, "{times}");
+}

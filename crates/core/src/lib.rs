@@ -56,6 +56,8 @@ mod plan;
 mod progress;
 mod proton;
 mod replaced;
+mod run_time;
+pub use run_time::install_share;
 mod repo_check;
 mod settings;
 mod sha256;

@@ -254,6 +254,13 @@ struct RunningInstall {
     started: std::time::Instant,
     /// An install's way to be cancelled while it prepares; none for an uninstall or a check.
     cancel: Option<civ5vp_core::CancelToken>,
+    /// An install's choices, and how long the same install took last time: what the main
+    /// button's frames turn by while it runs, and what is remembered when it finishes. None
+    /// for anything else.
+    timed: Option<(InstallConfiguration, Option<std::time::Duration>)>,
+    /// The step the run is at, by its last report: what the frames go by with no length
+    /// remembered.
+    stage: Option<civ5vp_core::Stage>,
 }
 
 /// What a finished run hands back: the sentence for the status line, and what the game's
@@ -1281,6 +1288,10 @@ impl InstallerApp {
             self.drawn_on = Some(ui.ctx().clone());
         }
         self.poll();
+        // A preview of the page mid-install: the frames half way, as a real one would show.
+        if self.running.is_none() && matches!(self.status, Status::Installing) {
+            deco::turn_frames_by_install(ui.ctx(), 0.5);
+        }
         self.take_dropped_files(ui.ctx());
         self.keep_art(ui.ctx());
         deco::backdrop(ui);
@@ -3240,6 +3251,8 @@ impl InstallerApp {
             result,
             started: std::time::Instant::now(),
             cancel,
+            timed: None,
+            stage: None,
         });
     }
 
@@ -4459,6 +4472,8 @@ impl InstallerApp {
             result,
             started: std::time::Instant::now(),
             cancel: Some(cancel),
+            timed: None,
+            stage: None,
         });
     }
 
@@ -5157,7 +5172,7 @@ impl InstallerApp {
 
         // Said as a player would: what is now in the game, not its folders - those the
         // Activity log lists, as the install reports them.
-        let headline = match (configuration.install_mode, configuration.flavor) {
+        let headline = match (configuration.install_mode, &configuration.flavor) {
             (InstallMode::Modpack, _) => "Done: the modpack is built.",
             (_, Flavor::VoxPopuli { .. }) => "Done: Vox Populi is installed.",
             (_, Flavor::CommunityPatch) => "Done: the Community Patch is installed.",
@@ -5187,6 +5202,12 @@ impl InstallerApp {
             let _ = result_sender.send(finished);
         });
 
+        // How long the same install took last time: the frames of the main button turn by the
+        // share of it gone, from rest.
+        let last_time = self.core.last_install_time(&configuration);
+        if let Some(ctx) = &self.drawn_on {
+            deco::turn_frames_by_install(ctx, 0.0);
+        }
         self.activity.clear();
         self.cancelled = false;
         self.status = Status::Installing;
@@ -5195,6 +5216,8 @@ impl InstallerApp {
             result,
             started: std::time::Instant::now(),
             cancel: Some(cancel),
+            timed: Some((configuration, last_time)),
+            stage: None,
         });
     }
 
@@ -5249,6 +5272,8 @@ impl InstallerApp {
             result,
             started: std::time::Instant::now(),
             cancel: None,
+            timed: None,
+            stage: None,
         });
     }
 
@@ -5301,6 +5326,10 @@ impl InstallerApp {
             let _ = result_sender.send(finished);
         });
 
+        // Nothing installed after it: the frames turn back to rest.
+        if let Some(ctx) = &self.drawn_on {
+            deco::turn_frames_by_install(ctx, 0.0);
+        }
         self.activity.clear();
         self.cancelled = false;
         self.status = Status::Installing;
@@ -5309,6 +5338,8 @@ impl InstallerApp {
             result,
             started: std::time::Instant::now(),
             cancel: None,
+            timed: None,
+            stage: None,
         });
     }
 
@@ -5353,13 +5384,19 @@ impl InstallerApp {
     }
 
     fn poll(&mut self) {
-        let Some(run) = self.running.take() else {
+        let Some(mut run) = self.running.take() else {
             return;
         };
 
         let mut lines = Vec::new();
         while let Ok(event) = run.progress.try_recv() {
+            run.stage = Some(event.stage);
             lines.push(activity_line(&event));
+        }
+        // The frames of the main button, turned by how far the install has come.
+        if let (Some((_, last)), Some(ctx)) = (&run.timed, &self.drawn_on) {
+            let share = civ5vp_core::install_share(*last, run.started.elapsed(), run.stage);
+            deco::turn_frames_by_install(ctx, share);
         }
 
         let result = run.result.try_recv();
@@ -5398,6 +5435,15 @@ impl InstallerApp {
                 self.installed_version_for = None;
                 // The configuration that worked is the one worth starting from next time.
                 self.remember();
+                // An install, done: its length is the measure of the next of the same, and
+                // the frames are in line, and stay so (owner, 2026-12-02).
+                if let Some((configuration, _)) = &run.timed {
+                    self.core
+                        .record_install_time(configuration, run.started.elapsed());
+                    if let Some(ctx) = &self.drawn_on {
+                        deco::turn_frames_by_install(ctx, 1.0);
+                    }
+                }
                 true
             }
             Ok(Ok(Finished::InstallerUpdated { tag })) => {
@@ -5457,6 +5503,13 @@ impl InstallerApp {
         };
 
         if finished {
+            // An install that failed or was cancelled leaves the frames to turn back to rest.
+            if run.timed.is_some()
+                && !matches!(self.status, Status::Installed { .. })
+                && let Some(ctx) = &self.drawn_on
+            {
+                deco::turn_frames_by_install(ctx, 0.0);
+            }
             // What the game holds may have just changed: the state asked before it - kept up
             // to `GAME_POLL` - would show the button as it was before the run for a moment
             // (owner, 2026-12-01). Asked again on the next draw.

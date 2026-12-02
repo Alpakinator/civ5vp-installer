@@ -1603,9 +1603,15 @@ const STRIP_ENDS: [f32; 3] = [2.0 * MEDAL_BAND - STRIP_ROUND, 9.5, 4.0];
 const STRIP_LINE: f32 = 0.8;
 /// How far each frame stands turned at rest from where its marks meet the rays' edges, in
 /// degrees: the outer frame clockwise, the inner one as far the other way. The marks are half
-/// a ray's pitch apart, so two of those and a quarter leaves the two frames' marks half a
-/// step from each other - as far out of line as they can be.
-const MEDAL_REST_TURN: f32 = 2.25 * RAY_PITCH_ANGLE / 2.0;
+/// a ray's pitch apart, so eight of those and three quarters - 78.75 degrees - leaves the two
+/// frames' marks half a step from each other, as far out of line as they can be, and a long way
+/// to travel into line (owner, 2026-12-02: much bigger than the 20.25 degrees before; 79 of
+/// the three shown). Each frame's pieces lie across both frames, so the two may turn less than
+/// a quarter turn each: further, a piece would pass through the other frame's.
+const MEDAL_REST_TURN: f32 = 8.75 * RAY_PITCH_ANGLE / 2.0;
+/// How long the frames take to catch up with an install's share when it moves on: smooth
+/// over the steps of a first install, which jump.
+const MEDAL_FOLLOW_TIME: f32 = 0.6;
 /// How long the frames take to turn into line once the game is started, in seconds. The
 /// tracery begins when they have.
 const MEDAL_TURN_TIME: f32 = 0.7;
@@ -1826,12 +1832,41 @@ fn medal_frames(turn: f32) -> [(f32, f32); 2] {
 /// When the game is started they turn - from rest, gathering speed, to a dead stop as the
 /// pieces they carry fit into each other - and when it is closed they turn back the same way
 /// in reverse, last of all, once the tracery has run back into them.
+///
+/// An install turns them too, in proportion to how far it has come, and leaves them in line
+/// when it finishes (owner, 2026-12-02): the game started after it only lights them. Once the
+/// game's own turn has them in line, the install's is let go, so closing the game turns them
+/// back to rest as before.
 fn medal_aligned(ctx: &egui::Context) -> f32 {
+    let target = ctx.data(|data| data.get_temp::<f32>(install_turn_id()).unwrap_or(0.0));
+    let by_install = ctx.animate_value_with_time(install_turn_id(), target, MEDAL_FOLLOW_TIME);
     let Some((elapsed, _, _)) = tracery_now(ctx) else {
-        return 0.0;
+        return by_install;
     };
     let share = (elapsed / MEDAL_TURN_TIME).clamp(0.0, 1.0);
-    share * share * (1.5 - 0.5 * share * share)
+    let by_game = share * share * (1.5 - 0.5 * share * share);
+    if by_game >= 1.0 && target > 0.0 {
+        ctx.data_mut(|data| data.insert_temp(install_turn_id(), 0.0_f32));
+        // In line now by the game's turn: nothing to glide back from.
+        let _ = ctx.animate_value_with_time(install_turn_id(), 0.0, 0.0);
+    }
+    by_game.max(by_install)
+}
+
+fn install_turn_id() -> egui::Id {
+    egui::Id::new("civ5vp-medal-install-turn")
+}
+
+/// How far an install has turned the main button's frames into line: 0 at rest, 1 in line.
+/// The page sets it while an install runs, 1 when one finishes, and 0 when one fails, is
+/// cancelled, or an uninstall begins.
+pub fn turn_frames_by_install(ctx: &egui::Context, share: f32) {
+    ctx.data_mut(|data| data.insert_temp(install_turn_id(), share.clamp(0.0, 1.0)));
+}
+
+/// How far the frames stand in line, 0 to 1. For the tests, which cannot see them turn.
+pub fn frames_in_line(ctx: &egui::Context) -> f32 {
+    medal_aligned(ctx)
 }
 
 /// The angles of a frame's marks, clockwise from straight up: the two edges of every ray,
