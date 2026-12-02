@@ -1304,9 +1304,11 @@ fn a_flavor_chosen_before_anything_else_is_remembered() {
 
     // No source folder typed - only the Flavor and the toggle are touched.
     pick_flavor(&mut harness, "Community Patch only");
+    // Pressed through accessibility: on Linux the Proton fold above it can put it below the
+    // window's edge, where a pointer click lands on nothing.
     harness
         .get_by_label("43 Civs - room for 43 civilizations on a map")
-        .click();
+        .click_accesskit();
     harness.step();
 
     let mut next = harness_over(game.launch(&game.nowhere()));
@@ -3467,6 +3469,29 @@ fn plant_steam_account(game: &TempGame, launch_options: &str) -> PathBuf {
     )
     .unwrap();
     config
+}
+
+/// On Linux the Proton fold stays on the page when the setup cannot be made, folded, and
+/// says why (a player's report from CachyOS, 2026-12-02: it was hidden, and the player looked
+/// for it in vain).
+#[cfg(unix)]
+#[test]
+fn proton_setup_that_cannot_be_made_says_why() {
+    let game = TempGame::new();
+    // No Steam account in the fixture: Steam's settings for it are not there.
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Linux: set up Proton");
+    assert!(harness.query_by_label_contains("could not find Steam's settings").is_none());
+    harness
+        .get_by_label("Linux: set up Proton")
+        .click_accesskit();
+    wait_for_label(&mut harness, "could not find Steam's settings for your account");
 }
 
 /// On Linux the page offers Proton Setup open while it is missing, says what it changes, and

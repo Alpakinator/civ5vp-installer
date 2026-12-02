@@ -1,5 +1,11 @@
 //! Startup wiring only. Everything else lives in the library half of this crate.
 
+// A window, not a console program, on Windows: a released build opened a console beside the
+// window, and on a failed start the console was all a player saw, closing with the program
+// (2026-12-02). A failed start is said in a message box instead (`startup_failure.rs`). Debug
+// builds keep the console for the developer's own runs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #![deny(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
@@ -14,6 +20,7 @@ use civ5vp_installer::cli::{self, Command};
 use civ5vp_installer::{InstallerApp, screenshot, wiring};
 
 fn main() -> ExitCode {
+    civ5vp_installer::startup_failure::catch_panics();
     let command = match cli::parse(std::env::args().skip(1)) {
         Ok(command) => command,
         Err(problem) => {
@@ -28,7 +35,9 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Command::Screenshot(options) => screenshot::run(&options),
-        Command::RunApp => run_app(),
+        Command::RunApp => run_app().inspect_err(|problem| {
+            civ5vp_installer::startup_failure::say(problem);
+        }),
     };
 
     match outcome {

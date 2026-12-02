@@ -35,8 +35,23 @@ impl InstallerApp {
     /// The fold, on Linux with the game under Proton only. Returns whether it was drawn.
     pub(super) fn proton_section(&mut self, ui: &mut egui::Ui) -> bool {
         self.refresh_proton(ui.ctx());
-        let Some(Ok(setup)) = self.proton.setup.clone() else {
-            return false;
+        let setup = match self.proton.setup.clone() {
+            Some(Ok(setup)) => setup,
+            // On Linux the fold stays, folded, and says why there is nothing to set up. Hidden,
+            // a player could not tell a setup that cannot be done here from one they had not
+            // found (a player's report from CachyOS, 2026-12-02). Windows has no Proton.
+            Some(Err(error)) if !cfg!(windows) => {
+                let mut open = self.proton.open.unwrap_or(false);
+                let before = open;
+                deco::fold(ui, PROTON_CAPTION, &mut open, |ui| {
+                    self.proton_unavailable(ui, &error);
+                });
+                if open != before {
+                    self.proton.open = Some(open);
+                }
+                return true;
+            }
+            _ => return false,
         };
         let mut open = self
             .proton
@@ -87,6 +102,24 @@ impl InstallerApp {
             }
             Some(_) => {}
         }
+    }
+
+    /// Why the setup cannot be made here, and - when the game looks run without Proton - which
+    /// Documents folder the page uses, since a folder chosen by hand outside Steam's prefix
+    /// is the usual reason.
+    fn proton_unavailable(&self, ui: &mut egui::Ui, error: &civ5vp_core::ProtonSetupError) {
+        let mut text = error.user_message();
+        if matches!(error, civ5vp_core::ProtonSetupError::NotProton)
+            && let Ok(folders) = &self.resolved
+            && let Some(documents) = folders.mods.parent()
+        {
+            text.push_str(&format!(
+                " The Documents folder in use is {}; under Proton it is inside \
+                 steamapps/compatdata/8930/pfx.",
+                documents.display()
+            ));
+        }
+        ui.label(egui::RichText::new(text).color(theme::PARCHMENT_DIM));
     }
 
     fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {

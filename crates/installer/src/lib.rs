@@ -32,6 +32,7 @@ pub mod placeholder;
 pub mod reveal;
 pub mod report_zip;
 pub mod screenshot;
+pub mod startup_failure;
 pub mod theme;
 pub mod trash;
 pub mod update;
@@ -116,6 +117,12 @@ pub fn log_detail(detail: &str) {
         entry.push_str(&format!("[{timestamp:.3}] {line}\n"));
     }
     if let Some(path) = LOG_FILE.get() {
+        // The App Data Store is made on the first write into it, and a start that fails
+        // early writes nothing else: without this, the line saying why went nowhere, and the
+        // player found no folder at all (a player's report from Windows 11, 2026-12-02).
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

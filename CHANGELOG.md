@@ -8,6 +8,13 @@ publishes binaries for.
 
 ### Fixed
 
+- On Windows the launcher no longer opens a console window beside its own. A start that fails
+  before the window is up says why in a message box, with where the log is, instead of closing
+  without a trace; and the log is written even when nothing else has been, its folder made on
+  its first line. Every crash goes into the log with where it happened.
+- On Linux, **Linux: set up Proton** stays on the page when the setup cannot be made here -
+  Steam's settings not found, or a Documents folder outside Steam's Proton prefix - and says
+  why, instead of being hidden.
 - A shared modpack opened over a pack of the same choices showed **Play**, or "Update to …"
   over "Play what is installed", with no way to build it: the main button now reads **Build
   the modpack** until the pack in the game has the shared pack's code.

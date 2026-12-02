@@ -112,3 +112,7 @@ without, and the patch wrote no report. The game's own setting is left alone.
   is the version) and, when it is under 10, says the setup changes nothing there and where in
   Steam to choose a newer one. A warning, not a stop: the file tells of the last run, and the
   setup is right for the Proton chosen next. No file, or one without a number, says nothing.
+- The fold is on every Linux page (amended 2026-12-02, a player's report from CachyOS: it was
+  hidden where the setup could not be made, and the player looked for it in vain). Where it
+  cannot be made - no Steam settings for the account, or a Documents Folder outside Steam's
+  prefix - it is folded and says why, naming the Documents Folder in use.
