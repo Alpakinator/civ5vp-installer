@@ -234,8 +234,9 @@ steps at once, and neither frame can turn further.
 the game's Wonder Completed popup at the painting's whole height, at 82% of its light (100%
 under the pointer, 60% pressed, 30% off). Each release shows the next wonder in the order of Vox
 Populi's technology tree, column by column from the oldest and within a column from the bottom
-technology up: the Pyramids, then Stonehenge, the Statue of Zeus, and so on (the list, and where
-the paintings are, is at `game_art::RELEASE_WONDER`). The painting is read from the player's
+technology up: the Pyramids, then Stonehenge, the Statue of Zeus, and so on - the game's own
+wonders only, Vox Populi's left out (owner, 2026-12-02), 45 of them (the list, and where the
+paintings are, is at `game_art::RELEASE_WONDER`). The painting is read from the player's
 game like the rest of the game's art and never shipped, so it also shows that the game folder
 was found; without a game the face is the buttons' shaded fill. Over a painting the label's drop
 is a black shadow three pixels down and to the right with a black edge on its other sides: a

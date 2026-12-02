@@ -68,14 +68,52 @@ pub struct WonderPainting {
 /// 7. the Colossus - `WonderConceptColossus.dds`
 /// 8. the Terracotta Army - `WonderConceptTerracottaArmy.dds`
 /// 9. the Hanging Gardens - `WonderConceptHangingGardens.dds`
-/// 10. the Roman Forum - `WonderForum.dds`, the first of Vox Populi's own
+/// 10. the Great Library - `WonderConceptGreatLibrary.dds`
+/// 11. the Great Lighthouse - `WonderConceptGreatLighthouse.dds`
+/// 12. the Great Wall - `WonderConceptGreatWall.dds`
+/// 13. the Hagia Sophia - `WonderConceptHagiaSophia.dds`
+/// 14. the Oracle - `WonderConceptOracle.dds`
+/// 15. Machu Picchu - `WonderConceptMachuPicchu.dds`
+/// 16. the Alhambra - `WonderConceptAlahambra.dds`
+/// 17. Angkor Wat - `WonderConceptAngkorWat.dds`
+/// 18. Borobudur - `WonderConceptBorobudur.dds`
+/// 19. the Great Mosque of Djenne - `WonderConceptDjennie.dds`
+/// 20. Notre Dame - `WonderConceptNotreDame.dds`
+/// 21. the Forbidden Palace - `WonderConceptForbiddenPalace.dds`
+/// 22. the Leaning Tower of Pisa - `WonderConceptLeaningTower.dds`
+/// 23. Himeji Castle - `WonderConceptHimejiCastle.dds`
+/// 24. Chichen Itza - `WonderConceptChichenItza.dds`
+/// 25. the Globe Theatre - `WonderConceptGlobe.dds`
+/// 26. the Red Fort - `WonderConceptRedFort.dds`
+/// 27. the Uffizi - `WonderConceptUffizi.dds`
+/// 28. the Sistine Chapel - `WonderConceptSistineChapel.dds`
+/// 29. the Porcelain Tower - `WonderConceptPorcelainTower.dds`
+/// 30. the Taj Mahal - `WonderConceptTajMahal.dds`
+/// 31. Neuschwanstein - `WonderConceptNeuschwanstein.dds`
+/// 32. the Brandenburg Gate - `WonderConceptBrandenburg.dds`
+/// 33. the Eiffel Tower - `WonderConceptEiffelTower.dds`
+/// 34. Big Ben - `WonderConceptBigBen.dds`
+/// 35. the Louvre - `WonderConceptLouvre.dds`
+/// 36. the Kremlin - `WonderConceptKremlin.dds`
+/// 37. the Statue of Liberty - `WonderConceptStatueLiberty.dds`
+/// 38. the Prora Resort - `WonderConceptProra.dds`
+/// 39. Broadway - `WonderConceptBroadway.dds`
+/// 40. Cristo Redentor - `WonderConceptChristoRedentor.dds`
+/// 41. the Pentagon - `WonderConceptPentagon.dds`
+/// 42. the Sydney Opera House - `WonderConceptSydneyOperaHouse.dds`
+/// 43. the CN Tower - `WonderConceptCNTower.dds`
+/// 44. the Great Firewall - `WonderConceptGreatFirewall.dds`
+/// 45. the Hubble Space Telescope - `WonderConceptHubble.dds`
 ///
-/// The order is the game's database with Vox Populi loaded: world wonders
+/// The game's own wonders only - Vox Populi's are left out (owner, 2026-12-02): those whose
+/// painting Vox Populi ships (`(2) Vox Populi/Assets/Images/WonderSplash`, the Roman Forum the
+/// first of them), and its three with no painting (West Point, Slater Mill, the Smithsonian).
+/// The Community Patch's three paintings are the game's wonders' (the Great Wall, Notre Dame,
+/// Broadway), fixed: those are in. The order is the game's database with Vox Populi loaded -
+/// Vox Populi moves some wonders to other technologies - world wonders
 /// (`BuildingClasses.MaxGlobalInstances = 1`) by their technology's `GridX`, then `GridY` from
-/// the largest. The first nine are in the game's archives ([`WONDER_ARCHIVES`]), plain DXT1
-/// textures. Vox Populi's own are loose DXT1 files in the installed mod
-/// (`Assets/Images/WonderSplash`), which nothing here looks in yet: the tenth release adds
-/// that.
+/// the largest (the bottom of the tree), then the buildings' own order (`Buildings.ID`). All are
+/// in the game's archives ([`WONDER_ARCHIVES`]), plain DXT1 textures (a few DXT5).
 ///
 /// Like the rest of the game's art it is read from the player's game and never shipped
 /// (ADR-0012) - so a face with the painting on it also says the game folder was found.

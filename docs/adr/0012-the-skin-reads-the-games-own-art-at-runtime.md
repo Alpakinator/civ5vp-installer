@@ -32,9 +32,10 @@ The main button's face is a circle of one wonder's painting, the next wonder eac
 (`game_art::RELEASE_WONDER` has the order and the list). It is read the same way, from the first
 of four archives that has it: the two expansions' and the base game's interface archives and
 `AncientWondersTextures.fpk`. Unlike the interface textures a painting is a plain DXT1 texture
-(a few are DXT5), which `game_art.rs` now decodes. Vox Populi's own wonders - the tenth in the
-order is the first - are loose DXT1 files in the installed mod, not in the game: finding those
-is added when their turn comes. Without the painting the face is the buttons' fill, and a face
+(a few are DXT5), which `game_art.rs` now decodes. Only the game's own wonders are in the order -
+45 of them, the tenth the Great Library - and Vox Populi's are left out (owner, 2026-12-02), so
+every painting is in the game's archives and none has to be found in the installed mod.
+Without the painting the face is the buttons' fill, and a face
 with the painting on it tells the player the game folder was found.
 
 A release changes one constant. Nothing of the painting is in the repository or the binary;
