@@ -2774,9 +2774,11 @@ impl InstallerApp {
         deco::fold(ui, MULTIPLAYER, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "Everyone in a multiplayer game needs the same modpack. Share yours as one \
-                     file, with your own mods in it; a friend opens it here, or drops it on this \
-                     window, and builds the same - the codes then match.",
+                    "Everyone in a multiplayer game needs the same modpack. \"Share this \
+                     modpack\" makes one file of yours, with your own mods in it. A friend opens \
+                     that file with \"Open a shared modpack\" - or drags it onto this window - \
+                     and builds the modpack. When both of you see the same code below, you have \
+                     the same modpack.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),

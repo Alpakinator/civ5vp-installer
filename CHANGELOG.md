@@ -13,7 +13,7 @@ publishes binaries for.
   walks every player through them; **Show the 64-bit options** goes to them.
 - **Multiplayer**: your modpack's code - the same code, the same pack, byte for byte - and
   **Share this modpack**, one file with your choices and your own mods in it. A friend opens it
-  in the launcher, or drops it on its window, builds, and gets the same code (ADR-0038).
+  in the launcher, or drags it onto its window, builds, and gets the same code (ADR-0038).
 - **Report a bug**: one click packs what Vox Populi's bug reports ask for - the logs, the
   newest saves and crash files, what is installed, in the template's own words - into one zip
   to attach. A switch turns on the logging the developers ask for. When the game has crashed,
