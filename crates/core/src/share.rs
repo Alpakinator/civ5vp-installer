@@ -1,0 +1,268 @@
+//! A modpack for multiplayer, shared (ADR-0038). Everyone in a game needs the same pack, byte
+//! for byte: the pack's code says whether two are, and a shared modpack is one file that sets up
+//! the same pack on a friend's machine - the choices, and the player's own mods in it.
+//!
+//! The Core decides what the file holds and takes in what it held; the shell packs and unpacks.
+
+use std::path::{Path, PathBuf};
+
+use crate::{ClaimedFolder, Core, GameFolders, InstallConfiguration, InstallMode, ReportPart};
+
+/// The recipe in a shared modpack: the format, the pack's code, the choices.
+pub const SHARED_RECIPE: &str = "modpack.txt";
+/// Every file of the pack with its SHA-256: what tells a friend which file differs.
+const SHARED_FILES: &str = "files.txt";
+/// The player's own mods in a shared modpack, each as its folder in MODS.
+const SHARED_MODS: &str = "MODS";
+/// A later format is refused: this installer might misread it.
+const SHARE_FORMAT: u64 = 1;
+
+/// A built modpack's fingerprint: every file's SHA-256, and from them a short code to compare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModpackCode {
+    /// Eight hexadecimal digits in two fours: `7F3A-9C21`.
+    pub code: String,
+    /// Each file as a `/`-separated path in the pack, with its SHA-256, in path order.
+    pub files: Vec<(String, String)>,
+}
+
+/// A shared modpack, taken in: what to choose to build the same pack, and what it will be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedModpack {
+    pub configuration: InstallConfiguration,
+    pub expected: ModpackCode,
+    /// The mods put into the MODS folder, by folder name; those already there, the same, are
+    /// not among them.
+    pub mods_added: Vec<String>,
+}
+
+/// The installed modpack's code; `None` when there is none.
+pub fn modpack_code(folders: &GameFolders) -> Option<ModpackCode> {
+    let pack = ClaimedFolder::Modpack.path_in(folders);
+    let mut files = Vec::new();
+    for path in files_under(&pack) {
+        let relative = path.strip_prefix(&pack).ok()?;
+        let hash = crate::sha256_hex_of_file(&path).ok()?;
+        files.push((slashed(relative), hash));
+    }
+    if files.is_empty() {
+        return None;
+    }
+    files.sort();
+    Some(code_of(files))
+}
+
+fn code_of(files: Vec<(String, String)>) -> ModpackCode {
+    let mut listing = String::new();
+    for (path, hash) in &files {
+        listing.push_str(&format!("{path}\0{hash}\n"));
+    }
+    let digest = crate::sha256::sha256_hex(listing.as_bytes()).to_ascii_uppercase();
+    ModpackCode {
+        code: format!("{}-{}", &digest[..4], &digest[4..8]),
+        files,
+    }
+}
+
+/// The files that differ between two packs, by their path: changed, or in one only.
+pub fn differing_files(expected: &ModpackCode, found: &ModpackCode) -> Vec<String> {
+    let theirs: std::collections::BTreeMap<&str, &str> = expected
+        .files
+        .iter()
+        .map(|(path, hash)| (path.as_str(), hash.as_str()))
+        .collect();
+    let ours: std::collections::BTreeMap<&str, &str> = found
+        .files
+        .iter()
+        .map(|(path, hash)| (path.as_str(), hash.as_str()))
+        .collect();
+    let mut paths: Vec<&str> = theirs.keys().chain(ours.keys()).copied().collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+        .into_iter()
+        .filter(|path| theirs.get(path) != ours.get(path))
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Core {
+    /// What a shared modpack of the installed pack holds: the recipe first, then every file of
+    /// the player's own mods in it. Refused for anything a friend could not build the same.
+    pub fn share_modpack(&self, folders: &GameFolders) -> Result<Vec<ReportPart>, String> {
+        let installed = crate::deployed::recorded(&self.work_dir, folders)
+            .filter(|installed| installed.install_mode == InstallMode::Modpack)
+            .ok_or("Build the modpack first: there is none to share.")?;
+        if matches!(installed.source, crate::InstallationSource::LocalRepo { .. }) {
+            return Err("A modpack built from your own checkout cannot be shared: a friend's \
+                        installer cannot get that checkout. Build it from a version on GitHub."
+                .to_owned());
+        }
+        let code = modpack_code(folders).ok_or("Build the modpack first: there is none to share.")?;
+        let mut recipe = format!(
+            "# A Vox Populi modpack, shared from Vox Populi Launcher for multiplayer.\n\
+             # Open it in the launcher - or drop it on its window - to set up the same.\n\
+             format = {SHARE_FORMAT}\ncode = {}\n",
+            code.code
+        );
+        recipe.push_str(&crate::settings::configuration_text(&installed));
+        let mut listing = String::new();
+        for (path, hash) in &code.files {
+            listing.push_str(&format!("{hash}  {path}\n"));
+        }
+        let mut parts = vec![
+            ReportPart::Text {
+                name: SHARED_RECIPE.to_owned(),
+                text: recipe,
+            },
+            ReportPart::Text {
+                name: SHARED_FILES.to_owned(),
+                text: listing,
+            },
+        ];
+        for folder in &installed.extra_mods {
+            let root = folders.mods.join(folder);
+            if !root.is_dir() {
+                return Err(format!(
+                    "\"{folder}\" is in the modpack but no longer in your MODS folder: build \
+                     the modpack again first."
+                ));
+            }
+            for path in files_under(&root) {
+                let Ok(relative) = path.strip_prefix(&folders.mods) else {
+                    continue;
+                };
+                parts.push(ReportPart::File {
+                    name: format!("{SHARED_MODS}/{}", slashed(relative)),
+                    path,
+                });
+            }
+        }
+        Ok(parts)
+    }
+
+    /// Take in a shared modpack unpacked at `unpacked`: its mods into the MODS folder, and the
+    /// choices that build the same pack. Nothing is written unless all of it can be: a mod of
+    /// the same folder name already there and not the same is refused, never overwritten.
+    pub fn take_shared_modpack(
+        &self,
+        unpacked: &Path,
+        folders: &GameFolders,
+    ) -> Result<SharedModpack, String> {
+        let not_one = "This is not a shared modpack: it has no modpack.txt.";
+        let recipe = std::fs::read_to_string(unpacked.join(SHARED_RECIPE)).map_err(|_| not_one)?;
+        let format = value_of(&recipe, "format")
+            .and_then(|format| format.parse::<u64>().ok())
+            .ok_or(not_one)?;
+        if format > SHARE_FORMAT {
+            return Err("This modpack was shared from a newer launcher: update this one first \
+                        (the button for that is on the page when there is a newer one)."
+                .to_owned());
+        }
+        let configuration = crate::settings::configuration_from_text(&recipe)
+            .filter(|configuration| configuration.install_mode == InstallMode::Modpack)
+            .ok_or(not_one)?;
+        let files: Vec<(String, String)> = std::fs::read_to_string(unpacked.join(SHARED_FILES))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (hash, path) = line.split_once("  ")?;
+                Some((path.to_owned(), hash.to_owned()))
+            })
+            .collect();
+        let expected = ModpackCode {
+            code: value_of(&recipe, "code").unwrap_or_default(),
+            files,
+        };
+
+        let shared_mods = unpacked.join(SHARED_MODS);
+        let mut to_add = Vec::new();
+        let mut in_the_way = Vec::new();
+        for folder in &configuration.extra_mods {
+            let from = shared_mods.join(folder);
+            if !from.is_dir() || Path::new(folder).components().count() != 1 {
+                return Err(format!("The shared modpack is missing the mod \"{folder}\"."));
+            }
+            let to = folders.mods.join(folder);
+            if !to.exists() {
+                to_add.push((folder.clone(), from, to));
+            } else if !same_tree(&from, &to) {
+                in_the_way.push(folder.clone());
+            }
+        }
+        if !in_the_way.is_empty() {
+            return Err(format!(
+                "Your MODS folder has another version of {}: move {} out of it, then open the \
+                 shared modpack again.",
+                quoted(&in_the_way),
+                if in_the_way.len() == 1 { "it" } else { "them" }
+            ));
+        }
+        let mut mods_added = Vec::new();
+        for (folder, from, to) in to_add {
+            let partial = folders.mods.join(format!("{folder}.partial"));
+            let _ = std::fs::remove_dir_all(&partial);
+            crate::tree::copy_all(&from, &partial)
+                .map_err(|error| error.user_message().to_owned())?;
+            std::fs::rename(&partial, &to)
+                .map_err(|error| format!("Could not put \"{folder}\" into MODS: {error}"))?;
+            mods_added.push(folder);
+        }
+        Ok(SharedModpack {
+            configuration,
+            expected,
+            mods_added,
+        })
+    }
+}
+
+fn value_of(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == name).then(|| value.trim().to_owned())
+    })
+}
+
+fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether two folders hold the same files with the same contents.
+fn same_tree(a: &Path, b: &Path) -> bool {
+    let listing = |root: &Path| -> Option<Vec<(String, String)>> {
+        let mut files = Vec::new();
+        for path in files_under(root) {
+            let relative = slashed(path.strip_prefix(root).ok()?);
+            files.push((relative, crate::sha256_hex_of_file(&path).ok()?));
+        }
+        files.sort();
+        Some(files)
+    };
+    matches!((listing(a), listing(b)), (Some(x), Some(y)) if x == y)
+}
+
+fn slashed(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.is_dir() {
+            all.extend(files_under(&path));
+        } else {
+            all.push(path);
+        }
+    }
+    all
+}

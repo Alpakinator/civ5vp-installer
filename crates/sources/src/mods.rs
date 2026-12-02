@@ -497,6 +497,21 @@ impl Written {
     }
 }
 
+/// A .zip the player was given - a shared modpack (ADR-0038) - unpacked into `to`, which must
+/// not exist yet, with a mod download's guards: no name outside `to`, no more than mods hold.
+pub fn unpack_zip(archive: &Path, to: &Path) -> Result<(), String> {
+    if to.exists() {
+        return Err(format!("{} is there already", to.display()));
+    }
+    if kind_of(archive) != Some(Kind::Zip) {
+        return Err("This is not a .zip file.".to_owned());
+    }
+    unpack(archive, to, &ProgressReporter::silent()).map_err(|stopped| match stopped {
+        Stopped::Cancelled => "Stopped.".to_owned(),
+        Stopped::Download(why) | Stopped::NotAMod(why) | Stopped::Disk(why) => why,
+    })
+}
+
 fn unpack(archive: &Path, to: &Path, progress: &ProgressReporter) -> Result<(), Stopped> {
     let disk = |action: &str, path: &Path, error: io::Error| {
         Stopped::Disk(format!("{action} {}: {error}", path.display()))

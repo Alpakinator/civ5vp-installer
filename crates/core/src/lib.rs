@@ -31,6 +31,7 @@
 
 mod boundaries;
 mod bug_report;
+mod share;
 mod cache_check;
 mod catalogue;
 mod checkout;
@@ -63,6 +64,7 @@ mod tree;
 mod versions;
 mod xml_scan;
 
+pub use share::{ModpackCode, SHARED_RECIPE, SharedModpack, differing_files, modpack_code};
 pub use bug_report::{
     Crash, ReportPart, VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
 };

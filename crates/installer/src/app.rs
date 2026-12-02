@@ -507,6 +507,22 @@ pub struct InstallerApp {
     catalogue_open: bool,
     /// "Report a bug", unfolded (ADR-0037).
     report_open: bool,
+    /// "Multiplayer", unfolded (ADR-0038).
+    together_open: bool,
+    /// The installed modpack's code, worked out off the drawing thread when the page opens and
+    /// after every run - a pack is hundreds of megabytes.
+    pack_code: Option<civ5vp_core::ModpackCode>,
+    pack_coding: Background<Option<civ5vp_core::ModpackCode>>,
+    pack_code_due: bool,
+    /// The code of a shared modpack opened here, to hold the pack built from it against; and
+    /// whether a run has finished since it was opened.
+    shared_expected: Option<(civ5vp_core::ModpackCode, bool)>,
+    /// A shared modpack being packed or opened, off the thread that draws.
+    sharing: Background<Result<PathBuf, String>>,
+    share_result: Option<Result<PathBuf, String>>,
+    opening_shared: Background<Result<civ5vp_core::SharedModpack, String>>,
+    /// What opening a shared modpack came to, and whether it failed.
+    shared_note: Option<(String, bool)>,
     /// A report being packed, off the thread that draws: where it is, and what was left out.
     report_making: Background<Result<(PathBuf, Vec<String>), String>>,
     /// The last report made, or why not.
@@ -849,6 +865,15 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             report_open: false,
+            together_open: false,
+            pack_code: None,
+            pack_coding: Background::default(),
+            pack_code_due: true,
+            shared_expected: None,
+            sharing: Background::default(),
+            share_result: None,
+            opening_shared: Background::default(),
+            shared_note: None,
             report_making: Background::default(),
             report_result: None,
             bug_logging: None,
@@ -998,6 +1023,15 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             report_open: false,
+            together_open: false,
+            pack_code: None,
+            pack_coding: Background::default(),
+            pack_code_due: true,
+            shared_expected: None,
+            sharing: Background::default(),
+            share_result: None,
+            opening_shared: Background::default(),
+            shared_note: None,
             report_making: Background::default(),
             report_result: None,
             bug_logging: None,
@@ -1223,6 +1257,7 @@ impl InstallerApp {
             self.drawn_on = Some(ui.ctx().clone());
         }
         self.poll();
+        self.take_dropped_files(ui.ctx());
         self.keep_art(ui.ctx());
         deco::backdrop(ui);
         deco::page(ui.style()).show(ui, |ui| {
@@ -1316,6 +1351,9 @@ impl InstallerApp {
                         ui.add_space(6.0);
                     }
                     if self.mods_to_download(ui) {
+                        ui.add_space(6.0);
+                    }
+                    if self.multiplayer(ui) {
                         ui.add_space(6.0);
                     }
                     if self.report_a_bug(ui) {
@@ -2567,6 +2605,314 @@ impl InstallerApp {
         true
     }
 
+    /// A shared modpack dropped on the window is opened as if picked (ADR-0038).
+    fn take_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .filter(|path| !path.as_os_str().is_empty())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            self.together_open = true;
+            self.start_opening_shared(&path, ctx);
+        }
+    }
+
+    /// Unpack the shared modpack `zip` and take it in, on a thread of its own: its mods into
+    /// MODS, and then - see [`Self::adopt`] - its choices on the page.
+    fn start_opening_shared(&mut self, zip: &Path, ctx: &egui::Context) {
+        let Ok(folders) = self.resolved.clone() else {
+            self.shared_note = Some(("Choose the game's folders first.".to_owned(), true));
+            return;
+        };
+        if self.busy() || !self.opening_shared.due(Duration::ZERO) {
+            return;
+        }
+        if self.game_in_the_way() {
+            self.shared_note = Some((GAME_IN_THE_WAY.to_owned(), true));
+            return;
+        }
+        self.shared_note = None;
+        let core = Arc::clone(&self.core);
+        let zip = zip.to_path_buf();
+        let scratch = self.store.root().join("shared-modpack-opened");
+        self.opening_shared.start(ctx, move || {
+            let _ = std::fs::remove_dir_all(&scratch);
+            let taken = civ5vp_sources::unpack_zip(&zip, &scratch)
+                .and_then(|()| core.take_shared_modpack(&scratch, &folders));
+            let _ = std::fs::remove_dir_all(&scratch);
+            taken
+        });
+    }
+
+    /// The page's choices made a shared modpack's, so the main button builds the same pack.
+    fn adopt(&mut self, configuration: &InstallConfiguration) {
+        self.source_choice = SourceChoice::GitHub;
+        self.show_unofficial = false;
+        if let InstallationSource::UpstreamCache { version } = &configuration.source {
+            match version {
+                Version::Release(tag) => self.picked_version = PickedVersion::Release(tag.clone()),
+                Version::LatestDevelopmentVersion => {
+                    self.picked_version = PickedVersion::NewestRelease;
+                }
+                Version::ArbitraryRef(reference) => {
+                    self.picked_version = PickedVersion::Custom;
+                    self.custom_ref = reference.clone();
+                }
+                Version::UnofficialBuild { label, commit } => {
+                    self.picked_version = PickedVersion::Unofficial {
+                        label: label.clone(),
+                        commit: commit.clone(),
+                    };
+                    self.show_unofficial = true;
+                }
+            }
+        }
+        self.flavor = configuration.flavor.clone();
+        self.forty_three_civs = configuration.forty_three_civs;
+        self.luajit = configuration.luajit == LuaJitEngine::LuaJit;
+        self.silent_menu = configuration.menu_theme == MenuTheme::Silent;
+        self.build_configuration = configuration.build_configuration;
+        self.compile_dll = configuration.dll_source == DllSource::AlwaysCompile;
+        self.install_mode = InstallMode::Modpack;
+        self.patch64 = configuration.patch64.clone();
+        // The ticks are one list, by mod ID: every mod in the shared pack's folders ticked,
+        // read from MODS as it is now - the shared mods have just arrived there - and nothing
+        // else, so the pack holds what the shared one held.
+        self.refresh_launch_list();
+        let picks: Vec<String> = self
+            .launch_list
+            .own_mods()
+            .filter(|listed| {
+                let top = listed.folder.split('/').next().unwrap_or_default();
+                configuration.extra_mods.iter().any(|folder| folder == top)
+            })
+            .map(|listed| listed.id.clone())
+            .collect();
+        self.launch_picks = Some(picks);
+        self.extra_mods_picked = configuration.extra_mods.clone();
+        self.refresh_extra_mods();
+        self.deployment = None;
+        self.remember();
+    }
+
+    /// The installed modpack's code, and a shared modpack packed or taken in: taken when done.
+    fn poll_multiplayer(&mut self, ctx: &egui::Context) {
+        if let Some(code) = self.pack_coding.take() {
+            self.pack_code = code;
+        }
+        if self.pack_code_due
+            && !self.busy()
+            && self.pack_coding.due(Duration::ZERO)
+            && let Ok(folders) = self.resolved.clone()
+        {
+            self.pack_code_due = false;
+            self.pack_coding
+                .start(ctx, move || civ5vp_core::modpack_code(&folders));
+        }
+        if let Some(shared) = self.sharing.take() {
+            match &shared {
+                Ok(path) => crate::log_detail(&format!("modpack shared: {}", path.display())),
+                Err(error) => crate::log_detail(&format!("modpack not shared: {error}")),
+            }
+            self.share_result = Some(shared);
+        }
+        if let Some(opened) = self.opening_shared.take() {
+            match opened {
+                Ok(shared) => {
+                    crate::log_detail(&format!(
+                        "shared modpack opened: code {}, mods added {:?}",
+                        shared.expected.code, shared.mods_added
+                    ));
+                    self.adopt(&shared.configuration);
+                    let added = match shared.mods_added.len() {
+                        0 => String::new(),
+                        1 => " Its mod is in your MODS folder now.".to_owned(),
+                        n => format!(" Its {n} mods are in your MODS folder now."),
+                    };
+                    self.shared_note = Some((
+                        format!(
+                            "The choices are the shared modpack's.{added} Build the modpack with \
+                             the button above, and its code will be {}.",
+                            shared.expected.code
+                        ),
+                        false,
+                    ));
+                    self.shared_expected = Some((shared.expected, false));
+                }
+                Err(error) => {
+                    crate::log_detail(&format!("shared modpack not opened: {error}"));
+                    self.shared_note = Some((error, true));
+                }
+            }
+        }
+    }
+
+    /// "Multiplayer", folded (ADR-0038): the modpack's code, and a modpack shared as one file
+    /// or opened from one. Whether it drew anything.
+    fn multiplayer(&mut self, ui: &mut egui::Ui) -> bool {
+        if self.resolved.is_err() {
+            return false;
+        }
+        self.poll_multiplayer(ui.ctx());
+        let busy = self.busy()
+            || !self.sharing.due(Duration::ZERO)
+            || !self.opening_shared.due(Duration::ZERO);
+        let mut open = self.together_open;
+        let mut share = false;
+        let mut pick = false;
+        deco::fold(ui, MULTIPLAYER, &mut open, |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Everyone in a multiplayer game needs the same modpack. Share yours as one \
+                     file, with your own mods in it; a friend opens it here, or drops it on this \
+                     window, and builds the same - the codes then match.",
+                )
+                .small()
+                .color(theme::PARCHMENT_DIM),
+            );
+            ui.add_space(4.0);
+            let (line, colour) = match &self.pack_code {
+                Some(code) => (
+                    format!("Your modpack's code: {}", code.code),
+                    theme::GOLD_BRIGHT,
+                ),
+                None if !self.pack_coding.due(Duration::ZERO) => {
+                    ("Working out your modpack's code…".to_owned(), theme::PARCHMENT_DIM)
+                }
+                None => ("No modpack is built.".to_owned(), theme::PARCHMENT_DIM),
+            };
+            let _ = ui
+                .label(egui::RichText::new(line).color(colour))
+                .blocks_rays(ui);
+            if let (Some((expected, built)), Some(code)) =
+                (&self.shared_expected, &self.pack_code)
+            {
+                if expected.code == code.code {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new("The same as the shared modpack's.")
+                                .color(theme::LAUREL),
+                        )
+                        .blocks_rays(ui);
+                } else if *built && !self.busy() && self.pack_coding.due(Duration::ZERO) {
+                    let differ = civ5vp_core::differing_files(expected, code);
+                    let shown: Vec<&str> = differ.iter().take(5).map(String::as_str).collect();
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!(
+                                "Not the shared modpack's ({}). Files that differ: {}{}",
+                                expected.code,
+                                shown.join(", "),
+                                if differ.len() > shown.len() {
+                                    format!(" and {} more", differ.len() - shown.len())
+                                } else {
+                                    String::new()
+                                }
+                            ))
+                            .color(theme::EMBER),
+                        )
+                        .blocks_rays(ui);
+                }
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                share = deco::button(
+                    ui,
+                    !busy && self.pack_code.is_some(),
+                    egui::Button::new(SHARE_MODPACK),
+                )
+                .tip_when_disabled(if busy {
+                    "Wait for this to finish."
+                } else {
+                    "Build the modpack first."
+                })
+                .clicked();
+                pick = deco::button(ui, !busy, egui::Button::new(OPEN_SHARED_MODPACK))
+                    .tip_when_disabled("Wait for this to finish.")
+                    .clicked();
+            });
+            if !self.sharing.due(Duration::ZERO) {
+                let _ = ui
+                    .label(
+                        egui::RichText::new("Packing the modpack…").color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
+            } else if !self.opening_shared.due(Duration::ZERO) {
+                let _ = ui
+                    .label(
+                        egui::RichText::new("Opening the shared modpack…")
+                            .color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
+            }
+            match &self.share_result {
+                Some(Ok(path)) => {
+                    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!(
+                                "Shared as {} ({}). Send it to the friends you play with.",
+                                path.display(),
+                                human_size(size)
+                            ))
+                            .color(theme::LAUREL),
+                        )
+                        .blocks_rays(ui);
+                    if deco::button(ui, true, egui::Button::new("Show the file")).clicked() {
+                        crate::reveal::file(path);
+                    }
+                }
+                Some(Err(error)) => {
+                    let _ = ui
+                        .label(egui::RichText::new(error.as_str()).color(theme::EMBER))
+                        .blocks_rays(ui);
+                }
+                None => {}
+            }
+            if let Some((note, failed)) = &self.shared_note {
+                let colour = if *failed { theme::EMBER } else { theme::LAUREL };
+                let _ = ui
+                    .label(egui::RichText::new(note.as_str()).color(colour))
+                    .blocks_rays(ui);
+            }
+        });
+        self.together_open = open;
+        if share {
+            self.start_sharing(ui.ctx());
+        }
+        if pick {
+            self.open_browser(BrowseField::SharedModpack);
+        }
+        true
+    }
+
+    /// Pack the installed modpack as a shared one, into the installer's data folder.
+    fn start_sharing(&mut self, ctx: &egui::Context) {
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        self.share_result = None;
+        let core = Arc::clone(&self.core);
+        let folder = self.store.root().join("shared-modpacks");
+        let code = self
+            .pack_code
+            .as_ref()
+            .map(|code| code.code.clone())
+            .unwrap_or_default();
+        self.sharing.start(ctx, move || {
+            let parts = core.share_modpack(&folders)?;
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            let path = folder.join(format!("Vox Populi modpack {code}.zip"));
+            crate::report_zip::write(&parts, &path).map_err(|error| error.to_string())?;
+            Ok(path)
+        });
+    }
+
     /// Whether the game has crashed since the player was last told, and whether it logs for a
     /// report: read from the disk when the game is first looked for and when it closes.
     fn read_game_reports(&mut self) {
@@ -3416,11 +3762,18 @@ impl InstallerApp {
         let picked = browsing.update(ctx);
         let still_open = browsing.is_open();
         if let Some(picked) = picked {
+            if field == BrowseField::SharedModpack {
+                self.start_opening_shared(&picked, ctx);
+                if !still_open {
+                    self.browsing = None;
+                }
+                return;
+            }
             self.set_field(field, display_path(&picked));
             match field {
                 BrowseField::GameInstallation | BrowseField::Documents => self.folders_changed(),
                 BrowseField::DevCheckout if self.resolved.is_ok() => self.remember(),
-                BrowseField::DevCheckout => {}
+                BrowseField::DevCheckout | BrowseField::SharedModpack => {}
             }
         }
         if !still_open {
@@ -3436,6 +3789,7 @@ impl InstallerApp {
             BrowseField::GameInstallation => self.game_folder = value,
             BrowseField::Documents => self.documents_folder = value,
             BrowseField::DevCheckout => self.source_folder = value,
+            BrowseField::SharedModpack => {}
         }
     }
 
@@ -5065,6 +5419,11 @@ impl InstallerApp {
             // to `GAME_POLL` - would show the button as it was before the run for a moment
             // (owner, 2026-12-01). Asked again on the next draw.
             self.deployment = None;
+            // The pack may be another now: its code is worked out again.
+            self.pack_code_due = true;
+            if let Some((_, built)) = &mut self.shared_expected {
+                *built = true;
+            }
             // The worker reports its result last, but events it sent just before that may
             // still be sitting in the channel. Without this the tail of Sync - the lines
             // saying what was actually installed - would be dropped.
@@ -5352,6 +5711,10 @@ const MOD_PARTS_NOTE: &str = "Untick what you do not want. A part can be left ou
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 /// The fold that makes bug reports (ADR-0037).
 pub const REPORT_A_BUG: &str = "Report a bug";
+/// The fold that shares modpacks for multiplayer (ADR-0038).
+pub const MULTIPLAYER: &str = "Multiplayer";
+pub const SHARE_MODPACK: &str = "Share this modpack";
+pub const OPEN_SHARED_MODPACK: &str = "Open a shared modpack";
 pub const MAKE_BUG_REPORT: &str = "Make a bug report";
 pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";

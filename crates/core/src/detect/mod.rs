@@ -624,6 +624,9 @@ pub enum BrowseField {
     Documents,
     /// Dev mode's Community-Patch-DLL checkout field.
     DevCheckout,
+    /// A shared modpack's file (ADR-0038): no box, a file not a folder - opened in Downloads,
+    /// where a file sent to the player lands, else home.
+    SharedModpack,
 }
 
 /// What a `Browse` click has to go on: which field was clicked, what both folder boxes
@@ -679,6 +682,15 @@ pub fn browse_start(request: BrowseRequest<'_>) -> BrowseStart {
         BrowseField::GameInstallation => request.game_folder,
         BrowseField::Documents => request.documents_folder,
         BrowseField::DevCheckout => request.dev_checkout,
+        BrowseField::SharedModpack => {
+            let downloads = request.home.map(|home| home.join("Downloads"));
+            return BrowseStart {
+                directory: downloads
+                    .filter(|downloads| downloads.is_dir())
+                    .or_else(|| request.home.map(Path::to_path_buf)),
+                correction: None,
+            };
+        }
     };
     // Rung 1. `is_dir` on an empty path is false, so "nothing typed" falls through here.
     if box_contents.is_dir() {

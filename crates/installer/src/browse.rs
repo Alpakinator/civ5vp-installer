@@ -89,7 +89,12 @@ impl Browsing {
         if let Some(directory) = directory {
             dialog = dialog.initial_directory(directory);
         }
-        dialog.pick_directory();
+        // A shared modpack is a file; every other field a folder.
+        if field == BrowseField::SharedModpack {
+            dialog.pick_file();
+        } else {
+            dialog.pick_directory();
+        }
         Self { field, dialog }
     }
 
@@ -174,5 +179,6 @@ fn title(field: BrowseField) -> &'static str {
         BrowseField::GameInstallation => "Find the Civilization V game folder",
         BrowseField::Documents => "Find the Civilization 5 Documents folder",
         BrowseField::DevCheckout => "Find the Community-Patch-DLL folder",
+        BrowseField::SharedModpack => "Open a shared modpack",
     }
 }

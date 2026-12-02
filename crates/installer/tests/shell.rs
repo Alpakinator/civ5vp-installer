@@ -1338,7 +1338,7 @@ fn the_luajit_checkbox_reaches_the_configuration() {
         "replacing a game file must never be the default",
     );
 
-    harness.get_by_label("Use the LuaJIT engine").click();
+    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
     harness.step();
     assert_eq!(
         remembered_configuration(&game).luajit,
@@ -1363,7 +1363,7 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     harness.step();
     assert!(harness.query_by_label(note).is_none());
 
-    harness.get_by_label("Use the LuaJIT engine").click();
+    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
     harness.step();
     harness.step();
     assert!(harness.query_by_label(note).is_none(), "installing as mods");
@@ -4159,4 +4159,91 @@ fn a_crash_is_said_and_a_bug_report_made() {
         again.step();
     }
     assert!(again.query_by_label_contains("The game crashed").is_none());
+}
+
+/// A file dropped on the window, as the desktop hands one over.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        fs::read(&self.0).map_err(|error| error.to_string())
+    }
+}
+
+/// A modpack shared for multiplayer (ADR-0038): built on one machine, shared as one file, the
+/// file dropped on a friend's window - the friend's MODS folder gets the mod, the page the
+/// choices, and the pack built from them has the same code.
+#[test]
+fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
+    let plant_mod = |game: &TempGame| {
+        fs::create_dir_all(game.mods_folder().join("My Modmod")).unwrap();
+        fs::write(
+            game.mods_folder().join("My Modmod/My Modmod.modinfo"),
+            "<Mod id=\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\" version=\"1\"/>",
+        )
+        .unwrap();
+        fs::write(game.mods_folder().join("My Modmod/tweak.lua"), "-- mine").unwrap();
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    plant_mod(&sharer);
+    let mut harness = harness_over(sharer.launch(&sharer.locations()));
+    harness.step();
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    harness.step();
+    harness.get_by_label("My Modmod").click_accesskit();
+    harness.step();
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Your modpack's code: ");
+    let folders = civ5vp_core::GameFolders {
+        mods: sharer.mods_folder(),
+        dlc: sharer.game_folder().join("Assets/DLC"),
+        text: sharer.documents_folder().join("Text"),
+        game_root: sharer.game_folder(),
+    };
+    let code = civ5vp_core::modpack_code(&folders).unwrap().code;
+    wait_for_label(&mut harness, &format!("Your modpack's code: {code}"));
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Shared as ");
+    let shared = sharer
+        .temp_path()
+        .join(format!("app-data/shared-modpacks/Vox Populi modpack {code}.zip"));
+    assert!(shared.is_file(), "{}", shared.display());
+
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    harness.step();
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(&mut harness, "The choices are the shared modpack's.");
+    assert_eq!(
+        fs::read_to_string(friend.mods_folder().join("My Modmod/tweak.lua")).unwrap(),
+        "-- mine"
+    );
+    // The mod listed, ticked, before the build: the list is read again off the drawing thread.
+    wait_for_exact_label(&mut harness, "My Modmod");
+    for _ in 0..20 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    wait_for_label(&mut harness, "The same as the shared modpack's.");
+    wait_for_label(&mut harness, &format!("Your modpack's code: {code}"));
 }
