@@ -1,5 +1,5 @@
 # The mods the installer offers to download into the MODS folder (ADR-0028), chosen by the
-# installer's author from the Vox Populi mods forum for being well made and kept up.
+# installer's author from the Vox Populi mods forum for being well made and maintained.
 #
 # One block a mod. `key` in brackets is the installer's own name for it and never changes;
 # `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
