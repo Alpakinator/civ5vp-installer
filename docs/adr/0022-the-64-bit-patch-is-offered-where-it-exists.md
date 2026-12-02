@@ -152,3 +152,12 @@ Version is `NewerPatch64`: the button reads "Update the 64-bit patch".
 - **A `:` in a path inside the patch's installer** is refused with `..`: on Windows `C:` joined to
   the unpack folder replaces it.
 
+## Addition (the extras pointed out, 2026-12-02)
+
+The patch's own installer walks every player through its options page, where its visual
+additions and gameplay changes start off. Here those were in a fold a new player might never
+open. So while 64-bit is chosen and the patch is not in the game, a line under the 32/64-bit
+choice says the extras are there, all off, with **Show the 64-bit options**; choosing 64-bit
+opens the options section, and the button scrolls the page to it. Nothing is switched on for
+the player: the values stay the release's option set (owner, 2026-12-02: so players do not miss
+useful features).

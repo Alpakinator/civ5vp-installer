@@ -33,8 +33,8 @@ mod mod_tip;
 mod patch64;
 mod proton;
 pub use patch64::{
-    PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, PATCH64_RESET_OPTIONS, SIXTY_FOUR_BIT_CHOICE,
-    THIRTY_TWO_BIT_CHOICE,
+    PATCH64_EXTRAS_NOTE, PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, PATCH64_RESET_OPTIONS,
+    SHOW_PATCH64_OPTIONS, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE,
 };
 use patch64::{Patch64Options, Patch64Releases};
 
@@ -584,6 +584,9 @@ pub struct InstallerApp {
     /// The installed patch's options, read when their fold opens.
     patch64_options: Patch64Options,
     patch64_options_open: bool,
+    /// The page is to scroll to the 64-bit options at the next frame: they were just opened for
+    /// the player to look through before the patch goes in.
+    patch64_options_scroll: bool,
     /// Proton Setup (ADR-0024), on Linux.
     proton: proton::ProtonState,
     /// How the installed patch stands, and when that was read.
@@ -905,6 +908,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::NotAsked,
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            patch64_options_scroll: false,
             proton: proton::ProtonState::default(),
             patch64_status: None,
             patch64_installed: None,
@@ -1064,6 +1068,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::Ready(placeholder::fixture_patch64_catalog()),
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            patch64_options_scroll: false,
             proton: proton::ProtonState::default(),
             patch64_status: Some((
                 civ5vp_core::Patch64Status::NotInstalled,

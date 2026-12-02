@@ -8,6 +8,9 @@ publishes binaries for.
 
 ### Added
 
+- Choosing 64-bit before the patch is installed says it has optional extras - visual
+  additions and gameplay changes, all off - and opens its options, as the patch's own installer
+  walks every player through them; **Show the 64-bit options** goes to them.
 - **Multiplayer**: your modpack's code - the same code, the same pack, byte for byte - and
   **Share this modpack**, one file with your choices and your own mods in it. A friend opens it
   in the launcher, or drops it on its window, builds, and gets the same code (ADR-0038).

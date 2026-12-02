@@ -17,6 +17,11 @@ use crate::deco::Tip as _;
 use crate::{deco, theme};
 
 pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
+/// Said under the 32/64-bit choice while the patch is chosen and not in the game yet.
+pub const PATCH64_EXTRAS_NOTE: &str = "The patch has optional extras, all off until you turn \
+     them on: visual additions - ships moored in cities, quicker fight animations, tidier roads \
+     and more - and gameplay changes. Choose them before you install, or any time after.";
+pub const SHOW_PATCH64_OPTIONS: &str = "Show the 64-bit options";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
 /// The link beside a failed patch's reports: they go to the patch's developers.
@@ -188,6 +193,27 @@ impl InstallerApp {
                 );
             }
         });
+        // Before the patch is in the game, its extras are pointed out: the patch's own installer
+        // walks every player through its options page, where they are all off, and here they
+        // would be missed in a fold (owner, 2026-12-02).
+        let extras_unseen = shown && self.patch64_status() == Patch64Status::NotInstalled;
+        let mut show_extras = false;
+        crate::motion::reveal(ui, "patch64-extras", extras_unseen, |ui| {
+            deco::centered_note(
+                ui,
+                egui::RichText::new(PATCH64_EXTRAS_NOTE)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+            ui.vertical_centered(|ui| {
+                show_extras = deco::button(
+                    ui,
+                    true,
+                    egui::Button::new(egui::RichText::new(SHOW_PATCH64_OPTIONS).small()),
+                )
+                .clicked();
+            });
+        });
         let changed = shown != shown_before;
         if changed {
             self.patch64 = if shown {
@@ -197,6 +223,15 @@ impl InstallerApp {
             };
             ui.ctx()
                 .request_discard("the page follows the 64-bit choice");
+        }
+        // Chosen now, and not in the game yet: its options open, as the patch's installer shows
+        // them - the page stays on the card, where Install is; the button goes to them.
+        if changed && shown && self.patch64_status() == Patch64Status::NotInstalled {
+            self.patch64_options_open = true;
+        }
+        if show_extras {
+            self.patch64_options_open = true;
+            self.patch64_options_scroll = true;
         }
         changed
     }
@@ -431,6 +466,9 @@ impl InstallerApp {
         let Some(release) = offered.or(installed) else {
             return false;
         };
+        if std::mem::take(&mut self.patch64_options_scroll) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
         let mut open = self.patch64_options_open;
         deco::fold(ui, PATCH64_OPTIONS_CAPTION, &mut open, |ui| {
             crate::motion::morph(ui, "patch64-options", |ui| {

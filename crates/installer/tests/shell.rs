@@ -3137,10 +3137,8 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    // Chosen before the patch is in the game: its options open by themselves.
     choose_64_bit(&mut harness);
-    harness
-        .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
-        .click_accesskit();
     wait_for_label(&mut harness, "The patch is not installed yet");
     // The switch's own option is the patch's, and the install turns it on: it shows on, and
     // what needs it can be set already.
@@ -3267,10 +3265,8 @@ fn the_patch_options_are_reset_to_what_the_release_ships() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    // Chosen before the patch is in the game: its options open by themselves.
     choose_64_bit(&mut harness);
-    harness
-        .get_by_label(civ5vp_installer::PATCH64_OPTIONS_CAPTION)
-        .click_accesskit();
     wait_for_label(&mut harness, "The patch is not installed yet");
     let reset = civ5vp_installer::PATCH64_RESET_OPTIONS;
     assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
@@ -4262,4 +4258,34 @@ fn a_file_that_is_not_a_shared_modpack_is_refused_with_what_to_do() {
         .dropped_files
         .push(std::sync::Arc::new(Dropped(picture)));
     wait_for_label(&mut harness, "This is not a .zip or .7z file.");
+}
+
+/// The patch's extras are not missed: choosing 64-bit before the patch is in the game says
+/// they are there, all off, and opens its options to them - as the patch's own installer walks
+/// every player through its options page (owner, 2026-12-02). With 32-bit, nothing is said.
+#[test]
+fn choosing_64_bit_points_out_the_patchs_extras() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    assert!(harness
+        .query_by_label_contains("The patch has optional extras")
+        .is_none());
+    assert!(harness.query_by_label("Visual additions").is_none(), "folded until 64-bit");
+
+    choose_64_bit(&mut harness);
+    wait_for_label(&mut harness, "The patch has optional extras");
+    wait_for_exact_label(&mut harness, "Visual additions");
+    harness.get_by_label(civ5vp_installer::SHOW_PATCH64_OPTIONS);
+
+    harness
+        .get_by_label(civ5vp_installer::THIRTY_TWO_BIT_CHOICE)
+        .click_accesskit();
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(harness
+        .query_by_label_contains("The patch has optional extras")
+        .is_none());
 }
