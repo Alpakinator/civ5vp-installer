@@ -4201,7 +4201,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     harness
         .get_by_label(civ5vp_installer::MULTIPLAYER)
         .click_accesskit();
-    wait_for_label(&mut harness, "Your modpack's code: ");
+    wait_for_label(&mut harness, "Your modpack: ");
     let folders = civ5vp_core::GameFolders {
         mods: sharer.mods_folder(),
         dlc: sharer.game_folder().join("Assets/DLC"),
@@ -4209,11 +4209,11 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         game_root: sharer.game_folder(),
     };
     let code = civ5vp_core::modpack_code(&folders).unwrap().code;
-    wait_for_label(&mut harness, &format!("Your modpack's code: {code}"));
+    wait_for_label(&mut harness, &format!("Your modpack: {code}"));
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "Shared as ");
+    wait_for_label(&mut harness, "Saved as ");
     let shared = sharer
         .temp_path()
         .join(format!("app-data/shared-modpacks/Vox Populi modpack {code}.zip"));
@@ -4227,7 +4227,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "The choices are the shared modpack's.");
+    wait_for_label(&mut harness, "Opened. Its settings are now selected");
     assert_eq!(
         fs::read_to_string(friend.mods_folder().join("My Modmod/tweak.lua")).unwrap(),
         "-- mine"
@@ -4240,8 +4240,323 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "The same as the shared modpack's.");
-    wait_for_label(&mut harness, &format!("Your modpack's code: {code}"));
+    wait_for_label(&mut harness, "Matches the shared modpack.");
+    wait_for_label(&mut harness, &format!("Your modpack: {code}"));
+}
+
+/// A shared modpack opened by a friend with an older release installed (a player's report,
+/// 2026-12-02): the big button reads "Build the modpack", as the note under Multiplayer says.
+/// It read "Update to Release-5.2" over "Play what is installed", and nothing on the page said
+/// that either one built the shared pack.
+#[test]
+fn a_shared_modpack_opened_over_an_older_release_is_built_from_the_big_button() {
+    let configuration_text = |game: &TempGame, version: &str, mode| {
+        let store = game.store();
+        let mut settings = store.load().unwrap();
+        settings.configuration = Some(civ5vp_core::InstallConfiguration {
+            source: civ5vp_core::InstallationSource::UpstreamCache {
+                version: civ5vp_core::Version::Release(version.to_owned()),
+            },
+            flavor: civ5vp_core::Flavor::CommunityPatch,
+            forty_three_civs: civ5vp_core::FortyThreeCivs::Disabled,
+            build_configuration: civ5vp_core::BuildConfiguration::Release,
+            install_mode: mode,
+            extra_mods: Vec::new(),
+            luajit: LuaJitEngine::Stock,
+            menu_theme: civ5vp_core::MenuTheme::Stock,
+            dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
+        });
+        store.save(&settings).unwrap();
+        fs::read_to_string(store.settings_file()).unwrap()
+    };
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    // A Community Patch modpack shared from the newest release, Release-5.2.
+    let recipe = format!(
+        "format = 1\ncode = ABCD-1234\n{}",
+        configuration_text(&friend, "Release-5.2", civ5vp_core::InstallMode::Modpack)
+    );
+    let shared = friend.temp_path().join("Vox Populi modpack ABCD-1234.zip");
+    civ5vp_installer::report_zip::write(
+        &[civ5vp_core::ReportPart::Text {
+            name: "modpack.txt".to_owned(),
+            text: recipe,
+        }],
+        &shared,
+    )
+    .unwrap();
+    // The friend has Release-5.1 in the game through the Mods menu, from when it was the
+    // newest, and the page opens on the newest.
+    let folders = civ5vp_core::GameFolders {
+        mods: friend.mods_folder(),
+        dlc: friend.game_folder().join("Assets/DLC"),
+        text: friend.documents_folder().join("Text"),
+        game_root: friend.game_folder(),
+    };
+    fs::create_dir_all(civ5vp_core::ClaimedFolder::CommunityPatch.path_in(&folders)).unwrap();
+    let installed = configuration_text(&friend, "Release-5.1", civ5vp_core::InstallMode::Mods);
+    fs::write(
+        friend.temp_path().join("app-data/deployed.txt"),
+        format!("{installed}mods-folder = {}\n", friend.mods_folder().display()),
+    )
+    .unwrap();
+    configuration_text(&friend, "Release-5.2", civ5vp_core::InstallMode::Mods);
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_label(&mut harness, "Update to Release-5.2");
+
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_exact_label(&mut harness, "Build the modpack");
+    let labels = visible_labels(&mut harness);
+    assert!(
+        !labels.iter().any(|label| label == "Play"),
+        "the big button still plays the old install: {labels:?}"
+    );
+}
+
+/// A shared modpack opened by a friend who has built a modpack of their own (a player's report,
+/// 2026-12-02): the big button builds the shared one. It read Play over "Open the modpack", as
+/// if the friend's pack were the shared one.
+#[test]
+fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_button() {
+    let plant = |game: &TempGame, name: &str, id: &str| {
+        fs::create_dir_all(game.mods_folder().join(name)).unwrap();
+        fs::write(
+            game.mods_folder().join(format!("{name}/{name}.modinfo")),
+            format!("<Mod id=\"{id}\" version=\"1\"/>"),
+        )
+        .unwrap();
+        fs::write(game.mods_folder().join(format!("{name}/tweak.lua")), name).unwrap();
+    };
+    let build_with = |game: &TempGame, name: &str| {
+        let mut harness = harness_over(game.launch(&game.locations()));
+        harness.step();
+        harness.get_by_label(MODPACK).click_accesskit();
+        harness.step();
+        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        harness.step();
+        harness.get_by_label(name).click_accesskit();
+        harness.step();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Done: the modpack is built.");
+        harness
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    plant(&sharer, "Common Mod", "11111111-2222-3333-4444-555555555555");
+    plant(&sharer, "Shared Mod", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    let mut harness = harness_over(sharer.launch(&sharer.locations()));
+    harness.step();
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    harness.step();
+    harness.get_by_label("Common Mod").click_accesskit();
+    harness.step();
+    harness.get_by_label("Shared Mod").click_accesskit();
+    harness.step();
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Your modpack: ");
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Saved as ");
+    let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .unwrap();
+
+    // The friend has the one mod they have in common, and a pack built with it.
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    plant(&friend, "Common Mod", "11111111-2222-3333-4444-555555555555");
+    drop(build_with(&friend, "Common Mod"));
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    for _ in 0..20 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let labels = visible_labels(&mut harness);
+    assert!(
+        !labels.iter().any(|label| label == "Play"),
+        "the friend's own pack taken for the shared one: {labels:?}"
+    );
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    wait_for_label(&mut harness, "Matches the shared modpack.");
+}
+
+/// A shared modpack opened over a pack of the same choices but other contents (a player's
+/// report, 2026-12-02): the code says it, not the choices - the big button builds the shared
+/// pack. It read Play: the launcher took the recipe for the pack already in the game, though
+/// the two codes differed.
+#[test]
+fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() {
+    let plant = |game: &TempGame| {
+        fs::create_dir_all(game.mods_folder().join("Common Mod")).unwrap();
+        fs::write(
+            game.mods_folder().join("Common Mod/Common Mod.modinfo"),
+            "<Mod id=\"11111111-2222-3333-4444-555555555555\" version=\"1\"/>",
+        )
+        .unwrap();
+        fs::write(game.mods_folder().join("Common Mod/tweak.lua"), "-- common").unwrap();
+    };
+    let build = |game: &TempGame| {
+        let mut harness = harness_over(game.launch(&game.locations()));
+        harness.step();
+        harness.get_by_label(MODPACK).click_accesskit();
+        harness.step();
+        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        harness.step();
+        harness.get_by_label("Common Mod").click_accesskit();
+        harness.step();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Done: the modpack is built.");
+        harness
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    plant(&sharer);
+    let mut harness = build(&sharer);
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Your modpack: ");
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Saved as ");
+    let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .unwrap();
+
+    // The friend built the same choices, and their pack came out otherwise.
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    plant(&friend);
+    drop(build(&friend));
+    let folders = civ5vp_core::GameFolders {
+        mods: friend.mods_folder(),
+        dlc: friend.game_folder().join("Assets/DLC"),
+        text: friend.documents_folder().join("Text"),
+        game_root: friend.game_folder(),
+    };
+    let pack = civ5vp_core::ClaimedFolder::Modpack.path_in(&folders);
+    fs::write(pack.join("otherwise.txt"), "built otherwise").unwrap();
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_exact_label(&mut harness, "Build the modpack");
+    assert!(
+        !visible_labels(&mut harness).iter().any(|label| label == "Play"),
+        "the recipe taken for the pack in the game"
+    );
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    wait_for_label(&mut harness, "Matches the shared modpack.");
+    wait_for_exact_label(&mut harness, "Play");
+}
+
+/// A shared modpack from a game with other DLC (two players' packs, 2026-12-02: the same
+/// recipe, and three map packs in one game only): the pack carries the game's database, so
+/// the codes cannot match - the page says which DLC differ and offers no build that cannot help.
+#[test]
+fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
+    let plant = |game: &TempGame| {
+        fs::create_dir_all(game.mods_folder().join("Common Mod")).unwrap();
+        fs::write(
+            game.mods_folder().join("Common Mod/Common Mod.modinfo"),
+            "<Mod id=\"11111111-2222-3333-4444-555555555555\" version=\"1\"/>",
+        )
+        .unwrap();
+        fs::write(game.mods_folder().join("Common Mod/tweak.lua"), "-- common").unwrap();
+    };
+    let build = |game: &TempGame| {
+        let mut harness = harness_over(game.launch(&game.locations()));
+        harness.step();
+        harness.get_by_label(MODPACK).click_accesskit();
+        harness.step();
+        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        harness.step();
+        harness.get_by_label("Common Mod").click_accesskit();
+        harness.step();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Done: the modpack is built.");
+        harness
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    plant(&sharer);
+    let mut harness = build(&sharer);
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Your modpack: ");
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Saved as ");
+    let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .unwrap();
+
+    // The friend built the same choices, and their pack came out otherwise.
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    plant(&friend);
+    drop(build(&friend));
+    let folders = civ5vp_core::GameFolders {
+        mods: friend.mods_folder(),
+        dlc: friend.game_folder().join("Assets/DLC"),
+        text: friend.documents_folder().join("Text"),
+        game_root: friend.game_folder(),
+    };
+    let pack = civ5vp_core::ClaimedFolder::Modpack.path_in(&folders);
+    // What a map pack does to the friend's pack: its maps in the database dump.
+    fs::write(pack.join("otherwise.txt"), "built otherwise").unwrap();
+    fs::create_dir_all(friend.game_folder().join("Assets/DLC/DLC_SP_Maps")).unwrap();
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_label(&mut harness, "It was built in a game with other DLC.");
+    wait_for_label(&mut harness, "Yours also has a map pack (DLC_SP_Maps).");
+    wait_for_label(&mut harness, "the DLC differ");
+    // No build can make the codes match: the big button stays Play.
+    wait_for_exact_label(&mut harness, "Play");
+    assert!(
+        harness.query_by_label("Build the modpack").is_none(),
+        "a build offered that cannot help"
+    );
 }
 
 /// A file that is not a shared modpack, dropped on the window: refused, in words that say what

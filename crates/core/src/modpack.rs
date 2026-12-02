@@ -1182,7 +1182,7 @@ fn holds_a_game_dll(folder: &Path, depth: usize) -> bool {
     })
 }
 
-fn is_claimed_name(name: &str) -> bool {
+pub(crate) fn is_claimed_name(name: &str) -> bool {
     ClaimedFolder::ALL.iter().any(|folder| {
         folder
             .folder_names()

@@ -33,6 +33,27 @@ one version apart, or a pack built from another Vox Populi.
   made by hand, without `modpack.txt` - is refused with what to ask the sender for, not hidden
   (owner, 2026-12-02).
 
+## Amended 2026-12-02: the build follows the code, and the DLC are recorded
+
+Players' reports from 1.1.0: a friend who opened a shared modpack was shown **Play** over
+"Open the modpack folder", or "Update to …" over "Play what is installed", and nothing that
+said "build". The page compared the shared choices with what was installed, and with the same
+choices took the pack in the game for the shared one - though the two codes differed.
+
+- **Until the pack in the game has the shared pack's code, the main button reads "Build the
+  modpack"**, whatever the choices say; the note under Multiplayer says to press it.
+- **The recipe names the DLC of the game it was built in** - a `dlc` line, the folders of
+  `Assets/DLC` but those this launcher puts there. The pack carries the game's database, and
+  every DLC adds to it: two players' packs of one recipe, one game with the three map packs
+  (`DLC_SP_Maps`, `_2`, `_3`) and one without, had 2765 files the same, the map packs' three
+  overrides in one only, and the two database dumps different. Opening a recipe from a game
+  with other DLC says which ("Yours lacks Korea. Yours also has a map pack (DLC_SP_Maps).") and
+  that the codes will not match however often one builds; the main button then builds only
+  where the choices differ, as for any change. Civilization and scenario packs are named, the
+  map packs are "a map pack" with their folder, anything else its folder.
+- The format stays 1: a launcher before the `dlc` line ignores it, as it ignores every line it
+  does not understand; a recipe without one is held to the code alone.
+
 ## Consequences
 
 - Two builds of the same choices give the same pack on two machines (a test builds one twice,

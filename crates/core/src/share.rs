@@ -16,6 +16,8 @@ const SHARED_FILES: &str = "files.txt";
 const SHARED_MODS: &str = "MODS";
 /// A later format is refused: this installer might misread it.
 const SHARE_FORMAT: u64 = 1;
+/// The recipe's line naming the DLC of the game the pack was built in, `|`-separated folders.
+const DLC_LINE: &str = "dlc";
 
 /// A built modpack's fingerprint: every file's SHA-256, and from them a short code to compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,55 @@ pub struct SharedModpack {
     /// The mods put into the MODS folder, by folder name; those already there, the same, are
     /// not among them.
     pub mods_added: Vec<String>,
+    /// The DLC this game has that the shared pack's game did not, or the other way round:
+    /// a pack carries the game's database, which every DLC adds to, so with any of these the
+    /// codes cannot match. `None` from a launcher that did not record its DLC yet, and when
+    /// the two games have the same.
+    pub dlc_difference: Option<DlcDifference>,
+}
+
+/// The DLC two games do not share, each by its folder in `Assets/DLC`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DlcDifference {
+    /// In the shared pack's game, not in this one.
+    pub missing: Vec<String>,
+    /// In this game, not in the shared pack's.
+    pub extra: Vec<String>,
+}
+
+/// The game's DLC, by folder: everything in `Assets/DLC` but what this launcher put there.
+/// Another launcher's pack counts - the game loads it, and the build reads its files too.
+pub fn game_dlc(folders: &GameFolders) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(&folders.dlc) else {
+        return Vec::new();
+    };
+    let mut dlc: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| !crate::modpack::is_claimed_name(name))
+        .collect();
+    dlc.sort_unstable_by_key(|name| name.to_ascii_lowercase());
+    dlc
+}
+
+/// A DLC as a player knows it, from its folder: the civilization and scenario packs by their
+/// names, the map packs as one, anything else by the folder.
+pub fn dlc_name(folder: &str) -> String {
+    let named = match folder.to_ascii_uppercase().as_str() {
+        "DLC_01" => "Mongols",
+        "DLC_02" => "Spain and Inca",
+        "DLC_03" => "Polynesia",
+        "DLC_04" => "Denmark",
+        "DLC_05" => "Korea",
+        "DLC_06" => "Wonders of the Ancient World",
+        "DLC_DELUXE" => "Babylon",
+        upper if upper.starts_with("DLC_SP_MAPS") => {
+            return format!("a map pack ({folder})");
+        }
+        _ => return folder.to_owned(),
+    };
+    named.to_owned()
 }
 
 /// The installed modpack's code; `None` when there is none.
@@ -106,6 +157,10 @@ impl Core {
             code.code
         );
         recipe.push_str(&crate::settings::configuration_text(&installed));
+        // The DLC the pack was built with: a friend's launcher says which differ, since the
+        // pack carries the game's database and every DLC adds to it. A launcher before this
+        // line ignores it, as it ignores every line it does not understand.
+        recipe.push_str(&format!("{DLC_LINE} = {}\n", game_dlc(folders).join("|")));
         let mut listing = String::new();
         for (path, hash) in &code.files {
             listing.push_str(&format!("{hash}  {path}\n"));
@@ -212,10 +267,26 @@ impl Core {
                 .map_err(|error| format!("Could not put \"{folder}\" into MODS: {error}"))?;
             mods_added.push(folder);
         }
+        let dlc_difference = value_of(&recipe, DLC_LINE).and_then(|theirs| {
+            let theirs: Vec<&str> = theirs.split('|').filter(|name| !name.is_empty()).collect();
+            let ours = game_dlc(folders);
+            let missing: Vec<String> = theirs
+                .iter()
+                .filter(|name| !ours.iter().any(|own| own.eq_ignore_ascii_case(name)))
+                .map(|name| (*name).to_owned())
+                .collect();
+            let extra: Vec<String> = ours
+                .iter()
+                .filter(|own| !theirs.iter().any(|name| own.eq_ignore_ascii_case(name)))
+                .cloned()
+                .collect();
+            (!missing.is_empty() || !extra.is_empty()).then_some(DlcDifference { missing, extra })
+        });
         Ok(SharedModpack {
             configuration,
             expected,
             mods_added,
+            dlc_difference,
         })
     }
 }

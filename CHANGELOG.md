@@ -6,7 +6,19 @@ publishes binaries for.
 
 ## Unreleased
 
+### Fixed
+
+- A shared modpack opened over a pack of the same choices showed **Play**, or "Update to …"
+  over "Play what is installed", with no way to build it: the main button now reads **Build
+  the modpack** until the pack in the game has the shared pack's code.
+
 ### Changed
+
+- A shared modpack names the DLC of the game it was built in. Opened in a game with other DLC,
+  the launcher says which, and that the codes cannot match however often one builds: the pack
+  carries the game's database, and every DLC adds to it.
+- **Multiplayer** says it plainly: "Your modpack: 7F3A-9C21", "Matches the shared modpack",
+  and after opening one, what was set up and what to press next.
 
 - The main button's two frames rest much further out of line - 79 degrees each, where they
   were 20 - and an install turns them into line as it goes: by the share of the time the same

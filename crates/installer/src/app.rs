@@ -531,6 +531,9 @@ pub struct InstallerApp {
     /// The code of a shared modpack opened here, to hold the pack built from it against; and
     /// whether a run has finished since it was opened.
     shared_expected: Option<(civ5vp_core::ModpackCode, bool)>,
+    /// The DLC this game does not share with the shared modpack's: with any, the codes cannot
+    /// match, and no build changes that.
+    shared_dlc: Option<civ5vp_core::DlcDifference>,
     /// A shared modpack being packed or opened, off the thread that draws.
     sharing: Background<Result<PathBuf, String>>,
     share_result: Option<Result<PathBuf, String>>,
@@ -888,6 +891,7 @@ impl InstallerApp {
             pack_coding: Background::default(),
             pack_code_due: true,
             shared_expected: None,
+            shared_dlc: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -1047,6 +1051,7 @@ impl InstallerApp {
             pack_coding: Background::default(),
             pack_code_due: true,
             shared_expected: None,
+            shared_dlc: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -1639,7 +1644,24 @@ impl InstallerApp {
         // A release installed, the newest picked, and neither changed since the page opened:
         // the newer release came, the player did not ask for it. A player who has just switched
         // to the newest, or away from their own checkout, gets it from the big button.
+        // A shared modpack opened and not yet built (ADR-0038): the big button builds it, in
+        // the words of the note under Multiplayer, until the pack in the game has the shared
+        // pack's code - what is in the game, not whether the choices look the same. Players
+        // reported "Play" over "Open the modpack" for a pack they had built themselves, and
+        // "Update to …" over "Play what is installed" (2026-12-02): no build at all, to them.
+        // Unless the two games have other DLC: then the codes cannot match, and a build is
+        // offered only where the choices differ, as for any other change.
+        let shared_unbuilt = modpack
+            && match (&self.shared_expected, &self.shared_dlc) {
+                (Some((_, false)), Some(_)) => !matches!(state, DeploymentState::Current),
+                (Some((expected, false)), None) => self
+                    .pack_code
+                    .as_ref()
+                    .is_none_or(|code| code.code != expected.code),
+                _ => false,
+            };
         let news = match state {
+            _ if shared_unbuilt => None,
             DeploymentState::OtherVersion { installed }
                 if installed.starts_with("Release-")
                     && self.picked_version == PickedVersion::NewestRelease
@@ -1652,13 +1674,16 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { .. } => Some("Update the 64-bit patch".to_owned()),
             _ => None,
         };
-        let play = matches!(state, DeploymentState::Current) || stands_in || news.is_some();
+        let play = (matches!(state, DeploymentState::Current) && !shared_unbuilt)
+            || stands_in
+            || news.is_some();
         let label = match state {
             _ if self.busy() => match self.status {
                 Status::Checking => "Checking…".to_owned(),
                 Status::Downloading => "Downloading…".to_owned(),
                 _ => "Installing…".to_owned(),
             },
+            _ if shared_unbuilt && !play => "Build the modpack".to_owned(),
             DeploymentState::Current => "Play".to_owned(),
             _ if play => "Play".to_owned(),
             DeploymentState::NotInstalled if modpack => "Build the modpack".to_owned(),
@@ -2773,18 +2798,27 @@ impl InstallerApp {
                     self.adopt(&shared.configuration);
                     let added = match shared.mods_added.len() {
                         0 => String::new(),
-                        1 => " Its mod is in your MODS folder now.".to_owned(),
-                        n => format!(" Its {n} mods are in your MODS folder now."),
+                        1 => ", and its mod was added to your MODS folder".to_owned(),
+                        n => format!(", and its {n} mods were added to your MODS folder"),
                     };
-                    self.shared_note = Some((
-                        format!(
-                            "The choices are the shared modpack's.{added} Build the modpack with \
-                             the button above, and its code will be {}.",
+                    let next = match &shared.dlc_difference {
+                        None => format!(
+                            "Press \"Build the modpack\" at the top; afterwards your code \
+                             should be {}.",
                             shared.expected.code
                         ),
-                        false,
-                    ));
+                        Some(dlc) => format!(
+                            "It was built in a game with other DLC. {} So your code will not \
+                             be {}, however often you build: for the same code, everyone needs \
+                             the same DLC.",
+                            dlc_difference_words(dlc),
+                            shared.expected.code
+                        ),
+                    };
+                    self.shared_note =
+                        Some((format!("Opened. Its settings are now selected{added}. {next}"), false));
                     self.shared_expected = Some((shared.expected, false));
+                    self.shared_dlc = shared.dlc_difference;
                 }
                 Err(error) => {
                     crate::log_detail(&format!("shared modpack not opened: {error}"));
@@ -2810,11 +2844,11 @@ impl InstallerApp {
         deco::fold(ui, MULTIPLAYER, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "Everyone in a multiplayer game needs the same modpack. \"Share this \
-                     modpack\" makes one file of yours, with your own mods in it. A friend opens \
-                     that file with \"Open a shared modpack\" - or drags it onto this window - \
-                     and builds the modpack. When both of you see the same code below, you have \
-                     the same modpack.",
+                    "To play together, everyone needs the same modpack. \"Share this \
+                     modpack\" saves yours as one file, with your mods in it. Send it to your \
+                     friends: they open it with \"Open a shared modpack\" (or drag it onto \
+                     this window) and press \"Build the modpack\". If everyone sees the same \
+                     code below, everyone has the same modpack.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -2822,11 +2856,11 @@ impl InstallerApp {
             ui.add_space(4.0);
             let (line, colour) = match &self.pack_code {
                 Some(code) => (
-                    format!("Your modpack's code: {}", code.code),
+                    format!("Your modpack: {}", code.code),
                     theme::GOLD_BRIGHT,
                 ),
                 None if !self.pack_coding.due(Duration::ZERO) => {
-                    ("Working out your modpack's code…".to_owned(), theme::PARCHMENT_DIM)
+                    ("Working out the code…".to_owned(), theme::PARCHMENT_DIM)
                 }
                 None => ("No modpack is built.".to_owned(), theme::PARCHMENT_DIM),
             };
@@ -2839,8 +2873,19 @@ impl InstallerApp {
                 if expected.code == code.code {
                     let _ = ui
                         .label(
-                            egui::RichText::new("The same as the shared modpack's.")
+                            egui::RichText::new("Matches the shared modpack.")
                                 .color(theme::LAUREL),
+                        )
+                        .blocks_rays(ui);
+                } else if let Some(dlc) = &self.shared_dlc {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!(
+                                "Doesn't match the shared modpack ({}): the DLC differ. {}",
+                                expected.code,
+                                dlc_difference_words(dlc)
+                            ))
+                            .color(theme::EMBER),
                         )
                         .blocks_rays(ui);
                 } else if *built && !self.busy() && self.pack_coding.due(Duration::ZERO) {
@@ -2849,7 +2894,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "Not the shared modpack's ({}). Files that differ: {}{}",
+                                "Doesn't match the shared modpack ({}). Different files: {}{}",
                                 expected.code,
                                 shown.join(", "),
                                 if differ.len() > shown.len() {
@@ -2900,7 +2945,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "Shared as {} ({}). Send it to the friends you play with.",
+                                "Saved as {} ({}). Send this file to the friends you play with.",
                                 path.display(),
                                 human_size(size)
                             ))
@@ -5807,6 +5852,26 @@ pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 /// The fold that makes bug reports (ADR-0037).
 pub const REPORT_A_BUG: &str = "Report a bug";
 /// The fold that shares modpacks for multiplayer (ADR-0038).
+/// Which DLC two games do not share, in player words: "Yours lacks Korea. Yours also has a map
+/// pack (DLC_SP_Maps)."
+fn dlc_difference_words(dlc: &civ5vp_core::DlcDifference) -> String {
+    let names = |folders: &[String]| {
+        folders
+            .iter()
+            .map(|folder| civ5vp_core::dlc_name(folder))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut words = Vec::new();
+    if !dlc.missing.is_empty() {
+        words.push(format!("Yours lacks {}.", names(&dlc.missing)));
+    }
+    if !dlc.extra.is_empty() {
+        words.push(format!("Yours also has {}.", names(&dlc.extra)));
+    }
+    words.join(" ")
+}
+
 pub const MULTIPLAYER: &str = "Multiplayer";
 pub const SHARE_MODPACK: &str = "Share this modpack";
 pub const OPEN_SHARED_MODPACK: &str = "Open a shared modpack";
