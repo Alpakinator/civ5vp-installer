@@ -4,7 +4,7 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 1.1.0 - 2026-12-02
 
 ### Added
 
@@ -117,6 +117,7 @@ publishes binaries for.
 
 ### Changed
 
+- The main button's face is Stonehenge, the next wonder of the tree after the Pyramids.
 - "What to install" lists Vox Populi with EUI first - still the choice made for you - then
   Vox Populi, then the Community Patch alone, then only your own mods.
 - The program's icon is the top bar's hex with VP on it, in place of the old VP logo: the
