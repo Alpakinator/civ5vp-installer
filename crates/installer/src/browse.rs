@@ -91,6 +91,16 @@ impl Browsing {
         }
         // A shared modpack is a file; every other field a folder.
         if field == BrowseField::SharedModpack {
+            // A shared modpack is always a .zip: the rest of Downloads is only in the way.
+            dialog = dialog
+                .add_file_filter(
+                    SHARED_MODPACK_FILTER,
+                    egui_file_dialog::Filter::new(|path: &std::path::Path| {
+                        path.extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+                    }),
+                )
+                .default_file_filter(SHARED_MODPACK_FILTER);
             dialog.pick_file();
         } else {
             dialog.pick_directory();
@@ -174,6 +184,9 @@ fn browser_style(outer: &egui::Style) -> egui::Style {
 }
 
 /// The browser's title bar - which folder this pick is for, in the same words as the field.
+/// What the shared-modpack browser shows: .zip files only.
+const SHARED_MODPACK_FILTER: &str = "Shared modpacks (.zip)";
+
 fn title(field: BrowseField) -> &'static str {
     match field {
         BrowseField::GameInstallation => "Find the Civilization V game folder",
