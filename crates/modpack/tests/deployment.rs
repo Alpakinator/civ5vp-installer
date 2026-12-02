@@ -322,4 +322,23 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
         .take_shared_modpack(unpacked.path(), &friend.folders())
         .unwrap();
     assert!(again.mods_added.is_empty());
+
+    // Unpacked and packed again by hand, in a folder of its own: the same modpack.
+    let repacked = tempfile::tempdir().unwrap();
+    let inner = repacked.path().join("Vox Populi modpack");
+    std::fs::rename(unpacked.path(), &inner).unwrap();
+    let third = a_machine();
+    let taken = core_on(&third)
+        .take_shared_modpack(repacked.path(), &third.folders())
+        .unwrap();
+    assert_eq!(taken.expected.code, code.code);
+
+    // Anything else - a modpack made by hand, without the recipe - is refused, saying what
+    // to ask for instead.
+    let by_hand = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(by_hand.path().join("VP_MODPACK/Mods")).unwrap();
+    let refused = core_on(&third)
+        .take_shared_modpack(by_hand.path(), &third.folders())
+        .unwrap_err();
+    assert!(refused.contains("\"Share this modpack\""), "{refused}");
 }

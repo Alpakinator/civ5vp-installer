@@ -4247,3 +4247,19 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     wait_for_label(&mut harness, "The same as the shared modpack's.");
     wait_for_label(&mut harness, &format!("Your modpack's code: {code}"));
 }
+
+/// A file that is not a shared modpack, dropped on the window: refused, in words that say what
+/// to ask for - not a silence (ADR-0038).
+#[test]
+fn a_file_that_is_not_a_shared_modpack_is_refused_with_what_to_do() {
+    let game = TempGame::new();
+    let picture = game.temp_path().join("picture.png");
+    fs::write(&picture, "not an archive").unwrap();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(picture)));
+    wait_for_label(&mut harness, "This is not a .zip or .7z file.");
+}

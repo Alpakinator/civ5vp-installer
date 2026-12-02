@@ -2642,7 +2642,7 @@ impl InstallerApp {
         let scratch = self.store.root().join("shared-modpack-opened");
         self.opening_shared.start(ctx, move || {
             let _ = std::fs::remove_dir_all(&scratch);
-            let taken = civ5vp_sources::unpack_zip(&zip, &scratch)
+            let taken = civ5vp_sources::unpack_archive(&zip, &scratch)
                 .and_then(|()| core.take_shared_modpack(&scratch, &folders));
             let _ = std::fs::remove_dir_all(&scratch);
             taken

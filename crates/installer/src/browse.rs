@@ -91,14 +91,23 @@ impl Browsing {
         }
         // A shared modpack is a file; every other field a folder.
         if field == BrowseField::SharedModpack {
-            // A shared modpack is always a .zip: the rest of Downloads is only in the way.
+            // The archives a shared modpack comes as first - the launcher writes a .zip, and a
+            // player may pack it again as a .7z - and every file a pick away: what is not a
+            // shared modpack is refused with what to do instead, not hidden (owner,
+            // 2026-12-02).
             dialog = dialog
                 .add_file_filter(
                     SHARED_MODPACK_FILTER,
                     egui_file_dialog::Filter::new(|path: &std::path::Path| {
-                        path.extension()
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+                        path.extension().is_some_and(|extension| {
+                            extension.eq_ignore_ascii_case("zip")
+                                || extension.eq_ignore_ascii_case("7z")
+                        })
                     }),
+                )
+                .add_file_filter(
+                    ALL_FILES_FILTER,
+                    egui_file_dialog::Filter::new(|_: &std::path::Path| true),
                 )
                 .default_file_filter(SHARED_MODPACK_FILTER);
             dialog.pick_file();
@@ -184,8 +193,9 @@ fn browser_style(outer: &egui::Style) -> egui::Style {
 }
 
 /// The browser's title bar - which folder this pick is for, in the same words as the field.
-/// What the shared-modpack browser shows: .zip files only.
-const SHARED_MODPACK_FILTER: &str = "Shared modpacks (.zip)";
+/// What the shared-modpack browser shows first, and the choice of everything.
+const SHARED_MODPACK_FILTER: &str = "Shared modpacks (.zip, .7z)";
+const ALL_FILES_FILTER: &str = "All files";
 
 fn title(field: BrowseField) -> &'static str {
     match field {

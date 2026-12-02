@@ -149,7 +149,11 @@ impl Core {
         unpacked: &Path,
         folders: &GameFolders,
     ) -> Result<SharedModpack, String> {
-        let not_one = "This is not a shared modpack: it has no modpack.txt.";
+        let not_one = "This is not a modpack shared from Vox Populi Launcher: it has no \
+                       modpack.txt in it. Ask whoever sent it to use \"Share this modpack\" under \
+                       Multiplayer, and send that file.";
+        // Packed again by hand, the shared files may sit in one folder: that folder is it.
+        let unpacked = &shared_root(unpacked);
         let recipe = std::fs::read_to_string(unpacked.join(SHARED_RECIPE)).map_err(|_| not_one)?;
         let format = value_of(&recipe, "format")
             .and_then(|format| format.parse::<u64>().ok())
@@ -213,6 +217,21 @@ impl Core {
             expected,
             mods_added,
         })
+    }
+}
+
+/// Where a shared modpack's files are: `unpacked` itself, or the one folder in it when that is
+/// all there is.
+fn shared_root(unpacked: &Path) -> PathBuf {
+    if unpacked.join(SHARED_RECIPE).is_file() {
+        return unpacked.to_path_buf();
+    }
+    let entries: Vec<PathBuf> = std::fs::read_dir(unpacked)
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    match entries.as_slice() {
+        [only] if only.is_dir() && only.join(SHARED_RECIPE).is_file() => only.clone(),
+        _ => unpacked.to_path_buf(),
     }
 }
 

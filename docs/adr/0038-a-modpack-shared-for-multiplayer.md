@@ -27,6 +27,11 @@ one version apart, or a pack built from another Vox Populi.
   - After the build the codes are held against each other: "The same as the shared modpack's",
     or the files that differ - which names what to look at when two machines build otherwise.
 - **A later format is refused** by an older installer, with the advice to update it.
+- **The picker shows shared modpacks first** - `.zip`, and `.7z` for one a player packed again -
+  with "All files" a choice away; the unpacker tells the archive by how it begins, and the
+  shared files may sit loose or in one folder. A file that is no shared modpack - a modpack
+  made by hand, without `modpack.txt` - is refused with what to ask the sender for, not hidden
+  (owner, 2026-12-02).
 
 ## Consequences
 
