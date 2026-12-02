@@ -116,6 +116,7 @@ fn a_link_gives_the_installer_a_mod() {
         by: String::new(),
         id: String::new(),
         download: link.clone(),
+        tags: Vec::new(),
     };
     let fetched = sources
         .fetch_catalogue_mod(&asked, &ProgressReporter::silent())

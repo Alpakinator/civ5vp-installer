@@ -49,6 +49,9 @@ pub struct CatalogueMod {
     pub id: String,
     /// Where its newest version is downloaded from.
     pub download: String,
+    /// What kind of mod it is, as the Vox Populi mods forum tags them (`UI`, `Visual`,
+    /// `Custom Civ`, `Extension`, `New Feature`): the first is the heading it is listed under.
+    pub tags: Vec<String>,
 }
 
 /// A catalogue's text, read: its format, its revision, and its mods.
@@ -103,6 +106,7 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
                 by: String::new(),
                 id: String::new(),
                 download: String::new(),
+                tags: Vec::new(),
             });
             continue;
         }
@@ -115,6 +119,14 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
             "by" => listed.by = value,
             "id" => listed.id = value.to_ascii_lowercase(),
             "download" => listed.download = value,
+            "tags" => {
+                listed.tags = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
             _ => {}
         }
     }
@@ -917,11 +929,35 @@ mod tests {
             assert_eq!(listed.id.len(), 36, "{}", listed.key);
             assert_eq!(listed.id, listed.id.to_ascii_lowercase());
             assert!(!listed.by.is_empty(), "{}", listed.key);
+            // Every mod under a heading of the forum's, not "Other".
+            assert!(
+                listed.tags.first().is_some_and(|tag| [
+                    "UI",
+                    "Visual",
+                    "Custom Civ",
+                    "Extension",
+                    "New Feature"
+                ]
+                .contains(&tag.as_str())),
+                "{}: {:?}",
+                listed.key,
+                listed.tags
+            );
         }
         let mut keys: Vec<&str> = mods.iter().map(|listed| listed.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), mods.len(), "every key once");
+    }
+
+    #[test]
+    fn tags_are_read_in_order_with_commas_between() {
+        let mods = parse(
+            "[one]\nname = One\nid = a\ndownload = https://example.invalid/1\n\
+             tags = Visual , UI,,\n[two]\nname = Two\nid = b\ndownload = https://x.invalid/2\n",
+        );
+        assert_eq!(mods[0].tags, ["Visual", "UI"]);
+        assert!(mods[1].tags.is_empty());
     }
 
     #[test]

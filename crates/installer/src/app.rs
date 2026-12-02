@@ -2488,30 +2488,44 @@ impl InstallerApp {
                 .small()
                 .color(theme::PARCHMENT_DIM),
             );
-            for listed in &offered {
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    let download = deco::button(
-                        ui,
-                        why_not.is_none(),
-                        egui::Button::new(DOWNLOAD_MOD),
-                    )
-                    .tip_when_disabled(why_not.unwrap_or_default());
-                    // Each button is the mod's, for a screen reader as for the eye.
-                    let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
-                    ui.ctx().accesskit_node_builder(download.id, |node| {
-                        node.set_label(spoken.clone());
+            for (heading, group) in by_heading(&offered) {
+                ui.add_space(6.0);
+                let _ = ui
+                    .label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT))
+                    .blocks_rays(ui);
+                for listed in group {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let download = deco::button(
+                            ui,
+                            why_not.is_none(),
+                            egui::Button::new(DOWNLOAD_MOD),
+                        )
+                        .tip_when_disabled(why_not.unwrap_or_default());
+                        // Each button is the mod's, for a screen reader as for the eye.
+                        let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
+                        ui.ctx().accesskit_node_builder(download.id, |node| {
+                            node.set_label(spoken.clone());
+                        });
+                        if download.clicked() {
+                            asked = Some(listed.key.clone());
+                        }
+                        ui.label(listed.name.as_str());
+                        ui.label(
+                            egui::RichText::new(format!("by {}", listed.by))
+                                .small()
+                                .color(theme::PARCHMENT_DIM),
+                        );
+                        // Its other kinds, after the one it is listed under.
+                        if listed.tags.len() > 1 {
+                            ui.label(
+                                egui::RichText::new(listed.tags[1..].join(", "))
+                                    .small()
+                                    .color(theme::PARCHMENT_DIM),
+                            );
+                        }
                     });
-                    if download.clicked() {
-                        asked = Some(listed.key.clone());
-                    }
-                    ui.label(listed.name.as_str());
-                    ui.label(
-                        egui::RichText::new(format!("by {}", listed.by))
-                            .small()
-                            .color(theme::PARCHMENT_DIM),
-                    );
-                });
+                }
             }
         });
         self.catalogue_open = open;
@@ -5109,6 +5123,43 @@ const CHECK_MOD_TIP: &str = "Where this mod is kept does not say whether there i
 /// How often the authors of the downloaded mods are asked for another version.
 const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 
+/// The kinds of mod as the Vox Populi mods forum tags them, in the order the list shows them
+/// (owner, 2026-12-02). A tag not among them comes after them; a mod with none, last.
+const MOD_KINDS: [&str; 5] = ["UI", "Visual", "Custom Civ", "Extension", "New Feature"];
+
+/// The mods under the heading of their first tag: the known kinds in their order, then any
+/// other tag as it first comes, then "Other". Within a heading, as the list has them.
+fn by_heading(
+    mods: &[civ5vp_core::CatalogueMod],
+) -> Vec<(String, Vec<&civ5vp_core::CatalogueMod>)> {
+    let heading = |listed: &civ5vp_core::CatalogueMod| {
+        listed
+            .tags
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Other".to_owned())
+    };
+    let mut order: Vec<String> = MOD_KINDS.iter().map(|kind| (*kind).to_owned()).collect();
+    for listed in mods {
+        let found = heading(listed);
+        if found != "Other" && !order.iter().any(|kind| kind.eq_ignore_ascii_case(&found)) {
+            order.push(found);
+        }
+    }
+    order.push("Other".to_owned());
+    order
+        .into_iter()
+        .map(|kind| {
+            let group: Vec<_> = mods
+                .iter()
+                .filter(|listed| heading(listed).eq_ignore_ascii_case(&kind))
+                .collect();
+            (kind, group)
+        })
+        .filter(|(_, group)| !group.is_empty())
+        .collect()
+}
+
 /// How often the mods catalogue is fetched again (ADR-0036).
 const CATALOGUE_FETCHED_EVERY: Duration = Duration::from_secs(30 * 60);
 
@@ -5680,6 +5731,43 @@ fn preview_check() -> civ5vp_core::RepoCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mods to download under their first tag: the forum's kinds in its order, a tag of
+    /// another kind after them, a mod with no tag last.
+    #[test]
+    fn mods_to_download_are_headed_by_their_first_tag() {
+        let listed = |key: &str, tags: &[&str]| civ5vp_core::CatalogueMod {
+            key: key.to_owned(),
+            name: key.to_owned(),
+            by: String::new(),
+            id: String::new(),
+            download: String::new(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        };
+        let mods = [
+            listed("bare", &[]),
+            listed("feature", &["New Feature"]),
+            listed("odd", &["Sound"]),
+            listed("ui", &["UI", "Visual"]),
+            listed("visual", &["visual"]),
+        ];
+        let headed: Vec<(String, Vec<&str>)> = by_heading(&mods)
+            .into_iter()
+            .map(|(heading, group)| {
+                (heading, group.iter().map(|listed| listed.key.as_str()).collect())
+            })
+            .collect();
+        assert_eq!(
+            headed,
+            [
+                ("UI".to_owned(), vec!["ui"]),
+                ("Visual".to_owned(), vec!["visual"]),
+                ("New Feature".to_owned(), vec!["feature"]),
+                ("Sound".to_owned(), vec!["odd"]),
+                ("Other".to_owned(), vec!["bare"]),
+            ]
+        );
+    }
 
     /// `elided_path` rebuilds the path through `PathBuf`, which renders with the platform's
     /// own separator - `\` on Windows, `/` everywhere else. Both are correct, and nothing a

@@ -667,6 +667,7 @@ mod tests {
             by: "Someone".to_owned(),
             id: "aaaaaaaa-0000-0000-0000-000000000001".to_owned(),
             download,
+            tags: Vec::new(),
         }
     }
 

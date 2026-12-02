@@ -8,6 +8,8 @@ publishes binaries for.
 
 ### Added
 
+- Mods to download are listed under the kinds the Vox Populi mods forum uses: UI, Visual,
+  Custom Civ, Extension, New Feature.
 - The list of mods to download is fetched from the installer's repository at start and every
   half hour: a mod added there is offered at once, with no new installer to download. Without
   a connection the last list fetched is offered, or the one the installer came with
