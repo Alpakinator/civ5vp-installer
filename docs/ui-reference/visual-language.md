@@ -197,6 +197,12 @@ glow belongs to titles). To a screen reader it is a collapsing header, expanded 
 **Rule.** Two 1 px rows: the Panel rim's top tone over its side tone. The heading's rule, the
 divider inside a panel, and the top bar's foot.
 
+**The program's icon** is the top bar's hex with VP engraved on it (owner, 2026-12-02), in place
+of the old VP logo: the same drawing (`deco::hex_emblem`), rendered at 512 px with its outside
+clear into `assets/icon/VP_logo.png` by `crates/installer/tests/icon.rs` (run with `--ignored`),
+and from that into the Windows `.ico` by `scripts/icon.py`. The window, the Windows program and
+the Linux menu entry all show it.
+
 **The centre line.** The page has one axis (owner, 2026-11-30): the top bar's tile stands on the
 window's centre - the tile, not the middle of the whole wordmark - and under it the
 card's dropdown, its choice rows and their short notes (centred lines, wrapping at 660 px), and

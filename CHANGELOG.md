@@ -114,6 +114,11 @@ publishes binaries for.
 
 ### Changed
 
+- "What to install" lists Vox Populi with EUI first - still the choice made for you - then
+  Vox Populi, then the Community Patch alone, then only your own mods.
+- The program's icon is the top bar's hex with VP on it, in place of the old VP logo: the
+  window, the Windows program and its shortcut, and the Linux menu entry, which is given the
+  new icon at the next start.
 - A new release of Vox Populi or of the 64-bit patch no longer takes the big button: it
   still reads **Play** and starts what is installed, and **Update to …** is the smaller button
   under it. The big button installs only what you changed on the page.

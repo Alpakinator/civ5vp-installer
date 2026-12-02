@@ -646,13 +646,16 @@ const SPANNED_RELEASES: usize = 2;
 /// as a modpack, which the Core rules on and the panel draws (see [`Flavor::is_legal_with`]).
 fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
     // The emblems are the selection's letters the way players abbreviate it, as the header's
-    // tile has them, with EUI under VP where it comes too.
+    // tile has them, with EUI under VP where it comes too. The default first, then less and less
+    // of Vox Populi (owner, 2026-12-02).
     [
         deco::EmblemChoice {
-            value: Flavor::CommunityPatch,
-            emblem: &["CBP"],
-            label: "Community Patch only",
-            note: None,
+            value: Flavor::VoxPopuli { eui: Eui::Enabled },
+            emblem: &["VP", "EUI"],
+            label: "Community Patch + Vox Populi + EUI",
+            // The other names are the mods as people say them; this one is an abbreviation,
+            // so it is spelled out once beside it.
+            note: Some("enhanced user interface"),
         },
         deco::EmblemChoice {
             value: Flavor::VoxPopuli { eui: Eui::Disabled },
@@ -661,12 +664,10 @@ fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
             note: None,
         },
         deco::EmblemChoice {
-            value: Flavor::VoxPopuli { eui: Eui::Enabled },
-            emblem: &["VP", "EUI"],
-            label: "Community Patch + Vox Populi + EUI",
-            // The other names are the mods as people say them; this one is an abbreviation,
-            // so it is spelled out once beside it.
-            note: Some("enhanced user interface"),
+            value: Flavor::CommunityPatch,
+            emblem: &["CBP"],
+            label: "Community Patch only",
+            note: None,
         },
         deco::EmblemChoice {
             value: Flavor::OwnModsOnly,

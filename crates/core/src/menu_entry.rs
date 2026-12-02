@@ -195,6 +195,14 @@ fn entry_up_to_date(places: &MenuPlaces) -> Option<String> {
     match places.kind {
         MenuKind::Desktop => {
             let icon = places.kept_folder.join(ICON_FILE_NAME);
+            // The icon kept beside the copy is this version's: the program's icon can change
+            // (the top bar's hex since 2026-12-02), and the menu shows the one kept.
+            if std::fs::read(&icon).ok()? != ICON {
+                return Some(match write(&icon, ICON) {
+                    Ok(()) => "menu entry: its icon is this version's now".to_owned(),
+                    Err(error) => format!("menu entry: the icon could not be written: {}", error.0),
+                });
+            }
             let wanted = desktop_entry(&kept, &icon);
             if std::fs::read_to_string(&places.entry).ok()? == wanted {
                 return None;

@@ -254,3 +254,27 @@ fn a_shortcut_of_the_old_name_is_replaced_by_the_new_one() {
     assert!(!old.exists() && !places.entry.exists());
     assert_eq!(places.state(), MenuEntryState::Absent);
 }
+
+/// The icon kept for the menu is this version's: one an older installer kept - the old VP logo,
+/// before the top bar's hex became the icon - is written again at start, and then left be.
+#[cfg(unix)]
+#[test]
+fn an_old_icon_is_written_again_at_start() {
+    let home = Home::new();
+    let places = home.places();
+    add_menu_entry(&places, &home.downloaded(), "1.0.0").unwrap();
+    let icon = fs::read_dir(&places.kept_folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "png"))
+        .unwrap();
+    let ours = fs::read(&icon).unwrap();
+    fs::write(&icon, b"the old logo").unwrap();
+
+    let line = refresh_menu_entry(&places, &places.kept_copy(), "1.0.0");
+
+    assert!(line.is_some_and(|line| line.contains("icon")), "the log says so");
+    assert_eq!(fs::read(&icon).unwrap(), ours);
+    assert_eq!(refresh_menu_entry(&places, &places.kept_copy(), "1.0.0"), None);
+}

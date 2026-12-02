@@ -1466,12 +1466,7 @@ impl HeaderTile {
     /// the main button's, and say that a thing turns and can be pressed (owner, 2026-12-01).
     pub fn paint(&self, ui: &egui::Ui) {
         let centre = self.centre;
-        let outline = hexagon(centre, TILE_RADIUS);
-        ui.painter().add(Shape::Vec(vec![
-            // Whole to the outline, and under the line: nothing shows through at its edge.
-            logo_enamel(centre, TILE_RADIUS),
-            rule_round(&outline, pixel_of(ui)),
-        ]));
+        hex_emblem(ui, centre, TILE_RADIUS, &self.emblem);
         // The rules again across the tile's width, over its points: they run on unbroken, and
         // the tile's line - darker outside - leaves no dark pixels on them where its points
         // meet them (owner, 2026-12-01).
@@ -1487,12 +1482,27 @@ impl HeaderTile {
             pixel,
         );
         rule(painter, span, self.bar.bottom() - RIM, 1.0, pixel);
-        // The letters are fitted to a share of the face between the line's flat sides, so a
-        // wide emblem clears the line as a narrow one does.
-        let face = TILE_RADIUS * HEX_WIDTH_RATIO - RIM;
-        engrave(ui, centre, face * TILE_LETTERS, &[&self.emblem]);
     }
 }
+
+/// The hex with `emblem` engraved on it, `radius` to its points: the top bar's tile, and - with
+/// "VP" - the program's icon (`assets/icon/VP_logo.png`, rendered from this by
+/// `the_program_icon_is_the_top_bars_hex`).
+pub fn hex_emblem(ui: &egui::Ui, centre: Pos2, radius: f32, emblem: &str) {
+    let outline = hexagon(centre, radius);
+    ui.painter().add(Shape::Vec(vec![
+        // Whole to the outline, and under the line: nothing shows through at its edge.
+        logo_enamel(centre, radius),
+        rule_round(&outline, pixel_of(ui)),
+    ]));
+    // The letters are fitted to a share of the face between the line's flat sides, so a wide
+    // emblem clears the line as a narrow one does.
+    let face = radius * HEX_WIDTH_RATIO - RIM;
+    engrave(ui, centre, face * TILE_LETTERS, &[emblem]);
+}
+
+/// The hex's width over its height: what the program's icon is cut to.
+pub const HEX_ASPECT: f32 = HEX_WIDTH_RATIO;
 
 /// How far below the line box's centre the capitals' optical centre falls.
 const TEXT_DROP: f32 = 1.0;
