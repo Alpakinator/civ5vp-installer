@@ -105,7 +105,8 @@ pub struct WonderPainting {
 /// 44. the Great Firewall - `WonderConceptGreatFirewall.dds`
 /// 45. the Hubble Space Telescope - `WonderConceptHubble.dds`
 ///
-/// The game's own wonders only - Vox Populi's are left out (owner, 2026-12-02): those whose
+/// The game's own wonders only - Vox Populi's are left out (owner, 2026-12-02: they have
+/// paintings, but generally worse than the game's): those whose
 /// painting Vox Populi ships (`(2) Vox Populi/Assets/Images/WonderSplash`, the Roman Forum the
 /// first of them), and its three with no painting (West Point, Slater Mill, the Smithsonian).
 /// The Community Patch's three paintings are the game's wonders' (the Great Wall, Notre Dame,
