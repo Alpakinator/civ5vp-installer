@@ -22,6 +22,11 @@ publishes binaries for.
 
 ### Changed
 
+- Community Patch on its own is "CP" on the header's tile and in the choice of what to
+  install, where it was "CBP", the Community Balance Patch's old name. Under the pointer the
+  letters say what they stand for (CP, VP, EUI), and each choice in the open list says what it
+  is, in the words of Vox Populi's own README. The first choice reads "Community Patch + Vox
+  Populi + Enhanced User Interface".
 - On Linux, **Linux: set up Proton** says whether the setup took effect, not only that it is
   in place. While the game runs, the launcher looks at its process: Wine outside the game's 4 GB,
   and the top of them kept free by `msimg32.dll`. It says the setup works only once a run showed

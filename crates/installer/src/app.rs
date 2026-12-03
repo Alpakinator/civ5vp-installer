@@ -182,7 +182,7 @@ pub enum Screen {
     Failed,
     /// The Ready page with the file browser open over it - what a `Browse` click looks like.
     Browsing,
-    /// The Ready page with Community Patch alone chosen: the header's tile reads "CBP".
+    /// The Ready page with Community Patch alone chosen: the header's tile reads "CP".
     CommunityPatchOnly,
     /// The Ready page building a modpack of only the player's own mods: the tile reads
     /// "MOD", and the mod list shows a mod that is offered only because another one ticked
@@ -669,6 +669,25 @@ const SPANNED_RELEASES: usize = 2;
 /// cannot offer the illegal one without a rule of its own to enforce. [`Flavor`] makes the
 /// same guarantee at the type level; this is that guarantee drawn. The last one is legal only
 /// as a modpack, which the Core rules on and the panel draws (see [`Flavor::is_legal_with`]).
+/// What Vox Populi is, as its repository's README says it (Community-Patch-DLL, "What is Vox
+/// Populi", 2026-11-25): the tips of the choice of what to install quote it, not paraphrase it
+/// (owner, 2026-12-03: "the way it is phrased officially").
+macro_rules! vox_populi_says {
+    () => {
+        "expands and changes the core mechanics of the game, offering an entirely new \
+         Civilization V experience that feels and plays like an evolution of the series."
+    };
+}
+
+/// What the Community Patch is, from the same README; alone, it adds "but minimal gameplay
+/// changes", which beside Vox Populi would mislead.
+macro_rules! community_patch_says {
+    () => {
+        "the base mod - bugfixes (also for multiplayer), performance improvements and many AI \
+         enhancements"
+    };
+}
+
 fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
     // The emblems are the selection's letters the way players abbreviate it, as the header's
     // tile has them, with EUI under VP where it comes too. The default first, then less and less
@@ -677,39 +696,47 @@ fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
         deco::EmblemChoice {
             value: Flavor::VoxPopuli { eui: Eui::Enabled },
             emblem: &["VP", "EUI"],
-            label: "Community Patch + Vox Populi + EUI",
-            // The other names are the mods as people say them; this one is an abbreviation,
-            // so it is spelled out once beside it.
-            note: Some("enhanced user interface"),
+            // The letters are on the ring: the words spell them out (owner, 2026-12-03).
+            label: "Community Patch + Vox Populi + Enhanced User Interface",
+            note: None,
+            tip: Some(concat!("Vox Populi: ", vox_populi_says!(), "\n", "Community Patch: ",
+                community_patch_says!(), ".\n", "EUI: Enhanced User Interface.")),
         },
         deco::EmblemChoice {
             value: Flavor::VoxPopuli { eui: Eui::Disabled },
             emblem: &["VP"],
             label: "Community Patch + Vox Populi",
             note: None,
+            tip: Some(concat!("Vox Populi: ", vox_populi_says!(), "\n", "Community Patch: ",
+                community_patch_says!(), ".")),
         },
         deco::EmblemChoice {
             value: Flavor::CommunityPatch,
-            emblem: &["CBP"],
+            emblem: &["CP"],
             label: "Community Patch only",
             note: None,
+            tip: Some(concat!("Community Patch: ", community_patch_says!(), ", but minimal \
+                gameplay changes. It can be used standalone and is the basis for many other mods.")),
         },
         deco::EmblemChoice {
             value: Flavor::OwnModsOnly,
             emblem: &["MOD"],
             label: "Neither - only your own mods, as a modpack",
             note: None,
+            tip: Some("Neither the Community Patch nor Vox Populi: your own mods, built into one \
+                package the game loads by itself."),
         },
     ]
 }
 
 /// The letters on the header's hex tile: what the selection installs, the way players
-/// abbreviate it. The Community Patch on its own is "CBP", the name players still know it by
-/// from before Vox Populi was split out of it; a pack without either is a pack of mods.
+/// abbreviate it. The Community Patch on its own is "CP" (the owner, 2026-12-03: no longer
+/// "CBP", the Community Balance Patch it was before Vox Populi was split out of it); a pack
+/// without either is a pack of mods.
 fn emblem(flavor: &Flavor) -> &'static str {
     match flavor {
         Flavor::VoxPopuli { .. } => "VP",
-        Flavor::CommunityPatch => "CBP",
+        Flavor::CommunityPatch => "CP",
         Flavor::OwnModsOnly => "MOD",
     }
 }
@@ -1456,12 +1483,10 @@ impl InstallerApp {
                     "Mods to install",
                     &mut self.flavor,
                     &flavor_choices(),
+                    "What goes into the game: Vox Populi, with or without its Enhanced User \
+                     Interface; the Community Patch alone; or only your own mods, as a modpack.",
                 )
-            })
-            .tip(
-                "What goes into the game: Vox Populi with or without EUI, its interface; the \
-                 Community Patch alone; or only your own mods, as a modpack.",
-            );
+            });
             if picked.changed() {
                 // Only your own mods exist only as a modpack.
                 if !self.flavor.is_legal_with(self.install_mode) {

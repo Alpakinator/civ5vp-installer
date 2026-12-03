@@ -505,7 +505,7 @@ fn picking_vox_populi_with_eui_installs_the_whole_thing() {
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
 
-    pick_flavor(&mut harness, "Community Patch + Vox Populi + EUI");
+    pick_flavor(&mut harness, "Community Patch + Vox Populi + Enhanced User Interface");
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
 
@@ -940,7 +940,7 @@ fn the_emblem_names_what_the_selection_installs() {
 
     pick_flavor(&mut harness, "Community Patch only");
     harness.step();
-    harness.get_by_label("Civilization 5 CBP Launcher");
+    harness.get_by_label("Civilization 5 CP Launcher");
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
@@ -1231,7 +1231,7 @@ fn switching_the_flavor_down_removes_what_no_longer_belongs() {
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
 
-    pick_flavor(&mut harness, "Community Patch + Vox Populi + EUI");
+    pick_flavor(&mut harness, "Community Patch + Vox Populi + Enhanced User Interface");
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     assert!(game.mods_folder().join("(2) Vox Populi").exists());
@@ -3726,6 +3726,52 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
         .build_ui_state(|ui, app: &mut InstallerApp| app.show(ui), game.launch(&game.locations()));
     settle(&mut harness);
     wait_for_label(&mut harness, "PROTON_USE_WOW64=1 did not reach the game.");
+}
+
+/// The letters on the header's tile and on the rings of the choice of what to install say what
+/// they stand for under the pointer (the owner, 2026-12-03).
+#[test]
+fn the_emblem_letters_say_what_they_stand_for() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    pick_flavor(&mut harness, "Community Patch only");
+    harness.step();
+    let bar = harness.get_by_label("Civilization 5 CP Launcher").rect();
+    harness.hover_at(bar.center());
+    harness.step();
+    assert!(harness.query_by_label_contains("CP: Community Patch").is_some());
+
+    pick_flavor(&mut harness, "Community Patch + Vox Populi + Enhanced User Interface");
+    harness.step();
+    let choice = harness.get_by_label("Mods to install").rect();
+    harness.hover_at(egui::pos2(choice.left() + choice.height() / 2.0, choice.center().y));
+    harness.step();
+    assert!(harness.query_by_label_contains("VP: Vox Populi").is_some());
+    assert!(harness.query_by_label_contains("EUI: Enhanced User Interface").is_some());
+    // Over its words, the box says what the choice is about instead.
+    harness.hover_at(choice.center());
+    harness.step();
+    assert!(harness.query_by_label_contains("What goes into the game").is_some());
+    assert!(harness.query_by_label_contains("VP: Vox Populi").is_none());
+
+    // Each choice in the open list says what it is, as Vox Populi's own README says it.
+    harness.get_by_label("Mods to install").click_accesskit();
+    harness.step();
+    let only = harness.get_by_label("Community Patch only").rect();
+    harness.hover_at(only.center());
+    // The popup's tip shows on the frame after the hover.
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label_contains("but minimal gameplay changes").is_some());
+    let vox = harness.get_by_label("Community Patch + Vox Populi").rect();
+    harness.hover_at(vox.center());
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label_contains("an entirely new Civilization V experience").is_some());
+    assert!(harness.query_by_label_contains("but minimal gameplay changes").is_none());
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("flavor_tooltip", &options);
 }
 
 /// A tooltip shows on the next frame the pointer is over its control - with no rest, as the

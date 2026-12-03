@@ -176,7 +176,7 @@ centre to point:
   0.42, `#2A2D33` at 32% by 0.64, `#121622` at 5.5% by 0.87, clear at the edge.
 
 The letters are the emblem's (The emblem, below), sized to the circle the enamel's flat sides
-touch so a three-letter one clears the frame. They name what is being installed (VP, CBP,
+touch so a three-letter one clears the frame. They name what is being installed (VP, CP,
 MOD). The version sits at the right,
 20 px in, in Small.
 
@@ -459,7 +459,7 @@ letters engraved on the glass as the Civilopedia engraves its link buttons' logo
   the glass `45x45BaseFrame`'s own tones down its middle, from grey gloss `#808080` at the top
   through `#0C1222` at the centre to blue `#001866` at the foot, darkening toward its rim, most on
   the left.
-- *Letters*: the selection's abbreviation, the header tile's (CBP, VP, MOD), with EUI on a second
+- *Letters*: the selection's abbreviation, the header tile's (CP, VP, MOD), with EUI on a second
   line under VP, in Populi at its own weight and spacing. A single line is as large as fits
   1.38 glass radii across and 0.84 down; two lines share 1.12 radii down, the first taking 56%,
   0.12 radii apart. The block is centred on its ink, on the glass's centre. Filled from cream

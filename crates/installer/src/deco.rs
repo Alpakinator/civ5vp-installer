@@ -711,18 +711,33 @@ fn tip_shown(response: &egui::Response) -> bool {
 }
 
 fn show_tip(response: &egui::Response, text: egui::WidgetText) {
+    show_tip_under(response, None, text);
+}
+
+/// [`show_tip`], or with `under` as wide as a rect and hung under it rather than under the
+/// widget: a list's tip that leaves the list's other lines in sight.
+fn show_tip_under(response: &egui::Response, under: Option<Rect>, text: egui::WidgetText) {
+    let width = under.map_or(TIP_WIDTH, |rect| rect.width());
     let mut tooltip = egui::Tooltip::for_widget(response);
     tooltip.popup = tooltip
         .popup
         .frame(egui::Frame::NONE)
         .gap(TIP_GAP)
-        .width(TIP_WIDTH);
+        .width(width);
+    if let Some(rect) = under {
+        tooltip.popup = tooltip
+            .popup
+            .anchor(egui::PopupAnchor::ParentRect(rect))
+            .align(egui::RectAlign::BOTTOM_START)
+            .align_alternatives(&[egui::RectAlign::TOP_START]);
+    }
     tooltip.show(|ui| {
         let ground = ui.painter().add(Shape::Noop);
         let inner = egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(9, 6))
             .show(ui, |ui| {
-                ui.set_max_width(TIP_WIDTH);
+                // Under a rect, the words keep inside it: its width less the margins.
+                ui.set_max_width(under.map_or(TIP_WIDTH, |_| width - 18.0));
                 ui.add(
                     egui::Label::new(text.color(theme::PARCHMENT_BRIGHT))
                         .wrap_mode(egui::TextWrapMode::Wrap),
@@ -1377,6 +1392,10 @@ pub fn header(
         ),
         pos2(bar.right() - f32::from(PAGE_MARGIN), bar.bottom() - RIM),
     );
+    // Under the pointer the tile says what its letters stand for.
+    let tile = Rect::from_center_size(centre, vec2(2.0 * half_width, 2.0 * TILE_RADIUS));
+    ui.interact(tile, response.id.with("tile"), egui::Sense::hover())
+        .tip(emblem_tip(&[emblem]));
     HeaderTile {
         centre,
         emblem: emblem.to_owned(),
@@ -3957,6 +3976,8 @@ pub struct EmblemChoice<T> {
     pub emblem: &'static [&'static str],
     pub label: &'static str,
     pub note: Option<&'static str>,
+    /// What the choice is, under the pointer over its card in the open list.
+    pub tip: Option<&'static str>,
 }
 
 /// A card's ring across, which is also the card's height: the Civilopedia's 32 px cards, grown
@@ -3983,17 +4004,40 @@ const RING_ACTIVE: f32 = 0.85;
 /// A card's ring while its choice cannot be taken.
 const RING_SUNK: f32 = 0.45;
 
+/// What an emblem's letters stand for, said under the pointer over them (the owner,
+/// 2026-12-03: hovering the letters tells what they mean).
+pub fn emblem_meaning(letters: &str) -> Option<&'static str> {
+    match letters {
+        "CP" => Some("Community Patch"),
+        "VP" => Some("Vox Populi"),
+        "EUI" => Some("Enhanced User Interface"),
+        "MOD" => Some("Only your own mods, as a modpack"),
+        _ => None,
+    }
+}
+
+/// The tip over an emblem: each line's letters and what they stand for, one to a line.
+fn emblem_tip(lines: &[&str]) -> String {
+    lines
+        .iter()
+        .filter_map(|letters| Some(format!("{letters}: {}", emblem_meaning(letters)?)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A dropdown whose lines are the Civilopedia's cards: each an emblem in the game's ring as its
 /// left edge, and a box from under the ring's centre holding the words. Closed, it is the chosen
 /// line's card, raised, with an arrow at its right end; open, a list of the cards, the chosen
 /// one's words in gold. To AccessKit it is a combo box called `name` whose value is the chosen
-/// line's words, and each card an option.
+/// line's words, and each card an option. Under the pointer the box says `tip`, and over a
+/// ring, what its letters stand for.
 pub fn emblem_dropdown<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     id_salt: &str,
     name: &str,
     current: &mut T,
     choices: &[EmblemChoice<T>],
+    tip: &str,
 ) -> egui::Response {
     let id = ui.make_persistent_id(id_salt);
     let popup_id = id.with("popup");
@@ -4049,6 +4093,11 @@ pub fn emblem_dropdown<T: PartialEq + Clone>(
         if let (Some(choice), Some((label, note))) = (choices.get(chosen), texts.get(chosen)) {
             emblem(ui, ring, 1.0, choice.emblem);
             card_words(ui, ring, label, note.as_ref(), ink);
+            if tip_shown(&response) && ui.rect_contains_pointer(ring) {
+                show_tip(&response, emblem_tip(choice.emblem).into());
+            } else if tip_shown(&response) {
+                show_tip(&response, tip.into());
+            }
         }
         let right = rect.right() - ARROW_INSET;
         let arrow = Rect::from_min_max(
@@ -4071,6 +4120,8 @@ pub fn emblem_dropdown<T: PartialEq + Clone>(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = CARD_SPACING;
+            // The hovered card's tip, hung under the whole list once it is laid out.
+            let mut tip = None;
             for (choice, (label, note)) in choices.iter().zip(&texts) {
                 let selected = choice.value == *current;
                 let (rect, row) =
@@ -4115,11 +4166,20 @@ pub fn emblem_dropdown<T: PartialEq + Clone>(
                     let ring = card(ui, rect, fill, tones, true);
                     emblem(ui, ring, brightness, choice.emblem);
                     card_words(ui, ring, label, note.as_ref(), ink);
+                    if tip_shown(&row) && ui.rect_contains_pointer(ring) {
+                        tip = Some((row.clone(), emblem_tip(choice.emblem)));
+                    } else if let Some(says) = choice.tip.filter(|_| tip_shown(&row)) {
+                        tip = Some((row.clone(), says.to_owned()));
+                    }
                 }
                 if row.clicked() && !selected {
                     *current = choice.value.clone();
                     changed = true;
                 }
+            }
+            if let Some((row, says)) = tip {
+                let list = ui.min_rect() + list_frame.total_margin();
+                show_tip_under(&row, Some(list), says.into());
             }
         });
     if changed {
