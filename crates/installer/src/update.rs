@@ -661,10 +661,12 @@ mod tests {
         civ5vp_core::sha256_hex_of_file(&path).unwrap()
     }
 
-    /// A release's description of itself as GitHub writes it, for one file.
+    /// A release's description of itself as GitHub writes it, for one file. Listed before
+    /// it, a file whose name begins with its name, as the Linux `.tar.gz` does: what is
+    /// downloaded and checked is the file of the exact name.
     fn release_json(tag: &str, length: usize, sha256: &str) -> Vec<u8> {
         format!(
-            r#"{{"tag_name":"{tag}","assets":[{{"url":"x","id":1,"name":"other-file","size":7,"digest":"sha256:{other}","browser_download_url":"x"}},{{"url":"y","id":2,"name":"{ASSET}","label":"","uploader":{{"login":"someone"}},"size":{length},"digest":"sha256:{sha256}","download_count":3,"browser_download_url":"y"}}]}}"#,
+            r#"{{"tag_name":"{tag}","assets":[{{"url":"x","id":1,"name":"{ASSET}.tar.gz","size":7,"digest":"sha256:{other}","browser_download_url":"x"}},{{"url":"y","id":2,"name":"{ASSET}","label":"","uploader":{{"login":"someone"}},"size":{length},"digest":"sha256:{sha256}","download_count":3,"browser_download_url":"y"}}]}}"#,
             other = "0".repeat(64)
         )
         .into_bytes()
@@ -772,7 +774,7 @@ mod tests {
     fn what_github_recorded_of_a_file_is_read_from_its_own_part() {
         let json = String::from_utf8(release_json("v1.1.0", 4096, &"ab".repeat(32))).unwrap();
         assert_eq!(recorded(&json, ASSET), Some((4096, "ab".repeat(32))));
-        assert_eq!(recorded(&json, "other-file"), Some((7, "0".repeat(64))));
+        assert_eq!(recorded(&json, &format!("{ASSET}.tar.gz")), Some((7, "0".repeat(64))));
         assert_eq!(recorded(&json, "no-such-file"), None);
         assert_eq!(recorded("{\"message\":\"rate limit exceeded\"}", ASSET), None);
     }
