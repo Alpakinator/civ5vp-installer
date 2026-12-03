@@ -129,17 +129,8 @@ jobs:
           # to satisfy that inference.
           GH_REPO: ${{ github.repository }}
           START_NOTES: |
-            **Windows:** download `civ5vp-installer-windows-x86_64.exe` and run it.
-
-            **Linux:** a browser saves a download without the permission to run it, so the bare file does not start on a click. Either:
-            - download `civ5vp-installer-linux-x86_64.tar.gz`, extract it, and open the file inside (GNOME Files does not start programs on a click: with it, use the terminal), or
-            - in a terminal, run the file you downloaded:
-              ```
-              chmod +x ~/Downloads/civ5vp-installer-linux-x86_64
-              ~/Downloads/civ5vp-installer-linux-x86_64
-              ```
-
-            This is needed once: on the first run, **Add to the app menu** keeps a copy of the launcher with an entry in your app menu, and from then on the launcher brings its own new versions at a click.
+            > [!IMPORTANT]
+            > **Linux:** download `civ5vp-installer-linux-x86_64.tar.gz`, extract it, and open the file inside. The plain file won't start on a click, because a browser saves it without permission to run. To use it anyway, run `chmod +x` on it once, then start it from a terminal.
         run: |
           set -euo pipefail
           mv artifacts/civ5vp-installer-linux-x86_64/civ5vp-installer \
@@ -152,7 +143,8 @@ jobs:
           # update fetches it by that name (crates/installer/src/update.rs).
           # `download-artifact` drops the permission as well, hence the chmod first.
           chmod +x civ5vp-installer-linux-x86_64
-          tar -czf civ5vp-installer-linux-x86_64.tar.gz civ5vp-installer-linux-x86_64
+          tar --owner=0 --group=0 --numeric-owner \
+            -czf civ5vp-installer-linux-x86_64.tar.gz civ5vp-installer-linux-x86_64
           # `--verify-tag` refuses to invent a tag that is not really there.
           #
           # The `||` is for the second time a tag is published. Deleting a tag does not delete
@@ -163,8 +155,8 @@ jobs:
           # build from the commit before the one it was tagged on. Falling back to `edit`
           # makes re-tagging work, and leaves the notes alone rather than regenerating them
           # over anything that was edited by hand.
-          # The notes open with how to start the file on each system; GitHub's generated
-          # list of changes follows them.
+          # The notes open with how to start the Linux file, in one box; GitHub's generated
+          # list of changes follows.
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
             --title "${GITHUB_REF_NAME}" --notes "${START_NOTES}" --generate-notes \
             || gh release edit "${GITHUB_REF_NAME}" --draft=false
