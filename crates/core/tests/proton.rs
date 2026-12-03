@@ -253,6 +253,9 @@ fn a_proton_older_than_10_is_said_to_ignore_the_setup() {
         ("8.0-5\n", true),
         ("GE-Proton9-20\n", true),
         ("GE-Proton10-4\n", false),
+        // proton-cachyos, and Proton Wineland built from it (a player's, 2026-12-03).
+        ("CachyOS-11.0-100\n", false),
+        ("CachyOS-9.0-100\n", true),
         ("something else\n", false),
     ] {
         fs::write(&version, text).unwrap();
