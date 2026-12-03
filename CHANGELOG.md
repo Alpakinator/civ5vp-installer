@@ -19,6 +19,10 @@ publishes binaries for.
   over "Play what is installed", with no way to build it: the main button now reads **Build
   the modpack** until the pack in the game has the shared pack's code. Once it has, the note
   saying to press it goes away.
+- On Linux the downloaded launcher would not start on a click, because a browser saves it
+  without the permission to run. Each release now also has
+  `civ5vp-installer-linux-x86_64.tar.gz`, whose file runs once extracted, and the release
+  page and the README say how to start either one.
 
 ### Changed
 
