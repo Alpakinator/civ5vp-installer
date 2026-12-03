@@ -52,6 +52,9 @@ pub struct CatalogueMod {
     /// What kind of mod it is, as the Vox Populi mods forum tags them (`UI`, `Visual`,
     /// `Custom Civ`, `Extension`, `New Feature`): the first is the heading it is listed under.
     pub tags: Vec<String>,
+    /// Other words a player might search it by, which its name does not say: what it is about
+    /// (`India` for Nuclear Gandhi), what it is called for short (`IGE`).
+    pub keywords: Vec<String>,
 }
 
 /// A catalogue's text, read: its format, its revision, and its mods.
@@ -107,6 +110,7 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
                 id: String::new(),
                 download: String::new(),
                 tags: Vec::new(),
+                keywords: Vec::new(),
             });
             continue;
         }
@@ -119,19 +123,23 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
             "by" => listed.by = value,
             "id" => listed.id = value.to_ascii_lowercase(),
             "download" => listed.download = value,
-            "tags" => {
-                listed.tags = value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|tag| !tag.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-            }
+            "tags" => listed.tags = comma_separated(&value),
+            "keywords" => listed.keywords = comma_separated(&value),
             _ => {}
         }
     }
     mods.extend(open.filter(whole));
     mods
+}
+
+/// The items of a comma-separated line, trimmed, none empty.
+fn comma_separated(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The mods the installer is built to offer.

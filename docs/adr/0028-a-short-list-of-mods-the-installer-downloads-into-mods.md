@@ -106,6 +106,17 @@ stead, so Revert is undone by Revert, and Update brings the newest again.
 download runs as an install does - the bar, the steps under Details, Cancel until MODS is
 written.
 
+## Searched and folded (2026-12-03)
+
+The list is grouped under its kinds, each a fold the player can close; which ones are closed
+is remembered in the settings file (`folded-mod-kinds`), every kind open until then. A search
+box above them lists, while something is typed, the mods it finds, best first, whatever is
+folded. It is forgiving, as a player types what they remember: ranked as the Vox Populi
+Civilopedia ranks its search (the whole name, a keyword, the start of the name, anywhere in it,
+every word somewhere), with plurals, initials (`TSL`), a typo from five letters on, and case
+and accents left aside (`search_catalogue`). What a name does not say comes from an optional
+`keywords` line in the catalogue - `India` for Nuclear Gandhi - which older installers ignore.
+
 ## What was left out
 
 - **A catalogue fetched from the network**, so that mods are added without a release of the

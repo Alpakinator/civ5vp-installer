@@ -599,6 +599,13 @@ fn offered(bench: &Bench) -> Vec<String> {
         .collect()
 }
 
+/// The revision of the built-in list.
+fn built_in_revision() -> u64 {
+    let built_in = include_str!("../../../assets/mods-catalogue.txt");
+    let at = built_in.find("revision = ").unwrap() + "revision = ".len();
+    built_in[at..].lines().next().unwrap().trim().parse().unwrap()
+}
+
 /// The built-in list with `revision` and one more mod.
 fn list_with_one_more(revision: u64) -> String {
     let built_in = include_str!("../../../assets/mods-catalogue.txt");
@@ -620,17 +627,21 @@ fn a_fetched_list_offers_its_mods() {
     let built_in = offered(&bench);
     assert!(!built_in.contains(&"added-later".to_owned()));
 
-    let taken = bench.core.take_fetched_catalogue(&list_with_one_more(2));
+    let current = built_in_revision();
+    let taken = bench.core.take_fetched_catalogue(&list_with_one_more(current));
 
     assert!(
-        matches!(taken, civ5vp_core::CatalogueTaken::Kept { revision: 2, in_use: true, .. }),
+        matches!(
+            taken,
+            civ5vp_core::CatalogueTaken::Kept { revision, in_use: true, .. } if revision == current
+        ),
         "{taken:?}"
     );
     let now = offered(&bench);
     assert_eq!(now.len(), built_in.len() + 1);
     assert!(now.contains(&"added-later".to_owned()));
     assert_eq!(
-        bench.core.take_fetched_catalogue(&list_with_one_more(2)),
+        bench.core.take_fetched_catalogue(&list_with_one_more(current)),
         civ5vp_core::CatalogueTaken::Unchanged
     );
 }

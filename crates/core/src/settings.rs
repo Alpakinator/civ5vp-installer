@@ -248,6 +248,9 @@ pub struct Settings {
     /// The player said no to the first-run notice's offer of a place in the app menu
     /// (ADR-0026): the notice stops offering it. The button under More options stays.
     pub menu_offer_declined: bool,
+    /// The kinds of mod the player folded away under "Mods to download" (`Custom Civ`, `UI`):
+    /// every kind is open until folded.
+    pub folded_mod_kinds: Vec<String>,
 }
 
 impl Settings {
@@ -277,6 +280,9 @@ impl Settings {
         }
         if self.menu_offer_declined {
             write_line(&mut text, "menu-offer-declined", on_off(true));
+        }
+        if !self.folded_mod_kinds.is_empty() {
+            write_line(&mut text, "folded-mod-kinds", &self.folded_mod_kinds.join("|"));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -355,6 +361,16 @@ impl Settings {
             notice_read: values.get("notice-read") == Some("on"),
             build_tools_agreed: values.get("build-tools-agreed") == Some("on"),
             menu_offer_declined: values.get("menu-offer-declined") == Some("on"),
+            folded_mod_kinds: values
+                .get("folded-mod-kinds")
+                .map(|line| {
+                    line.split('|')
+                        .map(str::trim)
+                        .filter(|kind| !kind.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }
@@ -398,6 +414,8 @@ pub struct Startup {
     pub build_tools_agreed: bool,
     /// See [`Settings::menu_offer_declined`].
     pub menu_offer_declined: bool,
+    /// See [`Settings::folded_mod_kinds`].
+    pub folded_mod_kinds: Vec<String>,
 }
 
 impl Startup {
@@ -433,6 +451,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     let launch_picks = settings.launch_picks.clone();
     let (notice_read, build_tools_agreed) = (settings.notice_read, settings.build_tools_agreed);
     let menu_offer_declined = settings.menu_offer_declined;
+    let folded_mod_kinds = settings.folded_mod_kinds.clone();
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -454,6 +473,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     notice_read,
                     build_tools_agreed,
                     menu_offer_declined,
+                    folded_mod_kinds: folded_mod_kinds.clone(),
                 };
             }
             Err(rejected) => {
@@ -478,6 +498,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             notice_read,
             build_tools_agreed,
             menu_offer_declined,
+            folded_mod_kinds: folded_mod_kinds.clone(),
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -493,6 +514,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             notice_read,
             build_tools_agreed,
             menu_offer_declined,
+            folded_mod_kinds: folded_mod_kinds.clone(),
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -511,6 +533,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             notice_read,
             build_tools_agreed,
             menu_offer_declined,
+            folded_mod_kinds: folded_mod_kinds.clone(),
         },
     }
 }

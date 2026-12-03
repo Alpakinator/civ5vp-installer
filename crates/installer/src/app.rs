@@ -524,6 +524,11 @@ pub struct InstallerApp {
     catalogue: Vec<civ5vp_core::CatalogueEntry>,
     /// "Mods to download", unfolded.
     catalogue_open: bool,
+    /// The kinds of mod folded away under it, as the player left them: remembered.
+    folded_mod_kinds: Vec<String>,
+    /// What is typed in its search box: while there is something, the mods it finds are listed
+    /// instead of every kind.
+    catalogue_query: String,
     /// "Report a bug", unfolded (ADR-0037).
     report_open: bool,
     /// "Multiplayer", unfolded (ADR-0038).
@@ -917,6 +922,8 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            folded_mod_kinds: startup.folded_mod_kinds.clone(),
+            catalogue_query: String::new(),
             report_open: false,
             together_open: false,
             pack_code: None,
@@ -1077,6 +1084,8 @@ impl InstallerApp {
             cache_noting: Background::default(),
             catalogue: Vec::new(),
             catalogue_open: false,
+            folded_mod_kinds: Vec::new(),
+            catalogue_query: String::new(),
             report_open: false,
             together_open: false,
             pack_code: None,
@@ -2628,7 +2637,8 @@ impl InstallerApp {
     }
 
     /// "Mods to download", folded, under the card (ADR-0028): the mods of the catalogue that
-    /// are not in the MODS folder yet, a button each. One that is there is in the list on the
+    /// are not in the MODS folder yet, a button each, under their kinds - each kind a fold of its
+    /// own, remembered - and a search box over them. One that is there is in the list on the
     /// card, as every mod is. Whether it drew anything.
     fn mods_to_download(&mut self, ui: &mut egui::Ui) -> bool {
         let offered: Vec<civ5vp_core::CatalogueMod> = self
@@ -2643,6 +2653,14 @@ impl InstallerApp {
         let why_not = self.why_no_mod_download();
         let mut asked = None;
         let mut open = self.catalogue_open;
+        let mut query = std::mem::take(&mut self.catalogue_query);
+        let mut folded = self.folded_mod_kinds.clone();
+        let downloaded: Vec<civ5vp_core::CatalogueMod> = self
+            .catalogue
+            .iter()
+            .filter(|entry| entry.standing != civ5vp_core::CatalogueStanding::NotDownloaded)
+            .map(|entry| entry.listed.clone())
+            .collect();
         deco::fold(ui, MODS_TO_DOWNLOAD, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
@@ -2655,47 +2673,70 @@ impl InstallerApp {
                 .small()
                 .color(theme::PARCHMENT_DIM),
             );
-            for (heading, group) in by_heading(&offered) {
-                ui.add_space(6.0);
-                let _ = ui
-                    .label(egui::RichText::new(heading).color(theme::GOLD_BRIGHT))
-                    .blocks_rays(ui);
-                for listed in group {
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let download = deco::button(
-                            ui,
-                            why_not.is_none(),
-                            egui::Button::new(DOWNLOAD_MOD),
-                        )
-                        .tip_when_disabled(why_not.unwrap_or_default());
-                        // Each button is the mod's, for a screen reader as for the eye.
-                        let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
-                        ui.ctx().accesskit_node_builder(download.id, |node| {
-                            node.set_label(spoken.clone());
-                        });
-                        if download.clicked() {
-                            asked = Some(listed.key.clone());
-                        }
-                        ui.label(listed.name.as_str());
-                        ui.label(
-                            egui::RichText::new(format!("by {}", listed.by))
-                                .small()
-                                .color(theme::PARCHMENT_DIM),
-                        );
-                        // Its other kinds, after the one it is listed under.
-                        if listed.tags.len() > 1 {
-                            ui.label(
-                                egui::RichText::new(listed.tags[1..].join(", "))
-                                    .small()
-                                    .color(theme::PARCHMENT_DIM),
-                            );
+            ui.add_space(6.0);
+            search_box(ui, &mut query);
+            let row = |ui: &mut egui::Ui, listed: &civ5vp_core::CatalogueMod, kind: bool| {
+                ui.add_space(4.0);
+                if catalogue_row(ui, listed, why_not, kind) {
+                    asked = Some(listed.key.clone());
+                }
+            };
+            if query.trim().is_empty() {
+                let mut row = row;
+                for (heading, group) in by_heading(&offered) {
+                    ui.add_space(6.0);
+                    let was_open = !folded.iter().any(|kind| kind.eq_ignore_ascii_case(&heading));
+                    let mut kind_open = was_open;
+                    deco::sub_fold(ui, &heading, group.len(), &mut kind_open, |ui| {
+                        for listed in group {
+                            row(ui, listed, false);
                         }
                     });
+                    if kind_open != was_open {
+                        folded.retain(|kind| !kind.eq_ignore_ascii_case(&heading));
+                        if !kind_open {
+                            folded.push(heading.clone());
+                            folded.sort();
+                        }
+                    }
+                }
+            } else {
+                let mut row = row;
+                let found = civ5vp_core::search_catalogue(&offered, &query);
+                let there = civ5vp_core::search_catalogue(&downloaded, &query);
+                ui.add_space(4.0);
+                let said = match (found.len(), there.is_empty()) {
+                    (0, true) => format!("No mod to download matches \"{}\".", query.trim()),
+                    (0, false) => String::new(),
+                    (1, _) => "1 mod found.".to_owned(),
+                    (n, _) => format!("{n} mods found, the closest first."),
+                };
+                if !said.is_empty() {
+                    ui.label(egui::RichText::new(said).small().color(theme::PARCHMENT_DIM));
+                }
+                for listed in found {
+                    row(ui, listed, true);
+                }
+                // A mod the search finds that is downloaded already is in the list above.
+                for listed in there {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} is in your MODS folder already: it is in the list above.",
+                            listed.name
+                        ))
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                    );
                 }
             }
         });
         self.catalogue_open = open;
+        self.catalogue_query = query;
+        if folded != self.folded_mod_kinds {
+            self.folded_mod_kinds = folded;
+            self.remember();
+        }
         if let Some(key) = asked {
             self.start_mod_run(&key, ModAsk::Download);
         }
@@ -4339,6 +4380,7 @@ impl InstallerApp {
             notice_read: self.notices.read,
             build_tools_agreed: self.notices.build_tools_agreed,
             menu_offer_declined: self.notices.menu_offer_declined,
+            folded_mod_kinds: self.folded_mod_kinds.clone(),
         };
         if let Err(problem) = self.store.save(&settings) {
             // Not being able to remember is not worth interrupting anything over: it goes in
@@ -5917,6 +5959,10 @@ pub const OPEN_SHARED_MODPACK: &str = "Open a shared modpack";
 pub const MAKE_BUG_REPORT: &str = "Make a bug report";
 pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";
+/// The search box over the mods to download: its name, and what it says while empty.
+pub const SEARCH_MODS: &str = "Search the mods to download";
+const SEARCH_MODS_HINT: &str = "Search: a name, an author, a kind, a civ…";
+pub const CLEAR_SEARCH: &str = "Clear";
 /// In About, where a later version could not be asked for.
 pub const ASK_AGAIN: &str = "Ask again";
 /// Beside each of the player's mods: asks whether to move its folder to the trash.
@@ -5961,6 +6007,69 @@ const MOD_KINDS: [&str; 5] = ["UI", "Visual", "Custom Civ", "Extension", "New Fe
 
 /// The mods under the heading of their first tag: the known kinds in their order, then any
 /// other tag as it first comes, then "Other". Within a heading, as the list has them.
+/// The search box over the mods to download, the width of the section: the Civilopedia's search
+/// field, a well with its rim. Escape empties it; so does the button beside it once something is
+/// typed.
+fn search_box(ui: &mut egui::Ui, query: &mut String) {
+    ui.horizontal(|ui| {
+        let clear_room = if query.is_empty() { 0.0 } else { 64.0 };
+        let field = deco::text_field(
+            ui,
+            egui::TextEdit::singleline(query)
+                .hint_text(SEARCH_MODS_HINT)
+                .desired_width((ui.available_width() - clear_room).max(120.0)),
+        );
+        ui.ctx().accesskit_node_builder(field.id, |node| {
+            node.set_label(SEARCH_MODS);
+        });
+        if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            query.clear();
+        }
+        if !query.is_empty() && deco::button(ui, true, egui::Button::new(CLEAR_SEARCH)).clicked() {
+            query.clear();
+        }
+    });
+}
+
+/// One mod to download: its button, its name, its authors, its other kinds - or, `kind`, all of
+/// them, where it is not under its heading. Whether its button was pressed.
+fn catalogue_row(
+    ui: &mut egui::Ui,
+    listed: &civ5vp_core::CatalogueMod,
+    why_not: Option<&str>,
+    kind: bool,
+) -> bool {
+    ui.horizontal_wrapped(|ui| {
+        let download = deco::button(ui, why_not.is_none(), egui::Button::new(DOWNLOAD_MOD))
+            .tip_when_disabled(why_not.unwrap_or_default().to_owned());
+        // Each button is the mod's, for a screen reader as for the eye.
+        let spoken = format!("{DOWNLOAD_MOD} {}", listed.name);
+        ui.ctx().accesskit_node_builder(download.id, |node| {
+            node.set_label(spoken.clone());
+        });
+        ui.label(listed.name.as_str());
+        ui.label(
+            egui::RichText::new(format!("by {}", listed.by))
+                .small()
+                .color(theme::PARCHMENT_DIM),
+        );
+        let kinds = if kind {
+            &listed.tags[..]
+        } else {
+            listed.tags.get(1..).unwrap_or_default()
+        };
+        if !kinds.is_empty() {
+            ui.label(
+                egui::RichText::new(kinds.join(", "))
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+        }
+        download.clicked()
+    })
+    .inner
+}
+
 fn by_heading(
     mods: &[civ5vp_core::CatalogueMod],
 ) -> Vec<(String, Vec<&civ5vp_core::CatalogueMod>)> {
@@ -6575,6 +6684,7 @@ mod tests {
             id: String::new(),
             download: String::new(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            keywords: Vec::new(),
         };
         let mods = [
             listed("bare", &[]),

@@ -684,6 +684,7 @@ mod tests {
             id: "aaaaaaaa-0000-0000-0000-000000000001".to_owned(),
             download,
             tags: Vec::new(),
+            keywords: Vec::new(),
         }
     }
 

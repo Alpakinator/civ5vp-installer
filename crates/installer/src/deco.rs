@@ -994,35 +994,11 @@ fn heading_row(ui: &mut egui::Ui, caption: &str, fold: Option<bool>) -> egui::Re
         0.0
     };
     if let Some(open) = fold {
-        // The ▸, turned a quarter down when open: a triangle in the heading's ink.
         let middle = pos2(
             rect.left() + 0.3 * theme::CAPTION_SIZE,
             rect.center().y + 1.0,
         );
-        let r = 0.24 * theme::CAPTION_SIZE;
-        let points = if open {
-            vec![
-                middle + vec2(-r, -0.6 * r),
-                middle + vec2(r, -0.6 * r),
-                middle + vec2(0.0, 0.9 * r),
-            ]
-        } else {
-            vec![
-                middle + vec2(-0.6 * r, -r),
-                middle + vec2(0.9 * r, 0.0),
-                middle + vec2(-0.6 * r, r),
-            ]
-        };
-        painter.add(Shape::convex_polygon(
-            points.iter().map(|p| *p + vec2(0.0, 1.0)).collect(),
-            Color32::from_black_alpha(160),
-            Stroke::NONE,
-        ));
-        painter.add(Shape::convex_polygon(
-            points,
-            lit(theme::HEADING),
-            Stroke::NONE,
-        ));
+        fold_marker(painter, middle, 0.24 * theme::CAPTION_SIZE, open, lit(theme::HEADING));
     }
     let text_at = rect.min + vec2(marker, 0.0);
     // The Civilopedia's title glow, and its black drop, under the name.
@@ -1043,6 +1019,92 @@ fn heading_row(ui: &mut egui::Ui, caption: &str, fold: Option<bool>) -> egui::Re
         rule(painter, from..=rect.right(), y, 1.0, pixel_of(ui));
     }
     response
+}
+
+/// The ▸ of a fold, turned a quarter down when open: a triangle of radius `r` in `ink`, centred
+/// on `middle`, over its black drop.
+fn fold_marker(painter: &egui::Painter, middle: Pos2, r: f32, open: bool, ink: Color32) {
+    let points = if open {
+        vec![
+            middle + vec2(-r, -0.6 * r),
+            middle + vec2(r, -0.6 * r),
+            middle + vec2(0.0, 0.9 * r),
+        ]
+    } else {
+        vec![
+            middle + vec2(-0.6 * r, -r),
+            middle + vec2(0.9 * r, 0.0),
+            middle + vec2(-0.6 * r, r),
+        ]
+    };
+    painter.add(Shape::convex_polygon(
+        points.iter().map(|p| *p + vec2(0.0, 1.0)).collect(),
+        Color32::from_black_alpha(160),
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
+}
+
+/// A fold inside a section: a heading of a kind of thing - its ▸, its name in Gold bright, how
+/// many there are - that folds what is under it away, the row a button that says which. Lighter
+/// than [`fold`]: no frame of its own, and no rule.
+pub fn sub_fold<R>(
+    ui: &mut egui::Ui,
+    caption: &str,
+    count: usize,
+    open: &mut bool,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let size = ui.text_style_height(&egui::TextStyle::Body);
+    let marker = 0.9 * size;
+    let name = egui::WidgetText::from(egui::RichText::new(caption).color(theme::GOLD_BRIGHT))
+        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let counted = egui::WidgetText::from(
+        egui::RichText::new(format!("{count}")).small().color(theme::PARCHMENT_DIM),
+    )
+    .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Small);
+    let gap = 0.5 * size;
+    let width = marker + name.size().x + gap + counted.size().x;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, name.size().y), egui::Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .blocks_rays(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, *open, caption)
+    });
+    if response.clicked() {
+        *open = !*open;
+        ui.ctx().request_discard("a kind folded or unfolded");
+    }
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let lit = |colour: Color32| {
+            if response.hovered() {
+                let up = |c: u8| (f32::from(c) * 1.25).min(255.0) as u8;
+                Color32::from_rgb(up(colour.r()), up(colour.g()), up(colour.b()))
+            } else {
+                colour
+            }
+        };
+        let middle = pos2(rect.left() + 0.35 * size, rect.center().y);
+        fold_marker(painter, middle, 0.22 * size, *open, lit(theme::GOLD_BRIGHT));
+        let at = rect.min + vec2(marker, 0.0);
+        painter.galley_with_override_text_color(at, name.clone(), lit(theme::GOLD_BRIGHT));
+        let below = name.size().y - counted.size().y;
+        painter.galley(
+            at + vec2(name.size().x + gap, 0.75 * below),
+            counted,
+            theme::PARCHMENT_DIM,
+        );
+    }
+    // What is under it starts where its name does, under the name and not the ▸.
+    crate::motion::reveal(ui, &format!("sub-fold {caption}"), *open, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.add_space(marker - ui.spacing().item_spacing.x);
+            ui.vertical(contents).inner
+        })
+        .inner
+    })
 }
 
 // ── The title glow ───────────────────────────────────────────────────────────

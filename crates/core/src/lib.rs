@@ -35,6 +35,7 @@ mod bug_report;
 mod share;
 mod cache_check;
 mod catalogue;
+mod catalogue_search;
 mod checkout;
 mod civ5proj;
 mod claimed;
@@ -83,6 +84,7 @@ pub use boundaries::{
 pub use cache_check::{
     CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,
 };
+pub use catalogue_search::search_catalogue;
 pub use catalogue::{
     CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, CatalogueUpdate,
     CatalogueTaken, FetchedMod, ModToRemove, SaveVerdict, catalogue,

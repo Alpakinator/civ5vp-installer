@@ -3892,6 +3892,83 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     version.store(1, Ordering::SeqCst);
 }
 
+/// Step until `ready` holds, the reveal of a fold given time to finish; panic after 10 s.
+fn wait_until(
+    harness: &mut Harness<'_, InstallerApp>,
+    what: &str,
+    ready: impl Fn(&mut Harness<'_, InstallerApp>) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        harness.step();
+        if ready(harness) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never {what}; visible: {:?}", visible_labels(harness));
+}
+
+/// The mods to download, searched and folded: a search finds a mod by a plural, by what it is
+/// about, with a typo; each kind folds away, and stays folded at the next start.
+#[test]
+fn the_mods_to_download_are_searched_and_their_kinds_folded() {
+    let game = TempGame::new();
+    fs::create_dir_all(game.mods_folder()).unwrap();
+    let download = |name: &str| format!("{} {name}", civ5vp_installer::DOWNLOAD_MOD);
+    let tree = download("UI - Promotion Tree for VP");
+    let gandhi = download("Nuclear Gandhi icons");
+    let tweaks = download("Misc Tweaks for VP");
+    let shows = |harness: &mut Harness<'_, InstallerApp>, label: &str| {
+        harness.query_by_label(label).is_some()
+    };
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    wait_for_exact_label(&mut harness, &tweaks);
+
+    for (typed, found) in [("promotions", &tree), ("India", &gandhi), ("promtion", &tree)] {
+        let field = harness.get_by_label(civ5vp_installer::SEARCH_MODS);
+        field.focus();
+        field.type_text(typed);
+        wait_until(&mut harness, &format!("found by {typed:?}"), |harness| {
+            shows(harness, found) && !shows(harness, &tweaks)
+        });
+        harness.get_by_label(civ5vp_installer::CLEAR_SEARCH).click_accesskit();
+        wait_until(&mut harness, "every mod back", |harness| {
+            shows(harness, &tweaks) && shows(harness, &tree)
+        });
+    }
+    let field = harness.get_by_label(civ5vp_installer::SEARCH_MODS);
+    field.focus();
+    field.type_text("zulu");
+    wait_for_label(&mut harness, "No mod to download matches \"zulu\".");
+    harness.get_by_label(civ5vp_installer::CLEAR_SEARCH).click_accesskit();
+
+    // Visual folded away: its mods go, the others stay.
+    wait_for_exact_label(&mut harness, "Visual");
+    harness.get_by_label("Visual").click_accesskit();
+    wait_until(&mut harness, "Visual folded", |harness| {
+        !shows(harness, &gandhi) && shows(harness, &tweaks)
+    });
+    drop(harness);
+
+    // Still folded at the next start; and the search still finds what is folded.
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.get_by_label(civ5vp_installer::MODS_TO_DOWNLOAD).click_accesskit();
+    wait_for_exact_label(&mut harness, &tweaks);
+    assert!(!shows(&mut harness, &gandhi), "remembered folded");
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("mods_to_download_folded", &options);
+    let field = harness.get_by_label(civ5vp_installer::SEARCH_MODS);
+    field.focus();
+    field.type_text("gandhi");
+    wait_for_exact_label(&mut harness, &gandhi);
+    harness.run();
+    harness.snapshot_options("mods_to_download_searched", &options);
+}
+
 /// The parts of a mod (ADR-0029): a mod of several database files has "Parts" beside its
 /// name, and under it a tick for each. Unticking one takes its line out of the `.modinfo`,
 /// and with it the parts that use what it adds; ticking everything again leaves the mod byte

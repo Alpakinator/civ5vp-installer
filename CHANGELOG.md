@@ -6,6 +6,14 @@ publishes binaries for.
 
 ## Unreleased
 
+### Added
+
+- **Mods to download** can be searched, and each kind of mod folds away. The search is
+  forgiving: a plural finds the singular ("promotions" finds the Promotion Tree), initials
+  find the words they stand for ("TSL", "IGE"), a mod is found by what it is about ("India"
+  finds Nuclear Gandhi), and a typo or a half-typed word still finds it. Each kind - UI,
+  Visual, Extension and the rest - folds with a click, and stays folded at the next start.
+
 ### Fixed
 
 - On Windows the launcher no longer opens a console window beside its own. A start that fails
