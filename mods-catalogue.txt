@@ -6,7 +6,9 @@
 # link that comes to hold something else is refused; `download` is where its author keeps
 # the newest version; `tags`, optional, is what kind of mod it is - UI, Visual, Custom Civ,
 # Extension or New Feature, as the Vox Populi mods forum tags them, several with commas - and
-# the first one is the heading the mod is listed under.
+# the first one is the heading the mod is listed under; `keywords`, optional, more words a
+# player might search for it by that its name does not say - what it is about (India for
+# Nuclear Gandhi), what it is called for short (IGE) - several with commas.
 #
 # What a download must be - the same for every mod, with nothing here that knows one mod
 # from another. A mod that does not fit is its author's to fix, not the installer's:
@@ -33,11 +35,12 @@
 # only when older installers could misread the file; they then keep the list they have.
 
 format = 1
-revision = 2
+revision = 3
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
 tags = Extension
+keywords = world wonders, buildings
 by = Infixo, adan_eslavo
 id = 3e151552-1683-4881-b736-8ee89226f599
 download = https://www.dropbox.com/scl/fo/bl3e4c895gw9e6x92yske/AG7jY7TRrgb0hkLoXyiEseY?rlkey=n1mi4oahfg6k0n2180msp1504&dl=1
@@ -45,6 +48,7 @@ download = https://www.dropbox.com/scl/fo/bl3e4c895gw9e6x92yske/AG7jY7TRrgb0hkLo
 [enlightenment-era]
 name = (overhaul) Enlightenment Era for VP
 tags = Extension
+keywords = era, renaissance, industrial, technologies, buildings, units
 by = Hokath, CAYM, Pouakai, JFD, Janboruta, Sukritact, zwei833, Infixo
 id = 87b2deae-83cb-9b88-9017-79e741d3739c
 download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/AMIJNopJm5P110dZW64UfKw/%28overhaul%29%20Enlightenment%20Era%20for%20VP?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
@@ -52,6 +56,7 @@ download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/AMIJNopJm5P110dZ
 [unit-scaling]
 name = (visual) Unit Scaling and Formation for VP
 tags = Visual
+keywords = units, size, formations, models, graphics
 by = N.Core
 id = 9f801bd1-a762-4fa6-b2d0-b3245c8fb464
 download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5gdGk1j4/%28visual%29%20Unit%20Scaling%20and%20Formation%20for%20VP%20%28v%2012%29?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
@@ -59,6 +64,7 @@ download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/ALJkMfZp6put93e5
 [misc-tweaks]
 name = Misc Tweaks for VP
 tags = Extension
+keywords = tweaks, options, balance
 by = azum4roll
 id = 8562c016-f5bb-79a3-b37e-a73cba215fe9
 download = https://github.com/azum4roll/Misc-Tweaks-for-VP
@@ -66,6 +72,7 @@ download = https://github.com/azum4roll/Misc-Tweaks-for-VP
 [ingame-editor-plus]
 name = InGame Editor+
 tags = New Feature
+keywords = IGE, editor, map editor, cheats, sandbox
 by = DonQuiche, N.Core, Alpakinator
 id = 170c8ed1-b516-4fe2-b571-befeac39d220
 download = https://github.com/Alpakinator/InGame-Editor-Plus
@@ -73,6 +80,7 @@ download = https://github.com/Alpakinator/InGame-Editor-Plus
 [promotion-tree]
 name = UI - Promotion Tree for VP
 tags = UI
+keywords = promotions, interface
 by = William Howard, Amir Kamal, UndeadDevel, Alpakinator
 id = 1f0a153b-26ae-4496-a2c0-a106d9b43c95
 download = https://github.com/Alpakinator/UI-Promotion_Tree_for_VP
@@ -80,6 +88,7 @@ download = https://github.com/Alpakinator/UI-Promotion_Tree_for_VP
 [nuclear-gandhi]
 name = Nuclear Gandhi icons
 tags = Visual
+keywords = India, Gandhi, leader, nukes, meme
 by = Alpakinator
 id = 2c0b8e3b-64c4-4964-ac18-d7e479ed2eab
 download = https://github.com/Alpakinator/Nuclear-Gandhi-icons
