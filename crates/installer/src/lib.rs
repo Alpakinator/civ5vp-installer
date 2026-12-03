@@ -94,6 +94,13 @@ pub fn open_path(path: &std::path::Path) {
 /// good while the install carries on unseen behind it. The installer draws flat shapes and
 /// text; the GPU that is already awake is the right one. `WGPU_POWER_PREF=high` still
 /// overrides this, as it does for any wgpu program.
+///
+/// On Windows it draws through Direct3D 12 only. wgpu tries Vulkan first, and a Vulkan driver
+/// can crash the program before its window is up, where nothing of ours can catch it: Intel's
+/// for Iris Xe, 30.0.101.1960 of 2022, did at every start on a player's Windows 11 laptop
+/// (`igvk64.dll`, 0xC0000005), while the same launcher with `WGPU_BACKEND=dx12` ran (2026-12-03).
+/// Every Windows 10 and 11 has Direct3D 12, with Microsoft's software renderer where no GPU
+/// takes it. `WGPU_BACKEND` still overrides this.
 pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
     let mut options = eframe::NativeOptions {
         viewport,
@@ -102,6 +109,10 @@ pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions 
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
         setup.power_preference = eframe::wgpu::PowerPreference::from_env()
             .unwrap_or(eframe::wgpu::PowerPreference::LowPower);
+        if cfg!(windows) {
+            setup.instance_descriptor.backends =
+                eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
+        }
     }
     options
 }

@@ -16,6 +16,9 @@ publishes binaries for.
 
 ### Fixed
 
+- On Windows the launcher draws through Direct3D 12, and no longer through Vulkan: on a laptop
+  with an older Intel graphics driver, its Vulkan driver crashed the launcher at every start,
+  before the window showed.
 - On Windows the launcher no longer opens a console window beside its own. A start that fails
   before the window is up says why in a message box, with where the log is, instead of closing
   without a trace; and the log is written even when nothing else has been, its folder made on
