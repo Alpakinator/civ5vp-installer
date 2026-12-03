@@ -62,6 +62,27 @@ installer's, byte for byte: another `msimg32.dll` is shown and left alone. One t
 replaced - the fold says so before the click - is kept in the App Data Store
 (`proton-msimg32-before.dll`) and put back.
 
+### Whether it took effect (2026-12-03)
+
+A setup in place says only what Steam was told. A Proton that ignores `PROTON_USE_WOW64`, a game
+started without Steam's launch options (outside Steam, under another account), or Wine not
+loading the shim leaves the game squeezed - or, WoW64 without the shim, crashing - under a card
+that said "set up". The owner asked for no false sense of security.
+
+So each run of the game, while the installer is open, is looked at once it has run ten seconds,
+through `/proc`: the program the process runs is Wine's 64-bit loader under WoW64
+(`x86_64-unix/wine-preloader`) and the 32-bit one otherwise; with the shim the memory map holds
+`ffff0000-100000000 ---p`, the top 64 KB reserved, and without it nothing is there; the
+`msimg32.dll` mapped is the game folder's or Wine's own; and the environment says whether the
+two variables reached the game. Seen on proton-cachyos 11.0, 2026-12-03, with and without each
+half. The process is the one whose program is one of the game's EXEs, not the 64-bit patch's
+server, which is 64-bit under any Proton.
+
+The card says "it works" only from such a run, made under the launch options and shim as they
+are now (the App Data Store's `proton-run.txt` keeps the last). Until then a setup in place is
+"not yet seen working". A run that went without a half says which, and why: the variable never
+reached the game, its Proton ignored it, or Wine did not load the shim.
+
 ## Evidence (2026-11-30, Proton 11.0, RTX 3050 laptop, 0.1b5h2 on Release-5.5)
 
 A turn-100 Standard map, 8 players, held paused on the largest city at 1600x900, VSync off; frame

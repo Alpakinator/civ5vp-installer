@@ -59,6 +59,66 @@ fn steam_has_the_game_up(system: &mut System) -> bool {
         .any(|process| launches_the_game(process.cmd()))
 }
 
+/// How long the game runs before it is looked at for the Proton check: Wine has loaded the
+/// EXE's DLLs, the shim among them, long before (ADR-0024).
+const SETTLED_AFTER_SECONDS: u64 = 10;
+
+/// How long a look waits for the game to come up and settle: Steam's start, Proton's and the
+/// game's own take well under a minute on the owner's machine.
+const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// What Linux shows of the game's process, once it has run [`SETTLED_AFTER_SECONDS`]: for the
+/// Proton check (ADR-0024). Waits for that, up to [`LOOK_FOR`]; `None` when no game came up or
+/// it could not be read. Never on Windows, where there is no Proton.
+pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let deadline = std::time::Instant::now() + LOOK_FOR;
+    let mut system = System::new();
+    while std::time::Instant::now() < deadline {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        // The game's EXE, not the 64-bit patch's server beside it, which is 64-bit whatever
+        // Proton does.
+        let game = system.processes().iter().find(|(_, process)| {
+            is_the_game(&process.name().to_string_lossy())
+                && process.cmd().first().is_some_and(|program| runs_a_game_exe(program))
+        });
+        if let Some((pid, process)) = game
+            && process.run_time() >= SETTLED_AFTER_SECONDS
+        {
+            let proc = std::path::Path::new("/proc").join(pid.to_string());
+            let mut program_header = vec![0; 8];
+            std::io::Read::read_exact(
+                &mut std::fs::File::open(proc.join("exe")).ok()?,
+                &mut program_header,
+            )
+            .ok()?;
+            return Some(civ5vp_core::GameProcess {
+                program_header,
+                maps: std::fs::read_to_string(proc.join("maps")).ok()?,
+                environment: std::fs::read(proc.join("environ")).ok()?,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    None
+}
+
+/// Whether a process's program, as Wine names it (`C:\...\CivilizationV_DX11.exe`), is one
+/// of the game's EXEs.
+fn runs_a_game_exe(program: &std::ffi::OsStr) -> bool {
+    let program = program.to_string_lossy();
+    let file = program.rsplit(['\\', '/']).next().unwrap_or_default();
+    ["CivilizationV.exe", "CivilizationV_DX11.exe", "CivilizationV_Tablet.exe"]
+        .iter()
+        .any(|exe| file.eq_ignore_ascii_case(exe))
+}
+
 /// The process Steam on Linux wraps a game's whole run in.
 const STEAMS_LAUNCHER: &str = "reaper";
 
@@ -108,6 +168,7 @@ fn is_the_game(name: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{is_steam, is_the_game, launches_the_game};
 
@@ -134,6 +195,28 @@ mod tests {
         ] {
             assert!(!launches_the_game(&arguments(other)), "{other}");
         }
+    }
+
+    /// The game running under Proton, as Steam or `~/VMs/proton-tests/run-civ5.sh` starts it:
+    /// its process found and read. Prints what was seen.
+    #[test]
+    #[ignore = "needs Civilization V running under Proton"]
+    fn the_running_game_is_read() {
+        let process = super::read_game_process().expect("the game's process");
+        let header = &process.program_header;
+        println!("ELF class {:?}", header.get(4));
+        for line in process.maps.lines().filter(|line| {
+            line.to_ascii_lowercase().contains("msimg32") || line.starts_with("ffff0000")
+        }) {
+            println!("{line}");
+        }
+        for entry in process.environment.split(|byte| *byte == 0) {
+            let entry = String::from_utf8_lossy(entry);
+            if entry.starts_with("PROTON_USE_WOW64=") || entry.starts_with("WINEDLLOVERRIDES=") {
+                println!("{}", entry.chars().take(80).collect::<String>());
+            }
+        }
+        assert!(header.starts_with(b"\x7fELF"));
     }
 
     #[test]

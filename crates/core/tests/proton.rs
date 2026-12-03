@@ -6,8 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use civ5vp_core::{
-    AppDataStore, GameFolders, ProtonSetupError, SHIM_FILE_NAME, SearchLocations, ShimState,
-    proton_setup, set_up_proton, undo_proton_setup,
+    AppDataStore, GameFolders, GameProcess, ProtonSetupError, SHIM_FILE_NAME, SearchLocations,
+    ShimState, last_proton_run, note_proton_run, proton_run, proton_setup, set_up_proton,
+    undo_proton_setup,
 };
 
 const SETUP: &str = "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\"";
@@ -263,4 +264,100 @@ fn a_proton_older_than_10_is_said_to_ignore_the_setup() {
         assert_eq!(setup.proton_version.as_deref(), Some(text.trim()));
         assert_eq!(setup.proton_too_old(), too_old, "{text}");
     }
+}
+
+/// What the game's process showed on the owner's machine (proton-cachyos 11.0, 2026-12-03),
+/// cut down to the lines that tell: the program, the top of the 4 GB, the `msimg32.dll`
+/// loaded, and the two variables.
+fn game_process(wow64: bool, shim: bool, variables: &str) -> GameProcess {
+    let mut maps = String::from(
+        "7f3a10000000-7f3a10021000 rw-p 00000000 00:00 0 \n\
+         fdf00000-fff00000 rwxp 00000000 00:00 0 \n\
+         fff00000-ffff0000 ---p 00000000 00:00 0 \n",
+    );
+    if shim {
+        maps.push_str(
+            "10000000-10001000 r--p 00000000 00:2a 4418 /data/SteamLibrary/steamapps/common/\
+             Sid Meier's Civilization V/msimg32.dll\n\
+             ffff0000-100000000 ---p 00000000 00:00 0 \n",
+        );
+    } else {
+        maps.push_str(
+            "6a280000-6a281000 r--p 00000000 00:2a 977 /home/someone/proton/files/lib/wine/\
+             i386-windows/msimg32.dll\n",
+        );
+    }
+    maps.push_str("100000000-100001000 r-xp 00000000 00:00 0 \n");
+    let mut environment = b"HOME=/home/someone\0".to_vec();
+    for variable in variables.split(' ').filter(|variable| !variable.is_empty()) {
+        environment.extend_from_slice(variable.as_bytes());
+        environment.push(0);
+    }
+    GameProcess {
+        // An ELF header: class 2 is 64-bit, 1 is 32-bit.
+        program_header: vec![0x7f, b'E', b'L', b'F', if wow64 { 2 } else { 1 }, 1, 1, 0],
+        maps,
+        environment,
+    }
+}
+
+/// The running game says whether the setup took effect, not only whether it is in place: Wine
+/// outside the 4 GB and the top of it kept free, or which half is missing and what reached the
+/// game. The run is kept, and counts only for the setup it was made under.
+#[test]
+fn the_running_game_says_whether_the_setup_took_effect() {
+    let machine = machine(Some("%command%"));
+    let read = || proton_setup(&machine.folders, &machine.locations()).unwrap();
+    let both = "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=msimg32=n,b;steam.exe=b;d3d11=n";
+
+    let setup = read();
+    let run = proton_run(&game_process(true, true, both), &setup, &machine.folders.game_root);
+    assert!(run.works());
+    assert!(run.wine_outside && run.top_kept_free && run.shim_loaded);
+    assert!(run.wow64_asked && run.override_asked);
+
+    // Proton's default: the 32-bit loader, Wine's own msimg32, no variables.
+    let run = proton_run(
+        &game_process(false, false, "WINEDLLOVERRIDES=steam.exe=b;d3d11=n"),
+        &setup,
+        &machine.folders.game_root,
+    );
+    assert!(!run.works());
+    assert!(!run.wine_outside && !run.top_kept_free && !run.shim_loaded);
+    assert!(!run.wow64_asked && !run.override_asked);
+
+    // The variable reached a Proton that ignores it.
+    let run = proton_run(&game_process(false, false, both), &setup, &machine.folders.game_root);
+    assert!(!run.works() && run.wow64_asked);
+
+    // WoW64 without the shim: the top of the 4 GB is free for the game to wrap past.
+    let run = proton_run(
+        &game_process(true, false, "PROTON_USE_WOW64=1"),
+        &setup,
+        &machine.folders.game_root,
+    );
+    assert!(run.wine_outside && !run.top_kept_free && !run.works());
+    assert!(!run.shim_loaded && !run.override_asked);
+
+    // An override list naming msimg32 among others, or as built-in, read as Wine reads it.
+    for (overrides, native) in [
+        ("WINEDLLOVERRIDES=d3d9,msimg32=n,b", true),
+        ("WINEDLLOVERRIDES=msimg32=b,n", false),
+        ("WINEDLLOVERRIDES=msimg32=", false),
+    ] {
+        let process = game_process(true, true, overrides);
+        let run = proton_run(&process, &setup, &machine.folders.game_root);
+        assert_eq!(run.override_asked, native, "{overrides}");
+    }
+
+    // Kept, and read back as it was.
+    assert_eq!(last_proton_run(&machine.store), None);
+    let run = proton_run(&game_process(true, true, both), &setup, &machine.folders.game_root);
+    note_proton_run(&run, &machine.store).unwrap();
+    assert_eq!(last_proton_run(&machine.store), Some(run.clone()));
+    assert!(run.applies_to(&read()));
+
+    // Set up since: that run was made under other launch options and another shim.
+    set_up_proton(&read(), &machine.folders, &machine.store, false).unwrap();
+    assert!(!run.applies_to(&read()));
 }

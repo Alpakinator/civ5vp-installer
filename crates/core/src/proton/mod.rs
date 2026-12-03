@@ -19,6 +19,7 @@
 
 mod localconfig;
 mod options;
+mod run;
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ use crate::detect::{self, SearchLocations};
 use crate::{AppDataStore, GameFolders};
 
 pub(crate) use options::EditRefused;
+pub use run::{GameProcess, ProtonRun, last_proton_run, note_proton_run, proton_run};
 
 /// The shim's file name, beside `CivilizationV_DX11.exe`.
 pub const SHIM_FILE_NAME: &str = "msimg32.dll";

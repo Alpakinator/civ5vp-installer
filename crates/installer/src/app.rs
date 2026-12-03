@@ -343,6 +343,9 @@ pub struct GameLauncher {
     /// Whether the Steam client runs, and asking it to close: Proton Setup (ADR-0024).
     pub steam_running: Arc<dyn Fn() -> bool + Send + Sync>,
     pub close_steam: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// What Linux shows of the running game, once it has settled: whether the Proton setup took
+    /// effect (ADR-0024). Blocks until then; `None` without a game to read.
+    pub read_process: Arc<dyn Fn() -> Option<civ5vp_core::GameProcess> + Send + Sync>,
 }
 
 impl GameLauncher {
@@ -353,6 +356,7 @@ impl GameLauncher {
             start: Arc::new(crate::reveal::start_game),
             steam_running: Arc::new(crate::game_process::steam_is_running),
             close_steam: Arc::new(crate::reveal::close_steam),
+            read_process: Arc::new(crate::game_process::read_game_process),
         }
     }
 
@@ -366,6 +370,7 @@ impl GameLauncher {
             }),
             steam_running: Arc::new(|| false),
             close_steam: Arc::new(|| false),
+            read_process: Arc::new(|| None),
         }
     }
 }
@@ -3944,6 +3949,7 @@ impl InstallerApp {
             }
             Some(_) => {}
         }
+        self.look_at_proton_run(ui.ctx());
         if let Some(starts) = self.cache_noting.take() {
             self.cache_starts = Some((Instant::now(), starts));
         }

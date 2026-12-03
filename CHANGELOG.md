@@ -22,6 +22,12 @@ publishes binaries for.
 
 ### Changed
 
+- On Linux, **Linux: set up Proton** says whether the setup took effect, not only that it is
+  in place. While the game runs, the launcher looks at its process: Wine outside the game's 4 GB,
+  and the top of them kept free by `msimg32.dll`. It says the setup works only once a run showed
+  both, and otherwise which half the game went without and why - the launch options did not
+  reach it, its Proton ignored them, or Wine did not load the file. Until the game has run with
+  the launcher open, the setup is "not yet seen working".
 - A shared modpack names the DLC of the game it was built in. Opened in a game with other DLC,
   the launcher says which, and that the codes cannot match however often one builds: the pack
   carries the game's database, and every DLC adds to it.

@@ -2231,6 +2231,7 @@ fn recording_launcher() -> (
         },
         steam_running: Arc::new(|| false),
         close_steam: Arc::new(|| false),
+        read_process: Arc::new(|| None),
     };
     (launcher, starts, running)
 }
@@ -3630,13 +3631,101 @@ fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
     // The player picks a newer Proton and runs the game: the card is read again.
     fs::write(&version, "11.0-100\n").unwrap();
     std::thread::sleep(Duration::from_millis(2100));
-    wait_for_label(&mut harness, "Proton is set up: the game has its 4 GB");
+    wait_for_label(&mut harness, "Set up, but not yet seen working");
     assert!(
         harness
             .query_all_by_label_contains("The game last ran under Proton")
             .next()
             .is_none()
     );
+}
+
+/// The card says whether the setup took effect, from the running game, not only that it is in
+/// place: unseen until the game runs, then working, or not and why (the owner, 2026-12-03: no
+/// false sense of security).
+#[cfg(unix)]
+#[test]
+fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+    let game = TempGame::new();
+    plant_steam_account(&game, "%command%");
+    fs::write(game.library().join("steamapps/compatdata/8930/version"), "11.0-100\n").unwrap();
+    let (mut launcher, _, running) = recording_launcher();
+    let process = Arc::new(Mutex::new(None::<civ5vp_core::GameProcess>));
+    launcher.read_process = {
+        let process = Arc::clone(&process);
+        Arc::new(move || process.lock().unwrap().clone())
+    };
+    // What the game's process showed on the owner's machine, cut down (2026-12-03).
+    let seen = |wow64: bool, shim: bool, variables: &str| {
+        let mut maps = String::from("fff00000-ffff0000 ---p 00000000 00:00 0 \n");
+        if shim {
+            maps.push_str(
+                "10000000-10001000 r--p 00000000 00:2a 4418 /lib/steamapps/common/\
+                 Sid Meier's Civilization V/msimg32.dll\n\
+                 ffff0000-100000000 ---p 00000000 00:00 0 \n",
+            );
+        }
+        let mut environment = Vec::new();
+        for variable in variables.split(' ') {
+            environment.extend_from_slice(variable.as_bytes());
+            environment.push(0);
+        }
+        civ5vp_core::GameProcess {
+            program_header: vec![0x7f, b'E', b'L', b'F', if wow64 { 2 } else { 1 }],
+            maps,
+            environment,
+        }
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()).with_game_launcher(launcher),
+        );
+    settle(&mut harness);
+    harness.get_by_label("Set up Proton").click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Set up, but not yet seen working");
+    wait_for_label(&mut harness, "while it runs, the installer checks");
+
+    // The game runs, with both halves in effect.
+    let both = "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=msimg32=n,b";
+    *process.lock().unwrap() = Some(seen(true, true, both));
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "Proton is set up, and it works");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+
+    // The next run: the variable reached the game, and its Proton ignored it.
+    *process.lock().unwrap() = Some(seen(false, false, both));
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "Set up, but it did not work on the game's last run.");
+    wait_for_label(&mut harness, "PROTON_USE_WOW64=1 reached the game, but its Proton ignored it.");
+    wait_for_label(&mut harness, "It ran under Proton 11.0-100.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+
+    // And one started without Steam's launch options.
+    *process.lock().unwrap() = Some(seen(false, false, "HOME=/home/someone"));
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "PROTON_USE_WOW64=1 did not reach the game.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+
+    // Kept: the installer opened again says the same, without the game running.
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(|ui, app: &mut InstallerApp| app.show(ui), game.launch(&game.locations()));
+    settle(&mut harness);
+    wait_for_label(&mut harness, "PROTON_USE_WOW64=1 did not reach the game.");
 }
 
 /// A tooltip shows on the next frame the pointer is over its control - with no rest, as the

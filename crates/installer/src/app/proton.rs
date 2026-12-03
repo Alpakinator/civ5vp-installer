@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use civ5vp_core::{ProtonSetup, ProtonSetupError, ShimState};
+use civ5vp_core::{GameProcess, ProtonRun, ProtonSetup, ProtonSetupError, ShimState};
 
 use super::{GAME_POLL, InstallerApp};
 use crate::deco::Tip as _;
@@ -29,6 +29,13 @@ pub(super) struct ProtonState {
     pub note: Option<(String, bool)>,
     /// Folded or not; `None` until the player chooses: open while not set up.
     pub open: Option<bool>,
+    /// The game's last run looked at: whether the setup took effect.
+    pub last_run: Option<ProtonRun>,
+    /// The look at this run of the game, off the thread that draws: it waits for the game to
+    /// settle.
+    pub run_reading: super::Background<Option<GameProcess>>,
+    /// This run of the game has been looked at, or is being.
+    pub run_looked: bool,
 }
 
 impl InstallerApp {
@@ -53,10 +60,11 @@ impl InstallerApp {
             }
             _ => return false,
         };
+        let failed = self.applicable_run(&setup).is_some_and(|run| !run.works());
         let mut open = self
             .proton
             .open
-            .unwrap_or(!setup.is_set_up() || setup.proton_too_old());
+            .unwrap_or(!setup.is_set_up() || setup.proton_too_old() || failed);
         let before = open;
         deco::fold(ui, PROTON_CAPTION, &mut open, |ui| {
             crate::motion::morph(ui, "proton", |ui| self.proton_body(ui, &setup));
@@ -83,6 +91,9 @@ impl InstallerApp {
             None => {
                 self.proton.reading.forget();
                 self.proton.checked = Some(Instant::now());
+                if self.proton.last_run.is_none() {
+                    self.proton.last_run = civ5vp_core::last_proton_run(&self.store);
+                }
                 self.proton.setup = match &self.resolved {
                     Ok(folders) => Some(civ5vp_core::proton_setup(folders, &self.locations)),
                     Err(_) => None,
@@ -104,6 +115,45 @@ impl InstallerApp {
         }
     }
 
+    /// The game's last run, when it was made under the setup as it is now.
+    fn applicable_run(&self, setup: &ProtonSetup) -> Option<&ProtonRun> {
+        self.proton.last_run.as_ref().filter(|run| run.applies_to(setup))
+    }
+
+    /// Each run of the game, on Linux with the game under Proton, is looked at once it has
+    /// settled, and what it shows is kept: whether the setup took effect (ADR-0024).
+    pub(super) fn look_at_proton_run(&mut self, ctx: &egui::Context) {
+        if let Some(Some(process)) = self.proton.run_reading.take()
+            && let (Some(Ok(setup)), Ok(folders)) = (&self.proton.setup, &self.resolved)
+        {
+            let run = civ5vp_core::proton_run(&process, setup, &folders.game_root);
+            crate::log_detail(&format!(
+                "proton: the game's run: Wine outside the 4 GB {}, top kept free {}, shim \
+                 loaded {}, PROTON_USE_WOW64 {}, msimg32 override {}",
+                run.wine_outside,
+                run.top_kept_free,
+                run.shim_loaded,
+                run.wow64_asked,
+                run.override_asked
+            ));
+            if let Err(error) = civ5vp_core::note_proton_run(&run, &self.store) {
+                let why = error.user_message();
+                crate::log_detail(&format!("proton: the run is not kept: {why}"));
+            }
+            self.proton.last_run = Some(run);
+        }
+        if !self.game_running {
+            self.proton.run_looked = false;
+            return;
+        }
+        if self.proton.run_looked || !matches!(self.proton.setup, Some(Ok(_))) {
+            return;
+        }
+        self.proton.run_looked = true;
+        let read = Arc::clone(&self.launcher.read_process);
+        self.proton.run_reading.start(ctx, move || read());
+    }
+
     /// Why the setup cannot be made here, and - when the game looks run without Proton - which
     /// Documents folder the page uses, since a folder chosen by hand outside Steam's prefix
     /// is the usual reason.
@@ -123,10 +173,25 @@ impl InstallerApp {
     }
 
     fn proton_body(&mut self, ui: &mut egui::Ui, setup: &ProtonSetup) {
-        let (state, colour) = if setup.is_set_up() && setup.proton_too_old() {
+        // What the game's last run under this setup showed outweighs what is written: a setup
+        // in place is not one that works (the owner, 2026-12-03).
+        let run = self.applicable_run(setup).cloned();
+        let tried = setup.is_partly_set_up() || run.as_ref().is_some_and(|run| run.wow64_asked);
+        let (state, colour) = if run.as_ref().is_some_and(ProtonRun::works) {
+            if setup.is_set_up() {
+                ("Proton is set up, and it works: on the game's last run, Wine was outside \
+                  the game's 4 GB and the top of them was kept free.", theme::LAUREL)
+            } else {
+                ("It works, set up another way: on the game's last run, Wine was outside the \
+                  game's 4 GB and the top of them was kept free.", theme::LAUREL)
+            }
+        } else if run.is_some() && tried {
+            ("Set up, but it did not work on the game's last run.", theme::EMBER)
+        } else if setup.is_set_up() && setup.proton_too_old() {
             ("Set up, but the game's Proton is too old to use it.", theme::GOLD_BRIGHT)
         } else if setup.is_set_up() {
-            ("Proton is set up: the game has its 4 GB of memory to itself.", theme::LAUREL)
+            ("Set up, but not yet seen working: start the game with the installer open, and \
+              it checks.", theme::GOLD_BRIGHT)
         } else if setup.is_partly_set_up() {
             ("Only half set up: press Set up Proton to finish, or Undo.", theme::GOLD_BRIGHT)
         } else {
@@ -136,7 +201,14 @@ impl InstallerApp {
             )
         };
         ui.label(egui::RichText::new(state).color(colour));
-        if let Some(version) = setup.proton_version.as_deref().filter(|_| setup.proton_too_old()) {
+        if let Some(run) = run.as_ref().filter(|run| tried && !run.works()) {
+            ui.label(egui::RichText::new(why_not(run, setup)).color(theme::EMBER));
+        }
+        if let Some(version) = setup
+            .proton_version
+            .as_deref()
+            .filter(|_| setup.proton_too_old() && run.is_none())
+        {
             // A warning, not a stop: the version is the one of the game's last run, and the
             // setup is as right for the newer Proton the player picks next.
             ui.label(
@@ -251,7 +323,8 @@ impl InstallerApp {
                 let done = if setup.proton_too_old() {
                     "Both changes are made. They work once the game runs under a newer Proton."
                 } else {
-                    "Proton is set up. Start the game from Steam as usual."
+                    "Proton is set up. Start the game with the installer open: while it \
+                     runs, the installer checks that the setup took effect."
                 };
                 self.proton_done(result, done);
             }
@@ -326,4 +399,42 @@ fn options_line(ui: &mut egui::Ui, label: &str, options: &str) {
         let shown = if options.is_empty() { "(none)" } else { options };
         ui.label(egui::RichText::new(shown).small().monospace());
     });
+}
+
+/// Which half of the setup the game's last run went without, and what reached it: the reason,
+/// and what the player can do about it.
+fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
+    const CRASH: &str = "nothing kept the top of the 4 GB free, and the game can crash at startup \
+                         like this.";
+    if !run.wine_outside && !run.wow64_asked {
+        return "Wine was inside the game's 4 GB: PROTON_USE_WOW64=1 did not reach the game. \
+                Steam adds the launch options only to a game it starts itself, for the account \
+                they are set for: start it from Steam, or with Play here."
+            .into();
+    }
+    if !run.wine_outside {
+        let ran_under = setup
+            .proton_version
+            .as_deref()
+            .map_or_else(String::new, |version| format!(" It ran under Proton {version}."));
+        return format!(
+            "Wine was inside the game's 4 GB: PROTON_USE_WOW64=1 reached the game, but its \
+             Proton ignored it.{ran_under} In Steam, open the Properties of the game, then \
+             Compatibility, choose Proton {} or newer, and start the game once.",
+            civ5vp_core::WOW64_SINCE_PROTON
+        );
+    }
+    if !run.override_asked {
+        return format!(
+            "Wine was outside the game's 4 GB, but WINEDLLOVERRIDES=\"msimg32=n,b\" did not \
+             reach the game, so msimg32.dll was not loaded: {CRASH}"
+        );
+    }
+    if !run.shim_loaded {
+        return format!(
+            "Wine was outside the game's 4 GB, but it did not load the msimg32.dll beside \
+             CivilizationV_DX11.exe: {CRASH}"
+        );
+    }
+    format!("Wine was outside the game's 4 GB and loaded msimg32.dll beside the game, but {CRASH}")
 }
