@@ -65,6 +65,7 @@ fn a_43_civ_pack_holds_what_vox_populis_dll_leaves() {
         text_base,
         updates: Vec::new(),
         owners: Vec::new(),
+        withdrawn: Vec::new(),
         post_processing: Some(DllPostProcessing::community_patch(43)),
         gameplay_dump: dir.path().join("CIV5Units.xml"),
         text_dump: dir.path().join("CIV5Units_Mongol.xml"),

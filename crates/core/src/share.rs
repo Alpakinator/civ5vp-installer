@@ -267,9 +267,16 @@ impl Core {
                 .map_err(|error| format!("Could not put \"{folder}\" into MODS: {error}"))?;
             mods_added.push(folder);
         }
+        // A DLC the pack leaves out (ADR-0039) makes no difference to it, had or not.
+        let left_out = crate::blocked_dlc::left_out_by(&configuration.flavor);
+        let counts = |name: &str| !left_out.iter().any(|out| out.eq_ignore_ascii_case(name));
         let dlc_difference = value_of(&recipe, DLC_LINE).and_then(|theirs| {
-            let theirs: Vec<&str> = theirs.split('|').filter(|name| !name.is_empty()).collect();
-            let ours = game_dlc(folders);
+            let theirs: Vec<&str> = theirs
+                .split('|')
+                .filter(|name| !name.is_empty() && counts(name))
+                .collect();
+            let mut ours = game_dlc(folders);
+            ours.retain(|name| counts(name));
             let missing: Vec<String> = theirs
                 .iter()
                 .filter(|name| !ours.iter().any(|own| own.eq_ignore_ascii_case(name)))

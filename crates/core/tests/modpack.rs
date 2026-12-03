@@ -78,6 +78,62 @@ fn core_over(game: &GameFixture, assembler: FixtureModpackAssembler) -> Core {
     )
 }
 
+/// The Explorer's Map Pack as Firaxis ships it: its package, naming its one data file.
+fn plant_explorers_map_pack(game: &GameFixture) {
+    game.plant(
+        "DLC/DLC_SP_Maps/DLC_SP_Maps.Civ5Pkg",
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Civ5Package>\n\t\
+         <GUID>{3F49DF54-68B6-44d1-A930-A168628FAA59}</GUID>\n  \
+         <GameData>Civ5Maps_DLC_SP_Maps.xml</GameData>\n</Civ5Package>\n",
+    );
+    game.plant(
+        "DLC/DLC_SP_Maps/Civ5Maps_DLC_SP_Maps.xml",
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<GameData>\n  <Maps/>\n</GameData>\n",
+    );
+}
+
+/// Every file of the pack's `Override`, by name.
+fn override_names(game: &GameFixture) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(game.game_root().join("DLC/VP_MODPACK/Override"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Vox Populi blocks the Explorer's Map Pack, and the game switches it off before it loads the
+/// mods. A pack activates no mod, so it leaves the DLC out itself, and the same way whether
+/// the player owns the DLC or not (ADR-0039): its rows go to the merge to be taken out, and its
+/// data file is emptied in `Override` either way - so two players differing only in it build
+/// the same pack.
+#[test]
+fn a_dlc_vox_populi_blocks_is_left_out_of_the_pack_whether_owned_or_not() {
+    let build = |owned: bool| {
+        let game = modpack_game();
+        if owned {
+            plant_explorers_map_pack(&game);
+        }
+        let (assembler, jobs) = FixtureModpackAssembler::new();
+        let core = core_over(&game, assembler);
+        let plan = core.plan(&vox_populi_modpack(), &game.folders()).unwrap();
+        core.execute(&plan, &ProgressReporter::silent()).unwrap();
+        assert_eq!(game.read("DLC/VP_MODPACK/Override/Civ5Maps_DLC_SP_Maps.xml"), "");
+        let withdrawn = jobs.lock().unwrap()[0].withdrawn.clone();
+        let overrides = override_names(&game);
+        (game, overrides, withdrawn)
+    };
+
+    let (owner, owner_overrides, owner_withdrawn) = build(true);
+    assert_eq!(
+        owner_withdrawn,
+        [owner.game_root().join("DLC/DLC_SP_Maps/Civ5Maps_DLC_SP_Maps.xml")]
+    );
+    let (_, overrides, withdrawn) = build(false);
+    assert!(withdrawn.is_empty(), "nothing to take out of a game without it");
+    assert_eq!(overrides, owner_overrides);
+}
+
 /// Assembling the pack is reported as its own stage, after the DLL's and before the game is
 /// touched. Never under the DLL's: a Modpack built on a Release compiles nothing, and its
 /// lines must not read as a DLL build.

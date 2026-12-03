@@ -68,6 +68,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         scratch_dir: dir.join("scratch"),
         text_tags: Vec::new(),
         owners: Vec::new(),
+        withdrawn: Vec::new(),
         post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
     }
@@ -767,6 +768,79 @@ fn a_duplicate_row_is_skipped_with_a_progress_line() {
         "progress lines: {:?}",
         merged.progress
     );
+}
+
+/// The map tables of the game, a map of its own, and - for a player who owns it - a DLC's.
+fn maps_base(with_dlc: bool) -> String {
+    let dlc = if with_dlc {
+        "INSERT INTO Map_Folders VALUES ('MAP_FOLDER_SP_DLC_1', 'TXT_KEY_DLC_1', 1); \
+         INSERT INTO Maps VALUES ('MAP_BERING', 'MAP_FOLDER_SP_DLC_1', NULL); \
+         INSERT INTO Maps VALUES ('MAP_BRITISH_ISLES', 'MAP_FOLDER_SP_DLC_1', NULL);"
+    } else {
+        ""
+    };
+    format!(
+        "CREATE TABLE Map_Folders (Type text PRIMARY KEY, Title text, IconIndex integer); \
+         CREATE TABLE Maps (Type text PRIMARY KEY, FolderType text, Note text); \
+         INSERT INTO Maps VALUES ('MAP_EARTH', NULL, NULL); {dlc} \
+         INSERT INTO Maps VALUES ('MAP_AFRICA', NULL, NULL);"
+    )
+}
+
+/// What the DLC's data file inserts, and what a mod that blocks it adds back.
+const DLC_MAPS: &str = "<GameData><Map_Folders><Row><Type>MAP_FOLDER_SP_DLC_1</Type>\
+     <Title>TXT_KEY_DLC_1</Title><IconIndex>1</IconIndex></Row></Map_Folders>\
+     <Maps><Row Type=\"MAP_BERING\" FolderType=\"MAP_FOLDER_SP_DLC_1\"/>\
+     <Row Type=\"MAP_BRITISH_ISLES\"><FolderType>MAP_FOLDER_SP_DLC_1</FolderType></Row></Maps>\
+     </GameData>";
+
+/// The dumps and progress of a merge of `DLC_MAPS` as a mod's update over `maps_base`, with
+/// the DLC's own copy of it taken out first where `withdrawn`.
+fn merge_over_maps(with_dlc: bool, withdrawn: bool) -> Merged {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job_in(dir.path(), &[("EMP_Maps.xml", DLC_MAPS)]);
+    create_db(&job.gameplay_base, &maps_base(with_dlc));
+    create_db(&job.text_base, "");
+    fs::write(&job.updates[0], DLC_MAPS).unwrap();
+    if withdrawn {
+        let dlc_file = dir.path().join("Civ5Maps_DLC_SP_Maps.xml");
+        fs::write(&dlc_file, DLC_MAPS).unwrap();
+        job.withdrawn = vec![dlc_file];
+    }
+    let (sender, receiver) = mpsc::channel::<ProgressEvent>();
+    let report = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    Merged {
+        gameplay: fs::read_to_string(&job.gameplay_dump).unwrap(),
+        text: fs::read_to_string(&job.text_dump).unwrap(),
+        progress: receiver.try_iter().map(|event| event.message).collect(),
+        validation: report.validation,
+    }
+}
+
+#[test]
+fn a_blocked_dlc_is_left_out_so_owning_it_makes_no_difference() {
+    let without = merge_over_maps(false, false);
+    let owned = merge_over_maps(true, true);
+    assert_eq!(owned.gameplay, without.gameplay, "the same pack, DLC or not");
+    assert_eq!(owned.text, without.text);
+    // The mod's rows, once each, after the game's own - where the game adds them.
+    let bering = owned.gameplay.find("MAP_BERING").unwrap();
+    assert!(owned.gameplay.find("MAP_AFRICA").unwrap() < bering);
+    assert_eq!(owned.gameplay.matches("<Type>MAP_BERING</Type>").count(), 1);
+    assert!(
+        owned
+            .progress
+            .contains(&"Leaving out Civ5Maps_DLC_SP_Maps.xml, as the game does with the mods active.".to_string()),
+        "progress lines: {:?}",
+        owned.progress
+    );
+    assert!(!owned.progress.iter().any(|line| line.starts_with("Skipping a duplicate")));
+
+    // Not left out, the DLC's rows stay where the base has them and the mod's are skipped.
+    let kept = merge_over_maps(true, false);
+    assert_ne!(kept.gameplay, without.gameplay);
 }
 
 #[test]

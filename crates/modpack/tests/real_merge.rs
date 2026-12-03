@@ -11,7 +11,8 @@
 //! ```
 //!
 //! `LIST` is the ordered update files, one absolute path per line - what
-//! `core::modpack::collect_database_updates` would produce.
+//! `core::modpack::collect_database_updates` would produce. `CIV5VP_REAL_MERGE_WITHDRAWN`,
+//! if set, is the same for the data files of a blocked DLC, taken out first (ADR-0039).
 
 use std::path::PathBuf;
 
@@ -43,6 +44,16 @@ fn the_real_vox_populi_merge_runs_dry() {
         scratch_dir: out.join("scratch"),
         text_tags: Vec::new(),
         owners: Vec::new(),
+        withdrawn: std::env::var("CIV5VP_REAL_MERGE_WITHDRAWN")
+            .map(|list| {
+                std::fs::read_to_string(list)
+                    .unwrap()
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
         post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
     };

@@ -11,9 +11,9 @@
 //! Values and column defaults follow the game's XML loader; `convert` and `default_literal`
 //! say how, and were checked against it case by case. Strictness does not quite: the game fails
 //! a file on any constraint error and takes none of it. A `<Row>` colliding with an existing
-//! primary key or unique value is logged and skipped here, because the base still holds the
-//! DLC map rows the game drops before mods activate, and Community Patch's EMP_Maps.xml adds
-//! them back. An `<Update>` or `<Delete>` matching zero rows is silently fine. Anything else,
+//! primary key or unique value is logged and skipped here: a base can hold rows the game drops
+//! before mods activate, and a mod can add them back (Vox Populi's EMP_Maps.xml does, over the
+//! Explorer's Map Pack it blocks - whose rows [`withdraw`] now takes out first, ADR-0039). An `<Update>` or `<Delete>` matching zero rows is silently fine. Anything else,
 //! such as a missing table, a malformed file, an unknown construct or NULL in a required
 //! column, is a mod bug and aborts the merge before anything is dumped.
 
@@ -559,6 +559,69 @@ fn insert(
         }
         Err(error) => Err(format!("inserting into {table}: {error}")),
     }
+}
+
+/// Take out of the working databases the rows a blocked DLC's data file put in, as the game
+/// drops the DLC before it activates the mods (ADR-0039): each row the file inserts is deleted
+/// where every column the file gives matches. A DLC's data file only inserts; anything else in
+/// one is said and left, as it cannot be undone from the file.
+pub(crate) fn withdraw(
+    path: &Path,
+    gameplay: &Connection,
+    text: &Connection,
+    progress: &Reporter<'_>,
+) -> Result<(), BoundaryError> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let failed = |detail: String| {
+        BoundaryError::new(
+            format!(
+                "Leaving out {name}, of a DLC one of the mods blocks, failed - verify the \
+                 game's files in Steam and try again."
+            ),
+            format!("{}: {detail}", path.display()),
+        )
+    };
+    progress.report(format!("Leaving out {name}, as the game does with the mods active."));
+    let bytes = fs::read(path).map_err(|error| failed(format!("read: {error}")))?;
+    let document = gamedata::parse(&bytes).map_err(&failed)?;
+    for child in &document.children {
+        let table = child.name.as_str();
+        if table == "Table" || table == "DeleteMissingReferences" {
+            progress.report(format!("Left a <{table}> of {name} as it is."));
+            continue;
+        }
+        valid_name(table).map_err(&failed)?;
+        let conn = if table.starts_with("Language_") { text } else { gameplay };
+        if !has_table(conn, table).map_err(&failed)? {
+            continue;
+        }
+        for operation in &child.children {
+            if !matches!(operation.name.as_str(), "Row" | "Replace" | "InsertOrIgnore") {
+                progress.report(format!(
+                    "Left a <{}> on {table} of {name} as it is.",
+                    operation.name
+                ));
+                continue;
+            }
+            let pairs = pairs_of(operation, table).map_err(&failed)?;
+            if pairs.is_empty() {
+                continue;
+            }
+            // `IS`, not `=`: a value the file leaves empty is NULL in the row, and matches.
+            let tests: Vec<String> = pairs
+                .iter()
+                .enumerate()
+                .map(|(index, (column, _))| format!("\"{column}\" IS ?{}", index + 1))
+                .collect();
+            let sql = format!("DELETE FROM \"{table}\" WHERE {}", tests.join(" AND "));
+            conn.execute(&sql, params_from_iter(pairs.iter().map(|(_, value)| value)))
+                .map_err(|error| failed(format!("deleting from {table}: {error}")))?;
+        }
+    }
+    Ok(())
 }
 
 /// A primary-key or unique-constraint collision - the one insert failure that is tolerated.

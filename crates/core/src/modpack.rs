@@ -1388,7 +1388,20 @@ pub(crate) fn assemble(
     }
 
     stage_ui(&stage, &staged_mods, &plan.folders, progress)?;
-    stage_overrides(&stage, &plan.folders)?;
+    // The DLC a staged mod blocks: what the game drops before it activates the mods is left
+    // out of the pack, the same for a player with the DLC as for one without (ADR-0039).
+    let mut staged_modinfos = Vec::new();
+    for staged in &staged_mods {
+        if let Some(modinfo) = modinfo::find(staged)? {
+            staged_modinfos.push(read_file(&modinfo)?);
+        }
+    }
+    let blocked = crate::blocked_dlc::blocked_by(
+        staged_modinfos.iter().map(String::as_str),
+        &plan.folders.dlc,
+    );
+    say_blocked_dlc(&blocked, Stage::Modpack, progress);
+    stage_overrides(&stage, &plan.folders, &blocked.emptied)?;
     let map_scripts = work_dir.join("modpack-maps");
     let staged_scripts = stage_map_scripts(&map_scripts, &staged_mods, &plan.folders, progress)?;
 
@@ -1427,6 +1440,7 @@ pub(crate) fn assemble(
         scratch_dir: work_dir.join("modpack-scratch"),
         text_tags: text_tags_in(&staged_scripts)?,
         owners,
+        withdrawn: blocked.withdrawn,
         post_processing,
         stage: Stage::Modpack,
     };
@@ -1605,6 +1619,17 @@ fn run_data_check(
     // The player's ticked mods, each named for the value check. Every mod in each folder, as
     // the Mods menu lists every one; a folder since removed is no longer ticked anywhere.
     let mut owners: Vec<Option<String>> = vec![None; updates.len()];
+    // Every modinfo the game will activate, for the DLC they block (ADR-0039).
+    let mut active_modinfos: Vec<String> = resolved
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            modinfos
+                .iter()
+                .find(|modinfo| modinfo.claimed == folder.deployment.claimed)
+        })
+        .map(|modinfo| modinfo.text.clone())
+        .collect();
     for name in players {
         if is_claimed_name(name) {
             continue;
@@ -1616,6 +1641,7 @@ fn run_data_check(
             else {
                 continue;
             };
+            active_modinfos.push(text.clone());
             database_updates_of(
                 root,
                 &text,
@@ -1632,6 +1658,11 @@ fn run_data_check(
             owners.resize(updates.len(), Some(name.clone()));
         }
     }
+    let blocked = crate::blocked_dlc::blocked_by(
+        active_modinfos.iter().map(String::as_str),
+        &plan.folders.dlc,
+    );
+    say_blocked_dlc(&blocked, Stage::Check, progress);
     progress.report(
         Stage::Check,
         format!(
@@ -1648,6 +1679,7 @@ fn run_data_check(
         scratch_dir: scratch.join("databases"),
         text_tags: Vec::new(),
         owners,
+        withdrawn: blocked.withdrawn,
         post_processing: None,
         stage: Stage::Check,
     };
@@ -2086,15 +2118,43 @@ fn stage_ui(
 
 /// The `Override/` folder: an empty file for every GameData XML the game would otherwise
 /// load. The dumps land in this folder afterwards and carry the whole database instead.
-fn stage_overrides(stage: &Path, folders: &GameFolders) -> Result<(), InstallError> {
+/// `blocked` are the data files of the DLC a staged mod blocks, emptied whether or not this
+/// game has them (ADR-0039).
+fn stage_overrides(
+    stage: &Path,
+    folders: &GameFolders,
+    blocked: &[String],
+) -> Result<(), InstallError> {
     let overrides = stage.join("Override");
     tree::create_dir_all(&overrides)?;
+    for name in blocked {
+        write_file(&overrides.join(name), "")?;
+    }
     // The DLC folder's parent is the game's `Assets` - the same tree
     // `CvGame::OverrideGamePlayFiles` scans from the game's working directory.
     let Some(assets) = folders.dlc.parent() else {
         return Ok(());
     };
     empty_gamedata_files_under(assets, &overrides)
+}
+
+/// A line for the DLC a selected mod blocks, when there is one: which data files the merge
+/// leaves out, or that the game has none of them.
+fn say_blocked_dlc(
+    blocked: &crate::blocked_dlc::BlockedDlc,
+    stage: Stage,
+    progress: &ProgressReporter,
+) {
+    if blocked.emptied.is_empty() {
+        return;
+    }
+    let names = blocked.emptied.join(", ");
+    let line = if blocked.withdrawn.is_empty() {
+        format!("A selected mod blocks a DLC this game does not have ({names}): nothing to leave out.")
+    } else {
+        format!("Leaving out a DLC a selected mod blocks, as the game does: {names}.")
+    };
+    progress.report(stage, line);
 }
 
 fn empty_gamedata_files_under(dir: &Path, overrides: &Path) -> Result<(), InstallError> {

@@ -160,6 +160,28 @@ fn the_check_merges_exactly_what_the_deployment_puts_in_mods() {
     assert!(!events.iter().any(|event| event.stage == Stage::Modpack));
 }
 
+/// A mods install activates Vox Populi, and the game then drops the Explorer's Map Pack it
+/// blocks: the check leaves the DLC's rows out as the game does (ADR-0039).
+#[test]
+fn the_check_leaves_out_a_dlc_vox_populi_blocks() {
+    let (game, checkout) = game_and_checkout();
+    game.plant(
+        "DLC/DLC_SP_Maps/DLC_SP_Maps.Civ5Pkg",
+        "<Civ5Package><GUID>{3F49DF54-68B6-44d1-A930-A168628FAA59}</GUID>\
+         <GameData>Civ5Maps_DLC_SP_Maps.xml</GameData></Civ5Package>",
+    );
+    game.plant("DLC/DLC_SP_Maps/Civ5Maps_DLC_SP_Maps.xml", "<GameData/>");
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+
+    deploy(&game, &checkout, assembler, &local_repo(&checkout, Eui::Disabled));
+
+    let jobs = jobs.lock().unwrap();
+    assert_eq!(
+        jobs[0].withdrawn,
+        [game.game_root().join("DLC/DLC_SP_Maps/Civ5Maps_DLC_SP_Maps.xml")]
+    );
+}
+
 /// EUI strips `LUA/` from `(1)`: a database update in there never reaches the game, so it
 /// is not checked either. Without EUI it is.
 #[test]

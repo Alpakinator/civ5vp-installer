@@ -168,6 +168,30 @@ pub(crate) fn blocks(modinfo: &str) -> Vec<NamedMod> {
     mods_named_in(modinfo, "Blocks")
 }
 
+/// Every `<Blocks><Dlc id="..."/></Blocks>`: the DLC the game switches off while this mod is
+/// active, by package GUID - upper case, without braces, as a `.Civ5Pkg` writes it inside
+/// them. Vox Populi blocks the Explorer's Map Pack, whose map scripts and maps it brings in
+/// versions of its own.
+pub(crate) fn blocked_dlc(modinfo: &str) -> Vec<String> {
+    let modinfo = without_comments(modinfo);
+    element_payloads_raw(&modinfo, "Blocks")
+        .into_iter()
+        .flat_map(|section| tag_attributes(section, "<Dlc"))
+        .filter_map(|attributes| attribute_value(attributes, "id"))
+        .map(|id| package_guid(&id))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// A package GUID as [`blocked_dlc`] gives it: braces and blanks off, upper case.
+pub(crate) fn package_guid(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim()
+        .to_ascii_uppercase()
+}
+
 /// The `<Mod>` entries of a `section`. Mods only: the `<Dlc>` and `<Game>` lines those sections
 /// can hold are between the mod and the game, and version bounds are not checked.
 fn mods_named_in(modinfo: &str, section: &str) -> Vec<NamedMod> {

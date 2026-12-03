@@ -452,6 +452,10 @@ pub struct ModpackDatabaseJob {
     /// mods both change come back in [`MergeReport::overwritten`]. Shorter than `updates`
     /// leaves the rest unnamed.
     pub owners: Vec<Option<String>>,
+    /// The data files of DLC a selected mod blocks, as the game holds them: their rows are
+    /// taken out of the copies before the first update, as the game drops the DLC before it
+    /// loads the mods (ADR-0039). Empty where no mod blocks a DLC the player owns.
+    pub withdrawn: Vec<PathBuf>,
     /// What the game DLL the pack runs does to the database each time the game loads it, done
     /// after the updates so the dump holds what the DLL would leave: `None` for a check, which
     /// dumps nothing the game loads, and for a DLL whose doings are not known.

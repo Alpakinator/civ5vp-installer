@@ -107,14 +107,19 @@ impl ModpackAssembler for SqliteModpackAssembler {
         // CREATE TABLE still lands in `main`, exactly as it does in the game.
         attach_text(&gameplay, &text_copy)?;
 
-        // The game's vanilla data already fails its own validation, so the copies are
-        // checked before the first update too, and only the difference is reported.
-        let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
-
         let reporter = apply::Reporter {
             progress,
             stage: job.stage,
         };
+        // What the game drops before it activates the mods: a DLC one of them blocks.
+        for withdrawn in &job.withdrawn {
+            apply::withdraw(withdrawn, &gameplay, &text, &reporter)?;
+        }
+
+        // The game's vanilla data already fails its own validation, so the copies are
+        // checked before the first update too, and only the difference is reported.
+        let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
+
         // Values two of the player's mods both change: watched only when there are two to
         // tell apart, so a merge of the installed mods alone runs as it always did.
         let mut named: Vec<&String> = job.owners.iter().flatten().collect();
