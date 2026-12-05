@@ -6248,8 +6248,13 @@ pub const OTHER_MODS_HEADING: &str = "Other mods";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
 /// The small button under a running game, its warning, and the button that does it.
 pub const FORCE_CLOSE: &str = "Force-close the game";
+/// The save is the risk, not the cache (kill tests on a test copy, 2026-12-05): the game writes
+/// a save over the file in place, and one killed mid-write was left empty - an autosave being
+/// written, or a quicksave over the last. A kill mid-way through the cache's databases left a
+/// journal SQLite rolls back, and the next start built them again and played on.
 pub const FORCE_CLOSE_WARNING: &str = "Force-close the game?\nIt ends at once, without saving: \
-                                       everything since your last save is lost.";
+                                       everything since your last save is lost, and a save \
+                                       being written at that moment is lost too.";
 pub const FORCE_CLOSE_CONFIRM: &str = "Force-close";
 /// How long after a force-close the game may take to be seen closed - Wine and Steam end after
 /// it - before the button is offered again.

@@ -10,6 +10,8 @@ publishes binaries for.
 
 - A small "Force-close the game" button under the main button while the game runs, for a
   game that hangs. It only asks: a warning opens, and only its own "Force-close" ends the game.
+  The warning says what a forced close can cost: everything since the last save, and a save
+  being written at that moment. Tested on a copy of the game: the cache survives it.
   It ends only your own game (and the 64-bit patch's server), never other copies.
 - "Clear the game's cache" in More options, while the game is closed.
 - **Mods to download** can be searched, and each kind of mod folds away. The search is

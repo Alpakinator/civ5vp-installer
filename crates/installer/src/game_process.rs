@@ -429,4 +429,31 @@ mod tests {
         assert!(!within(&mods, &copy));
         assert!(!within(&copy.join("drive_c"), &dir.path().join("8930")));
     }
+
+    /// Force-closes a running test copy of the game, as the page's Force-close does the real
+    /// one: `CIV5VP_FORCE_CLOSE_DOCS` its Documents folder, `CIV5VP_FORCE_CLOSE_GAME` its game
+    /// folder. For the kill tests on the Community Patch project's test copies (2026-12-05):
+    /// what a forced close leaves of the cache and the saves.
+    ///
+    /// ```bash
+    /// CIV5VP_FORCE_CLOSE_DOCS=... CIV5VP_FORCE_CLOSE_GAME=... cargo test -p civ5vp-installer \
+    ///     --lib force_close_a_test_copy -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "ends a running game"]
+    fn force_close_a_test_copy() {
+        let folder = |name: &str| {
+            std::path::PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")))
+        };
+        let documents = folder("CIV5VP_FORCE_CLOSE_DOCS");
+        let game = folder("CIV5VP_FORCE_CLOSE_GAME");
+        let folders = civ5vp_core::GameFolders {
+            mods: documents.join("MODS"),
+            text: documents.join("Text"),
+            dlc: game.join("Assets").join("DLC"),
+            game_root: game,
+        };
+        println!("force-close ended {} processes", super::force_close_game(&folders));
+    }
 }
+
