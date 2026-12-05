@@ -750,3 +750,57 @@ fn the_launch_picks_are_remembered_and_none_is_a_choice() {
     assert_eq!(save(Some(Vec::new())), Some(Vec::new()));
     assert_eq!(save(None), None);
 }
+
+/// Every line the settings write is read back as this build wrote it last, saved over a file
+/// that held other values: a key missing from the list of those this build writes was carried
+/// over from the old file as another version's, after the new line, and the old value won.
+/// The folded kinds of "Mods to download" were such a key - the first fold stayed forever
+/// (found 2026-12-05).
+#[test]
+fn every_remembered_choice_can_change_again() {
+    let temp = temp();
+    let store = store(&temp);
+    let first = Settings {
+        launch_picks: Some(vec!["a".into()]),
+        notice_read: true,
+        build_tools_agreed: true,
+        menu_offer_declined: true,
+        folded_mod_kinds: vec!["UI".into()],
+        follows_newest_release: true,
+        ..Settings::default()
+    };
+    store.save(&first).unwrap();
+    for second in [
+        Settings {
+            launch_picks: Some(vec!["b".into()]),
+            folded_mod_kinds: vec!["UI".into(), "Custom Civ".into()],
+            ..first.clone()
+        },
+        Settings::default(),
+    ] {
+        store.save(&second).unwrap();
+        assert_eq!(store.load().unwrap(), second);
+        let text = std::fs::read_to_string(store.root().join("settings.txt")).unwrap();
+        assert!(!text.contains("different version"), "nothing carried as unknown:\n{text}");
+    }
+}
+
+/// A player on "Latest release" is remembered as following the newest, beside the tag it
+/// named: the tag lets the page know what is installed before the Releases are listed, the
+/// line that it was the newest and not a Release picked by name (found 2026-12-05).
+#[test]
+fn following_the_newest_release_is_remembered() {
+    let temp = temp();
+    let store = store(&temp);
+    store
+        .save(&Settings {
+            follows_newest_release: true,
+            ..Settings::default()
+        })
+        .unwrap();
+    let text = std::fs::read_to_string(store.root().join("settings.txt")).unwrap();
+    assert!(text.contains("follow-newest-release = on"), "{text}");
+    assert!(start_up(&store, &nowhere()).follows_newest_release);
+    store.save(&Settings::default()).unwrap();
+    assert!(!start_up(&store, &nowhere()).follows_newest_release);
+}

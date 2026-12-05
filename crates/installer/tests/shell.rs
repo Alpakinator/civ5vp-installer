@@ -4913,3 +4913,62 @@ fn an_install_turns_the_frames_into_line_and_leaves_them_there() {
     let times = fs::read_to_string(game.temp_path().join("app-data/install-times.txt")).unwrap();
     assert_eq!(times.lines().count(), 1, "{times}");
 }
+
+/// A player who installed "Latest release" is offered the next one when it comes out. The
+/// settings remembered the tag "Latest release" named, and the page reopened on that tag as
+/// a Release picked by name: installed and picked agreed, the button read Play, and no newer
+/// Release was ever offered (found 2026-12-05). A Release picked by name stays where it is.
+#[test]
+fn a_newer_release_is_offered_to_a_player_who_followed_the_newest() {
+    for follows in [true, false] {
+        let game = TempGame::new();
+        let store = game.store();
+        let mut settings = store.load().unwrap();
+        settings.game_installation = Some(game.game_folder());
+        settings.documents_folder = Some(game.documents_folder());
+        settings.follows_newest_release = follows;
+        settings.configuration = Some(civ5vp_core::InstallConfiguration {
+            source: civ5vp_core::InstallationSource::UpstreamCache {
+                version: civ5vp_core::Version::Release("Release-5.1".to_owned()),
+            },
+            flavor: civ5vp_core::Flavor::CommunityPatch,
+            forty_three_civs: civ5vp_core::FortyThreeCivs::Disabled,
+            build_configuration: civ5vp_core::BuildConfiguration::Release,
+            install_mode: civ5vp_core::InstallMode::Mods,
+            extra_mods: Vec::new(),
+            luajit: LuaJitEngine::Stock,
+            menu_theme: civ5vp_core::MenuTheme::Stock,
+            dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
+            patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
+        });
+        store.save(&settings).unwrap();
+        // Release-5.1 is what is in the game.
+        let folders = civ5vp_core::GameFolders {
+            mods: game.mods_folder(),
+            dlc: game.game_folder().join("Assets/DLC"),
+            text: game.documents_folder().join("Text"),
+            game_root: game.game_folder(),
+        };
+        fs::create_dir_all(civ5vp_core::ClaimedFolder::CommunityPatch.path_in(&folders)).unwrap();
+        let installed = fs::read_to_string(store.settings_file()).unwrap();
+        fs::write(
+            game.temp_path().join("app-data/deployed.txt"),
+            format!("{installed}mods-folder = {}\n", game.mods_folder().display()),
+        )
+        .unwrap();
+
+        let mut harness = harness_over(game.launch(&game.locations()));
+        if follows {
+            wait_for_label(&mut harness, "Update to Release-5.2");
+            wait_for_combo_value(&mut harness, "Latest Release-5.2");
+            assert!(visible_labels(&mut harness).iter().any(|label| label == "Play"));
+        } else {
+            wait_for_combo_value(&mut harness, "Release-5.1");
+            wait_for_exact_label(&mut harness, "Play");
+            assert!(
+                harness.query_all_by_label_contains("Update to").next().is_none(),
+                "a Release picked by name is not moved"
+            );
+        }
+    }
+}

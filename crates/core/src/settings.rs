@@ -251,6 +251,11 @@ pub struct Settings {
     /// The kinds of mod the player folded away under "Mods to download" (`Custom Civ`, `UI`):
     /// every kind is open until folded.
     pub folded_mod_kinds: Vec<String>,
+    /// The remembered Release is the one "Latest release" named when it was saved: the player
+    /// follows the newest Release, not that one. The configuration holds the tag itself, so
+    /// that the page knows what is installed before the list of Releases arrives; without this
+    /// line a newer Release was never offered, the tag reading as a Release picked by name.
+    pub follows_newest_release: bool,
 }
 
 impl Settings {
@@ -283,6 +288,9 @@ impl Settings {
         }
         if !self.folded_mod_kinds.is_empty() {
             write_line(&mut text, "folded-mod-kinds", &self.folded_mod_kinds.join("|"));
+        }
+        if self.follows_newest_release {
+            write_line(&mut text, "follow-newest-release", on_off(true));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -361,6 +369,7 @@ impl Settings {
             notice_read: values.get("notice-read") == Some("on"),
             build_tools_agreed: values.get("build-tools-agreed") == Some("on"),
             menu_offer_declined: values.get("menu-offer-declined") == Some("on"),
+            follows_newest_release: values.get("follow-newest-release") == Some("on"),
             folded_mod_kinds: values
                 .get("folded-mod-kinds")
                 .map(|line| {
@@ -416,6 +425,8 @@ pub struct Startup {
     pub menu_offer_declined: bool,
     /// See [`Settings::folded_mod_kinds`].
     pub folded_mod_kinds: Vec<String>,
+    /// See [`Settings::follows_newest_release`].
+    pub follows_newest_release: bool,
 }
 
 impl Startup {
@@ -452,6 +463,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     let (notice_read, build_tools_agreed) = (settings.notice_read, settings.build_tools_agreed);
     let menu_offer_declined = settings.menu_offer_declined;
     let folded_mod_kinds = settings.folded_mod_kinds.clone();
+    let follows_newest_release = settings.follows_newest_release;
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -474,6 +486,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     build_tools_agreed,
                     menu_offer_declined,
                     folded_mod_kinds: folded_mod_kinds.clone(),
+                    follows_newest_release,
                 };
             }
             Err(rejected) => {
@@ -499,6 +512,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             build_tools_agreed,
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
+            follows_newest_release,
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -515,6 +529,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             build_tools_agreed,
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
+            follows_newest_release,
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -534,6 +549,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             build_tools_agreed,
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
+            follows_newest_release,
         },
     }
 }
@@ -754,6 +770,8 @@ const KNOWN_KEYS: &[&str] = &[
     "notice-read",
     "build-tools-agreed",
     "menu-offer-declined",
+    "folded-mod-kinds",
+    "follow-newest-release",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be

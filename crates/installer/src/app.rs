@@ -392,6 +392,11 @@ pub struct InstallerApp {
     /// The Version and source the page opened with: a release newer than what is installed is
     /// news only while the player has changed neither - see [`Self::main_button`].
     opened_with: (PickedVersion, SourceChoice),
+    /// The Release the settings named while the player followed "Latest release": the pick
+    /// stands on that tag until the list of Releases says which is newest, and is then made
+    /// "Latest release" again, whichever Release that has become. `None` once the player picks
+    /// a Version by name, or adopts a shared modpack, which names one.
+    following_newest: Option<String>,
     /// Whether the picker also lists the individual changes around the newest Releases.
     /// Off by default - official Releases are the offer; this is the opt-in.
     show_unofficial: bool,
@@ -853,10 +858,27 @@ impl InstallerApp {
                 .ok()
                 .and_then(|folders| core.game_ticks(folders))
         });
+        // A Release remembered while the player followed "Latest release" is not a Release
+        // picked by name: the page opens as following the newest, which is what makes a newer
+        // Release news (`main_button`).
+        let following_newest = match &picked_version {
+            PickedVersion::Release(tag)
+                if startup.follows_newest_release && source_choice == SourceChoice::GitHub =>
+            {
+                Some(tag.clone())
+            }
+            _ => None,
+        };
+        let opened_with = if following_newest.is_some() {
+            (PickedVersion::NewestRelease, SourceChoice::GitHub)
+        } else {
+            (picked_version.clone(), source_choice)
+        };
         let mut app = Self {
             core,
             store,
-            opened_with: (picked_version.clone(), source_choice),
+            opened_with,
+            following_newest,
             source_choice,
             versions: VersionsState::NotAsked,
             picked_version,
@@ -995,6 +1017,7 @@ impl InstallerApp {
             core,
             store,
             opened_with: (PickedVersion::NewestRelease, SourceChoice::GitHub),
+            following_newest: None,
             source_choice: SourceChoice::GitHub,
             // A pre-loaded catalog: previews are pictures, they never open a socket.
             versions: VersionsState::Ready(placeholder::fixture_version_catalog()),
@@ -2790,6 +2813,7 @@ impl InstallerApp {
     /// The page's choices made a shared modpack's, so the main button builds the same pack.
     fn adopt(&mut self, configuration: &InstallConfiguration) {
         self.source_choice = SourceChoice::GitHub;
+        self.following_newest = None;
         self.show_unofficial = false;
         if let InstallationSource::UpstreamCache { version } = &configuration.source {
             match version {
@@ -4381,6 +4405,12 @@ impl InstallerApp {
             build_tools_agreed: self.notices.build_tools_agreed,
             menu_offer_declined: self.notices.menu_offer_declined,
             folded_mod_kinds: self.folded_mod_kinds.clone(),
+            follows_newest_release: self.source_choice == SourceChoice::GitHub
+                && match &self.picked_version {
+                    PickedVersion::NewestRelease => true,
+                    PickedVersion::Release(tag) => self.following_newest.as_ref() == Some(tag),
+                    _ => false,
+                },
         };
         if let Err(problem) = self.store.save(&settings) {
             // Not being able to remember is not worth interrupting anything over: it goes in
@@ -4756,6 +4786,7 @@ impl InstallerApp {
         let picks_the_newest = match (&self.versions, &self.picked_version) {
             (VersionsState::Ready(catalog), PickedVersion::Release(tag)) => {
                 catalog.newest_release() == Some(Version::Release(tag.clone()))
+                    || self.following_newest.as_ref() == Some(tag)
             }
             _ => false,
         };

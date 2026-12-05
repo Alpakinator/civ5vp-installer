@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Fixed
 
+- A player who installed the newest Vox Populi release was never offered the next one: the
+  launcher remembered the release by its name, and reopened as if that release had been
+  chosen on purpose. It now remembers that the player follows the newest release, and offers
+  "Update to …" beside Play when a newer one is out. A release chosen by name stays put.
 - On Windows the launcher draws through Direct3D 12, and no longer through Vulkan: on a laptop
   with an older Intel graphics driver, its Vulkan driver crashed the launcher at every start,
   before the window showed.
