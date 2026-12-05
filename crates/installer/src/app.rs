@@ -676,14 +676,14 @@ const SPANNED_RELEASES: usize = 2;
 
 /// The Flavor choices, as the player reads them.
 ///
-/// The Vox Populi ones are listed whole, not as two-plus-a-checkbox, and that is the point:
-/// EUI is legal only with Vox Populi, and listing the legal combinations means the shell
-/// cannot offer the illegal one without a rule of its own to enforce. [`Flavor`] makes the
-/// same guarantee at the type level; this is that guarantee drawn. The last one is legal only
-/// as a modpack, which the Core rules on and the panel draws (see [`Flavor::is_legal_with`]).
-/// What Vox Populi is, as its repository's README says it (Community-Patch-DLL, "What is Vox
-/// Populi", 2026-11-25): the tips of the choice of what to install quote it, not paraphrase it
-/// (owner, 2026-12-03: "the way it is phrased officially").
+/// The Vox Populi ones are listed whole, not as two-plus-a-checkbox, and that is the point: EUI is
+/// legal only with Vox Populi, and listing the legal combinations means the shell cannot offer the
+/// illegal one without a rule of its own to enforce. [`Flavor`] makes the same guarantee at the
+/// type level; this is that guarantee drawn. The last one is legal only as a modpack, which the
+/// Core rules on and the panel draws (see [`Flavor::is_legal_with`]). What Vox Populi is, as its
+/// repository's README says it (Vox-Populi, then Community-Patch-DLL, "What is Vox Populi",
+/// 2026-11-25): the tips of the choice of what to install quote it, not paraphrase it (owner,
+/// 2026-12-03: "the way it is phrased officially").
 macro_rules! vox_populi_says {
     () => {
         "expands and changes the core mechanics of the game, offering an entirely new \
@@ -1028,7 +1028,7 @@ impl InstallerApp {
             show_unofficial: false,
             unofficial: UnofficialState::NotAsked,
             custom_ref: String::new(),
-            source_folder: "/home/player/src/Community-Patch-DLL".to_owned(),
+            source_folder: "/home/player/src/Vox-Populi".to_owned(),
             game_folder: game.to_owned(),
             documents_folder: documents.to_owned(),
             // The illustrative paths above are not on this machine, so the Core would reject
@@ -3630,7 +3630,7 @@ impl InstallerApp {
         }
     }
 
-    /// For mod developers: install from your own Community-Patch-DLL checkout, check it, build
+    /// For mod developers: install from your own Vox Populi checkout, check it, build
     /// a Debug DLL. Folded unless in use.
     fn developer_section(&mut self, ui: &mut egui::Ui) {
         let mut chosen = false;
@@ -3642,10 +3642,10 @@ impl InstallerApp {
             if deco::checkbox(
                 ui,
                 &mut own,
-                "Install from my own Community-Patch-DLL checkout",
+                "Install from my own Vox Populi checkout",
             )
             .tip(
-                "Install from a Community-Patch-DLL folder on this computer, exactly as it is - \
+                "Install from a Vox Populi repository folder on this computer, exactly as it is - \
                  uncommitted changes too - instead of downloading a version. The DLL is built \
                  from it.",
             )
@@ -5905,7 +5905,7 @@ struct FolderRow {
 /// site.
 const GAME_FOLDER_CAPTION: &str = "Civilization V game folder";
 const DOCUMENTS_CAPTION: &str = "Civilization 5 Documents folder";
-const CHECKOUT_CAPTION: &str = "Community-Patch-DLL folder";
+const CHECKOUT_CAPTION: &str = "Vox Populi repository folder";
 const FOLDER_CAPTIONS: [&str; 3] = [GAME_FOLDER_CAPTION, DOCUMENTS_CAPTION, CHECKOUT_CAPTION];
 
 /// How wide the caption column has to be: the widest of the three, measured in the font the

@@ -622,7 +622,7 @@ pub enum BrowseField {
     GameInstallation,
     /// The Documents side field.
     Documents,
-    /// Dev mode's Community-Patch-DLL checkout field.
+    /// Dev mode's Vox Populi checkout field.
     DevCheckout,
     /// A shared modpack's file (ADR-0038): no box, a file not a folder - opened in Downloads,
     /// where a file sent to the player lands, else home.

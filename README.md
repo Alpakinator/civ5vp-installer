@@ -2,7 +2,7 @@
 
 *Formerly Civ 5 VP Installer.*
 
-One small program that installs, updates and plays [Vox Populi / Community Patch](https://github.com/LoneGazebo/Community-Patch-DLL)
+One small program that installs, updates and plays [Vox Populi](https://github.com/VoxPopuliTeam/Vox-Populi)
 and your mods for Sid Meier's Civilization V. Download it, run it, click **Install**, then **Play** -
 that's the whole process.
 
@@ -40,7 +40,7 @@ that's the whole process.
 - **Remembers everything.** Your folders, your choices, your own checkout path - the next
   run starts where you left off. Repeat installs of an unchanged version take under a
   second.
-- **For modders.** *Dev mode* points at your own Community-Patch-DLL checkout and installs
+- **For modders.** *Dev mode* points at your own Vox Populi checkout and installs
   your working tree as-is - edit a file, click Install, see it in the game moments later.
 
 ## Install

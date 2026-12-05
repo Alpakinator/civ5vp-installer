@@ -108,7 +108,7 @@ impl DllSource {
     }
 }
 
-/// The ref of the Community-Patch-DLL repository being installed.
+/// The ref of the Vox Populi repository being installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Version {
     /// A `Release-*` tag.

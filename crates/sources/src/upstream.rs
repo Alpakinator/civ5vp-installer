@@ -1,4 +1,4 @@
-//! The Upstream Cache: the installer-managed clone of `LoneGazebo/Community-Patch-DLL`.
+//! The Upstream Cache: the installer-managed clone of `VoxPopuliTeam/Vox-Populi`.
 //!
 //! ## Why it is shallow rather than blobless
 //!
@@ -41,7 +41,7 @@ use civ5vp_core::VersionCatalog;
 use crate::version::{RefTarget, release_tag_name};
 
 /// The one network source the installer has for mod files (`docs/pinned-artifacts.md` §6).
-pub const UPSTREAM_URL: &str = "https://github.com/LoneGazebo/Community-Patch-DLL.git";
+pub const UPSTREAM_URL: &str = "https://github.com/VoxPopuliTeam/Vox-Populi.git";
 
 /// Written inside the cache's own `.git` when this code creates it, and checked before the
 /// working tree is emptied. Its only job is to make "is this directory ours?" answerable.

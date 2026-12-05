@@ -72,7 +72,7 @@ fn a_report_holds_what_the_template_asks_for() {
     assert!(text.contains("Made by a test."));
     assert!(text.contains("Some Mod (v 3)"));
     assert!(text.contains("  crashlogs/d.dmp"), "it says what is in the zip");
-    assert!(text.contains("https://github.com/LoneGazebo/Community-Patch-DLL/issues"));
+    assert!(text.contains("https://github.com/VoxPopuliTeam/Vox-Populi/issues"));
 }
 
 /// The logging Vox Populi asks for: seven settings of `config.ini` to 1, in place, and an

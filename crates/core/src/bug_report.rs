@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use crate::{Core, Flavor, FortyThreeCivs, GameFolders, InstallMode, Patch64Choice};
 
 /// Where Vox Populi takes bug reports.
-pub const VP_ISSUES_URL: &str = "https://github.com/LoneGazebo/Community-Patch-DLL/issues/new/choose";
+pub const VP_ISSUES_URL: &str = "https://github.com/VoxPopuliTeam/Vox-Populi/issues/new/choose";
 
 /// The settings of `config.ini` Vox Populi's DEVELOPMENT.md asks to be 1 for a bug report.
 const LOGGING_SETTINGS: [&str; 7] = [

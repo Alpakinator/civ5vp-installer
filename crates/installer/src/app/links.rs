@@ -6,16 +6,17 @@
 use super::InstallerApp;
 use crate::deco::{self, LinkEmblem, LinkMark, Tip as _};
 
-/// CivFanatics, the Community Patch Project's Mods Repository: the mods made for Vox Populi.
+/// CivFanatics, the Mods Repository under the Vox Populi forum: the mods made for Vox Populi.
 pub const VOX_POPULI_MODS: &str = "https://forums.civfanatics.com/forums/mods-repository.549/";
 /// CivFanatics, Civ5 - Creation & Customization: the game's mods at large.
 pub const CIV5_MODS: &str =
     "https://forums.civfanatics.com/forums/civ5-creation-customization.393/";
-/// CivFanatics, the Community Patch Project's forum: where Vox Populi is talked over, its
-/// releases announced and its changes proposed. The address the Civilopedia gives.
-pub const VOX_POPULI_FORUM: &str = "https://forums.civfanatics.com/forums/community-patch-project.497/";
+/// CivFanatics, the Vox Populi forum (the Community Patch Project's until 2026): where Vox Populi
+/// is talked over, its releases announced and its changes proposed. Its old address
+/// (`community-patch-project.497`, the Civilopedia's) still leads there.
+pub const VOX_POPULI_FORUM: &str = "https://forums.civfanatics.com/forums/vox-populi.497/";
 /// Where Vox Populi is made.
-pub const VOX_POPULI_GITHUB: &str = "https://github.com/LoneGazebo/Community-Patch-DLL";
+pub const VOX_POPULI_GITHUB: &str = "https://github.com/VoxPopuliTeam/Vox-Populi";
 /// Vox Populi's Discord server, by the invitation the Civilopedia gives.
 pub const DISCORD: &str = "https://discord.com/invite/KbgmCRU";
 

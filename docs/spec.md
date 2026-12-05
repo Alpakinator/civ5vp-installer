@@ -89,7 +89,7 @@ A single-file executable - **Vox Populi Launcher** (named Civ 5 VP Installer unt
 
 ## Testing Decisions
 
-- Tests exercise **external behavior only**, through the Core seam: given a fixture repository (a miniature Community-Patch-DLL layout) and temporary MODS/DLC/Text directories, run an Install Configuration and assert the resulting file tree. No test reaches into Core internals; the egui shell is not unit-tested.
+- Tests exercise **external behavior only**, through the Core seam: given a fixture repository (a miniature Vox Populi repository layout) and temporary MODS/DLC/Text directories, run an Install Configuration and assert the resulting file tree. No test reaches into Core internals; the egui shell is not unit-tested.
 - The two injected boundaries are faked: a fake source provider serving fixture trees, and a fake toolchain runner emitting a marker artifact as the "DLL". This keeps the suite free of the 1.45 GiB SDK download and multi-minute compiles.
 - Behaviors covered through this one seam: the full Flavor/EUI/43-Civs deployment matrix (mirroring the official installer's file placement), Sync exactness and idempotence, removal of stale Claimed Folders on configuration switch, non-Claimed content preservation, cache clearing with ModUserData preservation, fingerprint-based build skipping (including the tampered-DLL case), abort-before-touch on fetch/build failure, Modinfo Completion (held byte for byte against the output of upstream's own `generate_modinfo.py`, kept as a fixture), and Uninstall.
 - Real-toolchain and real-clone **integration tests** exist but run manually / on-demand, not per-commit.

@@ -1,8 +1,8 @@
 //! The full deployment matrix, asserted as file trees.
 //!
-//! The reference is the official InnoSetup script, `VPSetupData.iss` in
-//! `LoneGazebo/Community-Patch-DLL`, which the spec names as the behavioural authority for
-//! file placement. It models six mutually exclusive components; there is one test below per
+//! The reference is the official InnoSetup script, `VPSetupData.iss` in `VoxPopuliTeam/Vox-Populi`
+//! (`LoneGazebo/Community-Patch-DLL` until 2026), which the spec names as the behavioural authority
+//! for file placement. It models six mutually exclusive components; there is one test below per
 //! component, named after it, and each asserts the *complete* resulting tree rather than
 //! spot-checking a file. An exact list is what catches a folder that should not be there.
 //!

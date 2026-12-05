@@ -74,6 +74,10 @@ publishes binaries for.
 
 ### Changed
 
+- Vox Populi's new names: its repository is now `VoxPopuliTeam/Vox-Populi` (it was
+  `LoneGazebo/Community-Patch-DLL`) and its CivFanatics forum is "Vox Populi". The launcher
+  downloads from the new address, links to the new pages, and Dev mode asks for your
+  "Vox Populi checkout". Nothing is downloaded again: it is the same repository.
 - Community Patch on its own is "CP" on the header's tile and in the choice of what to
   install, where it was "CBP", the Community Balance Patch's old name. Under the pointer the
   letters say what they stand for (CP, VP, EUI), and each choice in the open list says what it

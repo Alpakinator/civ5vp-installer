@@ -110,7 +110,7 @@ fn a_folder_that_is_not_a_checkout_is_refused_with_a_sentence() {
     assert!(
         failure
             .message()
-            .contains("not a Community-Patch-DLL repository"),
+            .contains("not a Vox Populi repository"),
         "unexpected message: {}",
         failure.message()
     );

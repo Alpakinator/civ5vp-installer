@@ -745,12 +745,12 @@ mod tests {
     #[test]
     #[ignore = "asks GitHub: a few headers and a list of tags"]
     fn github_itself_says_which_version_of_a_repository_is_taken() {
-        let released = settle("https://github.com/LoneGazebo/Community-Patch-DLL").unwrap();
+        let released = settle("https://github.com/VoxPopuliTeam/Vox-Populi").unwrap();
         println!("{} marked {:?}", released.url, released.mark);
         assert!(released.url.contains("/archive/refs/tags/Release-"), "{}", released.url);
         assert!(released.mark.is_some());
 
-        let tags = tags_of("https://github.com/LoneGazebo/Community-Patch-DLL").unwrap();
+        let tags = tags_of("https://github.com/VoxPopuliTeam/Vox-Populi").unwrap();
         println!("{} tags, the newest by its name {:?}", tags.len(), newest_tag(&tags));
         assert!(tags.len() > 50);
         assert!(newest_tag(&tags).is_some());

@@ -313,7 +313,7 @@ fn is_ticked(harness: &mut Harness<'_, InstallerApp>, label: &str) -> bool {
 /// must be clicked first, because the folder field only exists in Dev mode.
 fn enter_dev_mode(harness: &mut Harness<'_, InstallerApp>, checkout: &str) {
     if harness
-        .query_by_label("Install from my own Community-Patch-DLL checkout")
+        .query_by_label("Install from my own Vox Populi checkout")
         .is_none()
     {
         harness.get_by_label("For mod developers").click_accesskit();
@@ -321,10 +321,10 @@ fn enter_dev_mode(harness: &mut Harness<'_, InstallerApp>, checkout: &str) {
         harness.step();
     }
     harness
-        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .get_by_label("Install from my own Vox Populi checkout")
         .click_accesskit();
     harness.step();
-    set_text(harness, "Community-Patch-DLL folder", checkout);
+    set_text(harness, "Vox Populi repository folder", checkout);
 }
 
 fn set_text(harness: &mut Harness<'_, InstallerApp>, label: &str, value: &str) {
@@ -1284,7 +1284,7 @@ fn what_one_launch_settles_the_next_launch_starts_from() {
         "the remembered folders should have pre-filled the next launch; it announced          {announced:?}",
     );
     assert_eq!(
-        field_value(&mut next, "Community-Patch-DLL folder"),
+        field_value(&mut next, "Vox Populi repository folder"),
         miniature_repo().display().to_string(),
         "the remembered Install Configuration should have pre-filled the next launch",
     );
@@ -2107,7 +2107,7 @@ fn the_dev_checkout_survives_a_switch_back_to_github_and_a_relaunch() {
 
     // Back to GitHub - the configuration now stores the GitHub source, not the checkout.
     harness
-        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .get_by_label("Install from my own Vox Populi checkout")
         .click_accesskit();
     harness.step();
     harness.step();
@@ -2118,11 +2118,11 @@ fn the_dev_checkout_survives_a_switch_back_to_github_and_a_relaunch() {
     next.get_by_label("For mod developers").click_accesskit();
     next.step();
     next.step();
-    next.get_by_label("Install from my own Community-Patch-DLL checkout")
+    next.get_by_label("Install from my own Vox Populi checkout")
         .click_accesskit();
     next.step();
     assert_eq!(
-        field_value(&mut next, "Community-Patch-DLL folder"),
+        field_value(&mut next, "Vox Populi repository folder"),
         miniature_repo().display().to_string(),
     );
 }
@@ -2976,7 +2976,7 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     // that, the quieter one the game as it is. (From a checkout a running game holds nothing
     // back, so the main button would keep its offer.)
     harness
-        .get_by_label("Install from my own Community-Patch-DLL checkout")
+        .get_by_label("Install from my own Vox Populi checkout")
         .click_accesskit();
     harness.step();
     wait_for_label(&mut harness, "Play what is installed");

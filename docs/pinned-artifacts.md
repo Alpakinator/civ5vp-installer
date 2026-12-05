@@ -237,7 +237,7 @@ These appear in the reference repo's documentation for the **Windows / Visual St
 
 ## 6. Mod sources
 
-The Community Patch / Vox Populi sources come from the Upstream Cache - an incremental clone of `LoneGazebo/Community-Patch-DLL` (~4.5 GB of history; see ticket 04 for the transfer budget) - or from a Local Repo. No other network source exists.
+The Community Patch / Vox Populi sources come from the Upstream Cache - an incremental clone of `VoxPopuliTeam/Vox-Populi` (`LoneGazebo/Community-Patch-DLL` until 2026) (~4.5 GB of history; see ticket 04 for the transfer budget) - or from a Local Repo. No other network source exists.
 
 ## 7. LuaJIT - the replacement Lua engine (only when opted into)
 

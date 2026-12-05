@@ -247,8 +247,8 @@ impl InstallerApp {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("What it installs").color(theme::GOLD_BRIGHT));
             for line in [
-                "Vox Populi and the Community Patch - GPL-3.0, by the Community Patch Project's \
-                 authors. Downloaded from their repository when you install.",
+                "Vox Populi and the Community Patch - GPL-3.0, by the authors of Vox Populi. \
+                 Downloaded from their repository when you install.",
                 "The 64-bit patch (VP64) - GPL-3.0-or-later, by its author. Downloaded from its \
                  repository when you install it.",
                 "LuaJIT, if you tick it - MIT, by Mike Pall. Downloaded and compiled here.",

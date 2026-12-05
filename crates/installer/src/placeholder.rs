@@ -125,7 +125,7 @@ impl SourceProvider for DirectorySourceProvider {
             InstallationSource::LocalRepo { path } => {
                 if path.as_os_str().is_empty() {
                     return Err(BoundaryError::new(
-                        "Choose the folder holding your Community-Patch-DLL checkout.",
+                        "Choose the folder holding your Vox Populi checkout.",
                         "local repo path was empty",
                     ));
                 }

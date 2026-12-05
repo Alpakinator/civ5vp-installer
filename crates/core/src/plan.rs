@@ -150,7 +150,7 @@ impl Plan {
             return Err(InstallError::UnsupportedConfiguration {
                 message: "Debug builds are only available in Dev mode, building from your \
                           own checkout. Pick Release, or point the installer at a local \
-                          Community-Patch-DLL folder."
+                          Vox Populi repository folder."
                     .to_owned(),
                 detail: "build_configuration = Debug with a non-LocalRepo source".to_owned(),
             });
@@ -274,11 +274,12 @@ impl Plan {
 
 /// The deployment matrix.
 ///
-/// This function is the whole of "what does this configuration install", and it is the only
-/// place that knows. Its reference is the official InnoSetup script, `VPSetupData.iss` in
-/// `LoneGazebo/Community-Patch-DLL` - the spec names that script as the behavioural authority
-/// for file placement. That script models six mutually exclusive components; the same six fall
-/// out of the two axes below, which is the cross-check that this table is complete:
+/// This function is the whole of "what does this configuration install", and it is the only place
+/// that knows. Its reference is the official InnoSetup script, `VPSetupData.iss` in
+/// `VoxPopuliTeam/Vox-Populi` (`LoneGazebo/Community-Patch-DLL` until 2026) - the spec names that
+/// script as the behavioural authority for file placement. That script models six mutually
+/// exclusive components; the same six fall out of the two axes below, which is the cross-check that
+/// this table is complete:
 ///
 /// | Flavor          | EUI | 43 Civs | InnoSetup component |
 /// | --------------- | --- | ------- | ------------------- |

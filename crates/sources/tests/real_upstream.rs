@@ -1,4 +1,5 @@
-//! Real-clone integration tests against `LoneGazebo/Community-Patch-DLL`.
+//! Real-clone integration tests against `VoxPopuliTeam/Vox-Populi`
+//! (`LoneGazebo/Community-Patch-DLL` until 2026).
 //!
 //! `#[ignore]`d, never deleted: they download hundreds of megabytes and take minutes. Run
 //! them with

@@ -45,14 +45,14 @@ fn cache_root() -> PathBuf {
 fn source_root() -> PathBuf {
     let Some(path) = std::env::var_os("CIV5VP_DLL_SOURCE_ROOT") else {
         panic!(
-            "set CIV5VP_DLL_SOURCE_ROOT to a Community-Patch-DLL checkout \
+            "set CIV5VP_DLL_SOURCE_ROOT to a Vox Populi checkout \
              (see this file's header)"
         );
     };
     let path = PathBuf::from(path);
     assert!(
         path.join("CvGameCoreDLL_Expansion2").is_dir(),
-        "{} does not look like a Community-Patch-DLL checkout",
+        "{} does not look like a Vox Populi checkout",
         path.display()
     );
     path

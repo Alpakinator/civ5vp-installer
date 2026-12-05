@@ -7,7 +7,7 @@
 //!
 //! Two Installation Sources, exactly as `CONTEXT.md` defines them:
 //!
-//! * the **Upstream Cache** - a managed clone of `LoneGazebo/Community-Patch-DLL`, fetched
+//! * the **Upstream Cache** - a managed clone of `VoxPopuliTeam/Vox-Populi`, fetched
 //!   incrementally, with one **Version** checked out at a time;
 //! * a **Local Repo** - a developer's own checkout, used as-is including uncommitted changes,
 //!   and never changed: its git data is only read, to name the DLL (ADR-0007).

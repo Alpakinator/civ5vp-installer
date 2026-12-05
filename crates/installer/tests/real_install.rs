@@ -454,7 +454,7 @@ fn printing_progress() -> (ProgressReporter, std::thread::JoinHandle<()>) {
 #[ignore = "needs CIV5VP_DLL_SOURCE_ROOT and a populated Toolchain Cache; compiles the real DLL"]
 fn a_real_version_installs_end_to_end_with_a_genuinely_built_dll() {
     let Some(sources) = std::env::var_os("CIV5VP_DLL_SOURCE_ROOT") else {
-        panic!("set CIV5VP_DLL_SOURCE_ROOT to a Community-Patch-DLL checkout");
+        panic!("set CIV5VP_DLL_SOURCE_ROOT to a Vox Populi checkout");
     };
     // The store persists across runs on purpose: the object cache inside it is what makes a
     // re-run of this test cheap, and persisting it is exactly how the shipped installer uses

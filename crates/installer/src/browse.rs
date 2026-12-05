@@ -201,7 +201,7 @@ fn title(field: BrowseField) -> &'static str {
     match field {
         BrowseField::GameInstallation => "Find the Civilization V game folder",
         BrowseField::Documents => "Find the Civilization 5 Documents folder",
-        BrowseField::DevCheckout => "Find the Community-Patch-DLL folder",
+        BrowseField::DevCheckout => "Find the Vox Populi repository folder",
         BrowseField::SharedModpack => "Open a shared modpack",
     }
 }
