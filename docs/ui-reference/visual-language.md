@@ -278,9 +278,12 @@ button, each drawn from the medallion's outer frame outward - the button is see-
 pressed, and no ray shows through it - all the way round: 18 degrees from one to the next, the first 9 degrees off straight
 up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
 it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Halfway
-between the Quiet tone and Gold, at 30% at the button, falling to 22% of that 560 px out - the
-same whatever the pointer does (owner, 2026-12-05: strong at the button, weakening as it
-spreads; halfway between the faint field before and a mock-up's 55% gold). They lie under everything on
+between the Quiet tone and Gold, at 22.5% at the button's centre, falling to 22% of that 560 px
+out - the same whatever the pointer does (owner, 2026-12-05: strong at the button, weakening as
+it spreads; halfway between the faint field before and a mock-up's 55% gold, then a quarter
+weaker). While the game is on the fill goes on inside the button too, across both frames and
+the face to the centre, one gradient with the rays outside, under the tracery. They lie under
+everything on
 the card and **stop at what is on it, as light does**: a ray ends flat against the thing's own
 edge, and what lies behind it from the button is in its shadow; a ray half met goes on half as
 wide. The edge is the thing's **own shape**, not the rectangle it was laid out in: a button's
@@ -313,7 +316,8 @@ within it, a frame round finer leading.
    quarter arch springs, leaving along the halfway line and meeting the ray's edge square on,
    80% of the way to the next ring. Nearer, the arms run straight to the ray's edges.
 3. With the insides, **the same pattern fills the button**: the same lines on the same rays and
-   rings, drawn back from the button's edge all the way to its middle, **over its words**
+   rings, drawn back from the button's outer rim, across both frames (owner, 2026-12-05: they
+   stopped inside the frames), all the way to its middle, **over its words**
    (owner, 2026-11-30: at first it stopped at the label): the lines meet in the centre and cover
    the label, which says the button is not one to press while the game is on. It takes as long
    as the rays outside take to reach the panel's rim, so both are done together.

@@ -2285,11 +2285,11 @@ fn medal_tracery(ui: &egui::Ui, centre: Pos2) {
 /// next: all the way round. The first stands half that angle off straight up.
 const RAYS_A_SIDE: usize = 10;
 const RAY_PITCH_ANGLE: f32 = 18.0;
-/// How strongly a ray shows at the button, and the share of that left where it is
-/// [`RAY_REACH`] from it. Halfway between the faint field the rays were (4.5%, falling to 45%
-/// of that) and a mock-up's (55% gold, falling to a fifth), owner, 2026-12-05: strong at the
-/// button, weakening as it spreads.
-const RAY_ALPHA: f32 = 0.30;
+/// How strongly a ray shows at the button's centre, and the share of that left where it is
+/// [`RAY_REACH`] from it. Between the faint field the rays were (4.5%, falling to 45% of that)
+/// and a mock-up's (55% gold, falling to a fifth), owner, 2026-12-05: strong at the button,
+/// weakening as it spreads - halfway, then a quarter weaker than that.
+const RAY_ALPHA: f32 = 0.225;
 const RAY_REACH: f32 = 560.0;
 const RAY_FAR: f32 = 0.22;
 /// Something that reaches within this of both sides of the panel is a wall: the field ends
@@ -2634,21 +2634,21 @@ impl RayField {
             let (lines, drawn) =
                 ray_tracery(origin, &rays, elapsed, shown, inside_from, TraceryWay::Outward);
             painter.set(self.1, Shape::Vec(lines));
-            // Inside the medallion the same lines, on the same rays, back from its edge to its
-            // very middle, over its label.
+            // Inside the medallion the same lines, on the same rays, back from its outer rim
+            // across both frames to its very middle, over its label - and under them the
+            // rays' fill, one gradient with the rays outside (owner, 2026-12-05).
             let mut drawn_within = true;
             if let Some(slot) = within {
                 let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
                 let inward: Vec<RayDrawn> = rays
                     .iter()
                     .map(|ray| {
-                        // From the face's edge, inside the two frames, in to the middle.
-                        let face = medal_face();
+                        // From the outer rim, across the two frames, in to the middle.
                         RayDrawn {
                             from: ray.from,
                             to: ray.to,
-                            leaves: vec![face; ray.leaves.len()],
-                            edges: vec![(0.0, face); ray.leaves.len()],
+                            leaves: vec![MEDAL_RADIUS; ray.leaves.len()],
+                            edges: vec![(0.0, MEDAL_RADIUS); ray.leaves.len()],
                         }
                     })
                     .collect();
@@ -2678,7 +2678,13 @@ impl RayField {
                     inside_from,
                     TraceryWay::Inward(TRACERY_SPEED * way_in / way_out),
                 );
-                ui.painter().set(slot, Shape::Vec(lines));
+                // The fill shows as the rays outside grow out of the button, and goes as they
+                // run back into it.
+                let fill = colour.gamma_multiply(strength * (grown / MEDAL_RADIUS).clamp(0.0, 1.0));
+                let within_fill = ray_fill_within(origin, &inward, fill, 1.0 / ppp);
+                let mut shapes = vec![Shape::mesh(within_fill)];
+                shapes.extend(lines);
+                ui.painter().set(slot, Shape::Vec(shapes));
                 drawn_within = all;
             }
             let whole = drawn && drawn_within;
@@ -3051,6 +3057,36 @@ impl<'a> Shadow<'a> {
 /// `colour` as a ray shows it `distance` from the button.
 fn ray_tone(colour: Color32, distance: f32) -> Color32 {
     colour.linear_multiply(1.0 - (1.0 - RAY_FAR) * (distance / RAY_REACH).min(1.0))
+}
+
+/// The rays' fill inside the button: each of `rays` a fan from `origin` out to the button's
+/// outer rim, toned by distance as the rays outside are, so the two are one gradient, soft
+/// along its sides. `colour` is a ray at the centre.
+fn ray_fill_within(origin: Pos2, rays: &[RayDrawn], colour: Color32, pixel: f32) -> egui::Mesh {
+    const SLICES: usize = 12;
+    let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
+    let clockwise = |angle: f32| vec2(angle.cos(), angle.sin());
+    let mut mesh = egui::Mesh::default();
+    if colour.a() == 0 {
+        return mesh;
+    }
+    let rim = ray_tone(colour, MEDAL_RADIUS);
+    for ray in rays {
+        let centre = mesh.vertices.len() as u32;
+        mesh.colored_vertex(origin, ray_tone(colour, 0.0));
+        for k in 0..=SLICES {
+            let at = ray.from + (ray.to - ray.from) * k as f32 / SLICES as f32;
+            mesh.colored_vertex(origin + direction(at) * MEDAL_RADIUS, rim);
+            if k > 0 {
+                mesh.add_triangle(centre, centre + k as u32, centre + k as u32 + 1);
+            }
+        }
+        let span = (0.0, MEDAL_RADIUS);
+        for (at, aside) in [(ray.from, -clockwise(ray.from)), (ray.to, clockwise(ray.to))] {
+            ray_feather(&mut mesh, origin, direction(at), span, aside, colour, pixel);
+        }
+    }
+    mesh
 }
 
 /// A soft edge for the rays: along `towards` from `origin`, from `near` to `far` out, `colour`
