@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- Opening a shared modpack when you already have one of its mods under another folder name
+  built a different pack from your copy. The launcher now says which folder to move out.
 - The 64-bit patch could be downloaded twice at once, by its options and by an install, and
   the two wrote the same file. The second now waits for the first.
 - Install, Uninstall and Play wait while a shared modpack is being opened or shared: a build

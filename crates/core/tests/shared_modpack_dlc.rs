@@ -63,3 +63,43 @@ fn without_vox_populi_every_map_pack_is_a_difference() {
         })
     );
 }
+
+fn a_modinfo(id: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Mod id=\"{id}\" version=\"2\">\n\
+         <Properties><Name>Quest Log</Name></Properties>\n</Mod>\n"
+    )
+}
+
+/// A shared mod the friend has under another folder's name is refused, naming that folder:
+/// the page keeps one folder per mod, and where it kept the friend's the pack was built from
+/// that one - not the shared, and not the same pack (found 2026-12-05). Nothing is copied.
+#[test]
+fn a_shared_mod_held_under_another_name_is_refused() {
+    let game = GameFixture::new();
+    let id = "aaaaaaaa-0000-0000-0000-00000000000b";
+    let shared = game.work_dir().join("shared");
+    fs::create_dir_all(shared.join("MODS/Quest Log (v 2)")).unwrap();
+    fs::write(shared.join("MODS/Quest Log (v 2)/Quest Log.modinfo"), a_modinfo(id)).unwrap();
+    fs::write(
+        shared.join("modpack.txt"),
+        "format = 1\ncode = 1234-ABCD\nsource = upstream-cache\nversion = release:Release-5.5\n\
+         flavor = own-mods-only\nforty-three-civs = off\nbuild-configuration = release\n\
+         install-mode = modpack\nluajit = off\nmenu-theme-silent = off\n\
+         dll-source = shipped-when-current\npatch64 = off\nextra-mods = Quest Log (v 2)\n",
+    )
+    .unwrap();
+    let folders = game.folders();
+    let theirs = folders.mods.join("QuestLog");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("Quest Log.modinfo"), a_modinfo(id)).unwrap();
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    );
+    let refused = core.take_shared_modpack(&shared, &folders).unwrap_err();
+    assert!(refused.contains("\"QuestLog\""), "{refused}");
+    assert!(!folders.mods.join("Quest Log (v 2)").exists(), "nothing copied");
+}

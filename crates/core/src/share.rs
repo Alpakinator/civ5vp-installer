@@ -4,6 +4,7 @@
 //!
 //! The Core decides what the file holds and takes in what it held; the shell packs and unpacks.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::{ClaimedFolder, Core, GameFolders, InstallConfiguration, InstallMode, ReportPart};
@@ -257,6 +258,19 @@ impl Core {
                 if in_the_way.len() == 1 { "it" } else { "them" }
             ));
         }
+        // The same mod under another folder's name: the page keeps one folder per mod, and
+        // where it kept the player's, the pack was built from that one - not the shared, and
+        // not the same pack (found 2026-12-05).
+        let elsewhere = held_elsewhere(&configuration.extra_mods, &shared_mods, &folders.mods);
+        if !elsewhere.is_empty() {
+            return Err(format!(
+                "Your MODS folder has the same {} in {}: move {} out of it, then open the \
+                 shared modpack again.",
+                if elsewhere.len() == 1 { "mod" } else { "mods" },
+                quoted(&elsewhere),
+                if elsewhere.len() == 1 { "that folder" } else { "those folders" }
+            ));
+        }
         let mut mods_added = Vec::new();
         for (folder, from, to) in to_add {
             let partial = folders.mods.join(format!("{folder}.partial"));
@@ -296,6 +310,30 @@ impl Core {
             dlc_difference,
         })
     }
+}
+
+/// The folders of `mods` that are not among `shared` but hold a mod - by its ID - that one of
+/// the shared folders holds.
+fn held_elsewhere(shared: &[String], shared_mods: &Path, mods: &Path) -> Vec<String> {
+    let ids: BTreeSet<String> = shared
+        .iter()
+        .flat_map(|folder| crate::launch::mod_ids_under(&shared_mods.join(folder)))
+        .collect();
+    let mut found: Vec<String> = std::fs::read_dir(mods)
+        .map(|entries| entries.flatten().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !shared.contains(name))
+        .filter(|name| {
+            crate::launch::mod_ids_under(&mods.join(name))
+                .iter()
+                .any(|id| ids.contains(id))
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// Where a shared modpack's files are: `unpacked` itself, or the one folder in it when that is

@@ -383,6 +383,11 @@ impl LaunchList {
     }
 }
 
+/// The IDs of every mod under `folder`.
+pub(crate) fn mod_ids_under(folder: &Path) -> Vec<String> {
+    read_mods(folder).into_iter().map(|listed| listed.id).collect()
+}
+
 /// Whether either names the other under `<Blocks>`.
 fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
     a.blocks.iter().any(|(id, _)| *id == b.id) || b.blocks.iter().any(|(id, _)| *id == a.id)
