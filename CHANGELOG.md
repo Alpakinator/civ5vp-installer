@@ -78,6 +78,8 @@ publishes binaries for.
 
 ### Changed
 
+- The rays round the Play button while the game runs are filled more warmly: strongest at the
+  button, fading as they spread.
 - On Linux the launcher updates itself from the release's `.tar.gz`, taking only the
   program out of it. It still takes the plain file from releases that have no archive.
 - One **Mods** section on the card for everything that goes into the game. Vox Populi comes

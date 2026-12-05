@@ -277,8 +277,10 @@ Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very c
 button, each drawn from the medallion's outer frame outward - the button is see-through while it cannot be
 pressed, and no ray shows through it - all the way round: 18 degrees from one to the next, the first 9 degrees off straight
 up. Each is as wide as the gap to the next (4.5 degrees either side of its line), so it widens as
-it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Gold bright
-at 10% (20% under the pointer), falling to 45% of that 560 px out. They lie under everything on
+it goes, and at the panel's rim, where the rays end, gold and navy are one to one. Halfway
+between the Quiet tone and Gold, at 30% at the button, falling to 22% of that 560 px out - the
+same whatever the pointer does (owner, 2026-12-05: strong at the button, weakening as it
+spreads; halfway between the faint field before and a mock-up's 55% gold). They lie under everything on
 the card and **stop at what is on it, as light does**: a ray ends flat against the thing's own
 edge, and what lies behind it from the button is in its shadow; a ray half met goes on half as
 wide. The edge is the thing's **own shape**, not the rectangle it was laid out in: a button's
