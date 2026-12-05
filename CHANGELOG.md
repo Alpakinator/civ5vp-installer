@@ -16,6 +16,11 @@ publishes binaries for.
 
 ### Fixed
 
+- On Linux, **Undo** of the Proton setup lost the `msimg32.dll` that was in the game folder
+  before, if **Clear stored data** had been pressed in between. What Undo puts back is now
+  kept with the other backups, which clearing leaves alone.
+- On Linux, the Proton setup no longer writes over launch options that changed in Steam a
+  moment before, as Steam closed: it asks to look at them again.
 - A modpack of only your own mods, built before the list of Vox Populi versions had loaded,
   was taken for not installed right after it was built, and could not be shared.
 - One of your mods with a database file cut off in the middle of a line (`INSERT INTO Units (`)

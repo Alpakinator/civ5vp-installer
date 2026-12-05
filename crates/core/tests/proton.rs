@@ -215,6 +215,59 @@ fn another_msimg32_replaced_by_set_up_comes_back_at_undo() {
     );
 }
 
+/// What the setup keeps for Undo outlives "Clear stored data": kept at the store's top, it was
+/// cleared with the caches, and Undo then removed the shim with nothing to put back - the
+/// player's own msimg32.dll gone (found 2026-12-05). One kept there by an older installer is
+/// still put back.
+#[test]
+fn what_undo_puts_back_outlives_clearing_the_stored_data() {
+    for kept_by_an_older_installer in [false, true] {
+        let machine = machine(Some("%command%"));
+        let theirs = machine.folders.game_root.join(SHIM_FILE_NAME);
+        fs::write(&theirs, b"someone else's").unwrap();
+        let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+        set_up_proton(&setup, &machine.folders, &machine.store, false).unwrap();
+        if kept_by_an_older_installer {
+            let backups = machine.store.root().join("backups");
+            for name in ["proton-msimg32-before.dll", "proton-setup.txt"] {
+                fs::rename(backups.join(name), machine.store.root().join(name)).unwrap();
+            }
+        } else {
+            machine.store.clear().unwrap();
+        }
+        let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+        undo_proton_setup(&setup, &machine.folders, &machine.store, false).unwrap();
+        assert_eq!(
+            shim(&machine.folders.game_root).as_deref(),
+            Some(&b"someone else's"[..]),
+            "older installer: {kept_by_an_older_installer}"
+        );
+        assert_eq!(machine.launch_options_line(), "\"LaunchOptions\"\t\t\"%command%\"");
+        for place in [machine.store.root().to_path_buf(), machine.store.root().join("backups")] {
+            assert!(!place.join("proton-setup.txt").exists());
+            assert!(!place.join("proton-msimg32-before.dll").exists());
+        }
+    }
+}
+
+/// Launch options that changed after the page read them - Steam writes its own copy as it
+/// closes, so an edit made just before Close Steam can land after the reading - are not
+/// written over: the setup refuses, and the player's edit stays (found 2026-12-05).
+#[test]
+fn launch_options_changed_after_the_reading_are_not_written_over() {
+    let machine = machine(Some("%command%"));
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+    fs::write(machine.localconfig(), localconfig(Some("gamemoderun %command%"))).unwrap();
+    let refused = set_up_proton(&setup, &machine.folders, &machine.store, false).unwrap_err();
+    assert_eq!(refused, civ5vp_core::ProtonSetupError::Changed);
+    assert!(machine.launch_options_line().contains("gamemoderun %command%"));
+    // Read again, it goes through.
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+    set_up_proton(&setup, &machine.folders, &machine.store, false).unwrap();
+    assert!(machine.launch_options_line().contains("gamemoderun"));
+    assert!(machine.launch_options_line().contains("PROTON_USE_WOW64=1"));
+}
+
 /// A Civilization V that Steam does not run - the Epic copy under Heroic, say - has a Wine
 /// prefix too, but Steam's launch options are not what starts it: nothing is offered.
 #[test]

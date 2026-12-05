@@ -115,6 +115,9 @@ pub enum ProtonSetupError {
     SteamRunning,
     /// The launch options cannot be edited safely.
     LaunchOptions(String),
+    /// Steam's launch options are no longer the ones the page read: Steam wrote its own copy
+    /// as it closed, or the player edited them. Writing anyway would lose that.
+    Changed,
     Io(String),
 }
 
@@ -138,6 +141,9 @@ impl ProtonSetupError {
                  PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" in front of the game's \
                  command yourself, in Steam: the game's Properties, Launch Options."
             ),
+            Self::Changed => "Steam's launch options for the game changed a moment ago: \
+                              look at them again below, then press the button once more."
+                .into(),
             Self::Io(detail) => format!("Could not write the setup: {detail}"),
         }
     }
@@ -205,6 +211,35 @@ fn steams_prefix_home(path: &Path) -> Option<PathBuf> {
 /// Another `msimg32.dll` the setup replaced, kept in the App Data Store for Undo.
 const REPLACED_SHIM_FILE_NAME: &str = "proton-msimg32-before.dll";
 
+/// Where the setup keeps what Undo puts back: among the App Data Store's backups, which "Clear
+/// stored data" keeps. At the store's top it was cleared with everything else, and Undo then
+/// removed the shim with nothing to put back - the player's own `msimg32.dll` gone (found
+/// 2026-12-05).
+fn kept(store: &AppDataStore, name: &str) -> PathBuf {
+    store.root().join(AppDataStore::KEPT_ON_CLEAR).join(name)
+}
+
+/// What the setup kept, read where it keeps it now or, for a setup made before, at the
+/// store's top.
+fn read_kept(store: &AppDataStore, name: &str) -> Option<(Vec<PathBuf>, Vec<u8>)> {
+    let places = [kept(store, name), store.root().join(name)];
+    let bytes = places.iter().find_map(|place| std::fs::read(place).ok())?;
+    Some((places.into(), bytes))
+}
+
+/// Forget what the setup kept, wherever it is.
+fn remove_kept(places: &[PathBuf]) -> Result<(), ProtonSetupError> {
+    for place in places {
+        match std::fs::remove_file(place) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(ProtonSetupError::Io(format!("remove {}: {error}", place.display())));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn shim_state(game_root: &Path) -> ShimState {
     match std::fs::read(game_root.join(SHIM_FILE_NAME)) {
         Ok(bytes) if bytes == SHIM => ShimState::Ours,
@@ -233,15 +268,15 @@ pub fn set_up_proton(
         // Someone else's: kept, so that Undo can put it back.
         let theirs = std::fs::read(&shim)
             .map_err(|error| ProtonSetupError::Io(format!("{}: {error}", shim.display())))?;
-        write(&store.root().join(REPLACED_SHIM_FILE_NAME), &theirs)?;
+        write(&kept(store, REPLACED_SHIM_FILE_NAME), &theirs)?;
     }
     if setup.shim != ShimState::Ours {
         write(&shim, SHIM)?;
     }
     if after != setup.launch_options {
-        write_launch_options(&setup.launch_config, &after)?;
+        write_launch_options(&setup.launch_config, &setup.launch_options, &after)?;
         let record = format!("{}\n{after}\n", setup.launch_options);
-        write(&store.root().join(RECORD_FILE_NAME), record.as_bytes())?;
+        write(&kept(store, RECORD_FILE_NAME), record.as_bytes())?;
     }
     Ok(())
 }
@@ -253,8 +288,10 @@ pub fn undo_proton_setup(
     store: &AppDataStore,
     steam_running: bool,
 ) -> Result<(), ProtonSetupError> {
-    let record = store.root().join(RECORD_FILE_NAME);
-    let recorded = std::fs::read_to_string(&record).ok();
+    let record = read_kept(store, RECORD_FILE_NAME);
+    let recorded = record
+        .as_ref()
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned());
     let before = match recorded.as_deref().and_then(|text| text.split_once('\n')) {
         Some((before, written)) if written.trim_end_matches('\n') == setup.launch_options => {
             before.to_string()
@@ -266,34 +303,42 @@ pub fn undo_proton_setup(
         if steam_running {
             return Err(ProtonSetupError::SteamRunning);
         }
-        write_launch_options(&setup.launch_config, &before)?;
+        write_launch_options(&setup.launch_config, &setup.launch_options, &before)?;
     }
     if setup.shim == ShimState::Ours {
         let shim = folders.game_root.join(SHIM_FILE_NAME);
-        let kept = store.root().join(REPLACED_SHIM_FILE_NAME);
-        match std::fs::read(&kept) {
+        match read_kept(store, REPLACED_SHIM_FILE_NAME) {
             // The one the setup replaced comes back.
-            Ok(theirs) => {
+            Some((places, theirs)) => {
                 write(&shim, &theirs)?;
-                std::fs::remove_file(&kept).map_err(|error| {
-                    ProtonSetupError::Io(format!("remove {}: {error}", kept.display()))
-                })?;
+                remove_kept(&places)?;
             }
-            Err(_) => std::fs::remove_file(&shim).map_err(|error| {
+            None => std::fs::remove_file(&shim).map_err(|error| {
                 ProtonSetupError::Io(format!("remove {SHIM_FILE_NAME}: {error}"))
             })?,
         }
     }
-    if recorded.is_some() {
-        std::fs::remove_file(&record)
-            .map_err(|error| ProtonSetupError::Io(format!("remove {}: {error}", record.display())))?;
+    if let Some((places, _)) = &record {
+        remove_kept(places)?;
     }
     Ok(())
 }
 
-fn write_launch_options(launch_config: &Path, options: &str) -> Result<(), ProtonSetupError> {
+/// Write `options` as the game's launch options, over `read` - the ones the page worked them
+/// out from, read up to a couple of seconds before. When the file holds others by now - Steam
+/// writes its own copy as it closes, so a player's edit made just before Close Steam can land
+/// after that reading - writing anyway lost them, and Undo's record kept the stale ones (found
+/// 2026-12-05).
+fn write_launch_options(
+    launch_config: &Path,
+    read: &str,
+    options: &str,
+) -> Result<(), ProtonSetupError> {
     let text = std::fs::read_to_string(launch_config)
         .map_err(|error| ProtonSetupError::Io(format!("read {}: {error}", launch_config.display())))?;
+    if localconfig::launch_options(&text, detect::STEAM_APP_ID) != read {
+        return Err(ProtonSetupError::Changed);
+    }
     let edited = localconfig::with_launch_options(&text, detect::STEAM_APP_ID, options)
         .ok_or(ProtonSetupError::NoSteam)?;
     write(launch_config, edited.as_bytes())
