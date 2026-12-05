@@ -804,3 +804,40 @@ fn following_the_newest_release_is_remembered() {
     store.save(&Settings::default()).unwrap();
     assert!(!start_up(&store, &nowhere()).follows_newest_release);
 }
+
+/// A configuration whose Release has no name yet reads back, as not naming a source: written
+/// as `release:`, it read back as no configuration at all, and a pack of the player's own mods
+/// built before the list of Releases arrived was taken for not installed (found 2026-12-05).
+#[test]
+fn a_release_not_named_yet_reads_back_as_unchosen() {
+    let temp = temp();
+    let store = store(&temp);
+    let configuration = InstallConfiguration {
+        source: InstallationSource::UpstreamCache {
+            version: Version::Release(String::new()),
+        },
+        flavor: Flavor::OwnModsOnly,
+        forty_three_civs: FortyThreeCivs::Disabled,
+        build_configuration: BuildConfiguration::Release,
+        install_mode: InstallMode::Modpack,
+        extra_mods: vec!["A Mod".to_owned()],
+        luajit: LuaJitEngine::Stock,
+        menu_theme: civ5vp_core::MenuTheme::Stock,
+        dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::ThirtyTwoBit,
+    };
+    store
+        .save(&Settings {
+            configuration: Some(configuration.clone()),
+            ..Settings::default()
+        })
+        .unwrap();
+    let read = store.load().unwrap().configuration.expect("a configuration");
+    assert_eq!(
+        read,
+        InstallConfiguration {
+            source: InstallationSource::unchosen(),
+            ..configuration
+        }
+    );
+}

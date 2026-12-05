@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- A modpack of only your own mods, built before the list of Vox Populi versions had loaded,
+  was taken for not installed right after it was built, and could not be shared.
 - One of your mods with a database file cut off in the middle of a line (`INSERT INTO Units (`)
   stopped the parts of every mod from being listed. Such a file is now read as far as it goes.
 - A modpack with one of your mods using `<InsertOrAbort>` (as the game's own Brave New World

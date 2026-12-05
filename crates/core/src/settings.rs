@@ -301,6 +301,14 @@ impl Settings {
             // produce a `local-repo = ` line that reads back as nothing useful; leaving the
             // source out entirely says the same thing and reads back the same way.
             InstallationSource::LocalRepo { path } if path.as_os_str().is_empty() => {}
+            // A Release with no name yet - "Latest release" before the list says which - is not
+            // chosen either: `release:` reads back as nothing, which dropped the whole
+            // configuration. A pack of the player's own mods built before the list arrived was
+            // recorded that way, and read as not installed right after it was (found
+            // 2026-12-05).
+            InstallationSource::UpstreamCache {
+                version: Version::Release(tag),
+            } if tag.is_empty() => {}
             InstallationSource::LocalRepo { path } => {
                 write_line(&mut text, "source", "local-repo");
                 write_path(&mut text, "local-repo", Some(path));
