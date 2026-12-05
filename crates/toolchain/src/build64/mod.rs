@@ -225,8 +225,23 @@ impl<'a> Patch64Build<'a> {
         )?;
 
         let summary = verify::against_release(&dll, &release, &mut log)?;
-        fs::copy(&dll, &request.output_path)
-            .map_err(|error| io_error("copy the built DLL", &request.output_path, &error))?;
+        // Copied beside and renamed into place: a DLL found there is reused as built and
+        // checked without another look, so a copy cut short - a full disk after the link, the
+        // installer closed - was reused, and the patch's hashes rewritten to match it, at every
+        // install after (found 2026-12-05).
+        let mut partial = request.output_path.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = std::path::PathBuf::from(partial);
+        fs::copy(&dll, &partial)
+            .map_err(|error| io_error("copy the built DLL", &partial, &error))
+            .and_then(|_| {
+                fs::rename(&partial, &request.output_path).map_err(|error| {
+                    io_error("copy the built DLL", &request.output_path, &error)
+                })
+            })
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&partial);
+            })?;
         progress.report(
             Stage::Build,
             format!(

@@ -33,9 +33,23 @@ struct Written {
 /// Write `parts` into `to` - first as `to.partial`, so a report cut short is never mistaken for
 /// one. A file that cannot be read is left out and the rest still written; what it was is said
 /// in what comes back: each one left out, with why.
+///
+/// A write that fails takes its `.partial` with it: left, a report that filled the disk kept it
+/// full, each attempt under a new name and nothing ever clearing them (found 2026-12-05).
 pub fn write(parts: &[ReportPart], to: &Path) -> io::Result<Vec<String>> {
     let partial = PathBuf::from(format!("{}.partial", to.display()));
-    let mut out = BufWriter::new(File::create(&partial)?);
+    let written = write_partial(parts, &partial).and_then(|skipped| {
+        std::fs::rename(&partial, to)?;
+        Ok(skipped)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
+fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>> {
+    let mut out = BufWriter::new(File::create(partial)?);
     let mut written = Vec::new();
     let mut skipped = Vec::new();
     for part in parts {
@@ -66,8 +80,6 @@ pub fn write(parts: &[ReportPart], to: &Path) -> io::Result<Vec<String>> {
     }
     central_directory(&mut out, &written)?;
     out.flush()?;
-    drop(out);
-    std::fs::rename(&partial, to)?;
     Ok(skipped)
 }
 
@@ -274,6 +286,23 @@ mod tests {
         assert_eq!(members[0].1, "Vox Populi bug report ✓\n".as_bytes());
         assert_eq!(members[1].0, "Logs/Lua.log");
         assert_eq!(members[1].1, big);
+        assert!(!dir.join("report.zip.partial").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A write that fails takes its `.partial` with it: left, a report that filled the disk
+    /// kept it full (found 2026-12-05). Here the last step fails: a folder holds the name.
+    #[test]
+    fn a_report_that_fails_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("report-zip-fails-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let zip = dir.join("report.zip");
+        std::fs::create_dir_all(zip.join("in the way")).unwrap();
+        let parts = [ReportPart::Text {
+            name: "report.txt".to_owned(),
+            text: "text".to_owned(),
+        }];
+        assert!(write(&parts, &zip).is_err());
         assert!(!dir.join("report.zip.partial").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -216,9 +216,19 @@ pub fn apply(src: &Path) -> Result<PatchReport, ToolchainError> {
             ));
         }
 
+        // Written beside and renamed over: a file cut off mid-write holds neither the anchor
+        // nor the marker, and every build after refused the source as the wrong version
+        // (found 2026-12-05).
         let patched = text.replacen(patch.anchor, patch.replacement, 1);
-        std::fs::write(&path, patched)
-            .map_err(|error| crate::error::io_error("patch the LuaJIT source", &path, &error))?;
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = std::path::PathBuf::from(partial);
+        std::fs::write(&partial, patched)
+            .and_then(|()| std::fs::rename(&partial, &path))
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&partial);
+                crate::error::io_error("patch the LuaJIT source", &path, &error)
+            })?;
         report.applied.push(patch.what);
     }
     Ok(report)
