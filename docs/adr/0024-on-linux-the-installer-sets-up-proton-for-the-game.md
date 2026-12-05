@@ -89,9 +89,14 @@ second after Wine loads it: a player's Proton log (Proton Experimental 11.0-2026
 CachyOS, `PROTON_USE_WOW64=1` alone) ends in a page fault reading `0xfdfffffe` at `0x7bf7ea01`,
 in `ntdll` under `msvcr90`, with Wine's own `MSIMG32.dll` loaded - and the same Proton on the
 owner's machine does the same, to the address. That run, the one the card is there for, was
-never seen. Now the game is looked for every 100 ms and its memory map read every 100 ms until
-it has run 10 s or has closed; one that closed first is judged by its last map, and the card
-says it crashed at startup and how soon. Wine names the process and rewrites its arguments as
+never seen: the fault comes half a second after the EXE loads, and the process is gone a second
+or two after it started. Now the process table is scanned for the game four times a second,
+and once found, its memory map is read every 100 ms until it has run 10 s or has closed; one
+that closed first is judged by its last map, and the card says it crashed at startup and how
+soon. The scan is the costly part - the whole table, about half a core while it runs in a
+debug build - so it runs only from the game's start (its Steam launcher up) until the EXE is
+found, and gives up after 90 s, where it waited 240: measured, a look that never found the
+game scanned for the full wait. Wine names the process and rewrites its arguments as
 it starts, so the arguments are read afresh each time, only of the processes named like the
 game. Seen catching that crash on the owner's machine (2026-12-05).
 

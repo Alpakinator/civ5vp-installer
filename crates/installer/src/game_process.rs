@@ -63,14 +63,20 @@ fn steam_has_the_game_up(system: &mut System) -> bool {
 /// EXE's DLLs, the shim among them, long before (ADR-0024).
 const SETTLED_AFTER_SECONDS: u64 = 10;
 
-/// How long a look waits for the game to come up and settle: Steam's start, Proton's and the
-/// game's own take well under a minute on the owner's machine.
-const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(240);
+/// How long a look waits for the game's EXE to come up: Steam's start and Proton's take well
+/// under a minute on the owner's machine, and the look only begins once the game is running
+/// (its Steam launcher up). Finding it means scanning the whole process table, so a look that
+/// never finds it - a launch that failed before the EXE - must not scan on forever.
+const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(90);
 
-/// How often the game is looked for, and read while it starts. Under WoW64 without the shim
-/// the game is gone half a second after Wine loads it (a player's Proton log, Proton
-/// Experimental 11, 2026-12-05): looked at every 2 s and only once it had run 10, that run was
-/// never seen, and the card had nothing to say about the very crash it is there for.
+/// How often the process table is scanned for the game's EXE. The scan is the look's one costly
+/// step, so it is kept to a few times a second - enough to catch a game that crashes at
+/// startup, which lives a second or two (a player's Proton log and the owner's machine both,
+/// 2026-12-05), not the tenth of a second a cheaper read would allow.
+const FIND_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How often the found game's memory map is read, until it has settled or closed: one small
+/// file, so often enough to see within a moment when a crashing game closes.
 const READ_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// What Linux shows of the game's process, for the Proton check (ADR-0024): read from when it
@@ -91,7 +97,7 @@ pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
         if let Some(found) = find_the_game(&mut system) {
             break found;
         }
-        std::thread::sleep(READ_EVERY);
+        std::thread::sleep(FIND_EVERY);
     };
     let seen = std::time::Instant::now();
     let proc = std::path::Path::new("/proc").join(pid.to_string());
