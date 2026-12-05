@@ -1,7 +1,7 @@
 //! The exact clang-cl and lld-link settings that produce a DLL the game accepts.
 //!
 //! Transcribed from `build_vp_clang_linux.py` on the `docker` branch of
-//! `Alpakinator/Community-Patch-DLL` - `build_cl_config_args` and `build_link_config_args`,
+//! `Alpakinator/Vox-Populi` - `build_cl_config_args` and `build_link_config_args`,
 //! plus the constant tables they draw from. The spec is blunt about this: only that
 //! configuration is proven, and Release settings taken from anywhere else yield a DLL the
 //! game rejects. So this file *copies*; it does not derive, improve, or tidy. When comparing

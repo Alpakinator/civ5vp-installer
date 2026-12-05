@@ -2,7 +2,7 @@
 
 Everything the installer downloads from the internet, with the exact URLs and the checks that prove the download is the right one. Nothing else may be fetched at runtime.
 
-**Source of truth:** the `docker` branch of **`Alpakinator/Community-Patch-DLL`** - <https://github.com/Alpakinator/Community-Patch-DLL/tree/docker>.
+**Source of truth:** the `docker` branch of **`Alpakinator/Vox-Populi`** - <https://github.com/Alpakinator/Vox-Populi/tree/docker>.
 
 > **Do not take build settings from upstream `master` or any other branch.** Only the `docker` branch's clang configuration produces a DLL the game accepts; the Release configuration on other branches is wrong and yields a broken DLL. Upstream `LoneGazebo/Community-Patch-DLL` has no `docker` branch at all - `build_vp_clang.py` and `build_vp_clang_sdk.py` exist on its `master`, but the Linux build (`build_vp_clang_linux.py`, `Dockerfile`, `setup_sdk.sh`, `fix_lib_case.sh`, `docker-build.sh`, `scripts/deploy_ingame.py`) exists only on the fork's `docker` branch. This is what ADR-0001 and the spec mean by "the docker-branch build".
 

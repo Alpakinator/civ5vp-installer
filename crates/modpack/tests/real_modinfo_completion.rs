@@ -3,7 +3,7 @@
 //! Community-Patch-DLL clone (about 360 MB each) and runs a real Vox Populi database merge.
 //!
 //! ```text
-//! CIV5VP_CPDLL_REPO=~/Projects/Community-Patch-DLL \
+//! CIV5VP_CPDLL_REPO=~/Projects/Vox-Populi \
 //! CIV5VP_REAL_MERGE_BASE=~/.local/share/civ5vp-installer/modpack-base \
 //!   cargo test --release -p civ5vp-modpack --test real_modinfo_completion -- --ignored --nocapture --test-threads 1
 //! ```
