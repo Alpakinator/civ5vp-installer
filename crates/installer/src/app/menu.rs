@@ -63,18 +63,16 @@ impl InstallerApp {
             MenuEntryState::Absent => {
                 pressed = deco::button(ui, true, egui::Button::new(add_caption(name)))
                     .tip(format!(
-                        "Keeps a copy of the installer in the data folder of the installer and puts it in your \
-                         {name}, with its icon. After that you can delete the file you \
-                         downloaded - but first open the installer from the {name} once, to \
-                         check that it works."
+                        "Puts a copy of the installer in the {name}. Open it from there once \
+                         to check that it works; then you can delete the file you downloaded."
                     ))
                     .clicked();
                 if with_no {
                     declined =
                         deco::button(ui, true, egui::Button::new(super::about::NOTICE_MENU_NO))
                             .tip(format!(
-                                "Adds nothing and stops asking. If you change your mind, \
-                                 \"{}\" is under More options.",
+                                "Stops asking. If you change your mind, \"{}\" is under More \
+                                 options.",
                                 add_caption(name)
                             ))
                             .clicked();
@@ -82,22 +80,21 @@ impl InstallerApp {
             }
             MenuEntryState::Present => {
                 ui.label(
-                    egui::RichText::new(format!("The installer is in your {name}."))
+                    egui::RichText::new(format!("The installer is in the {name}."))
                         .small()
                         .color(theme::PARCHMENT_DIM),
                 );
                 pressed = deco::button(ui, true, egui::Button::new(remove_caption(name)))
                     .tip(format!(
-                        "Takes the installer out of your {name} and deletes the kept copy. \
-                         To open it after that you need the file you downloaded, or to \
-                         download it again."
+                        "Takes the installer out of the {name} and deletes its copy. After \
+                         that, open it from the file you downloaded, or download it again."
                     ))
                     .clicked();
             }
             MenuEntryState::Foreign => {
                 deco::button(ui, false, egui::Button::new(add_caption(name))).tip(format!(
-                    "Your {name} already has an entry for the installer that was made \
-                     another way. It is left as it is."
+                    "The {name} already has an entry for the installer that was made \
+                     another way. It is left alone."
                 ));
             }
         });
@@ -127,18 +124,19 @@ impl InstallerApp {
             )
             .map(|()| {
                 format!(
-                    "Added. Open the installer from your {name} once to check that it works; \
-                     after that the file you downloaded can go."
+                    "The installer is in the {name} now. Open it from there once to check \
+                     that it works; then you can delete the file you downloaded."
                 )
             }),
             MenuEntryState::Present => {
                 civ5vp_core::remove_menu_entry(&menu.places).map(|copy_gone| {
                     if copy_gone {
-                        format!("Removed from your {name}.")
+                        format!("The installer was removed from the {name}.")
                     } else {
                         format!(
-                            "Removed from your {name}. The kept copy is the one running now \
-                             and stays until you delete it: {}",
+                            "The installer was removed from the {name}. Its copy is running \
+                             now, so it stays until you delete it: {}",
+
                             menu.places.kept_copy().display()
                         )
                     }

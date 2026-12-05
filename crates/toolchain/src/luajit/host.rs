@@ -87,8 +87,8 @@ impl HostRunner {
             .map(Self::Wine)
             .ok_or_else(|| {
                 ToolchainError::new(
-                    "The LuaJIT engine has to be built with wine on Linux, and the installer \
-                     could not find one. Install wine, or turn the LuaJIT option off.",
+                    "On Linux, the LuaJIT engine is built with wine, and no wine was found. \
+                     Install wine, or turn LuaJIT off.",
                     format!(
                         "no wine on PATH and none under {} Steam library root(s)",
                         steam_roots.len()

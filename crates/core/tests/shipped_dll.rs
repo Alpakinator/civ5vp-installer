@@ -352,7 +352,7 @@ fn a_failed_compile_the_player_asked_for_points_at_the_shipped_dll() {
         );
         assert_eq!(
             message.contains(
-                "Release-2.0 ships a DLL, though: untick \"Compile the DLL myself\""
+                "Release-2.0 comes with a DLL: untick \"Compile the DLL myself\""
             ),
             expected,
             "{message}"

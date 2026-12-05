@@ -120,7 +120,7 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
     let lock_path = source_root.join(LOCK_FILE);
     let text = fs::read_to_string(&lock_path).map_err(|error| {
         ToolchainError::new(
-            "The 64-bit patch's source is incomplete, so the DLL cannot be built from it.",
+            "The source code of the 64-bit patch is incomplete, so the DLL cannot be built.",
             format!("cannot read {}: {error}", lock_path.display()),
         )
     })?;
@@ -131,7 +131,7 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
         lock.get("fingerprint"),
     ) else {
         return Err(ToolchainError::new(
-            "The 64-bit patch's source is not in a form the installer can build.",
+            "The installer cannot build the source code of the 64-bit patch in this form.",
             format!(
                 "{} has no describe, commit and fingerprint lines",
                 lock_path.display()
@@ -145,15 +145,14 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
         parts.get(2).and_then(|count| count.parse::<usize>().ok()),
     ) else {
         return Err(ToolchainError::new(
-            "The 64-bit patch's source is not in a form the installer can build.",
+            "The installer cannot build the source code of the 64-bit patch in this form.",
             format!("unknown fingerprint form in {}: {fingerprint_line}", lock_path.display()),
         ));
     };
     let (hash, files) = fingerprint(source_root)?;
     if hash != *want_hash || files != want_files {
         return Err(ToolchainError::new(
-            "The 64-bit patch's source does not match the commit its release was built from, \
-             so the installer will not build from it.",
+            "The source code of the 64-bit patch does not match its release, so it is not built.",
             format!(
                 "source fingerprint {hash} over {files} files; {LOCK_FILE} has {want_hash} over \
                  {want_files} files (commit {commit})"
@@ -195,8 +194,8 @@ pub fn header_major_civs(source_root: &Path) -> Result<Option<u32>, ToolchainErr
     }
     let unbuildable = |detail: String| {
         ToolchainError::new(
-            "The 64-bit patch's source sets its number of civilizations in a way the installer \
-             does not build.",
+            "The source code of the 64-bit patch sets its number of civilizations in a way the \
+             installer cannot build.",
             detail,
         )
     };
@@ -257,8 +256,8 @@ pub fn resolve_major_civs(
     };
     match header_major_civs(source_root)? {
         Some(own) if own != count => Err(ToolchainError::new(
-            "The 64-bit patch's source is set to a different number of civilizations than \
-             asked for, so the installer will not build it.",
+            "The source code of the 64-bit patch is set to another number of civilizations than \
+             asked for, so it is not built.",
             format!("the source sets {MAJOR_CIVS_DEFINE} to {own} in {MAJOR_CIVS_HEADER}, the build wants {count}"),
         )),
         Some(_) => Ok(MajorCivs {
@@ -307,7 +306,7 @@ pub fn source_list(source_root: &Path) -> Result<Vec<String>, ToolchainError> {
         .map_err(|error| io_error("read the DLL's source list", &path, &error))?;
     let unreadable = || {
         ToolchainError::new(
-            "The 64-bit patch's source is not in a form the installer can build.",
+            "The installer cannot build the source code of the 64-bit patch in this form.",
             format!("no CPP = [...] list in {}", path.display()),
         )
     };
@@ -355,7 +354,7 @@ pub fn resolve_case(root: &Path, relative: &str) -> Result<String, ToolchainErro
             names.sort();
             names.into_iter().next().ok_or_else(|| {
                 ToolchainError::new(
-                    "The 64-bit patch's source is missing a file its list names.",
+                    "The source code of the 64-bit patch is missing a file it lists.",
                     format!("{relative}: {part} not found in {}", current.display()),
                 )
             })?

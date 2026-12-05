@@ -158,7 +158,7 @@ impl Releases {
         to: &Path,
         progress: &ProgressReporter,
     ) -> Result<(), UpdateError> {
-        progress.report(Stage::Fetch, format!("Asking what the files of {tag} should be."));
+        progress.report(Stage::Fetch, format!("Checking the files of {tag}."));
         let listed = get_text(&format!("{}/releases/tags/{tag}", self.api))
             .map_err(|why| UpdateError::not_now(format!("the release's list of files: {why}")))?;
         let Some((asset, length, sha256)) = files
@@ -210,7 +210,7 @@ impl Releases {
         result?;
         progress.report(
             Stage::Fetch,
-            format!("Downloaded {asset} of {tag} and checked it against the release."),
+            format!("Downloaded {asset} of {tag}, and it matches the release."),
         );
         Ok(())
     }
@@ -228,9 +228,8 @@ pub struct UpdateError {
 impl UpdateError {
     fn not_now(detail: String) -> Self {
         Self {
-            message: "Could not download the new version right now. Check your internet \
-                      connection and try again in a while, or download it from GitHub - the \
-                      installer here is unchanged."
+            message: "Could not download the new version. Check your internet connection and \
+                      try again later, or download it from GitHub. The installer is unchanged."
                 .to_owned(),
             detail,
             cancelled: false,
@@ -239,9 +238,8 @@ impl UpdateError {
 
     fn refused(detail: String) -> Self {
         Self {
-            message: "What was downloaded is not the file the release published, so it was \
-                      not used. The installer here is unchanged. Try again, or download it \
-                      from GitHub."
+            message: "The download is not the file the release published, so it was not \
+                      used. The installer is unchanged. Try again, or download it from GitHub."
                 .to_owned(),
             detail,
             cancelled: false,
@@ -250,9 +248,9 @@ impl UpdateError {
 
     fn disk(detail: String) -> Self {
         Self {
-            message: "The new version could not be put in place of this one - the folder the \
-                      installer is in may not be yours to write. The installer here is \
-                      unchanged; download the new one from GitHub."
+            message: "Could not replace this installer with the new version: you may not \
+                      have permission to write to its folder. The installer is unchanged. \
+                      Download the new version from GitHub."
                 .to_owned(),
             detail,
             cancelled: false,
@@ -261,7 +259,7 @@ impl UpdateError {
 
     fn cancelled() -> Self {
         Self {
-            message: "Cancelled. The installer here is unchanged.".to_owned(),
+            message: "The update was cancelled. The installer is unchanged.".to_owned(),
             detail: "update cancelled by the player".to_owned(),
             cancelled: true,
         }
@@ -610,7 +608,8 @@ impl SelfUpdate for Published {
             let _ = std::fs::remove_file(&new);
             return Err(UpdateError::cancelled());
         }
-        progress.report(Stage::Sync, format!("Putting {tag} in the place of this installer."));
+        progress.report(Stage::Sync, format!("Replacing this installer with {tag}."));
+
         put_in_place(&new, exe).inspect_err(|_| {
             let _ = std::fs::remove_file(&new);
         })

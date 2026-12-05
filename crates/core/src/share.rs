@@ -146,14 +146,14 @@ impl Core {
             .filter(|installed| installed.install_mode == InstallMode::Modpack)
             .ok_or("Build the modpack first: there is none to share.")?;
         if matches!(installed.source, crate::InstallationSource::LocalRepo { .. }) {
-            return Err("A modpack built from your own checkout cannot be shared: a friend's \
-                        installer cannot get that checkout. Build it from a version on GitHub."
+            return Err("A modpack built from a local checkout cannot be shared, because friends \
+                        cannot get that checkout. Build it from a version on GitHub."
                 .to_owned());
         }
         let code = modpack_code(folders).ok_or("Build the modpack first: there is none to share.")?;
         let mut recipe = format!(
-            "# A Vox Populi modpack, shared from Vox Populi Launcher for multiplayer.\n\
-             # Open it in the launcher - or drop it on its window - to set up the same.\n\
+            "# This is a Vox Populi modpack, shared from Vox Populi Launcher for multiplayer.\n\
+             # Open it in the launcher, or drop it on the window, to set up the same modpack.\n\
              format = {SHARE_FORMAT}\ncode = {}\n",
             code.code
         );
@@ -180,7 +180,7 @@ impl Core {
             let root = folders.mods.join(folder);
             if !root.is_dir() {
                 return Err(format!(
-                    "\"{folder}\" is in the modpack but no longer in your MODS folder: build \
+                    "\"{folder}\" is in the modpack but no longer in the MODS folder. Build \
                      the modpack again first."
                 ));
             }
@@ -206,8 +206,8 @@ impl Core {
         folders: &GameFolders,
     ) -> Result<SharedModpack, String> {
         let not_one = "This is not a modpack shared from Vox Populi Launcher: it has no \
-                       modpack.txt in it. Ask whoever sent it to use \"Share this modpack\" under \
-                       Multiplayer, and send that file.";
+                       modpack.txt. Ask the sender to use \"Share this modpack\" under \
+                       Multiplayer and send that file.";
         // Packed again by hand, the shared files may sit in one folder: that folder is it.
         let unpacked = &shared_root(unpacked);
         let recipe = std::fs::read_to_string(unpacked.join(SHARED_RECIPE)).map_err(|_| not_one)?;
@@ -215,8 +215,8 @@ impl Core {
             .and_then(|format| format.parse::<u64>().ok())
             .ok_or(not_one)?;
         if format > SHARE_FORMAT {
-            return Err("This modpack was shared from a newer launcher: update this one first \
-                        (the button for that is on the page when there is a newer one)."
+            return Err("This modpack comes from a newer launcher. Update this launcher first: \
+                        the page shows an update button when a newer version is out."
                 .to_owned());
         }
         let configuration = crate::settings::configuration_from_text(&recipe)
@@ -252,7 +252,7 @@ impl Core {
         }
         if !in_the_way.is_empty() {
             return Err(format!(
-                "Your MODS folder has another version of {}: move {} out of it, then open the \
+                "The MODS folder has another version of {}. Move {} out of it, then open the \
                  shared modpack again.",
                 quoted(&in_the_way),
                 if in_the_way.len() == 1 { "it" } else { "them" }
@@ -264,7 +264,7 @@ impl Core {
         let elsewhere = held_elsewhere(&configuration.extra_mods, &shared_mods, &folders.mods);
         if !elsewhere.is_empty() {
             return Err(format!(
-                "Your MODS folder has the same {} in {}: move {} out of it, then open the \
+                "The MODS folder has the same {} in {}. Move {} out of it, then open the \
                  shared modpack again.",
                 if elsewhere.len() == 1 { "mod" } else { "mods" },
                 quoted(&elsewhere),

@@ -366,7 +366,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
         // session wrote.
         let text = fs::read_to_string(gameplay_db).map_err(|err| {
             BoundaryError::new(
-                "The game's database cache could not be read.",
+                "The database cache of the game could not be read.",
                 format!("fake assembler: {err}"),
             )
         })?;
@@ -461,7 +461,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
         }
         fs::write(mods_database, text).map_err(|err| {
             BoundaryError::new(
-                "Could not change the ticks in the game's Mods menu.",
+                "Could not change the ticks in the Mods menu.",
                 format!("fake assembler: {err}"),
             )
         })?;
@@ -591,7 +591,7 @@ impl ToolchainRunner for FailingLuaJitToolchainRunner {
         _progress: &ProgressReporter,
     ) -> Result<(), BoundaryError> {
         Err(BoundaryError::new(
-            "The LuaJIT engine could not be built, so your game was not changed.",
+            "The LuaJIT engine could not be built, so the game was not changed.",
             "fake runner: simulated LuaJIT compile failure",
         ))
     }

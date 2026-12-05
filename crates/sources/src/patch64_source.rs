@@ -76,8 +76,8 @@ pub(crate) fn materialize(
     if !is_full_commit_id(fork_commit) {
         return Err(BoundaryError::new(
             format!(
-                "The 64-bit patch {} does not name the source it was built from in a way this \
-                 installer reads, so its DLL cannot be compiled.",
+                "The installer cannot tell which source code the 64-bit patch {} was built \
+                 from, so its DLL cannot be compiled.",
                 release.label
             ),
             format!("fork commit {fork_commit:?} is not 40 lowercase hex digits"),
@@ -103,8 +103,8 @@ pub(crate) fn materialize(
     if places.is_empty() {
         return Err(BoundaryError::new(
             format!(
-                "The 64-bit patch {} has no tag to read its build tools at, so its DLL cannot be \
-                 compiled.",
+                "The 64-bit patch {} does not say where its build tools are, so its DLL cannot \
+                 be compiled.",
                 release.label
             ),
             "the release's tag is empty",
@@ -121,13 +121,16 @@ pub(crate) fn materialize(
             .any(|(tools_tag, _)| text == recorded_as(tools_tag))
     });
     if folder.is_dir() && already_here {
-        progress.report(Stage::Fetch, "The 64-bit patch's source is already here.");
+        progress.report(
+            Stage::Fetch,
+            "The source code of the 64-bit patch is already here.",
+        );
         return Ok(folder);
     }
 
     progress.report(
         Stage::Fetch,
-        "Downloading the 64-bit patch's source - only what is new.",
+        "Downloading what is new in the source code of the 64-bit patch.",
     );
     let fork = upstream
         .fetch_foreign_commit(
@@ -138,7 +141,7 @@ pub(crate) fn materialize(
         )
         .map_err(|error| fetch_failed(release, error))?;
 
-    progress.report(Stage::Fetch, "Unpacking the 64-bit patch's source.");
+    progress.report(Stage::Fetch, "Unpacking the source code of the 64-bit patch.");
     let staging = root.join(format!("{fork_commit}.partial"));
     // Dropped first, so a folder that was being replaced can never look finished.
     remove(&marker).map_err(unpack_failed)?;
@@ -218,7 +221,7 @@ pub(crate) fn materialize(
     fs::write(&marker, recorded)
         .map_err(|error| format!("write {}: {error}", marker.display()))
         .map_err(unpack_failed)?;
-    progress.report(Stage::Fetch, "The 64-bit patch's source is ready.");
+    progress.report(Stage::Fetch, "The source code of the 64-bit patch is ready.");
     Ok(folder)
 }
 
@@ -232,8 +235,8 @@ fn check_against_the_lock(
     let not_the_source = |detail: String| {
         BoundaryError::new(
             format!(
-                "The 64-bit patch's source is not the source its release {} was built from, so \
-                 it was not used.",
+                "The downloaded source code does not match the 64-bit patch {}, so it was not \
+                 used.",
                 release.label
             ),
             detail,
@@ -419,13 +422,13 @@ fn hex(digest: &[u8]) -> String {
 fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
     let message = match &error {
         _ if not_in_the_repository(&error) => format!(
-            "The source the 64-bit patch {} was built from is not in its repository, so its DLL \
+            "The source code of the 64-bit patch {} is missing from its repository, so its DLL \
              cannot be compiled.",
             release.label
         ),
         SourceError::CacheUnusable { .. } => error.user_message(),
-        _ => "Could not download the 64-bit patch's source. Check your internet connection and \
-              try again - nothing has been changed."
+        _ => "Could not download the source code of the 64-bit patch. Nothing was changed. \
+              Check the internet connection and try again."
             .to_owned(),
     };
     BoundaryError::new(message, error.log_detail())
@@ -435,8 +438,8 @@ fn fetch_failed(release: &Patch64Release, error: SourceError) -> BoundaryError {
 fn tools_not_there(release: &Patch64Release, tag: &str, detail: &str) -> BoundaryError {
     BoundaryError::new(
         format!(
-            "The 64-bit patch {} does not have its build tools at the tag {tag}, so its DLL \
-             cannot be compiled.",
+            "The build tools of the 64-bit patch {} are not at the tag {tag}, so its DLL cannot \
+             be compiled.",
             release.label
         ),
         format!("the 64-bit patch's tag {tag}: {detail}"),
@@ -458,13 +461,13 @@ fn not_in_the_repository(error: &SourceError) -> bool {
 fn tools_not_published(release: &Patch64Release, tag: &str, error: &SourceError) -> BoundaryError {
     let message = match error {
         _ if not_in_the_repository(error) => format!(
-            "The 64-bit patch {} has not published the build tools it was built with (the tag \
-             {tag}), so its DLL cannot be compiled.",
+            "The 64-bit patch {} has not published its build tools at the tag {tag}, so its DLL \
+             cannot be compiled.",
             release.label
         ),
         SourceError::CacheUnusable { .. } => error.user_message(),
-        _ => "Could not download the 64-bit patch's build tools. Check your internet connection \
-              and try again - nothing has been changed."
+        _ => "Could not download the build tools of the 64-bit patch. Nothing was changed. \
+              Check the internet connection and try again."
             .to_owned(),
     };
     BoundaryError::new(message, error.log_detail())
@@ -472,8 +475,8 @@ fn tools_not_published(release: &Patch64Release, tag: &str, error: &SourceError)
 
 fn unpack_failed(detail: String) -> BoundaryError {
     BoundaryError::new(
-        "The 64-bit patch's source was downloaded but could not be unpacked. Check that you have \
-         free disk space and try again.",
+        "The source code of the 64-bit patch was downloaded but could not be unpacked. Check \
+         there is free disk space, then try again.",
         format!("unpack the 64-bit patch's source: {detail}"),
     )
 }

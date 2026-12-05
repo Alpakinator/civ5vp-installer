@@ -109,7 +109,7 @@ impl ToolchainBootstrap {
             progress.report(
                 Stage::Build,
                 format!(
-                    "Using the toolchain already set up ({}).",
+                    "The build tools are already set up ({}).",
                     toolchain.identity()
                 ),
             );
@@ -142,8 +142,8 @@ impl ToolchainBootstrap {
         let downloads = self.cache.downloads_dir();
         let Some(llvm) = self.llvm else {
             return Err(ToolchainError::new(
-                "The installer does not have a compiler for this kind of computer, so it \
-                 cannot build the game core DLL here.",
+                "The installer has no compiler for this kind of computer, so it cannot build the \
+                 game core DLL here.",
                 format!(
                     "no pinned LLVM for {}-{}",
                     std::env::consts::OS,
@@ -210,8 +210,8 @@ impl ToolchainBootstrap {
         let roots = sdk_layout::find(&sdk_root)?;
         if roots.is_empty() {
             return Err(ToolchainError::new(
-                "The Windows SDK did not unpack completely. Clear the installer's data folder \
-                 and try again.",
+                "The Windows SDK did not unpack completely. Press Clear stored data under More \
+                 options, Storage, then try again.",
                 format!(
                     "{} contains no Include or Lib folder after unpacking {} files",
                     sdk_root.display(),
@@ -231,7 +231,7 @@ impl ToolchainBootstrap {
         progress.report(
             Stage::Build,
             format!(
-                "Build tools ready - {} files unpacked ({} MB) in {}.",
+                "The build tools are ready: {} files ({} MB) were unpacked in {}.",
                 counts.files_written,
                 counts.bytes_written / (1024 * 1024),
                 crate::download::human_duration(started.elapsed())
@@ -281,8 +281,8 @@ impl ToolchainBootstrap {
                 Err(error) => progress.report(
                     Stage::Build,
                     format!(
-                        "Could not reuse the Windows SDK already on this computer, so it was \
-                         left alone: {}",
+                        "Could not reuse the Windows SDK already on this computer, so it was left \
+                         alone: {}",
                         error.message()
                     ),
                 ),

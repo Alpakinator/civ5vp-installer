@@ -105,7 +105,7 @@ pub fn fetch_missing(
     progress.report(
         Stage::Build,
         format!(
-            "Downloading the Windows SDK - {} MB.",
+            "Downloading the Windows SDK ({} MB).",
             total / (1024 * 1024)
         ),
     );
@@ -196,7 +196,7 @@ pub fn harvest_from_image(
     // bytes nothing will read again.
     if !staged.all_verified(members) {
         return Err(ToolchainError::new(
-            "The Windows SDK image on this computer is not the one the installer expects.",
+            "The Windows SDK image on this computer is not the expected one.",
             format!("{} did not yield every pinned member", image_path.display()),
         ));
     }

@@ -168,17 +168,17 @@ fn a_cache_with_no_usable_mod_database_tells_the_user_to_launch_the_game() {
     let assembler = SqliteModpackAssembler::new();
 
     let missing = assembler.cache_state(&db).unwrap_err();
-    assert!(missing.message().contains("start Civilization V"));
+    assert!(missing.message().contains("Start Civilization V"));
 
     let mods = dir.path().join("Civ5ModsDatabase.db");
     fs::write(&mods, "this is not a database").unwrap();
     let garbled = assembler.cache_state(&db).unwrap_err();
-    assert!(garbled.message().contains("start Civilization V"));
+    assert!(garbled.message().contains("Start Civilization V"));
 
     fs::remove_file(&mods).unwrap();
     create_db(&mods, "CREATE TABLE Mods (ModID text);");
     let unknown = assembler.cache_state(&db).unwrap_err();
-    assert!(unknown.message().contains("start Civilization V"));
+    assert!(unknown.message().contains("Start Civilization V"));
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn an_unreadable_cache_tells_the_user_to_launch_the_game() {
         .unwrap_err();
 
     assert!(
-        error.message().contains("start Civilization V"),
+        error.message().contains("Start Civilization V"),
         "the message must tell the user the fix: {}",
         error.message()
     );
@@ -222,7 +222,7 @@ fn an_empty_civilizations_table_is_not_a_usable_base() {
 
     let error = SqliteModpackAssembler::new().cache_state(&db).unwrap_err();
 
-    assert!(error.message().contains("start Civilization V"));
+    assert!(error.message().contains("Start Civilization V"));
 }
 
 // ---------------------------------------------------------------- applying updates
@@ -785,7 +785,7 @@ fn a_duplicate_row_is_skipped_with_a_progress_line() {
     assert!(
         merged
             .progress
-            .contains(&"Skipping a duplicate Defines row in dupe.xml.".to_string()),
+            .contains(&"A duplicate Defines row in dupe.xml was skipped.".to_string()),
         "progress lines: {:?}",
         merged.progress
     );
@@ -853,11 +853,11 @@ fn a_blocked_dlc_is_left_out_so_owning_it_makes_no_difference() {
     assert!(
         owned
             .progress
-            .contains(&"Leaving out Civ5Maps_DLC_SP_Maps.xml, as the game does with the mods active.".to_string()),
+            .contains(&"Civ5Maps_DLC_SP_Maps.xml is from a DLC that a mod blocks, so it is left out, as in the game.".to_string()),
         "progress lines: {:?}",
         owned.progress
     );
-    assert!(!owned.progress.iter().any(|line| line.starts_with("Skipping a duplicate")));
+    assert!(!owned.progress.iter().any(|line| line.starts_with("A duplicate")));
 
     // Not left out, the DLC's rows stay where the base has them and the mod's are skipped.
     let kept = merge_over_maps(true, false);
@@ -921,7 +921,7 @@ fn an_unknown_file_kind_is_skipped_and_reported() {
     assert!(
         merged
             .progress
-            .contains(&"Skipping notes.txt - not a database update.".to_string()),
+            .contains(&"notes.txt is not a database update, so it is skipped.".to_string()),
         "progress lines: {:?}",
         merged.progress
     );
@@ -1489,13 +1489,13 @@ fn a_failing_file_says_whose_it_is_and_what_can_fix_it() {
     let installed = failing("(1) Community Patch/Database Changes", None);
     assert!(
         installed.message().contains(
-            "WorkerPlanner.sql, part of \"(1) Community Patch\" and not one of your mods: \
-             it adds rows that are already there"
+            "WorkerPlanner.sql in \"(1) Community Patch\" failed: it adds rows that are \
+             already there"
         ),
         "{}",
         installed.message()
     );
-    assert!(installed.message().contains("Hover over this"));
+    assert!(installed.message().contains("That file is not from a mod you ticked. Hover here"));
     assert!(installed.help().unwrap().contains("Clear stored data"));
     assert!(installed.detail().contains("UNIQUE constraint failed"));
 
@@ -1503,7 +1503,7 @@ fn a_failing_file_says_whose_it_is_and_what_can_fix_it() {
     assert!(
         theirs
             .message()
-            .contains("part of your mod \"My Mod\": it adds rows that are already there"),
+            .contains("in the mod \"My Mod\" failed: it adds rows that are already there"),
         "{}",
         theirs.message()
     );

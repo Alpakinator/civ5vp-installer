@@ -427,7 +427,7 @@ fn fetch_with(
         if hash_file(&final_path)? == wanted.sha256 {
             progress.report(
                 Stage::Build,
-                format!("Already have {} - skipping the download.", wanted.label),
+                format!("There is no need to download {} again.", wanted.label),
             );
             let _ = fs::remove_file(&sidecar_path);
             return Ok(final_path);
@@ -467,7 +467,8 @@ fn fetch_into_partial(
         progress,
         |next| {
             format!(
-                "The download of {} stopped early - carrying on from where it stopped (attempt {next} of {}).",
+                "The download of {} stopped early. It carries on where it stopped (attempt {next} \
+                 of {}).",
                 wanted.label, tuning.passes
             )
         },
@@ -507,7 +508,7 @@ fn finish(
         let _ = fs::remove_file(sidecar_path);
         return Err(ToolchainError::new(
             format!(
-                "The download of {} came out damaged. Check your connection and try again.",
+                "The download of {} arrived damaged. Check the internet connection and try again.",
                 wanted.label
             ),
             format!(
@@ -526,7 +527,7 @@ fn finish(
     progress.report(
         Stage::Build,
         format!(
-            "Downloaded {} and checked it ({} in {}).",
+            "The download of {} is done and checked ({} in {}).",
             wanted.label,
             human_bytes(wanted.approximate_bytes),
             human_duration(started.elapsed())
@@ -718,7 +719,7 @@ fn parallel_download(
             wanted.label,
             human_bytes(total),
             if already > 0 {
-                format!(" - resuming with {} already here", human_bytes(already))
+                format!(", {} already here", human_bytes(already))
             } else {
                 String::new()
             }
@@ -787,8 +788,8 @@ fn parallel_download(
                         progress,
                         |next| {
                             format!(
-                                "Part {} of {chunk_count} of {} did not arrive - asking again \
-                                 (attempt {next} of {}).",
+                                "Part {} of {chunk_count} of {} did not arrive, so it is asked for \
+                                 again (attempt {next} of {}).",
                                 index + 1,
                                 wanted.label,
                                 tuning.attempts
@@ -833,7 +834,7 @@ fn parallel_download(
                                 progress.report(
                                     Stage::Build,
                                     format!(
-                                        "Downloading {} - {} of {} ({}%) at {}.",
+                                        "Downloading {}: {} of {} ({}%) at {}.",
                                         wanted.label,
                                         human_bytes(so_far),
                                         human_bytes(total),
@@ -867,8 +868,8 @@ fn parallel_download(
             // A whole artifact can still be had from a server that ignores `Range`; one
             // member out of the middle of a disc image cannot be had at all.
             return Err(ToolchainError::new(
-                "The download server stopped letting the installer ask for parts of files, \
-                 so the Windows SDK cannot be fetched piece by piece. Try again later.",
+                "The download server no longer sends parts of files, which the Windows SDK \
+                 download needs. Try again later.",
                 format!(
                     "{} ignored a Range request for {}+{} bytes",
                     wanted.url,
@@ -902,8 +903,7 @@ fn parallel_download(
         // "not fetched in parallel" and letting the sequential path quietly restart a
         // gigabyte, which is how a failed download comes to look like a finished one.
         return Err(ToolchainError::new(
-            "The download stopped before it finished. Try again - the installer will carry \
-             on from where it stopped.",
+            "The download stopped before it finished. Try again: it carries on where it stopped.",
             format!("{missing} chunks of {} are still missing", wanted.file_name),
         ));
     }
@@ -938,8 +938,7 @@ fn write_chunk(
             .map_err(|error| network_read_error(url, &error))?;
         if read == 0 {
             return Err(ToolchainError::new(
-                "The download was interrupted. Try again - the installer will carry on from \
-                 where it stopped.",
+                "The download was interrupted. Try again: it carries on where it stopped.",
                 format!("range {start}-{end} of {url} ended {remaining} bytes short"),
             ));
         }
@@ -980,8 +979,8 @@ fn download_to_partial(
         // is merely a slower path; for a window it is the wrong bytes, and they would be
         // written into a file named after the member they are not.
         return Err(ToolchainError::new(
-            "The download server stopped letting the installer ask for parts of files, so \
-             the Windows SDK cannot be fetched piece by piece. Try again later.",
+            "The download server no longer sends parts of files, which the Windows SDK download \
+             needs. Try again later.",
             format!(
                 "{} answered a request for {}+{} with bytes starting at {}",
                 wanted.url,
@@ -1003,7 +1002,7 @@ fn download_to_partial(
         progress.report(
             Stage::Build,
             format!(
-                "Resuming the download of {} at {}.",
+                "The download of {} carries on from {}.",
                 wanted.label,
                 human_bytes(transfer.start)
             ),
@@ -1055,7 +1054,7 @@ fn download_to_partial(
             progress.report(
                 Stage::Build,
                 format!(
-                    "Downloading {} - {} of {} ({}%) at {}.",
+                    "Downloading {}: {} of {} ({}%) at {}.",
                     wanted.label,
                     human_bytes(written),
                     human_bytes(expected_total),
@@ -1075,8 +1074,7 @@ fn download_to_partial(
         && written < total
     {
         return Err(ToolchainError::new(
-            "The download was interrupted. Try again - the installer will carry on from \
-             where it stopped.",
+            "The download was interrupted. Try again: it carries on where it stopped.",
             format!(
                 "{} ended {} bytes short of {total}",
                 wanted.file_name,
@@ -1162,16 +1160,15 @@ fn human_bytes(bytes: u64) -> String {
 
 fn network_error(url: &str, error: &ureq::Error) -> ToolchainError {
     ToolchainError::new(
-        "The installer could not reach the download server. Check your internet connection \
-         and try again - anything already downloaded is kept.",
+        "Could not reach the download server. Check the internet connection and try again. What is \
+         already downloaded is kept.",
         format!("request to {url} failed: {error}"),
     )
 }
 
 fn network_read_error(url: &str, error: &std::io::Error) -> ToolchainError {
     ToolchainError::new(
-        "The download was interrupted. Try again - the installer will carry on from where it \
-         stopped.",
+        "The download was interrupted. Try again: it carries on where it stopped.",
         format!("reading the response body from {url} failed: {error}"),
     )
 }
@@ -1621,7 +1618,7 @@ mod tests {
         .unwrap_err();
 
         assert!(
-            error.message().contains("carry on from where it"),
+            error.message().contains("it carries on where it stopped"),
             "expected a resumable-sounding message, got {}",
             error.message()
         );
@@ -1757,7 +1754,7 @@ mod tests {
 
         let messages: Vec<String> = receiver.iter().map(|event| event.message).collect();
         assert!(
-            messages.iter().any(|m| m.contains("asking again")),
+            messages.iter().any(|m| m.contains("it is asked for again")),
             "expected the retry to be announced, got {messages:?}"
         );
     }

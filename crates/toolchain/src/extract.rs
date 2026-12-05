@@ -102,7 +102,7 @@ fn extract_member(
     for (cabinet_name, files) in by_cabinet {
         if cabinet_name.is_empty() {
             return Err(ToolchainError::new(
-                "The Windows SDK download is not the file the installer expected.",
+                "The Windows SDK download is not the expected file.",
                 format!(
                     "{} routes {} files to no cabinet at all",
                     member.msi.path,
@@ -174,7 +174,7 @@ fn extract_from_cabinet(
 
     progress.report(
         Stage::Build,
-        format!("Unpacking the {} - {} files.", member.label, wanted.len()),
+        format!("Unpacking the {} ({} files).", member.label, wanted.len()),
     );
     let extracted = cabinet.extract(&wanted)?;
     Ok(ExtractionCounts {
@@ -201,7 +201,7 @@ pub(crate) fn safe_destination(sdk_root: &Path, relative: &str) -> Result<PathBu
             (Some(Component::Normal(name)), None) => destination.push(name),
             _ => {
                 return Err(ToolchainError::new(
-                    "The Windows SDK download is not the file the installer expected.",
+                    "The Windows SDK download is not the expected file.",
                     format!("refusing to extract to {relative}: unsafe path segment {segment}"),
                 ));
             }
@@ -209,7 +209,7 @@ pub(crate) fn safe_destination(sdk_root: &Path, relative: &str) -> Result<PathBu
     }
     if destination == sdk_root {
         return Err(ToolchainError::new(
-            "The Windows SDK download is not the file the installer expected.",
+            "The Windows SDK download is not the expected file.",
             format!("refusing to extract to {relative}: empty destination"),
         ));
     }

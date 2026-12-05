@@ -173,7 +173,7 @@ impl SourceProvider for InstallationSources {
                 progress,
             ),
             None => Err(BoundaryError::new(
-                "The 64-bit patch's source cannot be downloaded here.",
+                "The source code of the 64-bit patch cannot be downloaded here.",
                 "materialize_patch64_source: no Patch64Cache given to InstallationSources",
             )),
         }

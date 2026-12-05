@@ -70,15 +70,16 @@ pub(super) fn job(listed: &LaunchMod, style: &egui::Style) -> LayoutJob {
     for (what, mods) in [
         ("Needs", &details.needs),
         ("Works with", &details.works_with),
-        ("Cannot run beside", &details.blocks),
+        ("Cannot run with", &details.blocks),
     ] {
         if !mods.is_empty() {
             lines.push((what, mods.join(", ")));
         }
     }
     match details.affects_saved_games {
-        Some(true) => lines.push(("Saved games", "need it once they are made with it".to_owned())),
-        Some(false) => lines.push(("Saved games", "do not depend on it".to_owned())),
+        Some(true) => lines.push(("Saved games", "need this mod if made with it".to_owned())),
+        Some(false) => lines.push(("Saved games", "do not need this mod".to_owned())),
+
         None => {}
     }
     if details.supports_multiplayer == Some(false) {

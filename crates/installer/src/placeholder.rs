@@ -148,7 +148,7 @@ impl SourceProvider for DirectorySourceProvider {
                     civ5vp_core::dll_source_identity(path).map_err(|unreadable| {
                         BoundaryError::new(
                             format!(
-                                "A file in your repository could not be read: {}.",
+                                "A file in the repository could not be read: {}.",
                                 unreadable.display()
                             ),
                             format!("unreadable while fingerprinting: {}", unreadable.display()),
@@ -508,8 +508,8 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
             return None;
         }
         Some(
-            "First install downloads about 1.1 GB of build tools - one time - and \
-             typically takes 10-25 minutes. Later installs take seconds to minutes."
+            "The first install downloads about 1.1 GB of build tools, once, and usually takes \
+             10 to 25 minutes. Later installs take seconds to minutes."
                 .to_owned(),
         )
     }
@@ -608,7 +608,7 @@ impl ModpackAssembler for PlaceholderModpackAssembler {
         }
         fs::write(mods_database, text).map_err(|err| {
             BoundaryError::new(
-                "Could not change the ticks in the game's Mods menu.",
+                "Could not change the ticks in the Mods menu.",
                 format!("placeholder assembler: {err}"),
             )
         })?;

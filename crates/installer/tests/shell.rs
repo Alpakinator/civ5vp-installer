@@ -317,7 +317,7 @@ fn is_ticked(harness: &mut Harness<'_, InstallerApp>, label: &str) -> bool {
 /// must be clicked first, because the folder field only exists in Dev mode.
 fn enter_dev_mode(harness: &mut Harness<'_, InstallerApp>, checkout: &str) {
     if harness
-        .query_by_label("Install from my own Vox Populi checkout")
+        .query_by_label("Install from a Vox Populi checkout on this computer")
         .is_none()
     {
         harness.get_by_label("For mod developers").click_accesskit();
@@ -325,7 +325,7 @@ fn enter_dev_mode(harness: &mut Harness<'_, InstallerApp>, checkout: &str) {
         harness.step();
     }
     harness
-        .get_by_label("Install from my own Vox Populi checkout")
+        .get_by_label("Install from a Vox Populi checkout on this computer")
         .click_accesskit();
     harness.step();
     set_text(harness, "Vox Populi repository folder", checkout);
@@ -609,8 +609,8 @@ fn a_mod_is_offered_while_the_selection_brings_what_it_plugs_into() {
         "local g_uiAddins = {};\nsetmetatable(g_uiAddins, { __newindex = LoadIt });\n",
     )
     .unwrap();
-    let reason = "Part of it (Overlay.lua) plugs into a MiniMapPanel.lua that takes hooks, \
-                  which none of the selected mods has";
+    let reason = "Part of it (Overlay.lua) needs a MiniMapPanel.lua that takes hooks, \
+                  and no ticked mod has one";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
@@ -847,7 +847,7 @@ fn a_note_appears_under_ticked_mods_that_share_a_file() {
         .unwrap();
         fs::write(mods.join(name).join("Shared.lua"), "-- fixture").unwrap();
     }
-    let note = "Shares Shared.lua with Beta: Beta's copy wins";
+    let note = "It shares Shared.lua with Beta: the copy from Beta wins";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
@@ -889,7 +889,7 @@ fn through_the_mods_menu_a_shared_file_gets_a_note_too() {
         fs::write(mods.join(name).join("Changes.sql"), "UPDATE Units SET Cost = 1;").unwrap();
         fs::write(mods.join(name).join("Units.xml"), "<GameData><Units/></GameData>").unwrap();
     }
-    let note = "Shares Shared.lua with Beta: only one copy is used";
+    let note = "It shares Shared.lua with Beta: only one copy is used";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
@@ -1216,7 +1216,7 @@ fn picking_the_modpack_mode_builds_a_modpack_and_is_remembered() {
     assert!(is_ticked(&mut next, "My Modmod"));
 
     // Back to the Mods menu: the button would take the pack out, and says so before the click.
-    let removes = "This takes the modpack out of the game - zip it first if you want to keep it.";
+    let removes = "This takes the modpack out of the game. Zip it first if you want to keep it.";
     assert!(next.query_by_label(removes).is_none());
     next.get_by_label("Through the Mods menu").click_accesskit();
     next.step();
@@ -1503,7 +1503,7 @@ fn a_relative_folder_is_refused_before_anything_is_written() {
 
     assert!(
         harness
-            .query_all_by_label_contains("needs to be a full path")
+            .query_all_by_label_contains("needs a full path")
             .next()
             .is_some(),
         "a relative folder should be refused in words",
@@ -2108,7 +2108,7 @@ fn the_dev_checkout_survives_a_switch_back_to_github_and_a_relaunch() {
 
     // Back to GitHub - the configuration now stores the GitHub source, not the checkout.
     harness
-        .get_by_label("Install from my own Vox Populi checkout")
+        .get_by_label("Install from a Vox Populi checkout on this computer")
         .click_accesskit();
     harness.step();
     harness.step();
@@ -2119,7 +2119,7 @@ fn the_dev_checkout_survives_a_switch_back_to_github_and_a_relaunch() {
     next.get_by_label("For mod developers").click_accesskit();
     next.step();
     next.step();
-    next.get_by_label("Install from my own Vox Populi checkout")
+    next.get_by_label("Install from a Vox Populi checkout on this computer")
         .click_accesskit();
     next.step();
     assert_eq!(
@@ -2144,7 +2144,7 @@ fn the_first_run_cost_is_announced_until_the_toolchain_exists() {
     harness.step();
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_none(),
         "a release install compiles nothing, so it must not announce a build-tools download"
@@ -2154,7 +2154,7 @@ fn the_first_run_cost_is_announced_until_the_toolchain_exists() {
     harness.step();
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_some(),
         "building from a checkout needs the toolchain, so the cost must be announced"
@@ -2165,7 +2165,7 @@ fn the_first_run_cost_is_announced_until_the_toolchain_exists() {
     wait_for_the_install_to_finish(&mut harness);
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_none(),
         "once the toolchain exists the warning must stop"
@@ -2175,7 +2175,7 @@ fn the_first_run_cost_is_announced_until_the_toolchain_exists() {
     let mut next = harness_over(game.launch(&game.nowhere()));
     next.step();
     assert!(
-        next.query_all_by_label_contains("First install downloads about")
+        next.query_all_by_label_contains("The first install downloads about")
             .next()
             .is_none()
     );
@@ -2200,7 +2200,7 @@ fn choosing_to_compile_a_release_announces_the_first_run_cost_again() {
 
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_some(),
         "compiling a release by choice still costs the build tools"
@@ -2436,7 +2436,7 @@ fn another_modpack_in_the_dlc_folder_is_said_on_the_card() {
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(
         &mut harness,
-        "Another modpack is in the game's DLC folder: \"Vox Velox\".",
+        "Another modpack is in the DLC folder: \"Vox Velox\".",
     );
     assert!(harness.query_by_label("Show the DLC folder").is_some());
     assert!(pack.join("CvGameCore_Expansion2.dll").exists());
@@ -2559,7 +2559,7 @@ fn about_says_the_licences() {
     assert!(harness.query_by_label_contains("SIL Open Font License").is_some());
 
     harness
-        .get_by_label("The libraries' licences")
+        .get_by_label("Library licences")
         .click_accesskit();
     settle(&mut harness);
     assert!(
@@ -2587,7 +2587,7 @@ fn the_libraries_licences_are_as_tall_as_the_window() {
         harness.get_by_label("About and licences").click_accesskit();
         settle(&mut harness);
         harness
-            .get_by_label("The libraries' licences")
+            .get_by_label("Library licences")
             .click_accesskit();
         settle(&mut harness);
         harness.query_all_by_label_contains(" - ").count()
@@ -2624,7 +2624,7 @@ fn the_installer_adds_itself_to_the_menu_and_takes_itself_out() {
     harness.run();
     assert!(
         harness
-            .query_by_label_contains("After that you can delete the file you downloaded - but first open the installer from the app menu once, to check that it works.")
+            .query_by_label_contains("Open it from there once to check that it works; then you can delete the file you downloaded.")
             .is_some()
     );
 
@@ -2636,7 +2636,7 @@ fn the_installer_adds_itself_to_the_menu_and_takes_itself_out() {
     // Under the button, and in the activity list.
     assert!(
         harness
-            .query_all_by_label_contains("Added. Open the installer from your app menu once")
+            .query_all_by_label_contains("The installer is in the app menu now. Open it from there once")
             .next()
             .is_some()
     );
@@ -2892,7 +2892,7 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(
         &mut harness,
-        "The other mods follow what you ticked in the game's Mods menu.",
+        "The ticks under Other mods now match those in the Mods menu.",
     );
     assert!(!is_ticked(&mut harness, "Base Mod"));
     assert!(is_ticked(&mut harness, "Solo Mod"));
@@ -2953,7 +2953,7 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     let mut next = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
     wait_for_label(
         &mut next,
-        "The other mods follow what you ticked in the game's Mods menu.",
+        "The ticks under Other mods now match those in the Mods menu.",
     );
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(is_ticked(&mut next, "Solo Mod"));
@@ -2978,7 +2978,7 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     // that, the quieter one the game as it is. (From a checkout a running game holds nothing
     // back, so the main button would keep its offer.)
     harness
-        .get_by_label("Install from my own Vox Populi checkout")
+        .get_by_label("Install from a Vox Populi checkout on this computer")
         .click_accesskit();
     harness.step();
     wait_for_label(&mut harness, "Play what is installed");
@@ -3116,7 +3116,7 @@ fn a_checkout_installs_32_bit_and_the_page_says_why() {
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     wait_for_label(
         &mut harness,
-        "32-bit: The 64-bit patch runs only the DLL a Vox Populi release ships",
+        "32-bit: The 64-bit patch works only with the DLL of a Vox Populi release",
     );
     assert!(is_ticked(
         &mut harness,
@@ -3246,9 +3246,9 @@ fn the_games_cache_is_compared_with_the_start_before() {
     harness.get_by_label(button).click_accesskit();
     wait_for_label(
         &mut harness,
-        "Civ5DebugDatabase.db: the same as at the start before",
+        "Civ5DebugDatabase.db is the same as at the start before",
     );
-    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
+    wait_for_label(&mut harness, "Civ5CoreDatabase.db is the same as at the start before");
     assert!(harness.query_all_by_label_contains("A difference is expected").next().is_none());
 
     // And once more, one of the two built differently.
@@ -3256,9 +3256,9 @@ fn the_games_cache_is_compared_with_the_start_before() {
     harness.get_by_label(button).click_accesskit();
     wait_for_label(
         &mut harness,
-        "Civ5DebugDatabase.db: not the same as at the start before",
+        "Civ5DebugDatabase.db is not the same as at the start before",
     );
-    wait_for_label(&mut harness, "Civ5CoreDatabase.db: the same as at the start before");
+    wait_for_label(&mut harness, "Civ5CoreDatabase.db is the same as at the start before");
     wait_for_label(&mut harness, "A difference is expected");
 }
 
@@ -3418,7 +3418,7 @@ fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
     let button_before = harness.get_by_label("Install Vox Populi").rect();
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_none()
     );
@@ -3436,7 +3436,7 @@ fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
     }
     assert!(
         harness
-            .query_all_by_label_contains("First install downloads about")
+            .query_all_by_label_contains("The first install downloads about")
             .next()
             .is_some(),
         "the click changed the card above the box"
@@ -3490,11 +3490,11 @@ fn proton_setup_that_cannot_be_made_says_why() {
         );
     settle(&mut harness);
     wait_for_label(&mut harness, "Linux: set up Proton");
-    assert!(harness.query_by_label_contains("could not find Steam's settings").is_none());
+    assert!(harness.query_by_label_contains("could not find the Steam settings").is_none());
     harness
         .get_by_label("Linux: set up Proton")
         .click_accesskit();
-    wait_for_label(&mut harness, "could not find Steam's settings for your account");
+    wait_for_label(&mut harness, "could not find the Steam settings for this account");
 }
 
 /// On Linux the page offers Proton Setup open while it is missing, says what it changes, and
@@ -3512,7 +3512,7 @@ fn proton_setup_writes_the_launch_options_and_the_shim_and_undo_takes_them_out()
         );
     settle(&mut harness);
     wait_for_label(&mut harness, "Linux: set up Proton");
-    wait_for_label(&mut harness, "Not set up");
+    wait_for_label(&mut harness, "Proton is not set up");
     wait_for_label(
         &mut harness,
         "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" gamemoderun %command%",
@@ -3568,7 +3568,7 @@ fn cancel_stops_an_install_and_leaves_the_game_as_it_was() {
     harness.step();
     assert!(!harness.get_by_label("Cancel").accesskit_node().is_disabled());
     harness.get_by_label("Cancel").click_accesskit();
-    wait_for_label(&mut harness, "Cancelled. Your game is unchanged.");
+    wait_for_label(&mut harness, "Cancelled. The game is unchanged.");
 
     assert_eq!(files_under(&game.mods_folder()), before, "nothing reached the game");
     assert!(harness.query_by_label("Cancel").is_none());
@@ -3627,13 +3627,13 @@ fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
 
     harness.get_by_label("Set up Proton").click_accesskit();
     settle(&mut harness);
-    wait_for_label(&mut harness, "Set up, but the game's Proton is too old to use it.");
+    wait_for_label(&mut harness, "Proton is set up, but the version the game uses is too old for it.");
     wait_for_label(&mut harness, "They work once the game runs under a newer Proton.");
 
     // The player picks a newer Proton and runs the game: the card is read again.
     fs::write(&version, "11.0-100\n").unwrap();
     std::thread::sleep(Duration::from_millis(2100));
-    wait_for_label(&mut harness, "Set up, but not yet seen working");
+    wait_for_label(&mut harness, "Proton is set up, but not checked yet");
     assert!(
         harness
             .query_all_by_label_contains("The game last ran under Proton")
@@ -3690,15 +3690,15 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
     settle(&mut harness);
     harness.get_by_label("Set up Proton").click_accesskit();
     settle(&mut harness);
-    wait_for_label(&mut harness, "Set up, but not yet seen working");
-    wait_for_label(&mut harness, "while it runs, the installer checks");
+    wait_for_label(&mut harness, "Proton is set up, but not checked yet");
+    wait_for_label(&mut harness, "and it will check that the setup works");
 
     // The game runs, with both halves in effect.
     let both = "PROTON_USE_WOW64=1 WINEDLLOVERRIDES=msimg32=n,b";
     *process.lock().unwrap() = Some(seen(true, true, both));
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
-    wait_for_label(&mut harness, "Proton is set up, and it works");
+    wait_for_label(&mut harness, "Proton is set up, and it worked");
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     settle(&mut harness);
@@ -3707,8 +3707,8 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
     *process.lock().unwrap() = Some(seen(false, false, both));
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
-    wait_for_label(&mut harness, "Set up, but it did not work on the game's last run.");
-    wait_for_label(&mut harness, "PROTON_USE_WOW64=1 reached the game, but its Proton ignored it.");
+    wait_for_label(&mut harness, "Proton is set up, but it did not work the last time the game ran.");
+    wait_for_label(&mut harness, "PROTON_USE_WOW64=1 reached the game, but that Proton version ignored it");
     wait_for_label(&mut harness, "It ran under Proton 11.0-100.");
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
@@ -3722,7 +3722,7 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "WINEDLLOVERRIDES=\"msimg32=n,b\" did not reach the game");
-    wait_for_label(&mut harness, "it closed less than a second after it started.");
+    wait_for_label(&mut harness, "crashed at startup, less than a second in.");
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     settle(&mut harness);
@@ -3816,7 +3816,7 @@ fn a_tooltip_shows_at_once_on_hover_enabled_or_not() {
     );
     assert!(
         harness
-            .query_by_label_contains("It is a beta, made by separate developers")
+            .query_by_label_contains("It is a beta from separate developers")
             .is_some(),
         "and says what a player choosing the patch must know"
     );
@@ -3873,7 +3873,7 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     let download = format!("{} {}", civ5vp_installer::DOWNLOAD_MOD, listed.name);
     wait_for_exact_label(&mut harness, &download);
     harness.get_by_label(&download).click_accesskit();
-    wait_for_label(&mut harness, "is in your MODS folder. Tick it to play with it.");
+    wait_for_label(&mut harness, "is now in the MODS folder. Tick it to play with it.");
     assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
     // Listed with the player's mods now, no longer offered below - and with no "Update":
     // it is the newest there is (the owner took the button for news of a newer one,
@@ -3891,7 +3891,7 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
     assert!(folder(1).is_dir(), "seen, not downloaded");
     harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
-    wait_for_label(&mut harness, "the game will not load them with this one");
+    wait_for_label(&mut harness, "will not load with it");
     assert!(folder(2).is_dir());
     assert!(!folder(1).exists(), "never both in MODS: the game would list two");
 
@@ -4030,13 +4030,13 @@ fn the_parts_of_a_mod_are_left_out_and_put_back() {
     // One that another uses takes it along, and says so.
     harness.get_by_label("Units").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("0 of 3"));
-    wait_for_label(&mut harness, "Went out with it, since they use it: Promotions.");
+    wait_for_label(&mut harness, "These were unticked too, because they use it: Promotions.");
     assert!(!runs("Units.sql") && !runs("Promotions.sql"));
 
     // And comes back with what it uses.
     harness.get_by_label("Promotions").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("2 of 3"));
-    wait_for_label(&mut harness, "Came back with it, since it uses them: Units.");
+    wait_for_label(&mut harness, "These were ticked too, because it uses them: Units.");
     harness.get_by_label("Costs").click_accesskit();
     wait_for_exact_label(&mut harness, &toggle("3"));
     assert_eq!(fs::read_to_string(&modinfo).unwrap(), came, "byte for byte what it was");
@@ -4104,7 +4104,7 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
 
     // It could not be asked: said in About as that, with a way to ask again - and no news.
     harness.get_by_label("About and licences").click_accesskit();
-    wait_for_label(&mut harness, "could not be asked");
+    wait_for_label(&mut harness, "Could not check for a newer version");
     assert!(harness.query_by_label(civ5vp_installer::ASK_AGAIN).is_some());
     assert!(harness.query_by_label("This is the newest version.").is_none());
     assert!(harness.query_by_label(news).is_none());
@@ -4118,7 +4118,7 @@ fn the_installer_updates_itself_only_at_a_click_and_says_what_it_found() {
     *releases.latest.lock().unwrap() = Latest::NotReady {
         tag: "v9.9.9".to_owned(),
     };
-    wait_for_label(&mut harness, "v9.9.9 is being published");
+    wait_for_label(&mut harness, "v9.9.9 is on its way");
     assert!(harness.query_by_label(news).is_none());
 
     // There: said, with the button - and nothing done until it is pressed.
@@ -4285,7 +4285,7 @@ fn a_modpack_in_the_way_is_uninstalled_from_the_notice() {
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
     click_install(&mut harness);
-    wait_for_label(&mut harness, "with a Modpack installed the game no longer has one");
+    wait_for_label(&mut harness, "the game cannot make one while a modpack is installed");
 
     // The notice's, above the one under More options.
     harness
@@ -4453,7 +4453,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     harness
         .get_by_label(civ5vp_installer::MULTIPLAYER)
         .click_accesskit();
-    wait_for_label(&mut harness, "Your modpack: ");
+    wait_for_label(&mut harness, "Modpack code: ");
     let folders = civ5vp_core::GameFolders {
         mods: sharer.mods_folder(),
         dlc: sharer.game_folder().join("Assets/DLC"),
@@ -4461,11 +4461,11 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         game_root: sharer.game_folder(),
     };
     let code = civ5vp_core::modpack_code(&folders).unwrap().code;
-    wait_for_label(&mut harness, &format!("Your modpack: {code}"));
+    wait_for_label(&mut harness, &format!("Modpack code: {code}"));
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "Saved as ");
+    wait_for_label(&mut harness, "The modpack is saved as ");
     let shared = sharer
         .temp_path()
         .join(format!("app-data/shared-modpacks/Vox Populi modpack {code}.zip"));
@@ -4479,7 +4479,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_label(&mut harness, "Opened: its settings are now selected");
     assert_eq!(
         fs::read_to_string(friend.mods_folder().join("My Modmod/tweak.lua")).unwrap(),
         "-- mine"
@@ -4492,10 +4492,10 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "Matches the shared modpack.");
-    wait_for_label(&mut harness, &format!("Your modpack: {code}"));
+    wait_for_label(&mut harness, "It matches the shared modpack.");
+    wait_for_label(&mut harness, &format!("Modpack code: {code}"));
     // Its "Press Build the modpack" note is done with once the codes match (seen in the
-    // Windows VM, 2026-12-03: it stayed under "Matches the shared modpack.").
+    // Windows VM, 2026-12-03: it stayed under "It matches the shared modpack.").
     assert!(
         harness.query_by_label_contains("Opened. Its settings").is_none(),
         "the note about opening stays after the codes match"
@@ -4567,7 +4567,7 @@ fn a_shared_modpack_opened_over_an_older_release_is_built_from_the_big_button() 
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_label(&mut harness, "Opened: its settings are now selected");
     wait_for_exact_label(&mut harness, "Build the modpack");
     let labels = visible_labels(&mut harness);
     assert!(
@@ -4622,11 +4622,11 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     harness
         .get_by_label(civ5vp_installer::MULTIPLAYER)
         .click_accesskit();
-    wait_for_label(&mut harness, "Your modpack: ");
+    wait_for_label(&mut harness, "Modpack code: ");
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "Saved as ");
+    wait_for_label(&mut harness, "The modpack is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4645,7 +4645,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_label(&mut harness, "Opened: its settings are now selected");
     for _ in 0..20 {
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
@@ -4657,7 +4657,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     );
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "Matches the shared modpack.");
+    wait_for_label(&mut harness, "It matches the shared modpack.");
 }
 
 /// A shared modpack opened over a pack of the same choices but other contents (a player's
@@ -4695,11 +4695,11 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
     harness
         .get_by_label(civ5vp_installer::MULTIPLAYER)
         .click_accesskit();
-    wait_for_label(&mut harness, "Your modpack: ");
+    wait_for_label(&mut harness, "Modpack code: ");
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "Saved as ");
+    wait_for_label(&mut harness, "The modpack is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4726,7 +4726,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened. Its settings are now selected");
+    wait_for_label(&mut harness, "Opened: its settings are now selected");
     wait_for_exact_label(&mut harness, "Build the modpack");
     assert!(
         !visible_labels(&mut harness).iter().any(|label| label == "Play"),
@@ -4752,7 +4752,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
     }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "Matches the shared modpack.");
+    wait_for_label(&mut harness, "It matches the shared modpack.");
     wait_for_exact_label(&mut harness, "Play");
 }
 
@@ -4790,11 +4790,11 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
     harness
         .get_by_label(civ5vp_installer::MULTIPLAYER)
         .click_accesskit();
-    wait_for_label(&mut harness, "Your modpack: ");
+    wait_for_label(&mut harness, "Modpack code: ");
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "Saved as ");
+    wait_for_label(&mut harness, "The modpack is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4823,8 +4823,8 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened. Its settings are now selected");
-    wait_for_label(&mut harness, "It was built in a game with other DLC.");
+    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "It was built with other DLC.");
     wait_for_label(&mut harness, "Yours also has a map pack (DLC_SP_Maps).");
     wait_for_label(&mut harness, "the DLC differ");
     // No build can make the codes match: the big button stays Play.
@@ -4896,7 +4896,7 @@ fn hovering_a_failure_shows_what_can_fix_it() {
         .query_by_label_contains("Clear stored data")
         .is_none());
     harness
-        .get_by_label_contains("not one of your mods")
+        .get_by_label_contains("not from a mod you ticked")
         .hover();
     for _ in 0..30 {
         harness.step();
@@ -5062,7 +5062,7 @@ fn closing_the_window_mid_install_cancels_it_then_closes() {
         .push(egui::ViewportEvent::Close);
     harness.step();
     assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
-    wait_for_label(&mut harness, "Cancelled. Your game is unchanged.");
+    wait_for_label(&mut harness, "Cancelled. The game is unchanged.");
     assert_eq!(files_under(&game.mods_folder()), before, "nothing reached the game");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !commands(&harness).contains(&egui::ViewportCommand::Close) {
@@ -5121,18 +5121,18 @@ fn wow64_alone_is_said_to_crash_the_game_before_it_runs() {
         );
     settle(&mut harness);
     wait_for_label(&mut harness, "Linux: set up Proton");
-    wait_for_label(&mut harness, "As it is, the game crashes at startup");
+    wait_for_label(&mut harness, "The game will crash at startup");
     wait_for_label(&mut harness, "but not WINEDLLOVERRIDES");
 
     harness.get_by_label("Set up Proton").click_accesskit();
     settle(&mut harness);
-    wait_for_label(&mut harness, "Set up, but not yet seen working");
-    assert!(harness.query_all_by_label_contains("As it is, the game crashes").next().is_none());
+    wait_for_label(&mut harness, "Proton is set up, but not checked yet");
+    assert!(harness.query_all_by_label_contains("The game will crash at startup").next().is_none());
 
     // The DLL gone again - a game folder reinstalled, say: said again.
     fs::remove_file(game.game_folder().join("msimg32.dll")).unwrap();
     std::thread::sleep(Duration::from_millis(2100));
-    wait_for_label(&mut harness, "but msimg32.dll is not beside the game");
+    wait_for_label(&mut harness, "but msimg32.dll is missing from the game folder");
 }
 
 /// The list of the player's own mods says where they come from and what a tick does, in either
@@ -5264,6 +5264,6 @@ fn the_games_cache_can_be_cleared_by_hand_with_the_game_closed() {
     assert!(cache.is_dir(), "the folder stays, empty");
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
     assert!(saves.join("AutoSave.Civ5Save").exists(), "saves are not the cache");
-    wait_for_label(&mut harness, "Cleared the game's cache.");
+    wait_for_label(&mut harness, "The game cache is cleared.");
 }
 

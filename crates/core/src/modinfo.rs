@@ -398,8 +398,8 @@ pub(crate) fn validate_dev_manifest(
         progress.heads_up(
             crate::progress::Stage::Fetch,
             format!(
-                "{folder_name}'s .modinfo lists {} file(s) that are not in the folder, and the \
-                 game will skip them: {}",
+                "The .modinfo of {folder_name} lists {} file(s) that are not in the folder. \
+                 The game will skip them: {}",
                 missing.len(),
                 first_few(&missing, 5)
             ),
@@ -414,8 +414,8 @@ pub(crate) fn validate_dev_manifest(
         progress.report(
             crate::progress::Stage::Fetch,
             format!(
-                "Heads-up: {folder_name} holds {} file(s) its .modinfo does not list, and \
-                 the game will ignore them: {}",
+                "Heads-up: {folder_name} holds {} file(s) that its .modinfo does not list. \
+                 The game will ignore them: {}",
                 extra.len(),
                 first_few(&extra, 5)
             ),

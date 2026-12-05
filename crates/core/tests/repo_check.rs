@@ -216,7 +216,7 @@ fn without_the_games_own_data_the_rest_is_still_checked() {
 
     assert!(jobs.lock().unwrap().is_empty());
     assert!(
-        matches!(&report.data, DataCheck::Skipped(why) if why.starts_with("Skipped the game's database check")),
+        matches!(&report.data, DataCheck::Skipped(why) if why.starts_with("Skipped the database check")),
         "{report:#?}"
     );
     assert!(!report.modinfos.is_empty());

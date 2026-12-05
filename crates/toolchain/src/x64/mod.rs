@@ -279,8 +279,8 @@ pub fn first_run_expectation(cache: &X64Cache) -> Option<String> {
     let gigabytes =
         crate::pinned::x64::approximate_download_total() as f64 / (1024.0 * 1024.0 * 1024.0);
     Some(format!(
-        "Compiling the 64-bit DLL downloads about {gigabytes:.1} GB of build tools the first \
-         time - one time. The compile itself then takes about 10 minutes."
+        "The first 64-bit DLL compile downloads about {gigabytes:.1} GB of build tools, once. The \
+         compile itself then takes about 10 minutes."
     ))
 }
 
@@ -338,7 +338,7 @@ impl X64Bootstrap {
             progress.report(
                 Stage::Build,
                 format!(
-                    "Using the 64-bit build tools already set up ({}).",
+                    "The 64-bit build tools are already set up ({}).",
                     toolchain.identity()
                 ),
             );
@@ -346,8 +346,8 @@ impl X64Bootstrap {
         }
         let Some(llvm) = self.llvm else {
             return Err(ToolchainError::new(
-                "The installer does not have a compiler for this kind of computer, so it \
-                 cannot build the 64-bit DLL here.",
+                "The installer has no compiler for this kind of computer, so it cannot build the \
+                 64-bit DLL here.",
                 format!(
                     "no pinned LLVM {LLVM_VERSION} for {}-{}",
                     std::env::consts::OS,
@@ -407,8 +407,8 @@ impl X64Bootstrap {
         progress.report(
             Stage::Build,
             format!(
-                "64-bit build tools ready - {} runtime and SDK files ({} MB), {aliases} case \
-                 aliases, in {}.",
+                "The 64-bit build tools are ready: {} runtime and SDK files ({} MB) and {aliases} \
+                 case aliases. It took {}.",
                 microsoft.files,
                 microsoft.bytes / (1024 * 1024),
                 crate::download::human_duration(started.elapsed())
@@ -531,8 +531,8 @@ fn check_complete(toolchain: &X64Toolchain) -> Result<(), ToolchainError> {
         return Ok(());
     }
     Err(ToolchainError::new(
-        "The 64-bit build tools did not unpack completely. Clear the installer's data folder \
-         and try again.",
+        "The 64-bit build tools did not unpack completely. Press Clear stored data under More \
+         options, Storage, then try again.",
         format!("missing after unpacking: {}", missing.join(", ")),
     ))
 }

@@ -212,19 +212,19 @@ fn a_blocked_mod_cannot_be_ticked_and_says_why() {
 
     assert_eq!(
         list.why_not(&[], OLD_OVERHAUL).as_deref(),
-        Some("cannot run beside (2) Vox Populi")
+        Some("it cannot run beside (2) Vox Populi")
     );
     let picks = list.tick(&[], BASE);
     assert_eq!(
         list.why_not(&picks, BASE_RIVAL).as_deref(),
-        Some("cannot run beside Base Mod, which is ticked")
+        Some("it cannot run beside Base Mod, which is ticked")
     );
     assert_eq!(list.tick(&picks, BASE_RIVAL), picks);
     // Blocking works both ways, and through what a mod needs.
     let picks = list.tick(&[], BASE_RIVAL);
     assert_eq!(
         list.why_not(&picks, ADDON).as_deref(),
-        Some("needs Base Mod, which cannot run beside Base Rival")
+        Some("it needs Base Mod, which cannot run beside Base Rival")
     );
 }
 
@@ -248,7 +248,7 @@ fn a_mod_whose_dependency_is_missing_cannot_be_ticked() {
         list.why_not(&[], "99999999-0000-0000-0000-000000000001")
             .as_deref(),
         Some(
-            "needs title of 99999999-0000-0000-0000-000000000002, which is not in your MODS folder"
+            "it needs title of 99999999-0000-0000-0000-000000000002, which is not in the MODS folder"
         )
     );
 }

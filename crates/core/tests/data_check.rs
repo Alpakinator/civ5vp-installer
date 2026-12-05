@@ -111,7 +111,7 @@ fn a_local_repo_deployment_says_what_the_games_check_would_find() {
     assert!(
         checks[0]
             .message
-            .contains("finds 1 problem the mods brought"),
+            .contains("finds 1 problem from the mods"),
         "{checks:#?}"
     );
     assert_eq!(checks[1].message, format!("  {SHIPWRIGHT}"));
@@ -233,7 +233,7 @@ fn without_the_games_own_data_the_check_is_skipped_and_said() {
             && event.stage == Stage::Check
             && event
                 .message
-                .starts_with("Skipped the game's database check")),
+                .starts_with("Skipped the database check")),
         "{events:#?}"
     );
     assert!(game.game_root().join("MODS/(1) Community Patch").is_dir());
@@ -313,7 +313,7 @@ fn a_published_version_is_checked_with_the_players_ticked_mods() {
     );
     assert_eq!(
         outcome.overwritten,
-        ["Alpha and Beta both change the same value: the game gets only one mod's value - \
+        ["Alpha and Beta both change the same value: the game gets the value from only one of them - \
           Combat of UNIT_SWORDSMAN (Units)."]
     );
     assert!(game.game_root().join("MODS/Alpha/alpha.sql").is_file());

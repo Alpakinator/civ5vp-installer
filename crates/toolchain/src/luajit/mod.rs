@@ -42,7 +42,7 @@ pub fn run(
     let src = request.source_root.join("src");
     if !src.is_dir() {
         return Err(ToolchainError::new(
-            "The LuaJIT source the installer downloaded is not complete.",
+            "The downloaded LuaJIT source is incomplete.",
             format!("no src directory under {}", request.source_root.display()),
         ));
     }
@@ -90,7 +90,7 @@ pub fn run(
         })?;
         if !output.success {
             return Err(ToolchainError::new(
-                "The LuaJIT engine could not be built, so your game was not changed.",
+                "The LuaJIT engine could not be built, so the game was not changed.",
                 format!(
                     "{} {}\n{}",
                     command.program.display(),
@@ -151,8 +151,7 @@ fn check_the_game_can_use_it(built: &Path, game_root: &Path) -> Result<(), Toolc
     }
     if consumers.is_empty() {
         return Err(ToolchainError::new(
-            "The installer could not check the LuaJIT engine against your game, so it did not \
-             install it.",
+            "Could not check the LuaJIT engine against the game, so it was not installed.",
             format!(
                 "none of {GAME_CONSUMERS:?} could be read from {}",
                 game_root.display()
@@ -163,16 +162,15 @@ fn check_the_game_can_use_it(built: &Path, game_root: &Path) -> Result<(), Toolc
     let borrowed: Vec<&[u8]> = consumers.iter().map(Vec::as_slice).collect();
     let Some(missing) = exports::missing_for(&engine, &borrowed) else {
         return Err(ToolchainError::new(
-            "The installer could not check the LuaJIT engine against your game, so it did not \
-             install it.",
+            "Could not check the LuaJIT engine against the game, so it was not installed.",
             "the engine or one of the game's binaries did not parse as a Windows executable"
                 .to_owned(),
         ));
     };
     if !missing.is_empty() {
         return Err(ToolchainError::new(
-            "The LuaJIT engine the installer built is missing functions your game needs, so it \
-             was not installed. Your game was not changed.",
+            "The LuaJIT engine lacks functions the game needs, so it was not installed. The game \
+             was not changed.",
             format!("missing exports: {}", missing.join(", ")),
         ));
     }

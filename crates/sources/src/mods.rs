@@ -71,27 +71,27 @@ impl ModsCache {
             let name = &listed.name;
             match stopped {
                 Stopped::Cancelled => BoundaryError::new(
-                    "Cancelled. Your MODS folder is unchanged.",
+                    "The download was cancelled. The MODS folder is unchanged.",
                     format!("mods: {} cancelled by the player", listed.key),
                 ),
                 Stopped::Download(detail) => BoundaryError::new(
                     format!(
-                        "Could not download {name}. Check your internet connection and try \
-                         again - nothing has been changed."
+                        "Could not download {name}. Nothing was changed. Check the internet \
+                         connection and try again."
                     ),
                     format!("mods: {} from {}: {detail}", listed.key, listed.download),
                 ),
                 Stopped::NotAMod(detail) => BoundaryError::new(
                     format!(
-                        "What was downloaded for {name} is not a mod the installer can unpack, \
-                         so nothing was changed. Its author may have moved it."
+                        "The download for {name} is not a mod the installer can unpack. Nothing \
+                         was changed. Its author may have moved it."
                     ),
                     format!("mods: {} from {}: {detail}", listed.key, listed.download),
                 ),
                 Stopped::Disk(detail) => BoundaryError::new(
                     format!(
-                        "{name} was downloaded but could not be unpacked. Check that you have \
-                         free disk space and try again - nothing has been changed."
+                        "{name} was downloaded but could not be unpacked. Nothing was changed. \
+                         Check there is free disk space, then try again."
                     ),
                     format!("mods: {}: {detail}", listed.key),
                 ),

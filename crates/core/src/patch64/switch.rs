@@ -502,13 +502,13 @@ fn config_problem(problem: ConfigProblem, path: &Path) -> SwitchError {
             ),
         ),
         ConfigProblem::Unreadable(cause) => error(
-            "The game's config.ini cannot be read. Close any program that has it open, then \
+            "The config.ini file cannot be read. Close any program that has it open, then \
              install again.",
             format!("config.ini: {cause}: {}", path.display()),
         ),
         ConfigProblem::NotText(why) => error(
-            "The game's config.ini is not a plain text file the 64-bit patch can switch. Delete \
-             it and start the game once, so that it writes a new one.",
+            "The config.ini file is not plain text, so the 64-bit patch cannot change it. Delete \
+             it and start the game once to write a new one.",
             format!("config.ini: {why}: {}", path.display()),
         ),
     }
@@ -518,7 +518,7 @@ fn repeated_key(config: &ConfigText, path: &Path) -> Option<SwitchError> {
     config.repeated.first().map(|key| {
         error(
             format!(
-                "The game's config.ini names {key} more than once under [DisableSystems]. Remove \
+                "The config.ini file has {key} more than once under [DisableSystems]. Remove \
                  the extra line, then install again."
             ),
             format!(
@@ -691,7 +691,7 @@ fn restore_former(
 
 fn read_only_config(path: &Path) -> SwitchError {
     error(
-        "The game's config.ini is read-only. Allow writing to it (in its Properties), then install \
+        "The config.ini file is read-only. Allow writing to it in its Properties, then install \
          again.",
         format!(
             "config.ini is read-only: {}; nothing changed",
@@ -711,8 +711,8 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
         Err(SideProblem::Missing) => (vec![None; ALL_KEYS], false),
         Err(SideProblem::Unusable(why)) => {
             return Err(error(
-                "The 64-bit patch's record of your own game settings (vp64-config-side.ini, beside \
-                 config.ini) is damaged. Delete it, then install again.",
+                "The 64-bit patch keeps a copy of your game settings in vp64-config-side.ini, \
+                 beside config.ini, and that file is damaged. Delete it, then install again.",
                 format!(
                     "the side file {} cannot be used ({why}); nothing changed",
                     side.display()
@@ -761,7 +761,7 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
     if side_changed {
         write_atomic(&side, &config_side_text(&recorded)).map_err(|why| {
             error(
-                "The 64-bit patch could not keep a record of your game settings beside config.ini. \
+                "The 64-bit patch could not save a copy of your game settings beside config.ini. \
                  Check that the folder is not read-only, then install again.",
                 format!("cannot write the side file: {why}; nothing changed"),
             )
@@ -772,7 +772,7 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
             let _ = std::fs::remove_file(&side);
         }
         return Err(error(
-            "The game's config.ini could not be written. Close any program that has it open, then \
+            "The config.ini file could not be written. Close any program that has it open, then \
              install again.",
             format!(
                 "cannot write config.ini: {why}{}",
@@ -854,15 +854,15 @@ pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError>
         && let Err(why) = write_atomic(config_ini, &apply(&config, &edits))
     {
         return Err(error(
-            "Your own game settings could not be put back into config.ini. Close any program that \
-             has it open and check it is not read-only, then try again.",
+            "Your game settings could not be put back into config.ini. Close any program that has \
+             it open, check that it is not read-only, then try again.",
             format!("cannot write config.ini: {why}; the side file is kept"),
         ));
     }
     remove_if_present(&side).map_err(|why| {
         error(
-            "Your game settings are back in config.ini, but the 64-bit patch's record of them \
-             could not be removed. Delete vp64-config-side.ini beside config.ini.",
+            "Your game settings are back in config.ini, but the copy the 64-bit patch kept could \
+             not be removed. Delete vp64-config-side.ini beside config.ini.",
             format!("config.ini restored, but the side file cannot be removed: {why}"),
         )
     })?;
@@ -1098,16 +1098,16 @@ fn read_options(path: &Path) -> Result<Option<Vec<u8>>, OptionsProblem> {
 fn options_problem(problem: OptionsProblem, then: &str) -> SwitchError {
     let OptionsProblem::Unreadable(detail) = problem;
     error(
-        "The 64-bit patch's VP64Options.ini cannot be edited: save it as plain text (UTF-8 or \
-         ANSI) under 64 KB, or delete it to start from the patch's defaults.",
+        "The VP64Options.ini file cannot be edited. Save it as plain text (UTF-8 or ANSI) under \
+         64 KB, or delete it to go back to the default options of the 64-bit patch.",
         format!("{detail}; {then}"),
     )
 }
 
 fn read_only_options(path: &Path, then: &str) -> SwitchError {
     error(
-        "The 64-bit patch's VP64Options.ini is read-only. Allow writing to it (in its Properties), \
-         then try again.",
+        "The VP64Options.ini file is read-only. Allow writing to it in its Properties, then try \
+         again.",
         format!("VP64Options.ini is read-only: {}; {then}", path.display()),
     )
 }
@@ -1266,8 +1266,8 @@ pub(crate) fn renderer_on(options_ini: &Path) -> Result<SwitchReport, SwitchErro
         Err(SideProblem::Missing) => None,
         Err(SideProblem::Unusable(why)) => {
             return Err(error(
-                "The 64-bit patch's record of your VP64Options.ini (vp64-options-side.ini, beside \
-                 it) is damaged. Delete it, then try again.",
+                "The 64-bit patch keeps a copy of VP64Options.ini in vp64-options-side.ini, \
+                 beside it, and that file is damaged. Delete it, then try again.",
                 format!(
                     "the side file {} cannot be used ({why}); nothing changed",
                     side.display()
@@ -1306,8 +1306,8 @@ pub(crate) fn renderer_on(options_ini: &Path) -> Result<SwitchReport, SwitchErro
     }
     write_atomic(&side, &options_side_text(&record)).map_err(|why| {
         error(
-            "The 64-bit patch could not keep a record of your VP64Options.ini. Check that the \
-             folder is not read-only, then try again.",
+            "The 64-bit patch could not save a copy of VP64Options.ini. Check that the folder is \
+             not read-only, then try again.",
             format!("cannot write the side file: {why}; nothing changed"),
         )
     })?;
@@ -1321,8 +1321,8 @@ pub(crate) fn renderer_on(options_ini: &Path) -> Result<SwitchReport, SwitchErro
             }
         }
         return Err(error(
-            "The 64-bit patch's VP64Options.ini could not be written. Close any program that has \
-             it open, then try again.",
+            "The VP64Options.ini file could not be written. Close any program that has it open, \
+             then try again.",
             format!("cannot write VP64Options.ini: {why}; nothing changed"),
         ));
     }
@@ -1422,8 +1422,8 @@ pub(crate) fn renderer_off(options_ini: &Path) -> Result<SwitchReport, SwitchErr
     if let Some(out) = &write {
         write_atomic(options_ini, out).map_err(|why| {
             error(
-                "The 64-bit patch's VP64Options.ini could not be put back. Close any program that \
-                 has it open, then try again.",
+                "The VP64Options.ini file could not be put back. Close any program that has it \
+                 open, then try again.",
                 format!("cannot write VP64Options.ini: {why}; the side file is kept"),
             )
         })?;
@@ -1431,16 +1431,16 @@ pub(crate) fn renderer_off(options_ini: &Path) -> Result<SwitchReport, SwitchErr
     if remove {
         remove_if_present(options_ini).map_err(|why| {
             error(
-                "The 64-bit patch's VP64Options.ini could not be removed. Close any program that \
-                 has it open, then try again.",
+                "The VP64Options.ini file could not be removed. Close any program that has it \
+                 open, then try again.",
                 format!("{why} (on created it); the side file is kept"),
             )
         })?;
     }
     remove_if_present(&side).map_err(|why| {
         error(
-            "VP64Options.ini is back as it was, but the 64-bit patch's record of it could not be \
-             removed. Delete vp64-options-side.ini beside it.",
+            "VP64Options.ini is back as it was, but its saved copy could not be removed. Delete \
+             vp64-options-side.ini beside it.",
             format!("VP64Options.ini restored, but the side file cannot be removed: {why}"),
         )
     })?;
@@ -1472,8 +1472,8 @@ pub(crate) fn switch_on(
 ) -> Result<SwitchReport, SwitchError> {
     if !proxy_ini.is_file() || read_only(proxy_ini) {
         return Err(error(
-            "The 64-bit patch's vpproxy.ini is missing or read-only, so the patch cannot be \
-             switched on. Install again.",
+            "The vpproxy.ini file of the 64-bit patch is missing or read-only, so the patch \
+             cannot be switched on. Install again.",
             format!(
                 "no writable options file at {} (the patch is not installed there); config.ini \
                  not changed",
@@ -1631,8 +1631,8 @@ pub(crate) fn set_proxy_key(
 ) -> Result<(), SwitchError> {
     let unwritable = |detail: String| {
         error(
-            "The 64-bit patch's vpproxy.ini could not be written. Close any program that has it \
-             open and check it is not read-only, then try again.",
+            "The vpproxy.ini file of the 64-bit patch could not be written. Close any program \
+             that has it open, check that it is not read-only, then try again.",
             detail,
         )
     };
@@ -1723,8 +1723,8 @@ pub(crate) fn set_option_line(
     }
     write_atomic(options_ini, &out).map_err(|why| {
         error(
-            "The 64-bit patch's VP64Options.ini could not be written. Close any program that has \
-             it open, then try again.",
+            "The VP64Options.ini file could not be written. Close any program that has it open, \
+             then try again.",
             format!("cannot write VP64Options.ini: {why}; nothing changed"),
         )
     })?;

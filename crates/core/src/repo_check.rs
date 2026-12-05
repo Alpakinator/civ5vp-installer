@@ -144,7 +144,10 @@ pub(crate) fn modinfo_drift(
             Err(why) => {
                 progress.heads_up(
                     Stage::Check,
-                    format!("Could not read {name}'s .civ5proj ({why}), so its .modinfo is not compared."),
+                    format!(
+                        "Could not read the .civ5proj of {name} ({why}), so its .modinfo is \
+                         not compared."
+                    ),
                 );
                 continue;
             }
@@ -163,7 +166,7 @@ pub(crate) fn modinfo_drift(
             Err(why) => {
                 progress.heads_up(
                     Stage::Check,
-                    format!("Could not compare {name}'s .modinfo with its .civ5proj: {why}."),
+                    format!("Could not compare the .modinfo of {name} with its .civ5proj: {why}."),
                 );
                 continue;
             }
@@ -193,7 +196,7 @@ fn report_drift(drift: &ModinfoDrift, progress: &ProgressReporter) {
         progress.heads_up(
             Stage::Check,
             format!(
-                "{folder}: the .civ5proj lists {} the .modinfo lacks: the {}.",
+                "{folder}: the .civ5proj lists {} that the .modinfo lacks: the {}.",
                 count(missing.len(), "entry", "entries"),
                 missing.join(", the ")
             ),
@@ -203,8 +206,8 @@ fn report_drift(drift: &ModinfoDrift, progress: &ProgressReporter) {
         progress.heads_up(
             Stage::Check,
             format!(
-                "{folder}: the .modinfo lists {} its .civ5proj lacks, which rebuilding it in \
-                 ModBuddy would delete: the {}.",
+                "{folder}: the .modinfo lists {} that its .civ5proj lacks. A rebuild in \
+                 ModBuddy would remove the {}.",
                 count(only_in_modinfo.len(), "entry", "entries"),
                 only_in_modinfo.join(", the ")
             ),

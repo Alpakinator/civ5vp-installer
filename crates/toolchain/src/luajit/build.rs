@@ -266,7 +266,7 @@ impl LuaJitBuild {
 pub fn library_sources(src: &Path) -> Result<Vec<String>, ToolchainError> {
     let entries = std::fs::read_dir(src).map_err(|error| {
         ToolchainError::new(
-            "The LuaJIT source the installer downloaded is not complete.",
+            "The downloaded LuaJIT source is incomplete.",
             format!("could not read {}: {error}", src.display()),
         )
     })?;
@@ -280,7 +280,7 @@ pub fn library_sources(src: &Path) -> Result<Vec<String>, ToolchainError> {
     sources.sort();
     if sources.is_empty() {
         return Err(ToolchainError::new(
-            "The LuaJIT source the installer downloaded is not complete.",
+            "The downloaded LuaJIT source is incomplete.",
             format!("no lj_*.c or lib_*.c under {}", src.display()),
         ));
     }

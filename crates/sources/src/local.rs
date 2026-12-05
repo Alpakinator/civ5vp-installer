@@ -53,15 +53,15 @@ pub(crate) fn materialize(
     // Not a reason to stop: a tree git cannot name still builds, under the name "Local".
     let git_description = match git_description(path) {
         Ok(description) => {
-            progress.report(Stage::Fetch, format!("Your checkout is at {description}."));
+            progress.report(Stage::Fetch, format!("The repository is on {description}."));
             Some(description)
         }
         Err(problem) => {
             progress.report(
                 Stage::Fetch,
                 format!(
-                    "Git could not say which commit this checkout is on, so the DLL will call \
-                     itself \"Local\". ({problem})"
+                    "Git could not tell which commit the repository is on, so the DLL will be \
+                     named \"Local\". ({problem})"
                 ),
             );
             None

@@ -629,9 +629,9 @@ impl Core {
         {
             return Err(refusal(
                 format!(
-                    "{} is in your MODS folder already, in \"{}\", and the installer did not \
-                     put it there, so it is left as it is. Remove that folder to have the \
-                     installer download the mod and keep it up to date.",
+                    "{} is already in the MODS folder, in \"{}\", and the installer did not \
+                     put it there. It is left as it is. To have the installer download and \
+                     update it, remove that folder.",
                     listed.name, theirs.folder
                 ),
                 format!("catalogue: {key} is the player's own, in {}", theirs.folder),
@@ -652,7 +652,7 @@ impl Core {
         if new.id != listed.id {
             return Err(refused(refusal(
                 format!(
-                    "What was downloaded for {} is another mod, so nothing was changed. Its \
+                    "The download for {} is a different mod, so nothing was changed. The \
                      author may have moved it.",
                     listed.name
                 ),
@@ -680,14 +680,14 @@ impl Core {
             if destination.exists() {
                 return Err(refused(refusal(
                     format!(
-                        "Your MODS folder already has a folder \"{folder}\" that the installer \
-                         did not put there, so {name} was not put in. Remove or rename it and \
-                         download again."
+                        "The MODS folder already has a folder \"{folder}\" that the installer \
+                         did not put there, so {name} was not added. Remove or rename that \
+                         folder and download again."
                     ),
                     format!("catalogue: {} exists", destination.display()),
                 )));
             }
-            progress.report(Stage::Sync, format!("Putting {name} into your MODS folder."));
+            progress.report(Stage::Sync, format!("Putting {name} into the MODS folder."));
             move_folder(&unpacked, &destination)?;
             kept.retain(|mod_kept| mod_kept.key != key);
             kept.push(Kept {
@@ -721,7 +721,7 @@ impl Core {
         }
         progress.report(
             Stage::Sync,
-            format!("Putting the new {name} into your MODS folder, and keeping the one there."),
+            format!("Putting the new {name} into the MODS folder and keeping the old one."),
         );
         // The one there is kept first; an older kept one makes way for it.
         if let Some((_, older)) = &kept[at].previous {
@@ -736,7 +736,7 @@ impl Core {
             move_folder(&self.previous_of(key, &old_folder), &current)?;
             return Err(refusal(
                 format!(
-                    "Your MODS folder already has a folder \"{folder}\" that the installer did \
+                    "The MODS folder already has a folder \"{folder}\" that the installer did \
                      not put there, so {name} was not updated."
                 ),
                 format!("catalogue: {} exists", destination.display()),
@@ -773,13 +773,13 @@ impl Core {
     pub fn mod_to_remove(&self, folders: &GameFolders, list: &LaunchList, id: &str) -> Result<ModToRemove, InstallError> {
         let Some(found) = list.mods().iter().find(|found| found.id == id) else {
             return Err(refusal(
-                "That mod is not in your MODS folder any more.".to_owned(),
+                "That mod is no longer in the MODS folder.".to_owned(),
                 format!("remove: no mod {id} in the list"),
             ));
         };
         if !list.own_mods().any(|own| own.id == id) {
             return Err(refusal(
-                format!("{} is one the installer puts in. Uninstall takes it out.", found.name),
+                format!("The installer manages {}. Uninstall removes it.", found.name),
                 format!("remove: {id} is managed"),
             ));
         }
@@ -792,8 +792,8 @@ impl Core {
         if top.is_empty() || !single {
             return Err(refusal(
                 format!(
-                    "The files of {} lie loose in the MODS folder, not in a folder of their own, \
-                     so there is no folder to move to the trash. Remove them by hand.",
+                    "The files of {} are loose in the MODS folder, not in a folder of their \
+                     own. Remove them by hand.",
                     found.name
                 ),
                 format!("remove: {id} is at {:?}", found.folder),
@@ -804,7 +804,7 @@ impl Core {
             .any(|claimed| claimed.folder_names().contains(&top))
         {
             return Err(refusal(
-                format!("\"{top}\" is a folder the installer puts in. Uninstall takes it out."),
+                format!("The installer manages \"{top}\". Uninstall removes it."),
                 format!("remove: {top} is a Claimed Folder"),
             ));
         }
@@ -813,7 +813,7 @@ impl Core {
             Ok(metadata) if metadata.is_dir() || metadata.file_type().is_symlink() => {}
             _ => {
                 return Err(refusal(
-                    format!("The folder \"{top}\" is not in your MODS folder any more."),
+                    format!("The folder \"{top}\" is no longer in the MODS folder."),
                     format!("remove: {} is not a folder", path.display()),
                 ));
             }
@@ -843,7 +843,7 @@ impl Core {
         to_trash(&to_remove.path).map_err(|why| {
             refusal(
                 format!(
-                    "\"{}\" could not be moved to the trash, so it is still in your MODS folder: \
+                    "\"{}\" could not be moved to the trash and is still in the MODS folder: \
                      {why}",
                     to_remove.folder
                 ),

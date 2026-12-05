@@ -161,8 +161,8 @@ impl ToolchainRunner for BootstrappedToolchain {
         let gigabytes =
             crate::pinned::approximate_download_total() as f64 / (1024.0 * 1024.0 * 1024.0);
         Some(format!(
-            "First install downloads about {gigabytes:.1} GB of build tools - one time - \
-             and typically takes 10-25 minutes. Later installs take seconds to minutes."
+            "The first install downloads about {gigabytes:.1} GB of build tools, once, and usually \
+             takes 10 to 25 minutes. Later installs take seconds to minutes."
         ))
     }
 }
@@ -224,7 +224,7 @@ mod tests {
             .build_patch64_dll(&request, &ProgressReporter::silent())
             .unwrap_err();
 
-        assert!(error.message().contains("64-bit patch's source"), "{}", error.message());
+        assert!(error.message().contains("source code of the 64-bit patch"), "{}", error.message());
         assert!(!request.output_path.exists());
     }
 
@@ -236,7 +236,7 @@ mod tests {
             .first_run_expectation()
             .expect("an empty cache warns about the download");
         assert!(sentence.contains("GB"), "got: {sentence}");
-        assert!(sentence.contains("one time"), "got: {sentence}");
+        assert!(sentence.contains("once"), "got: {sentence}");
 
         let cache = ToolchainCache::new(dir.path().join("toolchain"));
         std::fs::create_dir_all(cache.llvm_root().join("bin")).unwrap();

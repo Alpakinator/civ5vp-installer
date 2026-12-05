@@ -103,8 +103,8 @@ impl Patch64Cache {
             progress.report(
                 Stage::Fetch,
                 format!(
-                    "The 64-bit patch {}'s profile ({}) is not this source's, or has no \
-                     checksum: compiling without it.",
+                    "The optimisation profile of the 64-bit patch {} ({}) is for other source \
+                     code, or has no checksum. The DLL is compiled without it.",
                     release.label, profile.asset_name
                 ),
             );
@@ -122,7 +122,7 @@ impl Patch64Cache {
         progress.report(
             Stage::Fetch,
             format!(
-                "Downloading the 64-bit patch {}'s optimisation profile ({} MB).",
+                "Downloading the optimisation profile of the 64-bit patch {} ({} MB).",
                 release.label,
                 profile.size.div_ceil(1_000_000)
             ),
@@ -131,7 +131,7 @@ impl Patch64Cache {
         let sha = download(&profile.asset_url, &partial, profile.size, progress).map_err(|detail| {
             let _ = fs::remove_file(&partial);
             BoundaryError::new(
-                "Could not download the 64-bit patch's optimisation profile. Check your \
+                "Could not download the optimisation profile of the 64-bit patch. Check the \
                  internet connection and try again.",
                 format!("download {}: {detail}", profile.asset_url),
             )
@@ -139,8 +139,8 @@ impl Patch64Cache {
         if !sha.eq_ignore_ascii_case(expected) {
             let _ = fs::remove_file(&partial);
             return Err(BoundaryError::new(
-                "The downloaded optimisation profile is not the file the 64-bit patch's release \
-                 names, so it was not used. Try again.",
+                "The downloaded optimisation profile is damaged or not the right file, so it \
+                 was not used. Try again.",
                 format!(
                     "{}: SHA-256 {sha}, the release names {expected}",
                     profile.asset_url
@@ -196,8 +196,8 @@ impl Patch64Cache {
         if file_lists.is_empty() {
             return Err(BoundaryError::new(
                 format!(
-                    "The 64-bit patch {} is not an installer this one can read. Pick another \
-                     release of it, or 32-bit.",
+                    "The installer cannot read the 64-bit patch {}. Pick another release, or \
+                     32-bit.",
                     release.label
                 ),
                 format!(
@@ -237,8 +237,8 @@ impl Patch64Cache {
                 progress.report(
                     Stage::Fetch,
                     format!(
-                        "The 64-bit patch's options could not be read from its installer ({why}); \
-                         it runs on the defaults of the patch."
+                        "Could not read the options of the 64-bit patch ({why}), so it uses its \
+                         defaults."
                     ),
                 );
                 Vec::new()
@@ -284,7 +284,7 @@ impl Patch64Cache {
             Err(detail) => {
                 let _ = fs::remove_file(&partial);
                 return Err(BoundaryError::new(
-                    "Could not download the 64-bit patch. Check your internet connection and \
+                    "Could not download the 64-bit patch. Check the internet connection and \
                      try again, or install 32-bit.",
                     format!("download {}: {detail}", release.asset_url),
                 ));
@@ -295,7 +295,7 @@ impl Patch64Cache {
         {
             let _ = fs::remove_file(&partial);
             return Err(BoundaryError::new(
-                "The downloaded 64-bit patch is not the file its release names, so it was not \
+                "The downloaded 64-bit patch is damaged or not the right file, so it was not \
                  used. Try again.",
                 format!(
                     "{}: SHA-256 {sha}, the release names {expected}",
@@ -344,8 +344,8 @@ impl Patch64Cache {
         if builds.is_empty() {
             progress.report(
                 Stage::Fetch,
-                "Could not read which game builds the 64-bit patch knows, so your game's build \
-                 is not checked; the patch checks it itself when the game starts.",
+                "Could not read which game builds the 64-bit patch supports, so the game is not \
+                 checked here. The patch checks it when the game starts.",
             );
         }
         builds
@@ -362,13 +362,13 @@ pub(crate) fn list_releases(
     let url = format!("{api_base}/repos/{PATCH64_REPOSITORY}/releases?per_page=100");
     let body = get_text(&url).map_err(|detail| {
         BoundaryError::new(
-            "Could not look up the 64-bit patch's releases. Check your internet connection.",
+            "Could not look up the releases of the 64-bit patch. Check the internet connection.",
             format!("{url}: {detail}"),
         )
     })?;
     let mut releases = parse_releases(&body).map_err(|detail| {
         BoundaryError::new(
-            "GitHub answered with something other than the 64-bit patch's releases.",
+            "GitHub sent something other than the list of 64-bit patch releases.",
             format!("{url}: {detail}"),
         )
     })?;
@@ -384,7 +384,7 @@ pub(crate) fn list_releases(
                 .unwrap_or_else(|error| {
                     progress.report(
                         Stage::Fetch,
-                        format!("Could not read the 64-bit patch's checksums ({error})."),
+                        format!("Could not read the checksums of the 64-bit patch ({error})."),
                     );
                     Vec::new()
                 });
@@ -1068,8 +1068,8 @@ fn unpack(
     verify_packs(&staging, lists).map_err(|detail| {
         let _ = fs::remove_dir_all(&staging);
         BoundaryError::new(
-            "The 64-bit patch's files are not the ones its installer lists, so it was not used. \
-             Try again, or pick another release of it.",
+            "The files of the 64-bit patch do not match its installer, so it was not used. Try \
+             again, or pick another release.",
             detail,
         )
     })?;
@@ -1118,8 +1118,8 @@ fn read_pack(
     let manifest_path = root.join("VP64").join("manifest.json");
     let unusable = |detail: String| {
         BoundaryError::new(
-            "The 64-bit patch's pack has no usable manifest, so it was not used. Pick another \
-             release of it, or 32-bit.",
+            "A pack of the 64-bit patch has no usable manifest, so it was not used. Pick another \
+             release, or 32-bit.",
             detail,
         )
     };
@@ -1327,8 +1327,7 @@ fn safe_file_name(name: &str) -> String {
 
 fn cache_unwritable(detail: String) -> BoundaryError {
     BoundaryError::new(
-        "Could not write the 64-bit patch into the data folder of the installer. Check that the \
-         disk is not full.",
+        "Could not save the 64-bit patch. Check that the disk is not full.",
         detail,
     )
 }

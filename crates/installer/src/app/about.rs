@@ -25,19 +25,19 @@ pub const NOTICE_MENU_NO: &str = "Nah";
 pub const ABOUT_CAPTION: &str = "About and licences";
 /// The installer's own repository, first in About.
 pub const INSTALLER_GITHUB_LABEL: &str = "Vox Populi Launcher on GitHub";
-pub const LIBRARIES_CAPTION: &str = "The libraries' licences";
+pub const LIBRARIES_CAPTION: &str = "Library licences";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
 pub const BUILD_TOOLS_DECLINE: &str = "Not now";
 
 /// The first-run notice, a paragraph a line.
 const NOTICE: [&str; 3] = [
-    "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K, and \
-     Vox Populi and the 64-bit patch are the work of their authors.",
-    "It changes your Civilization V: files in the game folder and in its Documents folder, \
-     and on Linux the game's launch options in Steam if you set up Proton. Uninstall removes \
-     what it installed, and Undo removes the Proton setup.",
-    "It is free software under the Apache-2.0 licence and comes as it is, without warranty. \
-     What it installs has separate licences: see About and licences at the foot of the page.",
+    "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K. Vox \
+     Populi and the 64-bit patch belong to their authors.",
+    "It changes files in the Civilization V game folder and Documents folder. On Linux, \
+     setting up Proton also changes the launch options in Steam. Uninstall removes what it \
+     installed, and Undo removes the Proton setup.",
+    "It is free software under the Apache-2.0 licence and comes without warranty. What it \
+     installs comes under other licences: see About and licences at the bottom of the page.",
 ];
 
 /// The offer of a Menu Entry under the notice, where there is a menu to add to.
@@ -46,10 +46,10 @@ const NOTICE: [&str; 3] = [
 const NOTICE_MENU: &str = "To find the installer again later:";
 
 /// What is asked before the first download of build tools.
-const BUILD_TOOLS_QUESTION: &str = "This install compiles, and the first compile downloads \
-     build tools: the LLVM compiler, and Microsoft's Windows SDK and Visual C++ headers and \
-     libraries. Microsoft's files come under the licence terms of Microsoft, which downloading \
-     them accepts. They are kept in the folder of the installer and used only to compile.";
+const BUILD_TOOLS_QUESTION: &str = "This install compiles code, so it first downloads build \
+     tools: the LLVM compiler, and the Windows SDK and Visual C++ files from Microsoft. \
+     Downloading them means accepting the licence terms of Microsoft. The tools stay with \
+     the installer and are used only to compile.";
 
 /// The libraries' licences (`scripts/third-party-licenses.py`): a first line recording the
 /// Cargo.lock they were written for, then the text shown.
@@ -212,14 +212,13 @@ impl InstallerApp {
                     Some(Latest::Newest) => Some("This is the newest version.".to_owned()),
                     Some(Latest::Newer { tag }) => Some(format!("{tag} is newer.")),
                     Some(Latest::NotReady { tag }) => Some(format!(
-                        "{tag} is being published: its file for this system is not there yet."
+                        "{tag} is on its way: the download for this system is not ready yet."
                     )),
                     Some(Latest::Unknown { .. }) => Some(
-                        "Whether there is a newer version could not be asked - GitHub was not \
-                         reached."
+                        "Could not check for a newer version: GitHub was not reached."
                             .to_owned(),
                     ),
-                    None => Some("Asking whether there is a newer version…".to_owned()),
+                    None => Some("Checking for a newer version…".to_owned()),
                 };
                 if let Some(said) = said {
                     ui.horizontal(|ui| {
@@ -239,31 +238,35 @@ impl InstallerApp {
                 }
             }
             ui.label(small(
-                "Free software under the Apache-2.0 licence, provided as it is, without \
-                 warranty of any kind. A fan project: not made or endorsed by Firaxis Games or \
-                 2K, whose game Sid Meier's Civilization V is. The game's art on this page is \
-                 read from your own copy of the game; none of it comes with the installer.",
+                "This is free software under the Apache-2.0 licence, with no warranty of any \
+                 kind. It is a fan project, not made or endorsed by Firaxis Games or 2K, the \
+                 makers of Sid Meier's Civilization V. The game art on this page is read from \
+                 your copy of the game; none of it comes with the installer.",
             ));
             ui.add_space(6.0);
             ui.label(egui::RichText::new("What it installs").color(theme::GOLD_BRIGHT));
             for line in [
-                "Vox Populi and the Community Patch - GPL-3.0, by the authors of Vox Populi. \
-                 Downloaded from their repository when you install.",
-                "The 64-bit patch (VP64) - GPL-3.0-or-later, by its author. Downloaded from its \
-                 repository when you install it.",
-                "LuaJIT, if you tick it - MIT, by Mike Pall. Downloaded and compiled here.",
-                "Build tools, only for an install that compiles - LLVM under Apache-2.0 with \
-                 LLVM exceptions, and Microsoft's SDK files under Microsoft's terms, asked \
-                 about before the first download.",
+                "Vox Populi and the Community Patch are GPL-3.0, by the Vox Populi team. They \
+                 are downloaded from their repository when you install.",
+                "The 64-bit patch (VP64) is GPL-3.0-or-later, by its author. It is downloaded \
+                 from its repository when you install it.",
+                "LuaJIT, if you tick it, is MIT, by Mike Pall. It is downloaded and compiled \
+                 here.",
+                "Build tools are downloaded only for an install that compiles, and you are \
+                 asked first. LLVM comes under Apache-2.0 with LLVM exceptions, and the SDK \
+                 files from Microsoft under the Microsoft terms.",
             ] {
                 ui.label(small(line));
             }
             ui.add_space(6.0);
             ui.label(egui::RichText::new("What comes with it").color(theme::GOLD_BRIGHT));
             for line in [
-                "The page's typeface, Populi, after Jost - SIL Open Font License 1.1.",
-                "msimg32.dll for Proton, with its source - part of the installer, Apache-2.0.",
-                "The Rust libraries it is built from - the licence of each is below:",
+                "The typeface, Populi, is based on Jost and comes under the SIL Open Font \
+                 License 1.1.",
+                "msimg32.dll for Proton is part of the installer and comes with its source, \
+                 under Apache-2.0.",
+                "The installer is built from Rust libraries. Their licences are below:",
+
             ] {
                 ui.label(small(line));
             }

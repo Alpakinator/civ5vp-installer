@@ -49,8 +49,8 @@ fn find_data_member<'a>(
 ) -> Result<(&'a str, &'a [u8]), ToolchainError> {
     let malformed = |detail: String| {
         ToolchainError::new(
-            "A file the installer downloaded is not readable. Clear the installer's data \
-             folder and try again.",
+            "A downloaded file cannot be read. Press Clear stored data under More options, \
+             Storage, then try again.",
             detail,
         )
     };
@@ -132,8 +132,8 @@ fn find_data_member<'a>(
 fn decompress(name: &str, data: &[u8], package: &Path) -> Result<Vec<u8>, ToolchainError> {
     if !name.ends_with(".xz") {
         return Err(ToolchainError::new(
-            "A file the installer downloaded is not in the form it expected. Clear the \
-             installer's data folder and try again.",
+            "A downloaded file is not in the expected form. Press Clear stored data under More \
+             options, Storage, then try again.",
             format!(
                 "{} carries {name}, but only xz-compressed data tarballs are pinned",
                 package.display()
@@ -144,8 +144,8 @@ fn decompress(name: &str, data: &[u8], package: &Path) -> Result<Vec<u8>, Toolch
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut lzma_rust2::XzReader::new(data, true), &mut out).map_err(|error| {
         ToolchainError::new(
-            "A file the installer downloaded could not be unpacked. Clear the installer's \
-             data folder and try again.",
+            "A downloaded file could not be unpacked. Press Clear stored data under More options, \
+             Storage, then try again.",
             format!(
                 "xz decode of {name} in {} failed: {error}",
                 package.display()
@@ -180,8 +180,8 @@ fn find_in_tar(tar: &[u8], wanted: &str, package: &Path) -> Result<Vec<u8>, Tool
     }
 
     Err(ToolchainError::new(
-        "A file the installer downloaded does not contain what it should. Clear the \
-         installer's data folder and try again.",
+        "A downloaded file is incomplete. Press Clear stored data under More options, Storage, \
+         then try again.",
         format!("{} has no {wanted} in its data tarball", package.display()),
     ))
 }
@@ -234,7 +234,7 @@ mod tests {
         assert!(
             error
                 .message()
-                .contains("Clear the installer's data folder"),
+                .contains("Press Clear stored data"),
             "the message should tell a player what to do: {}",
             error.message(),
         );

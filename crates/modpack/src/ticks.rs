@@ -11,8 +11,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 fn database_error(database: &Path, what: &str, error: &rusqlite::Error) -> BoundaryError {
     BoundaryError::new(
-        "Could not change the ticks in the game's Mods menu. Start the game and tick the mods \
-         in its Mods menu instead.",
+        "Could not change the ticks in the Mods menu. Start the game and tick the mods there \
+         instead.",
         format!("mods database {}: {what}: {error}", database.display()),
     )
 }
@@ -55,8 +55,8 @@ pub(crate) fn write(
     if created && let Some(cache) = database.parent() {
         std::fs::create_dir_all(cache).map_err(|error| {
             BoundaryError::new(
-                "Could not change the ticks in the game's Mods menu. Start the game and tick the \
-                 mods in its Mods menu instead.",
+                "Could not change the ticks in the Mods menu. Start the game and tick the mods \
+                 there instead.",
                 format!("mods database: create {}: {error}", cache.display()),
             )
         })?;

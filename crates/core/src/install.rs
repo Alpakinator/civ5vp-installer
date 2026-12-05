@@ -288,7 +288,7 @@ impl Core {
         } else {
             progress.report(
                 Stage::Fetch,
-                "Nothing to download - the modpack holds only your own mods.",
+                "There is nothing to download: the modpack holds only other mods.",
             );
             None
         };
@@ -532,7 +532,7 @@ impl Core {
             tree::copy_file(&deployed, &output_path)?;
             progress.report(
                 Stage::Build,
-                "The DLL is already up to date - build skipped.",
+                "The DLL is already up to date, so it is not built again.",
             );
             return Ok(Some(output_path));
         }
@@ -677,7 +677,8 @@ impl Core {
             }
             progress.report(
                 Stage::Build,
-                "Compiling the DLL, as asked - not using the one this version ships.",
+                "Compiling the DLL, as asked, instead of using the one that comes with this \
+                 version.",
             );
             return None;
         }
@@ -705,8 +706,7 @@ impl Core {
         }
         InstallError::UnsupportedConfiguration {
             message: format!(
-                "{} {} ships a DLL, though: untick \"Compile the DLL myself\" and it \
-                 installs with that one.",
+                "{} {} comes with a DLL: untick \"Compile the DLL myself\" to use it.",
                 failure.message(),
                 plan.configuration.source.version_label()
             ),
@@ -740,7 +740,7 @@ impl Core {
             progress.report(
                 Stage::Build,
                 format!(
-                    "{} ships no ready-made DLL in {} - building it instead.",
+                    "{} has no ready-made DLL in {}, so it is built here.",
                     plan.configuration.source.version_label(),
                     folder.folder_name()
                 ),
@@ -765,8 +765,7 @@ impl Core {
                 progress.report(
                     Stage::Build,
                     format!(
-                        "The DLL checked into {} cannot be shown to match its sources - \
-                         building it instead.",
+                        "The DLL in {} might not match its source code, so it is built here.",
                         plan.configuration.source.version_label()
                     ),
                 );
@@ -779,8 +778,8 @@ impl Core {
                 progress.report(
                     Stage::Build,
                     format!(
-                        "Could not check whether this version's DLL is up to date, so it is \
-                         being built instead. {}",
+                        "Could not check if the DLL of this version is up to date, so it is \
+                         built here. {}",
                         error.message()
                     ),
                 );
@@ -805,7 +804,7 @@ impl Core {
         tree::copy_file(shipped, &output_path)?;
         progress.report(
             Stage::Build,
-            "Using the DLL this release ships - nothing to build.",
+            "This release comes with a DLL, so nothing is built.",
         );
         Ok(output_path)
     }
@@ -904,7 +903,7 @@ impl Core {
                     // the log does not care that it was found under an older spelling.
                     progress.report(
                         Stage::Sync,
-                        format!("Removed {} - not part of this install.", folder.label()),
+                        format!("Removed {}: it is not part of this install.", folder.label()),
                     );
                     removed.push(folder);
                 }
@@ -948,8 +947,7 @@ impl Core {
             {
                 progress.report(
                     Stage::Sync,
-                    "This version's UI_bc1 has no EUI packages, so the installer adds them, as \
-                     the installer of that version did.",
+                    "Added the EUI packages missing from UI_bc1 in this version.",
                 );
             }
             if let Some(source) = from_source {
@@ -1083,8 +1081,7 @@ impl Core {
             progress.report(
                 Stage::Sync,
                 format!(
-                    "Could not record the build fingerprint at {} - the next install will \
-                     rebuild instead of skipping.",
+                    "Could not write {}, so the next install will build the DLL again.",
                     sidecar.display()
                 ),
             );
@@ -1109,7 +1106,7 @@ impl Core {
             plan,
             ReplacedFile::MenuTheme,
             theme.as_deref(),
-            "Silenced the main menu theme. Your original was saved.",
+            "Silenced the main menu theme. The original was saved.",
             progress,
         )
     }
@@ -1143,14 +1140,14 @@ impl Core {
                 progress.report(
                     Stage::Sync,
                     format!(
-                        "The saved {what} belongs to the installer, not to the game, so it was \
-                         not put back. Verify the game's files in Steam to restore it."
+                        "The saved {what} came from the installer, not the game, so it was not \
+                         put back. To restore the original, verify the game files in Steam."
                     ),
                 );
             }
             match backups.restore(file, &destination)? {
                 Restored::FromBackup => {
-                    progress.report(Stage::Sync, format!("Put the game's {what} back."));
+                    progress.report(Stage::Sync, format!("Put the original {what} back."));
                 }
                 // The installer's file in the game with no original saved - the App Data
                 // Store was cleared while it was in: only Steam has the game's own.
@@ -1160,8 +1157,8 @@ impl Core {
                     progress.report(
                         Stage::Sync,
                         format!(
-                            "The game's {what} is still the one the installer put in, and the \
-                             original was not saved. Verify the game's files in Steam to restore it."
+                            "The {what} is still the one from the installer, and the original \
+                             was not saved. To restore it, verify the game files in Steam."
                         ),
                     );
                 }
@@ -1177,7 +1174,7 @@ impl Core {
             progress.report(
                 Stage::Sync,
                 format!(
-                    "Skipped replacing the {what}: Brave New World's is not where it should be."
+                    "Skipped the {what}: its Brave New World file is missing."
                 ),
             );
             return Ok(());
@@ -1187,8 +1184,8 @@ impl Core {
             progress.report(
                 Stage::Sync,
                 format!(
-                    "Discarded a saved {what} that really belonged to the installer. Verify the \
-                     game's files in Steam and install again to save the real one."
+                    "Threw away a saved {what} that came from the installer, not the game. To \
+                     save the original, verify the game files in Steam, then install again."
                 ),
             );
         }
@@ -1221,8 +1218,8 @@ impl Core {
             if backups.holds_a_replacement(ReplacedFile::LuaEngine) {
                 progress.report(
                     Stage::Sync,
-                    "The saved Lua engine is a LuaJIT, not the one of the game, so it was not put \
-                     back. Verify the game's files in Steam to restore the original.",
+                    "The saved Lua engine is LuaJIT, not the original, so it was not put back. \
+                     To restore the original, verify the game files in Steam.",
                 );
             }
             // Driven by what the Backup Store holds rather than by what the configuration
@@ -1232,7 +1229,7 @@ impl Core {
             return Ok(
                 match backups.restore(ReplacedFile::LuaEngine, &destination)? {
                     Restored::FromBackup => {
-                        progress.report(Stage::Sync, "Put the game's original Lua engine back.");
+                        progress.report(Stage::Sync, "Put the original Lua engine back.");
                         EngineOutcome::Restored
                     }
                     Restored::NothingToRestore => EngineOutcome::Untouched,
@@ -1248,8 +1245,8 @@ impl Core {
         if backups.discard_replacement(ReplacedFile::LuaEngine)? {
             progress.report(
                 Stage::Sync,
-                "Discarded a saved Lua engine that was really a LuaJIT, not the one of the game. \
-                 Verify the game's files in Steam and install again to save the real one.",
+                "Threw away a saved Lua engine that was LuaJIT, not the original. To save the \
+                 original, verify the game files in Steam, then install again.",
             );
         }
 
@@ -1260,7 +1257,7 @@ impl Core {
         tree::copy_file(built, &destination)?;
         progress.report(
             Stage::Sync,
-            "Installed the LuaJIT engine. Your original was saved.",
+            "Installed LuaJIT. The original Lua engine was saved.",
         );
         Ok(EngineOutcome::Replaced)
     }
@@ -1275,7 +1272,7 @@ impl Core {
     ) -> Result<crate::RepoCheck, InstallError> {
         let crate::InstallationSource::LocalRepo { .. } = &plan.configuration.source else {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "Only your own checkout can be checked - pick it in Dev mode.".to_owned(),
+                message: "Only a local checkout can be checked. Pick it in Dev mode.".to_owned(),
                 detail: "check_local_repo: not a Local Repo".to_owned(),
             });
         };
@@ -1357,7 +1354,7 @@ impl Core {
             &ReplacedFile::LuaEngine.path_in(folders),
         )?;
         if engine_restored == Restored::FromBackup {
-            progress.report(Stage::Sync, "Restored the game's original Lua engine.");
+            progress.report(Stage::Sync, "Restored the original Lua engine.");
         }
         // Unconditional for the same reason, and reported separately: a player who silenced
         // the menu and then uninstalled should hear the theme again without being told to go
@@ -1367,14 +1364,14 @@ impl Core {
             &ReplacedFile::MenuTheme.path_in(folders),
         )? == Restored::FromBackup
         {
-            progress.report(Stage::Sync, "Restored the game's original main menu theme.");
+            progress.report(Stage::Sync, "Restored the original main menu theme.");
         }
         if self.backups().restore(
             ReplacedFile::OpeningMovie,
             &ReplacedFile::OpeningMovie.path_in(folders),
         )? == Restored::FromBackup
         {
-            progress.report(Stage::Sync, "Restored the game's original opening movie.");
+            progress.report(Stage::Sync, "Restored the original opening movie.");
         }
 
         clear_game_cache(folders, progress)?;
@@ -1421,6 +1418,6 @@ fn clear_game_cache(
         return Ok(());
     };
     tree::clear_directory_contents(&cache)?;
-    progress.report(Stage::Sync, "Cleared the game's cache.");
+    progress.report(Stage::Sync, "Cleared the game cache.");
     Ok(())
 }

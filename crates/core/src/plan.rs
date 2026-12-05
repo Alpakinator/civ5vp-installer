@@ -119,7 +119,8 @@ impl Plan {
                 {
                     return Err(InstallError::UnsupportedConfiguration {
                         message: format!(
-                            "The extra mod \"{name}\" must be a folder directly inside MODS. Select it again from the mod list."
+                            "The mod \"{name}\" must be a folder directly inside MODS. Tick it \
+                             again in the mod list."
                         ),
                         detail: format!("extra mod is not a portable folder name: {name:?}"),
                     });
@@ -130,7 +131,7 @@ impl Plan {
                 {
                     return Err(InstallError::UnsupportedConfiguration {
                         message: format!(
-                            "The extra mod \"{name}\" is selected more than once. Select each mod only once."
+                            "The mod \"{name}\" is ticked more than once. Tick it only once."
                         ),
                         detail: format!("duplicate extra mod folder: {name:?}"),
                     });
@@ -148,9 +149,8 @@ impl Plan {
             )
         {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "Debug builds are only available in Dev mode, building from your \
-                          own checkout. Pick Release, or point the installer at a local \
-                          Vox Populi repository folder."
+                message: "Debug builds need Dev mode and a local checkout. Pick Release, or \
+                          point the installer at a local Vox Populi repository folder."
                     .to_owned(),
                 detail: "build_configuration = Debug with a non-LocalRepo source".to_owned(),
             });
@@ -163,9 +163,9 @@ impl Plan {
             .is_legal_with(configuration.install_mode)
         {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "Without Community Patch or Vox Populi there is nothing to install as \
-                          mods - your own mods are in the MODS folder already. Pick \"Install \
-                          as a modpack\" to bake them into one, or pick Community Patch or Vox \
+                message: "Without the Community Patch or Vox Populi, there is nothing to install \
+                          as mods: the other mods are in the MODS folder already. Pick \"As a \
+                          modpack\" to build them into one, or pick the Community Patch or Vox \
                           Populi."
                     .to_owned(),
                 detail: format!(
@@ -176,8 +176,8 @@ impl Plan {
         }
         if !configuration.flavor.includes_community_patch() && configuration.extra_mods.is_empty() {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "A modpack of only your own mods needs at least one of them. Tick the \
-                          mods to bake in, or pick Community Patch or Vox Populi."
+                message: "A modpack of only other mods needs at least one mod. Tick the mods to \
+                          put in it, or pick the Community Patch or Vox Populi."
                     .to_owned(),
                 detail: "own-mods-only modpack with no extra mods".to_owned(),
             });
@@ -413,8 +413,8 @@ pub(crate) fn refused_for(
         && configuration.forty_three_civs == FortyThreeCivs::Enabled
         && configuration.flavor.includes_community_patch();
     refused.then(|| InstallError::UnsupportedConfiguration {
-        message: "43 Civs is not available for versions before 2.0, which packaged it \
-                  differently. Turn 43 Civs off, or pick version 2.0 or later."
+        message: "43 Civs needs version 2.0 or later. Turn 43 Civs off, or pick a later \
+                  version."
             .to_owned(),
         detail: "43 Civs with a ModBuddy-projects (1.x) source".to_owned(),
     })

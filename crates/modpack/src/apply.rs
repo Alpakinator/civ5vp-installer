@@ -90,7 +90,7 @@ pub(crate) fn apply_update(
         }
         _ => {
             // Not a database update at all - .lua, .dds and friends are the Core's problem.
-            progress.report(format!("Skipping {name} - not a database update."));
+            progress.report(format!("{name} is not a database update, so it is skipped."));
             Ok(())
         }
     }
@@ -106,15 +106,15 @@ fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String)
     match owner {
         Some(owner) => BoundaryError::new(
             format!(
-                "Building the Modpack failed in {file_name}, part of your mod \"{owner}\"{reason}. \
-                 Remove or update that mod and try again."
+                "The modpack could not be built. {file_name} in the mod \"{owner}\" \
+                 failed{reason}. Remove or update that mod, then try again."
             ),
             detail,
         ),
         None => BoundaryError::new(
             format!(
-                "Building the Modpack failed in {file_name}, part of {} and not one of your \
-                 mods{reason}. Hover over this for what can fix it.",
+                "The modpack could not be built. {file_name} in {} failed{reason}. That file is \
+                 not from a mod you ticked. Hover here to see how to fix it.",
                 installed_part(path)
             ),
             detail,
@@ -124,12 +124,12 @@ fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String)
 }
 
 /// The steps that take a new copy of the game's data for the pack to be built on.
-pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of your game's own \
-    data, which the launcher took from the game once. If that copy already holds part of Vox \
-    Populi or another mod, Vox Populi's own files fail on it. To take a new copy:\n\
-    1. Under More options, Storage, press Clear stored data. Your game is not touched.\n\
-    2. Start Civilization V once without mods or modpacks, to the main menu, and quit it. A \
-    modpack the launcher built is taken out with Uninstall.\n\
+pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of the game data that the \
+    launcher took from the game once. If that copy already holds part of Vox Populi or another \
+    mod, Vox Populi fails on it. To take a new copy:\n\
+    1. Under More options, Storage, press Clear stored data. The game is not touched.\n\
+    2. Start Civilization V once without mods or modpacks, wait for the main menu, and quit. \
+    To take out a modpack the launcher built, press Uninstall.\n\
     3. Build the modpack again.";
 
 /// What SQLite's complaint means, in a player's words, after a colon; nothing for the rest.
@@ -211,8 +211,8 @@ fn apply_gamedata(
                 // merge, out loud once per element.
                 if table.starts_with("Language_") && !has_table(text, table)? {
                     progress.report(format!(
-                        "Skipped {table} text in {file_name} - this game does not \
-                             have that language."
+                        "The {table} text in {file_name} was skipped: the game does not have that \
+                         language."
                     ));
                     continue;
                 }
@@ -558,7 +558,7 @@ fn insert(
         // The rows the base keeps from DLC the game drops first (see the module docs): log it,
         // skip it, keep the first one - the same rows an in-game activation ends up with.
         Err(error) if kind == InsertKind::Plain && is_duplicate(&error) => {
-            progress.report(format!("Skipping a duplicate {table} row in {file_name}."));
+            progress.report(format!("A duplicate {table} row in {file_name} was skipped."));
             Ok(())
         }
         Err(error) => Err(format!("inserting into {table}: {error}")),
@@ -582,19 +582,21 @@ pub(crate) fn withdraw(
     let failed = |detail: String| {
         BoundaryError::new(
             format!(
-                "Leaving out {name}, of a DLC one of the mods blocks, failed - verify the \
-                 game's files in Steam and try again."
+                "A mod blocks a DLC, but its file {name} could not be left out. Verify the \
+                 game files in Steam, then try again."
             ),
             format!("{}: {detail}", path.display()),
         )
     };
-    progress.report(format!("Leaving out {name}, as the game does with the mods active."));
+    progress.report(format!(
+        "{name} is from a DLC that a mod blocks, so it is left out, as in the game."
+    ));
     let bytes = fs::read(path).map_err(|error| failed(format!("read: {error}")))?;
     let document = gamedata::parse(&bytes).map_err(&failed)?;
     for child in &document.children {
         let table = child.name.as_str();
         if table == "Table" || table == "DeleteMissingReferences" {
-            progress.report(format!("Left a <{table}> of {name} as it is."));
+            progress.report(format!("A <{table}> in {name} was left as it is."));
             continue;
         }
         valid_name(table).map_err(&failed)?;
@@ -608,7 +610,7 @@ pub(crate) fn withdraw(
                 "Row" | "Replace" | "InsertOrIgnore" | "InsertOrAbort"
             ) {
                 progress.report(format!(
-                    "Left a <{}> on {table} of {name} as it is.",
+                    "A <{}> on {table} in {name} was left as it is.",
                     operation.name
                 ));
                 continue;

@@ -144,7 +144,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
         };
         // What the pack's DLL would do at load, so the dump already holds it.
         if let Some(post) = &job.post_processing {
-            progress.report(job.stage, "Doing what the game's DLL does to the data when it loads.");
+            progress.report(job.stage, "Changing the data as the game DLL does when it loads.");
             postprocess::apply(&gameplay, post).map_err(validation_error)?;
         }
 
@@ -181,7 +181,7 @@ fn added_texts(
 ) -> Result<Vec<LocalizedText>, BoundaryError> {
     let failure = |detail: String| {
         BoundaryError::new(
-            "Reading the Modpack's merged text failed - try again, and report it if it \
+            "Could not read the merged text of the modpack. Try again, and report it if it \
              keeps happening.",
             detail,
         )
@@ -236,8 +236,8 @@ fn attach_text(gameplay: &Connection, text_copy: &Path) -> Result<(), BoundaryEr
         .map(|_| ())
         .map_err(|error| {
             BoundaryError::new(
-                "Opening the Modpack's working databases failed - check free disk space \
-                 and try again.",
+                "Could not open the files the modpack is built in. Check there is free disk \
+                 space, then try again.",
                 format!("attach {}: {error}", text_copy.display()),
             )
         })
@@ -245,15 +245,16 @@ fn attach_text(gameplay: &Connection, text_copy: &Path) -> Result<(), BoundaryEr
 
 fn validation_error(detail: String) -> BoundaryError {
     BoundaryError::new(
-        "Checking the Modpack's merged data the way the game does failed - try again, and \
-         report it if it keeps happening.",
+        "Could not check the modpack data the way the game does. Try again, and report it if \
+         it keeps happening.",
         detail,
     )
 }
 
 fn scratch_error(action: String, error: &std::io::Error) -> BoundaryError {
     BoundaryError::new(
-        "Preparing the Modpack's working databases failed - check free disk space and try again.",
+        "Could not prepare the files the modpack is built in. Check there is free disk space, \
+         then try again.",
         format!("{action}: {error}"),
     )
 }
@@ -290,7 +291,8 @@ fn prepare_scratch_copy(base: &Path, dest: &Path) -> Result<(), BoundaryError> {
 fn open_scratch(path: &Path) -> Result<Connection, BoundaryError> {
     let failure = |detail: String| {
         BoundaryError::new(
-            "Opening the Modpack's working databases failed - check free disk space and try again.",
+            "Could not open the files the modpack is built in. Check there is free disk space, \
+             then try again.",
             detail,
         )
     };

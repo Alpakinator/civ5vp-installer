@@ -156,7 +156,7 @@ fn a_part_something_else_needs_stays() {
     let parts = mod_parts(&root);
     let fixed = |file: &str| part(&parts, file).fixed.clone().unwrap_or_default();
     assert!(fixed("Units.sql").contains("Lua/New.lua uses what it adds"), "{}", fixed("Units.sql"));
-    assert!(fixed("Text.xml").contains("Units.sql, which stays"), "{}", fixed("Text.xml"));
+    assert!(fixed("Text.xml").contains("It stays, because Units.sql uses what it adds"), "{}", fixed("Text.xml"));
     assert!(fixed("Copies.sql").contains("works out the names"), "{}", fixed("Copies.sql"));
     assert_eq!(fixed("Costs.sql"), "");
     assert!(parts.offers_a_choice());

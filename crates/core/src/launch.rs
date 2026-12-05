@@ -210,11 +210,11 @@ impl LaunchList {
             for old in &ticked {
                 if clash(new, old) {
                     return Some(if new.id == id && is_managed(&old.id) {
-                        format!("cannot run beside {}", old.name)
+                        format!("it cannot run beside {}", old.name)
                     } else if new.id == id {
-                        format!("cannot run beside {}, which is ticked", old.name)
+                        format!("it cannot run beside {}, which is ticked", old.name)
                     } else {
-                        format!("needs {}, which cannot run beside {}", new.name, old.name)
+                        format!("it needs {}, which cannot run beside {}", new.name, old.name)
                     });
                 }
             }
@@ -231,11 +231,11 @@ impl LaunchList {
             .map_or_else(|| missing.to_owned(), |(_, title)| title.clone());
         if self.baked.contains(missing) {
             format!(
-                "needs {title}, which only the Modpack has; bake {} into the Modpack instead",
+                "it needs {title}, which only the modpack holds: add {} to the modpack instead",
                 self.find(id).map_or("it", |listed| listed.name.as_str())
             )
         } else {
-            format!("needs {title}, which is not in your MODS folder")
+            format!("it needs {title}, which is not in the MODS folder")
         }
     }
 
@@ -700,8 +700,8 @@ pub(crate) fn write_ticks(
     let ticks = list.ticks(picks);
     let mods_root = crate::detect::as_the_game_spells(&folders.mods).ok_or_else(|| {
         BoundaryError::new(
-            "The installer cannot tell how the game names your MODS folder, so it cannot tick \
-             mods for it. Tick them in the game's Mods menu instead.",
+            "The installer cannot tell how the game names the MODS folder, so it cannot tick \
+             mods. Tick them in the Mods menu instead.",
             format!("launch: no game spelling for {}", folders.mods.display()),
         )
     })?;
@@ -713,8 +713,8 @@ pub(crate) fn write_ticks(
         registrations.push(registration(listed, &mods_root).ok_or_else(|| {
             BoundaryError::new(
                 format!(
-                    "Could not read {}'s .modinfo, so it cannot be ticked. Tick it in the \
-                     game's Mods menu instead.",
+                    "Could not read the .modinfo of {}, so it cannot be ticked. Tick it in the \
+                     Mods menu instead.",
                     listed.name
                 ),
                 format!("launch: unreadable {}", listed.modinfo.display()),

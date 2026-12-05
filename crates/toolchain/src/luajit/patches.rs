@@ -191,7 +191,7 @@ pub fn apply(src: &Path) -> Result<PatchReport, ToolchainError> {
         let path = src.join(patch.file);
         let text = std::fs::read_to_string(&path).map_err(|error| {
             ToolchainError::new(
-                "The LuaJIT source the installer downloaded is not complete.",
+                "The downloaded LuaJIT source is incomplete.",
                 format!("could not read {}: {error}", path.display()),
             )
         })?;
@@ -207,8 +207,8 @@ pub fn apply(src: &Path) -> Result<PatchReport, ToolchainError> {
             // a maintainer wants then is "your patch no longer applies", not a quiet build
             // that ships the bug the patch exists to fix.
             return Err(ToolchainError::new(
-                "The LuaJIT source the installer downloaded is not the version it expects, so \
-                 the engine was not built.",
+                "The downloaded LuaJIT source is not the expected version, so the engine was not \
+                 built.",
                 format!(
                     "the text {} patches in {} was found {occurrences} times, expected once",
                     patch.what, patch.file
@@ -313,7 +313,7 @@ mod tests {
                 error.detail()
             );
             assert!(
-                error.message().contains("not the version it expects"),
+                error.message().contains("is not the expected version"),
                 "{}",
                 error.message()
             );

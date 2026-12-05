@@ -101,8 +101,8 @@ pub fn extract_llvm_keeping(
         .map_err(|error| io_error("open the compiler archive", archive, &error))?;
     let damaged = |error: &dyn std::fmt::Display| {
         ToolchainError::new(
-            "The compiler download came out damaged. Clear the installer's data folder and \
-             try again.",
+            "The compiler download arrived damaged. Press Clear stored data under More options, \
+             Storage, then try again.",
             format!("xz decompression of {} failed: {error}", archive.display()),
         )
     };
@@ -152,7 +152,7 @@ impl<R: std::io::Read> std::io::Read for Decoded<R> {
 
 fn nothing_under_root(archive: &Path, archive_root: &str) -> ToolchainError {
     ToolchainError::new(
-        "The compiler download is not the file the installer expected.",
+        "The compiler download is not the expected file.",
         format!("no members under {archive_root}/ in {}", archive.display()),
     )
 }
@@ -183,7 +183,7 @@ fn unpack_entries(
         if seen.is_multiple_of(2_000) {
             progress.report(
                 Stage::Build,
-                format!("Unpacking the compiler - {seen} files looked through, {kept} kept."),
+                format!("Unpacking the compiler: {kept} of {seen} files are kept so far."),
             );
         }
 
@@ -198,7 +198,7 @@ fn unpack_entries(
         // arrived over the network from writing outside `destination`.
         let Some(target) = safe_join(destination, &relative) else {
             return Err(ToolchainError::new(
-                "The compiler download is not the file the installer expected.",
+                "The compiler download is not the expected file.",
                 format!("refusing to unpack {relative}: unsafe path"),
             ));
         };

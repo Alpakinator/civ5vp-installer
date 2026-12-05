@@ -136,5 +136,5 @@ fn run_app() -> Result<(), String> {
             ))
         }),
     )
-    .map_err(|err| format!("could not open the installer window: {err}"))
+    .map_err(|err| format!("Could not open the installer window: {err}"))
 }

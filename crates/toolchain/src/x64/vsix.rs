@@ -169,8 +169,8 @@ pub fn extract_prefix(
     }
     if extracted.files == 0 {
         return Err(ToolchainError::new(
-            "The C++ runtime download is not the file the installer expected. Clear the \
-             installer's data folder and try again.",
+            "The C++ runtime download is not the expected file. Press Clear stored data under More \
+             options, Storage, then try again.",
             format!("nothing under {prefix} in {}", archive.label),
         ));
     }
@@ -277,8 +277,8 @@ fn u32_at(bytes: &[u8], at: usize) -> Result<u32, String> {
 
 fn damaged(label: &str, detail: &str) -> ToolchainError {
     ToolchainError::new(
-        "The C++ runtime download could not be unpacked. Clear the installer's data folder and \
-         try again.",
+        "The C++ runtime download could not be unpacked. Press Clear stored data under More \
+         options, Storage, then try again.",
         format!("{label}: {detail}"),
     )
 }

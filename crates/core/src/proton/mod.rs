@@ -159,21 +159,21 @@ impl ProtonSetupError {
                 "Steam does not run this game through Proton, so there is nothing here to set up."
                     .into()
             }
-            Self::NoSteam => "The installer could not find Steam's settings for your account, \
-                               so it cannot change the game's launch options."
+            Self::NoSteam => "The installer could not find the Steam settings for this \
+                               account, so it cannot change the launch options of the game."
                 .into(),
             Self::SteamRunning => {
-                "Close Steam first: it keeps a copy of the launch options and would write \
-                 it back over the new ones when it closes."
+                "Close Steam first. Otherwise, when it closes, it writes its old copy of the \
+                 launch options back over the new ones."
                     .into()
             }
             Self::LaunchOptions(why) => format!(
-                "The installer cannot edit your launch options safely: {why}. Put \
-                 PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" in front of the game's \
-                 command yourself, in Steam: the game's Properties, Launch Options."
+                "The installer cannot safely edit the launch options: {why}. Put \
+                 PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" in front of the game \
+                 command yourself, in Steam: Properties, then Launch Options."
             ),
-            Self::Changed => "Steam's launch options for the game changed a moment ago: \
-                              look at them again below, then press the button once more."
+            Self::Changed => "The launch options in Steam changed a moment ago. Check them \
+                              again below, then press the button once more."
                 .into(),
             Self::Io(detail) => format!("Could not write the setup: {detail}"),
         }

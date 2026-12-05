@@ -196,7 +196,7 @@ fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
         .collect();
     let at = heads_ups
         .iter()
-        .position(|line| line.contains("finds 22 problems the mods brought"))
+        .position(|line| line.contains("finds 22 problems from the mods"))
         .unwrap_or_else(|| panic!("the finding is announced: {heads_ups:#?}"));
     assert_eq!(heads_ups[at + 1], format!("  {}", broken[0]));
     assert_eq!(heads_ups[at + 22], format!("  {}", broken[21]));
@@ -593,8 +593,8 @@ fn a_mod_the_pack_cannot_carry_whole_is_listed_as_refused_with_the_reason() {
             ),
             (
                 "Overlay",
-                "part of it (Overlay.lua) plugs into a MiniMapPanel.lua that takes hooks, \
-                 which none of the selected mods has"
+                "part of it (Overlay.lua) needs a MiniMapPanel.lua that takes hooks, \
+                 and no ticked mod has one"
             ),
         ]
     );
@@ -676,10 +676,10 @@ fn a_hook_target_counts_wherever_in_the_selection_it_comes_from() {
     assert_eq!(
         refused,
         [
-            "Map Hook: part of it (Hook.lua) plugs into a MapGenerator.lua that takes hooks, \
-             which none of the selected mods has",
-            "Overlay: part of it (Overlay.lua) plugs into a MiniMapPanel.lua that takes hooks, \
-             which none of the selected mods has",
+            "Map Hook: part of it (Hook.lua) needs a MapGenerator.lua that takes hooks, \
+             and no ticked mod has one",
+            "Overlay: part of it (Overlay.lua) needs a MiniMapPanel.lua that takes hooks, \
+             and no ticked mod has one",
         ]
     );
 
@@ -1376,7 +1376,7 @@ fn the_build_will_not_bake_two_mods_that_clash() {
     assert!(
         error
             .user_message()
-            .contains("\"Beta\" cannot be baked into the Modpack: it can't run alongside Alpha"),
+            .contains("\"Beta\" cannot be built into the modpack: it can't run alongside Alpha"),
         "got: {}",
         error.user_message()
     );
@@ -1445,8 +1445,8 @@ fn a_mod_with_its_own_dll_is_offered_only_without_the_community_patch() {
         assert_eq!(
             refused,
             [
-                "Rebalance: it brings a game core DLL, and a pack with the Community Patch runs \
-              the Community Patch's"
+                "Rebalance: it brings a game core DLL, and the pack already runs the one from \
+              the Community Patch"
             ]
         );
     }
@@ -1645,13 +1645,13 @@ fn the_build_will_not_bake_a_second_dll() {
     for (configuration, words) in [
         (
             neither(&["Alpha", "Beta"]),
-            "\"Beta\" cannot be baked into the Modpack: it brings a game core DLL, and so does \
+            "\"Beta\" cannot be built into the modpack: it brings a game core DLL, and so does \
              Alpha: only one can load",
         ),
         (
             with_flavor(Flavor::VoxPopuli { eui: Eui::Disabled }, &["Alpha"]),
-            "\"Alpha\" cannot be baked into the Modpack: it brings a game core DLL, and a pack \
-             with the Community Patch runs the Community Patch's",
+            "\"Alpha\" cannot be built into the modpack: it brings a game core DLL, and the \
+             pack already runs the one from the Community Patch",
         ),
     ] {
         let before = game.files();
@@ -1703,8 +1703,8 @@ fn two_ticked_mods_with_a_same_named_file_get_a_note_and_nothing_else() {
     assert_eq!(
         notes_for(&game, &both),
         [
-            "Alpha: shares SHARED.LUA with Beta: Beta's copy wins",
-            "Beta: shares SHARED.LUA with Alpha: Beta's copy wins",
+            "Alpha: it shares SHARED.LUA with Beta: the copy from Beta wins",
+            "Beta: it shares SHARED.LUA with Alpha: the copy from Beta wins",
         ]
     );
     let (offered, refused) = offer_for(&game, &both);
@@ -1714,8 +1714,8 @@ fn two_ticked_mods_with_a_same_named_file_get_a_note_and_nothing_else() {
     assert_eq!(
         notes_for(&game, &neither(&["Beta", "Alpha"])),
         [
-            "Beta: shares Shared.lua with Alpha: Alpha's copy wins",
-            "Alpha: shares Shared.lua with Beta: Alpha's copy wins",
+            "Beta: it shares Shared.lua with Alpha: the copy from Alpha wins",
+            "Alpha: it shares Shared.lua with Beta: the copy from Alpha wins",
         ],
         "the selection's order decides"
     );
@@ -1765,7 +1765,7 @@ fn a_long_list_of_shared_files_is_cut_short() {
 
     assert_eq!(
         notes_for(&game, &neither(&["Alpha", "Beta"]))[0],
-        "Alpha: shares A.lua, B.xml, D.lua and 2 more with Beta: Beta's copies win"
+        "Alpha: it shares A.lua, B.xml, D.lua and 2 more with Beta: the copies from Beta win"
     );
 }
 
@@ -1800,7 +1800,7 @@ fn a_file_shared_with_a_managed_mod_gets_a_note_when_the_source_is_on_disk() {
     assert_eq!(notes[0].name, "Alpha");
     assert_eq!(
         notes[0].note,
-        "shares PlotHelpManager.lua with Vox Populi: Alpha's copy wins"
+        "it shares PlotHelpManager.lua with Vox Populi: the copy from Alpha wins"
     );
 
     let with_eui = with_flavor(Flavor::VoxPopuli { eui: Eui::Enabled }, &["Alpha"]);
@@ -1952,8 +1952,8 @@ fn a_mod_whose_modinfo_lists_files_it_lacks_is_baked_in_without_them() {
     assert_eq!(
         kept,
         [
-            "Proposals's .modinfo lists 5 file(s) the mod does not have, which the game skips \
-             and so does the Modpack: Pikes/Billman.sql, Art/Harmony_32.dds, Credits.txt, \
+            "The .modinfo of Proposals lists 5 file(s) that the mod does not have. The game \
+             skips them, and so does the modpack: Pikes/Billman.sql, Art/Harmony_32.dds, Credits.txt, \
              Pikes/PikePanel.lua, Pikes/PikeSetup.xml"
         ]
     );
@@ -2456,7 +2456,7 @@ fn own_mods_only_is_refused_as_a_mods_deployment() {
         InstallError::UnsupportedConfiguration { .. }
     ));
     assert!(
-        error.user_message().contains("Install as a modpack"),
+        error.user_message().contains("Pick \"As a modpack\""),
         "got: {}",
         error.user_message()
     );
@@ -2590,7 +2590,7 @@ fn values_two_mods_both_change_are_said_and_the_pack_still_installs() {
         .collect();
     assert!(
         heads_ups.contains(
-            &"Alpha and Beta both change 4 of the same values: the game gets Beta's values - \
+            &"Alpha and Beta both change 4 of the same values: the game gets the values from Beta - \
               Combat of UNIT_SWORDSMAN (Units), Cost of UNIT_SWORDSMAN (Units), Combat of \
               UNIT_ARCHER (Units) and 1 more."
                 .to_owned()
@@ -2599,7 +2599,7 @@ fn values_two_mods_both_change_are_said_and_the_pack_still_installs() {
     );
     assert!(
         heads_ups.contains(
-            &"Gamma and Beta both change the same value: the game gets Beta's value - Moves \
+            &"Gamma and Beta both change the same value: the game gets the value from Beta - Moves \
               of UNIT_SCOUT (Units)."
                 .to_owned()
         ),

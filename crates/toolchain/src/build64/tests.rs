@@ -434,7 +434,7 @@ fn a_build_names_its_compiler_and_its_cpp() {
 
     let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
     assert!(
-        said.contains(&"The compiler is Clang 19.1.7, building as C++20.".to_owned()),
+        said.contains(&"The compiler is Clang 19.1.7, and the code is built as C++20.".to_owned()),
         "{said:?}"
     );
 }
@@ -490,7 +490,7 @@ fn a_profile_goes_to_every_dll_compile_and_its_fit_is_said() {
     let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
     assert!(
         said.iter()
-            .any(|line| line == "The release's profile fits every function it was compiled with."),
+            .any(|line| line == "The optimisation profile of the release fits every compiled function."),
         "{said:?}"
     );
 
@@ -519,7 +519,7 @@ fn a_dll_that_does_not_match_the_release_is_not_delivered() {
         .unwrap_err();
 
     assert!(
-        error.message().contains("does not match the release's DLL"),
+        error.message().contains("does not match the DLL of the release"),
         "{}",
         error.message()
     );
@@ -579,7 +579,7 @@ fn a_source_that_is_not_the_locked_commit_is_refused_before_any_tool_runs() {
         .unwrap_err();
 
     assert!(
-        error.message().contains("does not match the commit"),
+        error.message().contains("does not match its release"),
         "{}",
         error.message()
     );

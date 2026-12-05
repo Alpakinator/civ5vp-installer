@@ -161,8 +161,8 @@ pub fn require_complete(report: &ExtractionReport, sdk_root: &Path) -> Result<()
         return Ok(());
     }
     Err(ToolchainError::new(
-        "The Windows SDK did not unpack completely. Clear the installer's data folder and try \
-         again - the files will be downloaded and unpacked from scratch.",
+        "The Windows SDK did not unpack completely. Press Clear stored data under More options, \
+         Storage, then try again. It is then downloaded and unpacked afresh.",
         format!(
             "verification of {} failed; {}",
             sdk_root.display(),

@@ -40,8 +40,8 @@ pub(crate) fn pack_for<'a>(
         Ok(pack)
     } else {
         Err(format!(
-            "The 64-bit patch {label} is made for the DLL Vox Populi {vp_version} ships, and \
-             the DLL this install would put in is another one."
+            "The 64-bit patch {label} is made for the DLL of Vox Populi {vp_version}, and \
+             this install would put in a different DLL."
         ))
     }
 }
@@ -51,8 +51,8 @@ pub(crate) fn pack_for<'a>(
 pub(crate) fn verify(pack: &Patch64Pack) -> Result<(), InstallError> {
     let damaged = |detail: String| {
         InstallError::Fetch(crate::BoundaryError::new(
-            "The downloaded 64-bit patch is damaged. Install again to download it afresh, or \
-             pick 32-bit.",
+            "The downloaded 64-bit patch is damaged. Install again to get a new copy, or pick \
+             32-bit.",
             detail,
         ))
     };

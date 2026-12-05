@@ -30,8 +30,8 @@ const MODS_DATABASE_FILE_NAME: &str = "Civ5ModsDatabase.db";
 pub(crate) fn cache_state(gameplay_db: &Path) -> Result<CacheState, BoundaryError> {
     let unreadable = |detail: String| {
         BoundaryError::new(
-            "The game's database cache is missing or unreadable - start Civilization V once \
-             to the main menu, quit it, and try again.",
+            "The database cache of the game is missing or unreadable. Start Civilization V, \
+             wait for the main menu, quit, and try again.",
             detail,
         )
     };

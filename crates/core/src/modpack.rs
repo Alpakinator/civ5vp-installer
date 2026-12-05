@@ -491,8 +491,8 @@ impl ModFacts {
         self.dll.as_ref()?;
         match selection.dll_owner.as_ref()? {
             DllOwner::CommunityPatch => Some(
-                "it brings a game core DLL, and a pack with the Community Patch runs the \
-                 Community Patch's"
+                "it brings a game core DLL, and the pack already runs the one from the \
+                 Community Patch"
                     .to_owned(),
             ),
             DllOwner::Mod(owner) if owner != name => Some(format!(
@@ -527,8 +527,8 @@ impl ModFacts {
             })
             .map(|(file, target)| {
                 format!(
-                    "part of it ({file}) plugs into a {target} that takes hooks, which none of \
-                     the selected mods has"
+                    "part of it ({file}) needs a {target} that takes hooks, and no ticked mod \
+                     has one"
                 )
             })
     }
@@ -700,16 +700,19 @@ impl Overlap<'_> {
     /// applied last - whose copy the game's VFS picks for the rest is taken to go the same way,
     /// as it is for map scripts, and has not been seen in a running game.
     fn notes(&self) -> Vec<ModNote> {
-        let copies = if self.files.len() == 1 {
-            "copy wins"
+        let (copies, win) = if self.files.len() == 1 {
+            ("copy", "wins")
         } else {
-            "copies win"
+            ("copies", "win")
         };
         let files = named_list(&self.files, 3);
         let winner = self.later.name;
         let note = |this: &Carrier, other: &Carrier| ModNote {
             name: this.name.to_owned(),
-            note: format!("shares {files} with {}: {winner}'s {copies}", other.name),
+            note: format!(
+                "it shares {files} with {}: the {copies} from {winner} {win}",
+                other.name
+            ),
         };
         let mut notes = Vec::new();
         if !self.earlier.managed {
@@ -730,7 +733,7 @@ impl Overlap<'_> {
         };
         let note = |this: &Carrier, other: &Carrier| ModNote {
             name: this.name.to_owned(),
-            note: format!("shares {files} with {}: {one}", other.name),
+            note: format!("it shares {files} with {}: {one}", other.name),
         };
         let mut notes = Vec::new();
         if !self.earlier.managed {
@@ -781,9 +784,9 @@ fn overwritten_lines(overwritten: &[crate::OverwrittenValue], order_known: bool)
                 (format!("{} of the same values", values.len()), "values")
             };
             let outcome = if order_known {
-                format!("the game gets {later}'s {theirs}")
+                format!("the game gets the {theirs} from {later}")
             } else {
-                format!("the game gets only one mod's {theirs}")
+                format!("the game gets the {theirs} from only one of them")
             };
             format!(
                 "{earlier} and {later} both change {count}: {outcome} - {}.",
@@ -1081,8 +1084,8 @@ fn say_what_the_mod_lacks(name: &str, root: &Path, progress: &ProgressReporter) 
     progress.heads_up(
         Stage::Modpack,
         format!(
-            "{name}'s .modinfo lists {} file(s) the mod does not have, which the game skips and \
-             so does the Modpack: {}",
+            "The .modinfo of {name} lists {} file(s) that the mod does not have. The game skips \
+             them, and so does the modpack: {}",
             lacked.len(),
             modinfo::first_few(&lacked, 5)
         ),
@@ -1116,8 +1119,8 @@ fn ui_files_brought_by(dir: &Path, wanted: &[&'static str]) -> Vec<&'static str>
 fn not_bakeable(name: &str, from: &Path, reason: &str) -> InstallError {
     InstallError::UnsupportedConfiguration {
         message: format!(
-            "The mod \"{name}\" cannot be baked into the Modpack: {reason}. Untick it and try \
-             again. Your game is unchanged."
+            "The mod \"{name}\" cannot be built into the modpack: {reason}. Untick it and try \
+             again. The game is unchanged."
         ),
         detail: format!("extra mod not bakeable at {}: {reason}", from.display()),
     }
@@ -1292,7 +1295,7 @@ pub(crate) fn assemble(
             // would fight the managed copy, so it is dropped with a word.
             progress.report(
                 Stage::Modpack,
-                format!("Skipped \"{name}\" - it is part of the install already."),
+                format!("Skipped \"{name}\": it is already part of the install."),
             );
             continue;
         }
@@ -1300,8 +1303,8 @@ pub(crate) fn assemble(
         if !from.is_dir() {
             return Err(InstallError::UnsupportedConfiguration {
                 message: format!(
-                    "The mod \"{name}\" is no longer in your MODS folder - untick it, or \
-                     put it back and try again. Your game is unchanged."
+                    "The mod \"{name}\" is no longer in the MODS folder. Untick it, or put \
+                     it back and try again. The game is unchanged."
                 ),
                 detail: format!("extra mod missing at {}", from.display()),
             });
@@ -1364,7 +1367,7 @@ pub(crate) fn assemble(
             }
             tree::copy_file(&from.join(dll), &packed)?;
         }
-        progress.report(Stage::Modpack, format!("Baked {name} into the Modpack."));
+        progress.report(Stage::Modpack, format!("Added {name} to the modpack."));
         cancel_point(progress)?;
         for root in &roots {
             say_what_the_mod_lacks(name, root, progress);
@@ -1427,7 +1430,7 @@ pub(crate) fn assemble(
     progress.report(
         Stage::Modpack,
         format!(
-            "Merging {} database updates into the game's data.",
+            "Merging {} database updates into the game data.",
             updates.len()
         ),
     );
@@ -1546,13 +1549,12 @@ pub(crate) fn check_data(
             Ok(checked)
         }
         Err(InstallError::ModpackBaseUnavailable { .. }) => Err(
-            "Skipped the game's database check: it needs a copy of the data of the game, \
-             which is saved the first time the game's cache holds an unmodded one. Start \
-             Civilization V with no mods active, quit at the main menu, and try again."
+            "Skipped the database check: it needs a fresh copy of the game data first. \
+             Start Civilization V without mods, quit at the main menu, and try again."
                 .to_owned(),
         ),
         Err(error) => Err(format!(
-            "Skipped the game's database check: {} ({})",
+            "Skipped the database check: {} ({})",
             error.user_message(),
             error.log_detail()
         )),
@@ -1666,7 +1668,7 @@ fn run_data_check(
     progress.report(
         Stage::Check,
         format!(
-            "Checking this install's data the way the game does: merging {} database updates.",
+            "Merging {} database updates to check the data of this install, as the game does.",
             updates.len()
         ),
     );
@@ -1718,15 +1720,15 @@ fn report_validation(stage: Stage, lines: &[String], progress: &ProgressReporter
     if lines.is_empty() {
         progress.report(
             stage,
-            "The game's database check finds nothing the mods broke.",
+            "The database check finds nothing the mods broke.",
         );
         return;
     }
     progress.heads_up(
         stage,
         format!(
-            "The game's database check (ValidateGameDatabase) finds {} problem{} the mods \
-             brought. The game loads the pack anyway; a missing text shows as its TXT_KEY:",
+            "The database check (ValidateGameDatabase) finds {} problem{} from the mods. The \
+             game still loads the pack, and a missing text shows as its TXT_KEY:",
             lines.len(),
             if lines.len() == 1 { "" } else { "s" },
         ),
@@ -1800,7 +1802,7 @@ fn stage_map_scripts(
             progress.report(
                 Stage::Modpack,
                 format!(
-                    "Left out the map script {} - your Maps folder already has one of that \
+                    "Left out the map script {}: the Maps folder already has one with that \
                      name, and the game lists that one.",
                     name.to_string_lossy()
                 ),
@@ -2002,8 +2004,7 @@ fn ensure_base_snapshot(
             tree::copy_file(&cached_text, &text)?;
             progress.report(
                 stage,
-                "Saved a copy of the data of the game - future Modpack builds and data checks \
-                 reuse it.",
+                "Saved a copy of the game data for future modpack builds and data checks.",
             );
             Ok((gameplay, text))
         }
@@ -2025,8 +2026,8 @@ fn stage_ui(
         if !from.is_file() {
             return Err(InstallError::UnsupportedConfiguration {
                 message: format!(
-                    "Your game's files are missing {}, which the Modpack is built from. \
-                     Verify the game files in Steam, then try again.",
+                    "{} is missing from the game, and the modpack is built from it. Verify \
+                     the game files in Steam, then try again.",
                     from.display()
                 ),
                 detail: format!("base UI file missing: {}", from.display()),
@@ -2090,8 +2091,8 @@ fn stage_ui(
                 progress.report(
                     Stage::Modpack,
                     format!(
-                        "Skipped the {stem} hook - its file {} is not in the mod, and the game \
-                         skips it the same way.",
+                        "Skipped the {stem} hook: its file {} is not in the mod, and the game \
+                         skips it too.",
                         point.file
                     ),
                 );
@@ -2100,7 +2101,7 @@ fn stage_ui(
             if !target.is_file() {
                 progress.report(
                     Stage::Modpack,
-                    format!("Skipped the {stem} hook - no UI file to hook it into."),
+                    format!("Skipped the {stem} hook: there is no UI file to hook it into."),
                 );
                 continue;
             }
@@ -2150,9 +2151,12 @@ fn say_blocked_dlc(
     }
     let names = blocked.emptied.join(", ");
     let line = if blocked.withdrawn.is_empty() {
-        format!("A selected mod blocks a DLC this game does not have ({names}): nothing to leave out.")
+        format!(
+            "A ticked mod blocks a DLC that this game does not have ({names}), so there is \
+             nothing to leave out."
+        )
     } else {
-        format!("Leaving out a DLC a selected mod blocks, as the game does: {names}.")
+        format!("A ticked mod blocks a DLC, so it is left out, as the game does: {names}.")
     };
     progress.report(stage, line);
 }
@@ -2253,9 +2257,8 @@ fn database_updates_of(
             progress.report(
                 stage,
                 format!(
-                    "Skipped a database update of {mod_name}: its modinfo references \
-                     \"{relative}\", which is not among its files - the game skips it the \
-                     same way."
+                    "Skipped a database update of {mod_name}: its .modinfo names \
+                     \"{relative}\", which is not in the mod. The game skips it too."
                 ),
             );
             continue;

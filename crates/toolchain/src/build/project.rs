@@ -56,8 +56,8 @@ pub fn load(source_root: &Path) -> Result<DllProject, ToolchainError> {
     let project_file = source_root.join(PROJECT_FILE);
     let text = fs::read_to_string(&project_file).map_err(|error| {
         ToolchainError::new(
-            "This version's sources are missing their project file, so the installer cannot \
-             work out what to compile. Try a different version.",
+            "This version has no project file, so the installer cannot tell what to compile. Try \
+             another version.",
             format!("failed to read {}: {error}", project_file.display()),
         )
     })?;
@@ -77,8 +77,8 @@ pub fn load(source_root: &Path) -> Result<DllProject, ToolchainError> {
 
     if sources.is_empty() {
         return Err(ToolchainError::new(
-            "This version's project file lists nothing to compile, so the installer cannot \
-             build its DLL. Try a different version.",
+            "The project file of this version lists nothing to compile, so its DLL cannot be \
+             built. Try another version.",
             format!("no ClCompile items found in {}", project_file.display()),
         ));
     }
@@ -113,8 +113,8 @@ fn defines_stackwalker(text: &str) -> bool {
 
 fn missing_source(source_root: &Path, entry: &str) -> ToolchainError {
     ToolchainError::new(
-        "This version's project file names a source file that is not in the sources, so the \
-         installer cannot build its DLL. Try a different version.",
+        "The project file of this version names a source file that is missing, so its DLL cannot \
+         be built. Try another version.",
         format!(
             "{PROJECT_FILE} lists {entry}, which does not resolve under {}",
             source_root.display()

@@ -121,7 +121,7 @@ pub fn extract(
         }
         progress.report(
             Stage::Build,
-            format!("Unpacking the {} - {} files.", pinned.label, wanted.len()),
+            format!("Unpacking the {} ({} files).", pinned.label, wanted.len()),
         );
         let mut cabinet = Cabinet::open(&downloads.join(cab_name))?;
         let counts = cabinet.extract(&wanted)?;

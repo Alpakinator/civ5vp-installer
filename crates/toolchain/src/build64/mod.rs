@@ -106,11 +106,12 @@ impl ProfileFit {
 
     pub(crate) fn sentence(self) -> String {
         if self.mismatched + self.missing == 0 {
-            return "The release's profile fits every function it was compiled with.".to_owned();
+            return "The optimisation profile of the release fits every compiled \
+                    function.".to_owned();
         }
         format!(
-            "The release's profile does not fit {} functions ({} changed since it was made, {} \
-             it does not know): those are compiled without it.",
+            "The optimisation profile of the release does not fit {} functions: {} changed since \
+             it was made, and {} are new to it. Those are compiled without it.",
             self.mismatched + self.missing,
             self.mismatched,
             self.missing
@@ -151,7 +152,7 @@ impl<'a> Patch64Build<'a> {
         let build_dir = fresh_build_dir(request)?;
         let mut log = BuildLog::create(build_dir.join("build.log"))?;
 
-        progress.report(Stage::Build, "Checking the 64-bit patch's source.");
+        progress.report(Stage::Build, "Checking the source code of the 64-bit patch.");
         let locked = source::check_locked(source_root)?;
         let major = source::resolve_major_civs(source_root, request.forty_three_civs)?;
         let version = source::version_string(&locked, &major);
@@ -183,14 +184,14 @@ impl<'a> Patch64Build<'a> {
         progress.report(
             Stage::Build,
             format!(
-                "The compiler is Clang {}, building as {}.",
+                "The compiler is Clang {}, and the code is built as {}.",
                 crate::pinned::x64::LLVM_VERSION,
                 request.cpp_standard.token().replacen('c', "C", 1)
             ),
         );
         progress.report(
             Stage::Build,
-            "Making import libraries for the patch's runtime libraries.",
+            "Making import libraries for the runtime libraries of the patch.",
         );
         let stubs = build_dir.join("stubs");
         self.import_libraries(&request.runtime_dir, &stubs, &mut log)?;
@@ -245,7 +246,7 @@ impl<'a> Patch64Build<'a> {
         progress.report(
             Stage::Build,
             format!(
-                "The 64-bit DLL is built and checked - {summary} - in {}.",
+                "The 64-bit DLL is built and checked in {} ({summary}).",
                 crate::download::human_duration(started.elapsed())
             ),
         );
@@ -334,8 +335,8 @@ impl<'a> Patch64Build<'a> {
             )?;
             if !output.success {
                 return Err(ToolchainError::new(
-                    "The installer could not make the libraries the 64-bit DLL links against. \
-                     The details are in the build log.",
+                    "Could not make the libraries the 64-bit DLL links against. The details are in \
+                     the build log.",
                     format!(
                         "lld-link /lib /def:{} failed:\n{}\nfull log: {}",
                         def_path.display(),
@@ -417,7 +418,7 @@ impl<'a> Patch64Build<'a> {
         }
         progress.report(
             Stage::Build,
-            format!("Compiling the closed libraries' stubs ({} files).", tasks.len()),
+            format!("Compiling stubs for the closed libraries ({} files).", tasks.len()),
         );
         self.run_all(&tasks, log, None)
             .map_err(|failed| compile_failed("library stubs", &failed, log))?;
@@ -434,8 +435,8 @@ impl<'a> Patch64Build<'a> {
                     .map_err(|error| io_error("read a compiled stub", object, &error))?;
                 let defined = coff::defined_globals(&bytes).map_err(|detail| {
                     ToolchainError::new(
-                        "The 64-bit DLL's library stubs did not compile as expected. The details \
-                         are in the build log.",
+                        "The library stubs of the 64-bit DLL did not compile as expected. The \
+                         details are in the build log.",
                         format!("{}: {detail}", object.display()),
                     )
                 })?;
@@ -478,8 +479,8 @@ impl<'a> Patch64Build<'a> {
             log.section(&format!("{group}.lib ({} objects)", members.len()), &output.output)?;
             if !output.success {
                 return Err(ToolchainError::new(
-                    "The 64-bit DLL's library stubs did not compile as expected. The details are \
-                     in the build log.",
+                    "The library stubs of the 64-bit DLL did not compile as expected. The details \
+                     are in the build log.",
                     format!("archiving {}:\n{}", library.display(), excerpt(&output.output)),
                 ));
             }
@@ -552,7 +553,7 @@ impl<'a> Patch64Build<'a> {
             ))
         };
 
-        progress.report(Stage::Build, "Compiling the 64-bit DLL's precompiled header.");
+        progress.report(Stage::Build, "Compiling the precompiled header of the 64-bit DLL.");
         let compile_started = Instant::now();
         let (pch_task, pch_object) = task(flags::PCH_CPP, "/Yc")?;
         self.run_all(std::slice::from_ref(&pch_task), log, None)
@@ -648,7 +649,7 @@ impl<'a> Patch64Build<'a> {
 
         progress.report(
             Stage::Build,
-            "Linking the 64-bit DLL. This reports nothing until it is done, which takes 5 to 10 \
+            "Linking the 64-bit DLL. This shows no progress until it is done, which takes 5 to 10 \
              minutes and up to 8 GB of memory.",
         );
         let started = Instant::now();
@@ -769,8 +770,8 @@ impl<'a> Patch64Build<'a> {
         ToolchainError::if_cancelled(progress)?;
         ran.map_err(|detail| {
             ToolchainError::new(
-                "The installer's 64-bit build tools would not start. Clearing the installer's \
-                 data folder and trying again downloads them afresh.",
+                "The 64-bit build tools would not start, and may be damaged. Press Clear stored \
+                 data under More options, Storage, then try again.",
                 detail,
             )
         })
@@ -798,8 +799,8 @@ fn read_image(path: &Path) -> Result<pe::Image, ToolchainError> {
 
 fn runtime_unreadable(detail: String) -> ToolchainError {
     ToolchainError::new(
-        "The libraries of the 64-bit patch could not be read, so the DLL cannot be built \
-         against them. Reinstalling the patch's release will restore them.",
+        "The libraries of the 64-bit patch could not be read, so the DLL cannot be built. \
+         Installing the 64-bit patch again restores them.",
         detail,
     )
 }
@@ -808,7 +809,7 @@ fn runtime_unreadable(detail: String) -> ToolchainError {
 fn fresh_build_dir(request: &Patch64BuildRequest) -> Result<PathBuf, ToolchainError> {
     let parent = request.output_path.parent().ok_or_else(|| {
         ToolchainError::new(
-            "The installer's build folder location is not usable.",
+            "The build folder of the installer cannot be used.",
             format!("output path {} has no parent", request.output_path.display()),
         )
     })?;

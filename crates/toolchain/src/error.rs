@@ -80,8 +80,8 @@ impl From<ToolchainError> for BoundaryError {
 
 /// The message every IO failure inside the Toolchain Cache gets. There is exactly one thing
 /// a user can do about a failed write, so there is exactly one sentence.
-const IO_MESSAGE: &str = "The installer could not write the toolchain files. Check you have free disk space and \
-     that the installer's data folder is writable.";
+const IO_MESSAGE: &str = "Could not write the build tools. Check there is free disk space and \
+     that the data folder of the installer is writable.";
 
 /// Wrap an IO error against the path it happened on.
 pub fn io_error(action: &str, path: &Path, error: &std::io::Error) -> ToolchainError {
@@ -94,8 +94,8 @@ pub fn io_error(action: &str, path: &Path, error: &std::io::Error) -> ToolchainE
 /// Wrap an IO error that has no single path - a stream, a decoder, an in-memory reader.
 pub fn stream_error(action: &str, error: &std::io::Error) -> ToolchainError {
     ToolchainError::new(
-        "The installer could not read the downloaded toolchain files. They may be damaged; \
-         clearing the installer's data folder and retrying will download them again.",
+        "Could not read the downloaded build tools, which may be damaged. Press Clear stored data \
+         under More options, Storage, then try again.",
         format!("failed to {action}: {error}"),
     )
 }
@@ -106,8 +106,8 @@ pub fn stream_error(action: &str, error: &std::io::Error) -> ToolchainError {
 /// `docs/pinned-artifacts.md` describes", which is a different problem from a bad disk.
 pub fn missing_member(what: &str, where_: &str) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download is not the file the installer expected. Clear the \
-         installer's data folder and try again.",
+        "The Windows SDK download is not the expected file. Press Clear stored data under More \
+         options, Storage, then try again.",
         format!("{what} is missing from {where_}"),
     )
 }

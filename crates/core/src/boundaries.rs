@@ -194,7 +194,7 @@ pub trait SourceProvider: Send + Sync {
         _progress: &ProgressReporter,
     ) -> Result<crate::Patch64Catalog, BoundaryError> {
         Err(BoundaryError::new(
-            "The 64-bit patch's releases cannot be looked up here.",
+            "The releases of the 64-bit patch cannot be looked up here.",
             "patch64_releases: this source provider has none",
         ))
     }
@@ -235,7 +235,7 @@ pub trait SourceProvider: Send + Sync {
         _progress: &ProgressReporter,
     ) -> Result<PathBuf, BoundaryError> {
         Err(BoundaryError::new(
-            "The 64-bit patch's source cannot be downloaded here.",
+            "The source code of the 64-bit patch cannot be downloaded here.",
             "materialize_patch64_source: this source provider has none",
         ))
     }

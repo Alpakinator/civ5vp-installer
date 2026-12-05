@@ -349,7 +349,7 @@ fn a_cancelled_install_leaves_the_game_untouched() {
             .expect_err("a cancelled install does not finish");
 
         assert!(matches!(error, InstallError::Cancelled), "{error:?}");
-        assert_eq!(error.user_message(), "Cancelled. Your game is unchanged.");
+        assert_eq!(error.user_message(), "Cancelled. The game is unchanged.");
         assert_eq!(game.files(), before, "failing fetch: {failing_fetch}");
         assert!(!token.is_committed());
     }
@@ -431,7 +431,7 @@ fn game_folders_that_are_not_real_absolute_directories_are_refused() {
                 dlc: PathBuf::new(),
                 ..good.clone()
             },
-            "Choose your DLC folder",
+            "Choose the DLC folder",
         ),
         (
             "missing",

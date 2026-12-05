@@ -218,7 +218,7 @@ impl Core {
         if option.locked {
             return Err(refusal(
                 format!(
-                    "\"{}\" is set by the patch's switch, not by hand.",
+                    "\"{}\" is set when the 64-bit patch is switched on, not by hand.",
                     option.title
                 ),
                 format!("set_patch64_option: {} is locked", option.key),
@@ -226,7 +226,7 @@ impl Core {
         }
         let files = switch_files(folders).ok_or_else(|| {
             refusal(
-                "The game's Documents folder is not settled.".to_owned(),
+                "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
                 "set_patch64_option: no documents root",
             )
         })?;
@@ -314,7 +314,7 @@ impl Core {
         }
         match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini) {
             Ok(_) => {
-                Some("The 64-bit patch's settings are in the game's config.ini now.".to_owned())
+                Some("The settings of the 64-bit patch are now in config.ini.".to_owned())
             }
             Err(error) => Some(format!("{} ({})", error.message, error.detail)),
         }
@@ -331,7 +331,7 @@ impl Core {
         })?;
         let files = switch_files(folders).ok_or_else(|| {
             refusal(
-                "The game's Documents folder is not settled.".to_owned(),
+                "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
                 "switch_patch64_on: no documents root",
             )
         })?;
@@ -365,7 +365,7 @@ impl Core {
         let catalog = self.patch64_releases(progress).map_err(|error| {
             refusal(
                 format!(
-                    "Could not look up the 64-bit patch's releases. Check the internet \
+                    "Could not look up the releases of the 64-bit patch. Check the internet \
                      connection and try again.{pick_32}"
                 ),
                 format!("patch64_releases: {}", error.log_detail()),
@@ -381,14 +381,14 @@ impl Core {
             }
             Patch64Offer::NotKnownYet => {
                 return Err(refusal(
-                    format!("Which 64-bit patch fits this install is not known yet.{pick_32}"),
+                    format!("It is not known yet which 64-bit patch fits this install.{pick_32}"),
                     "patch64: version not resolved",
                 ));
             }
         };
         let Some(dll) = dll else {
             return Err(refusal(
-                format!("The 64-bit patch needs the Community Patch's DLL.{pick_32}"),
+                format!("The 64-bit patch needs the DLL of the Community Patch.{pick_32}"),
                 "patch64: no DLL",
             ));
         };
@@ -409,24 +409,24 @@ impl Core {
             ExeVerdict::Ready => {}
             ExeVerdict::NotChecked => progress.report(
                 Stage::Fetch,
-                "Could not read which game builds this 64-bit patch knows, so the game's build \
-                 was not checked. The patch checks it itself at the game's start.",
+                "Could not read which game builds this 64-bit patch supports, so the game \
+                 build was not checked. The patch checks it itself when the game starts.",
             ),
             ExeVerdict::NotReady { steam_build } => progress.heads_up(
                 Stage::Fetch,
                 format!(
-                    "Civilization V is Steam build {steam_build}, which the 64-bit patch {} does \
-                     not support yet: it switches itself off at the game's start, with a \
-                     message, and the game runs as the 32-bit one until a patch for it is out.",
+                    "Civilization V is Steam build {steam_build}, and the 64-bit patch {} does \
+                     not support it yet. When the game starts, the patch switches itself off \
+                     with a message, and the game runs as 32-bit until a new patch is out.",
                     release.label
                 ),
             ),
             ExeVerdict::Unknown(stamp) => {
                 return Err(refusal(
                     format!(
-                        "Civilization V was updated to a build the 64-bit patch {} does not know \
-                         yet, so it would only switch itself off. Pick 32-bit for now, and look \
-                         for a newer patch at {}.",
+                        "Civilization V was updated to a build that the 64-bit patch {} does \
+                         not know yet, so the patch would only switch itself off. Pick 32-bit \
+                         for now, and look for a newer patch at {}.",
                         release.label,
                         super::PATCH64_RELEASES_PAGE
                     ),
@@ -481,7 +481,7 @@ impl Core {
             progress.heads_up(
                 Stage::Fetch,
                 "The 64-bit patch has not been tested with LuaJIT. If the game misbehaves, try \
-                 it with the Lua engine of the game.",
+                 it with the original Lua engine.",
             );
         }
         let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
@@ -586,15 +586,16 @@ impl Core {
         if output_path.is_file() {
             progress.report(
                 Stage::Build,
-                "Using the 64-bit DLL compiled here before from the same source and settings.",
+                "A 64-bit DLL was compiled here before from the same source and settings, so \
+                 it is used again.",
             );
         } else {
             crate::tree::create_dir_all(&build_dir)?;
             progress.report(
                 Stage::Build,
                 format!(
-                    "Compiling the 64-bit patch's DLL from its source, as asked ({}). The 32-bit \
-                     DLL it falls back to stays the one Vox Populi {} ships.",
+                    "Compiling the DLL of the 64-bit patch from its source code, as asked ({}). \
+                     The 32-bit DLL it falls back to is still the one from Vox Populi {}.",
                     cpp_standard.token(),
                     vp_version(&release.vp_release)
                 ),
@@ -614,7 +615,8 @@ impl Core {
         let built = super::built::restamp(pack, &output_path).map_err(|detail| {
             refusal(
                 format!(
-                    "The 64-bit DLL compiled here could not be put into the patch {}'s pack.",
+                    "The 64-bit DLL compiled here could not be put into the pack of the patch \
+                     {}.",
                     release.label
                 ),
                 format!("patch64 restamp: {detail}"),
@@ -666,7 +668,8 @@ impl Core {
         .map_err(switch_failure)?;
         progress.report(
             Stage::Sync,
-            "Put the settings of the game back in config.ini - those of the 64-bit patch are gone.",
+            "Put the original game settings back in config.ini and removed those of the 64-bit \
+             patch.",
         );
         if let Some(note) = report.note {
             progress.report(Stage::Sync, format!("64-bit patch switch: {note}"));
@@ -708,7 +711,7 @@ impl Core {
                 progress.report(
                     Stage::Sync,
                     format!(
-                        "Wrote this release's 64-bit patch options: {}.",
+                        "Wrote the 64-bit patch options of this release: {}.",
                         written.join("; ")
                     ),
                 );
@@ -726,8 +729,8 @@ impl Core {
         if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
             progress.report(
                 Stage::Sync,
-                "The game has not made its config.ini yet: the 64-bit patch's settings go in \
-                 once it has been started once.",
+                "The game has not made its config.ini yet. The settings of the 64-bit patch go \
+                 in after the game has been started once.",
             );
             return Ok(());
         }

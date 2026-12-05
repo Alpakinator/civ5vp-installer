@@ -97,7 +97,7 @@ pub(crate) fn managed_modinfo(
             progress.heads_up(
                 Stage::Fetch,
                 format!(
-                    "Could not read {folder}'s {project_name} ({why}), so its .modinfo is \
+                    "Could not read {project_name} in {folder} ({why}), so its .modinfo is \
                      installed as it is."
                 ),
             );
@@ -115,8 +115,8 @@ pub(crate) fn managed_modinfo(
             progress.heads_up(
                 Stage::Fetch,
                 format!(
-                    "Completed {folder}'s .modinfo from its .civ5proj, as ModBuddy would \
-                     have: added the {}.",
+                    "Completed the .modinfo of {folder} from its .civ5proj, as ModBuddy \
+                     would: added the {}.",
                     completion.added.join(", the ")
                 ),
             );
@@ -126,8 +126,8 @@ pub(crate) fn managed_modinfo(
             progress.heads_up(
                 Stage::Fetch,
                 format!(
-                    "Could not complete {folder}'s .modinfo from its .civ5proj ({why}), so it \
-                     is installed as it is."
+                    "Could not complete the .modinfo of {folder} from its .civ5proj ({why}), \
+                     so it is installed as it is."
                 ),
             );
             as_committed(None)
@@ -162,8 +162,8 @@ fn generated_modinfo(
             progress.report(
                 Stage::Fetch,
                 format!(
-                    "This version has no .modinfo for {folder}, so it is written from its \
-                     .civ5proj, as ModBuddy's build would have: {file_name}."
+                    "This version has no .modinfo for {folder}, so {file_name} is written \
+                     from its .civ5proj, as ModBuddy would."
                 ),
             );
             Ok(Some(ManagedModinfo {
@@ -265,7 +265,7 @@ pub(crate) fn generate(
     }
     let guid = value("Guid", "");
     if guid.is_empty() {
-        return Err("it has no <Guid>, the mod's ID".to_owned());
+        return Err("it has no <Guid>, the ID of the mod".to_owned());
     }
 
     let mut lines = vec![

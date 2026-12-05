@@ -102,7 +102,7 @@ impl<W: Write> MakerFile<W> {
 
 fn dump_error(detail: String) -> BoundaryError {
     BoundaryError::new(
-        "Writing the Modpack's database dump failed - check free disk space and try again.",
+        "Could not write the modpack data. Check there is free disk space, then try again.",
         detail,
     )
 }

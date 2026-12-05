@@ -50,8 +50,8 @@ const CHECKOUT_DIR_NAME: &str = "LuaJIT";
 /// have it removed.
 const CACHE_MARKER: &str = "civ5vp-luajit-cache";
 
-const CACHE_MARKER_CONTENTS: &str = "This folder is the Civ 5 VP Installer's LuaJIT source cache. It is safe to delete when \
-     the installer is not running; the installer will fetch it again.\n";
+const CACHE_MARKER_CONTENTS: &str = "The Civ 5 VP Installer keeps the LuaJIT source here. You \
+     can delete this folder while the installer is closed: it downloads it again.\n";
 
 /// One commit and nothing behind it. LuaJIT's history is a decade deep and the build reads
 /// only the tree.
@@ -95,10 +95,10 @@ impl LuaJitCache {
     /// Fetch the pinned commit if it is not already here, and return the source root.
     pub fn materialize(&self, progress: &ProgressReporter) -> Result<PathBuf, BoundaryError> {
         if self.already_has_the_pinned_commit() {
-            progress.report(Stage::Fetch, "LuaJIT source is already here.");
+            progress.report(Stage::Fetch, "The LuaJIT source is already here.");
             return Ok(self.source_root());
         }
-        progress.report(Stage::Fetch, "Fetching the LuaJIT source.");
+        progress.report(Stage::Fetch, "Downloading the LuaJIT source.");
         // The stamp of an earlier fetch goes first: a fetch that stops halfway must not leave
         // its half tree under a stamp that says it is whole.
         let _ = fs::remove_file(self.stamp_path());
@@ -107,11 +107,11 @@ impl LuaJitCache {
         // interrupted before it simply fetches again.
         fs::write(self.stamp_path(), LUAJIT_COMMIT).map_err(|error| {
             BoundaryError::new(
-                "The installer could not record which LuaJIT version it fetched.",
+                "Could not save which LuaJIT version was downloaded.",
                 format!("could not write {}: {error}", self.stamp_path().display()),
             )
         })?;
-        progress.report(Stage::Fetch, "LuaJIT source is ready.");
+        progress.report(Stage::Fetch, "The LuaJIT source is ready.");
         Ok(self.source_root())
     }
 
@@ -182,8 +182,8 @@ impl LuaJitCache {
         if !source.join(".git").join(CACHE_MARKER).is_file() {
             return Err(BoundaryError::new(
                 format!(
-                    "There is already a folder at {} that the installer did not create, so it \
-                     was left alone. Move or delete it and try again.",
+                    "The folder at {} was not made by the installer, so it was left alone. Move \
+                     or delete it, then try again.",
                     source.display()
                 ),
                 format!("{CACHE_MARKER} missing under {}", source.display()),
@@ -248,8 +248,8 @@ impl LuaJitCache {
 
     fn unreachable(&self, error: &dyn std::error::Error) -> BoundaryError {
         BoundaryError::new(
-            "Could not download the LuaJIT source. Check your internet connection and try \
-             again - nothing has been changed. You can also turn the LuaJIT option off.",
+            "Could not download the LuaJIT source. Nothing was changed. Check the internet \
+             connection and try again, or turn LuaJIT off.",
             format!(
                 "fetch of {LUAJIT_COMMIT} from {LUAJIT_URL} failed: {}",
                 chain(error)
@@ -260,8 +260,8 @@ impl LuaJitCache {
     fn unusable(&self, detail: String) -> BoundaryError {
         BoundaryError::new(
             format!(
-                "The installer could not use its LuaJIT download folder at {}. Check that the \
-                 folder is not read-only.",
+                "Could not use the LuaJIT download folder at {}. Check that it is not \
+                 read-only.",
                 self.root.display()
             ),
             format!("luajit cache at {} unusable: {detail}", self.root.display()),
@@ -270,8 +270,8 @@ impl LuaJitCache {
 
     fn checkout_failed(&self, detail: String) -> BoundaryError {
         BoundaryError::new(
-            "The LuaJIT source was downloaded but could not be unpacked. Check that you have \
-             free disk space and try again.",
+            "The LuaJIT source was downloaded but could not be unpacked. Check there is free \
+             disk space, then try again.",
             format!("checkout of {LUAJIT_COMMIT} failed: {detail}"),
         )
     }

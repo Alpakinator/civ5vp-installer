@@ -158,7 +158,7 @@ fn a_modinfo_missing_lines_deploys_as_modbuddy_would_have_written_it() {
         assert_eq!(
             kept,
             [format!(
-                "Completed {SQUADS}'s .modinfo from its .civ5proj, as ModBuddy would have: added \
+                "Completed the .modinfo of {SQUADS} from its .civ5proj, as ModBuddy would: added \
                  the file UI/SquadNames.xml, the action DB/SquadsLate.sql, the entry point \
                  UI/Squads.xml."
             )],
@@ -399,8 +399,8 @@ fn a_broken_civ5proj_is_logged_and_the_committed_modinfo_deploys() {
     assert_eq!(
         kept,
         [format!(
-            "Could not read {SQUADS}'s Squads.civ5proj (it has no <Project> element), so its \
-             .modinfo is installed as it is."
+            "Could not read Squads.civ5proj in {SQUADS} (it has no <Project> element), so \
+             its .modinfo is installed as it is."
         )]
     );
 }

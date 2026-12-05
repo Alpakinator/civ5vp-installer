@@ -45,44 +45,42 @@ impl SourceError {
     pub fn user_message(&self) -> String {
         match self {
             Self::CacheUnusable { path, .. } => format!(
-                "The installer could not use its download folder at {}. Check that the folder \
-                 exists and is not read-only.",
+                "Could not use the download folder at {}. Check that it exists and is not \
+                 read-only.",
                 path.display()
             ),
             Self::UpstreamUnreachable { .. } => {
-                "Could not reach the Vox Populi source repository. Check your internet \
-                 connection and try again - nothing has been changed."
+                "Could not reach the Vox Populi repository. Check the internet connection and \
+                 try again. Nothing was changed."
                     .to_owned()
             }
             Self::VersionNotFound { version, .. } => format!(
-                "There is no version called \"{version}\" in the Vox Populi repository. Pick one \
-                 from the list, or check the spelling."
+                "Vox Populi has no version called \"{version}\". Pick one from the list, or \
+                 check the spelling."
             ),
             Self::CheckoutFailed { .. } => {
-                "The mod files were downloaded but could not be unpacked. Check that you have \
-                 free disk space and try again."
+                "The mod files were downloaded but could not be unpacked. Check there is free \
+                 disk space, then try again."
                     .to_owned()
             }
             Self::LocalRepoUnusable { path, problem } => match problem {
                 LocalRepoProblem::NotAbsolute => format!(
-                    "Your own copy of the repository needs to be a full path starting from the \
-                     root of the drive, not \"{}\".",
+                    "The repository needs a full path, from the root of the drive, not \
+                     \"{}\".",
                     path.display()
                 ),
                 LocalRepoProblem::NotADirectory => format!(
-                    "There is no folder at {}. Pick your copy of the Vox Populi \
-                     repository again.",
+                    "There is no folder at {}. Pick the Vox Populi repository again.",
                     path.display()
                 ),
                 LocalRepoProblem::NotACheckout => format!(
-                    "The folder at {} is not a Vox Populi repository - it has no \
-                     CvGameCoreDLL_Expansion2 folder inside it. Pick the root of your \
-                     checkout.",
+                    "{} is not a Vox Populi repository: it has no CvGameCoreDLL_Expansion2 \
+                     folder. Pick the top folder of the repository.",
                     path.display()
                 ),
                 LocalRepoProblem::UnreadableSourceFile => format!(
-                    "A file in your repository could not be read: {}. Check its permissions \
-                     and try again.",
+                    "Could not read a file in the repository: {}. Check its permissions and \
+                     try again.",
                     path.display()
                 ),
             },

@@ -94,16 +94,16 @@ pub(crate) fn offer(
 ) -> Patch64Offer {
     if matches!(configuration.flavor, Flavor::OwnModsOnly) {
         return Patch64Offer::NotOffered(
-            "The 64-bit patch runs the Community Patch's game core DLL, and a modpack of only your \
-             own mods has none."
+            "The 64-bit patch needs the DLL of the Community Patch, and a modpack of only other \
+             mods has none."
                 .to_owned(),
         );
     }
     let tag = match &configuration.source {
         InstallationSource::LocalRepo { .. } => {
             return Patch64Offer::NotOffered(
-                "The 64-bit patch runs only the DLL a Vox Populi release ships, and a checkout's \
-                 DLL is compiled here."
+                "The 64-bit patch works only with the DLL of a Vox Populi release, and the DLL \
+                 of a checkout is compiled here."
                     .to_owned(),
             );
         }

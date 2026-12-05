@@ -157,8 +157,8 @@ pub fn add_menu_entry(
 ) -> Result<(), MenuEntryError> {
     if places.state() == MenuEntryState::Foreign {
         return Err(MenuEntryError(format!(
-            "Your {} already has an entry for the installer that was made another way ({}). \
-             It is left as it is.",
+            "The {} already has an entry for the installer from somewhere else ({}). It is \
+             left as it is.",
             places.menu_name(),
             places.entry.display()
         )));
@@ -234,7 +234,7 @@ pub fn remove_menu_entry(places: &MenuPlaces) -> Result<bool, MenuEntryError> {
     match places.state() {
         MenuEntryState::Foreign => {
             return Err(MenuEntryError(format!(
-                "The entry in your {} was made another way ({}). It is left as it is.",
+                "The entry in the {} came from somewhere else ({}). It is left as it is.",
                 places.menu_name(),
                 places.entry.display()
             )));

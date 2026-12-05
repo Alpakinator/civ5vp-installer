@@ -131,7 +131,7 @@ impl<'a> DllBuild<'a> {
         progress.report(
             Stage::Build,
             format!(
-                "The compiler is Clang {}, building as {}.",
+                "The compiler is Clang {}, and the code is built as {}.",
                 crate::pinned::LLVM_VERSION,
                 flags::CPP_STANDARD
             ),
@@ -501,8 +501,8 @@ impl<'a> DllBuild<'a> {
                 first_failure.unwrap_or(("unknown", "no output captured".to_owned()));
             return Err(ToolchainError::new(
                 format!(
-                    "{failures} of the mod's source files did not compile. The full compiler \
-                     output is saved in the build log."
+                    "{failures} source files of the mod did not compile. The full compiler output \
+                     is saved in the build log."
                 ),
                 format!(
                     "{failures} of {} compilations failed; first failure {source}:\n{}\nfull log: {}",
@@ -594,7 +594,7 @@ impl<'a> DllBuild<'a> {
         }
         progress.report(
             Stage::Build,
-            "Linking the DLL. This reports nothing until it is done, which can take minutes.",
+            "Linking the DLL. This shows no progress until it is done, which can take minutes.",
         );
         let response_file = variant_dir.join("link.rsp");
         let response =
@@ -715,8 +715,8 @@ impl<'a> DllBuild<'a> {
         ToolchainError::if_cancelled(progress)?;
         ran.map_err(|detail| {
             ToolchainError::new(
-                "The installer's build tools would not start. Clearing the installer's data \
-                 folder and reinstalling may repair a damaged toolchain.",
+                "The build tools would not start, and may be damaged. Press Clear stored data \
+                 under More options, Storage, then try again.",
                 detail,
             )
         })
@@ -731,8 +731,8 @@ fn check_buildable(source_root: &Path) -> Result<(), ToolchainError> {
     for file in required {
         if !source_root.join(file).is_file() {
             return Err(ToolchainError::new(
-                "This version is missing files the DLL build needs - it may be too old for \
-                 the installer to build. Pick a newer version.",
+                "This version lacks files the DLL build needs, so it may be too old to build. Pick \
+                 a newer version.",
                 format!("{file} is missing under {}", source_root.display()),
             ));
         }
@@ -745,7 +745,7 @@ fn check_buildable(source_root: &Path) -> Result<(), ToolchainError> {
 fn variant_dir(request: &BuildRequest) -> Result<PathBuf, ToolchainError> {
     let parent = request.output_path.parent().ok_or_else(|| {
         ToolchainError::new(
-            "The installer's build folder location is not usable.",
+            "The build folder of the installer cannot be used.",
             format!(
                 "output path {} has no parent",
                 request.output_path.display()
@@ -1195,7 +1195,7 @@ mod tests {
 
         let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
         assert!(
-            said.contains(&"The compiler is Clang 18.1.8, building as C++14.".to_owned()),
+            said.contains(&"The compiler is Clang 18.1.8, and the code is built as C++14.".to_owned()),
             "{said:?}"
         );
     }

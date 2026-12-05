@@ -18,16 +18,16 @@ use crate::{deco, theme};
 
 pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
 /// Said under the 32/64-bit choice while the patch is chosen and not in the game yet.
-pub const PATCH64_EXTRAS_NOTE: &str = "The patch has optional extras, all off until you turn \
-     them on: visual additions - ships moored in cities, quicker fight animations, tidier roads \
-     and more - and gameplay changes. Choose them before you install, or any time after.";
+pub const PATCH64_EXTRAS_NOTE: &str = "The patch has optional extras, and they all start off. \
+     Some change the look, like ships moored in cities, quicker fight animations and tidier \
+     roads; others change the gameplay. You can set them before you install or any time after.";
 pub const SHOW_PATCH64_OPTIONS: &str = "Show the 64-bit options";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
 /// The link beside a failed patch's reports: they go to the patch's developers.
 /// Under the patch's options: every one back to what the release ships it with.
 pub const PATCH64_RESET_OPTIONS: &str = "Reset to defaults";
-pub const PATCH64_REPORT_LINK: &str = "Report it to the patch's developers";
+pub const PATCH64_REPORT_LINK: &str = "Report it to the patch developers";
 
 /// Where the lookup of the patch's releases is.
 pub(super) enum Patch64Releases {
@@ -144,9 +144,8 @@ impl InstallerApp {
                 deco::ChoiceIcon::CommunityPatchInstaller,
             )
             .tip(
-                "Vox Populi as it ships: the game logic runs inside the 32-bit program of \
-                 Civilization V, as it always has, with the 4 GB of memory that gives. Saves load either \
-                 way.",
+                "This is Vox Populi as it ships: the game runs as a 32-bit program, with 4 GB \
+                 of memory. Saves load either way.",
             );
             ui.add_space(6.0);
             ui.add_enabled_ui(!not_offered, |ui| {
@@ -165,14 +164,12 @@ impl InstallerApp {
                     // now drawn by code that can change, which its options already use. Then
                     // what a player choosing it must know (owner, 2026-11-30): it is a beta, it
                     // is not Vox Populi's, and its problems are not Vox Populi's to answer.
-                    "The patch runs the game logic and draws the map in a separate 64-bit program \
-                     beside Civilization V. Long games no longer crash out of memory, and turns \
-                     are 35-55% faster. Since the map is drawn by the code of the patch, its art \
-                     is no longer stuck in the 2010 engine: old bugs like grey tiles are fixed, \
-                     and the world can be redrawn and improved - the first such changes are in \
-                     options.\n\nIt is a beta, made by separate developers and not part of Vox \
-                     Populi. Multiplayer is hardly tested. Report its problems to the patch, not \
-                     to Vox Populi."
+                    "The patch runs the game logic and draws the map in a separate 64-bit \
+                     program. Long games no longer crash out of memory, and turns are 35-55% \
+                     faster. Old map bugs like grey tiles are fixed, and the options can \
+                     already improve the map art.\n\nIt is a beta from separate developers, \
+                     not part of Vox Populi. Multiplayer is hardly tested. Report its problems \
+                     to the patch developers, not to Vox Populi."
                         .to_owned()
                 });
             });
@@ -271,8 +268,8 @@ impl InstallerApp {
         let (says, action) = match &status {
             Patch64Status::NotInstalled | Patch64Status::On { .. } => return,
             Patch64Status::WaitingForTheGame { .. } => (
-                "The 64-bit patch's settings go into the game's config.ini once the game has \
-                 been started once."
+                "The 64-bit patch settings go into config.ini once the game has been started \
+                 once."
                     .to_owned(),
                 None,
             ),
@@ -281,7 +278,7 @@ impl InstallerApp {
                 Some("Switch the 64-bit patch on"),
             ),
             Patch64Status::Failed { .. } => (
-                "The 64-bit patch failed at the last start and switched itself off; its report \
+                "The 64-bit patch failed at the last start and switched itself off. Its report \
                  says why."
                     .to_owned(),
                 Some("Try the 64-bit patch again"),
@@ -409,7 +406,7 @@ impl InstallerApp {
                                         },
                                         caption,
                                     )
-                                    .tip(format!("Published {}", release.published))
+                                    .tip(format!("Published on {}.", release.published))
                                     .changed();
                             }
                         })
@@ -537,7 +534,7 @@ impl InstallerApp {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.patch64_options =
-                        Patch64Options::Failed("Could not read the patch's options.".to_owned());
+                        Patch64Options::Failed("Could not read the patch options.".to_owned());
                 }
             }
         }
@@ -557,7 +554,7 @@ impl InstallerApp {
         let sections = match &self.patch64_options {
             Patch64Options::NotAsked | Patch64Options::Loading { .. } => {
                 ui.label(
-                    egui::RichText::new("Reading the patch's options…")
+                    egui::RichText::new("Reading the patch options…")
                         .small()
                         .color(theme::PARCHMENT_DIM),
                 );
@@ -574,8 +571,8 @@ impl InstallerApp {
             Patch64Options::Ready { values, .. } if values.is_empty() => {
                 ui.label(
                     egui::RichText::new(
-                        "This release of the patch does not say which options it has. Its \
-                         options file, VP64Options.ini, is in the game's Documents folder.",
+                        "This release of the patch does not list its options. They are in \
+                         VP64Options.ini, in the Civilization 5 Documents folder.",
                     )
                     .small()
                     .color(theme::PARCHMENT_DIM),
@@ -587,13 +584,14 @@ impl InstallerApp {
         let editable = !self.game_running && !self.busy();
         ui.label(
             egui::RichText::new(if self.game_running {
-                "Read at every game start. Close the game to change them."
+                "The patch reads these at every game start. Close the game to change them."
             } else if pending {
-                "The patch is not installed yet: what you have not set shows as the install will \
-                 set it. What you set here is kept in VP64Options.ini, in the game's Documents \
-                 folder, and read at every game start once it is."
+                "The patch is not installed yet. Options you leave alone show what the install \
+                 will set. Changes made here are kept in VP64Options.ini, in the Civilization 5 \
+                 Documents folder, and the patch reads them once it is installed."
             } else {
-                "Read at every game start, from VP64Options.ini in the game's Documents folder."
+                "The patch reads these at every game start, from VP64Options.ini in the \
+                 Civilization 5 Documents folder."
             })
             .small()
             .color(theme::PARCHMENT_DIM),
@@ -620,11 +618,11 @@ impl InstallerApp {
             egui::Button::new(PATCH64_RESET_OPTIONS),
         )
         .tip(if as_shipped {
-            "Every option is as this release of the patch ships it."
+            "Every option is at its default."
         } else if self.game_running {
             "Close the game to change them."
         } else {
-            "Sets every option back to what this release of the patch ships with."
+            "Sets every option back to its default."
         })
         .clicked();
         let done = match (&self.resolved, &self.patch64_options) {
@@ -667,7 +665,8 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
             ui.add_space(18.0 * f32::from(option.depth.saturating_sub(1)));
             let mut on = state.value != 0;
             deco::checkbox(ui, &mut on, &option.title).tip(format!(
-                "{} Set by the patch's switch: on while the patch is on.",
+                "{} It follows the patch: it is on while the patch is on.",
+
                 option.help
             ));
         });

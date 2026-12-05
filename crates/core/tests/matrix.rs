@@ -543,7 +543,7 @@ fn a_source_folder_with_none_of_the_files_it_should_have_is_refused_before_sync(
     assert!(
         error
             .user_message()
-            .contains("does not contain what this installer expects"),
+            .contains("is not what the installer expects"),
         "expected a plain-language message, got: {}",
         error.user_message(),
     );

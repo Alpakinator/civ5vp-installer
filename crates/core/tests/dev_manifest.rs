@@ -133,8 +133,8 @@ fn a_missing_listed_file_is_called_out_and_the_deployment_goes_ahead() {
     assert_eq!(
         kept,
         [
-            "(2) Vox Populi's .modinfo lists 1 file(s) that are not in the folder, and the game \
-          will skip them: LUA\\PlotHelpManager.lua"
+            "The .modinfo of (2) Vox Populi lists 1 file(s) that are not in the folder. The \
+          game will skip them: LUA\\PlotHelpManager.lua"
         ],
     );
 }

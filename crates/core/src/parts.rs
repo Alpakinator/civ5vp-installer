@@ -653,7 +653,7 @@ pub fn mod_parts(mod_root: &Path) -> ModParts {
             (Some(path), Some(text)) if has_extension(path, &["sql"]) => sql_adds(text),
             (Some(path), Some(text)) if has_extension(path, &["xml"]) => xml_adds(text),
             (Some(_), Some(_)) => Err("it is neither SQL nor XML".to_owned()),
-            _ => Err("its file is not in the mod's folder".to_owned()),
+            _ => Err("its file is not in the folder of the mod".to_owned()),
         });
         part_words.push(text.as_deref().map(words).unwrap_or_default());
     }
@@ -718,7 +718,7 @@ pub fn mod_parts(mod_root: &Path) -> ModParts {
                 .and_then(|users| users.iter().find(|user| fixed[**user].is_some()));
             if let Some(keeper) = keeper {
                 fixed[part] = Some(format!(
-                    "It stays: {}, which stays, uses what it adds.",
+                    "It stays, because {} uses what it adds and must stay too.",
                     files[*keeper]
                 ));
                 changed = true;
@@ -778,7 +778,7 @@ fn write(standing: &Standing, off: &BTreeSet<String>) -> Result<(), InstallError
 pub fn set_mod_part(mod_root: &Path, file: &str, on: bool) -> Result<Vec<String>, InstallError> {
     let standing = standing(mod_root).ok_or_else(|| {
         refusal(
-            "That mod's .modinfo could not be read.",
+            "The .modinfo of that mod could not be read.",
             format!("parts: no readable .modinfo in {}", mod_root.display()),
         )
     })?;

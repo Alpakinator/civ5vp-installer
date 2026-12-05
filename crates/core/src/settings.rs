@@ -46,8 +46,8 @@ impl SettingsError {
     /// The sentence shown in the UI.
     pub fn user_message(&self) -> String {
         match self {
-            Self::NoAppDataLocation { .. } => "Could not work out where to keep the files of \
-                 the installer. Your settings will not be remembered between runs."
+            Self::NoAppDataLocation { .. } => "Could not find a place to keep the files of the \
+                 installer, so your settings will not be remembered."
                 .to_owned(),
             Self::Io { path, .. } => format!(
                 "Could not use {}, so your settings will not be remembered. Check that the \

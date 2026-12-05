@@ -123,10 +123,9 @@ impl FolderRejected {
     pub fn user_message(&self) -> String {
         let label = self.folder.label();
         match self.reason {
-            RejectionReason::NotChosen => format!("Choose your {label} before installing."),
+            RejectionReason::NotChosen => format!("Choose the {label} before installing."),
             RejectionReason::NotAbsolute => format!(
-                "The {label} needs to be a full path starting from the root of the drive, not \
-                 \"{}\".",
+                "The {label} needs a full path from the root of the drive, not \"{}\".",
                 self.path.display()
             ),
             RejectionReason::NotADirectory => format!(
@@ -139,14 +138,14 @@ impl FolderRejected {
             ),
             RejectionReason::NativeLinuxPort => format!(
                 "{} is the native Linux version of Civilization V from Aspyr. Vox Populi \
-                 needs the Windows version running under Proton and cannot be installed into \
-                 the native port. In Steam, open the game's properties, set a Proton \
-                 compatibility tool, run the game once, then try again.",
+                 needs the Windows version, run through Proton. In Steam, open Properties for \
+                 the game, choose a Proton version under Compatibility, run the game once, \
+                 then try again.",
                 self.path.display()
             ),
             RejectionReason::BraveNewWorldMissing => format!(
-                "The Civilization V at {} does not have the Brave New World expansion, which \
-                 Vox Populi needs. Install Brave New World and try again.",
+                "The Civilization V at {} does not have Brave New World, and Vox Populi needs \
+                 it. Install Brave New World and try again.",
                 self.path.display()
             ),
         }
@@ -389,15 +388,15 @@ impl Detection {
             Self::DocumentsNotFound {
                 game_installation, ..
             } => Some(format!(
-                "Found Civilization V at {}, but not the folder the game keeps your mods and \
-                 settings in. Start the game once so that it creates that folder, then reopen \
-                 this installer - or enter the folder below yourself.",
+                "Civilization V is at {}, but the folder for its mods and settings was not \
+                 found. Start the game once to create it, then reopen the installer. Or enter \
+                 the folder below.",
                 game_installation.root().display()
             )),
             Self::Refused(rejected) => Some(rejected.user_message()),
             Self::NotFound { .. } => Some(
-                "Could not find Civilization V automatically. Enter the game folder and the \
-                 Documents folder below."
+                "Civilization V was not found. Enter the game folder and the Documents folder \
+                 below."
                     .to_owned(),
             ),
         }

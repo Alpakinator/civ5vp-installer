@@ -120,7 +120,7 @@ pub fn compare(built: &Image, release: &Image) -> Report {
     Report {
         problems,
         summary: format!(
-            "{} exports as the release's, {} of its {} database imports",
+            "{} exports as in the release, {} of its {} database imports",
             mine.len(),
             built_database.len(),
             release_database.len()
@@ -131,8 +131,8 @@ pub fn compare(built: &Image, release: &Image) -> Report {
 
 fn not_the_release(detail: String) -> ToolchainError {
     ToolchainError::new(
-        "The 64-bit DLL was built but does not match the release's DLL where the patch needs it \
-         to, so it will not be used. The details are in the build log.",
+        "The 64-bit DLL was built but does not match the DLL of the release where it must, so it \
+         is not used. The details are in the build log.",
         detail,
     )
 }
@@ -159,7 +159,7 @@ mod tests {
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         assert_eq!(
             report.summary,
-            "2 exports as the release's, 1 of its 2 database imports"
+            "2 exports as in the release, 1 of its 2 database imports"
         );
     }
 

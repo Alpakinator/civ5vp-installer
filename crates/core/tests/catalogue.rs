@@ -317,7 +317,7 @@ fn the_players_own_copy_of_a_mod_is_left_alone() {
     bench.author_has(&listed().id, "More Wonders", 25, true, "wonders of 25");
     let error = bench.download(&listed().key).unwrap_err();
     assert!(
-        error.user_message().contains("is in your MODS folder already"),
+        error.user_message().contains("is already in the MODS folder"),
         "{}",
         error.user_message()
     );
@@ -355,7 +355,7 @@ fn a_download_that_is_another_mod_is_refused() {
     bench.author_has(ANOTHER_MOD, "Unit Scaling", 12, false, "scales");
     let error = bench.download(&listed().key).unwrap_err();
     assert!(
-        error.user_message().contains("is another mod"),
+        error.user_message().contains("is a different mod"),
         "{}",
         error.user_message()
     );
@@ -583,7 +583,7 @@ fn what_is_not_the_players_to_remove_is_refused() {
         .core
         .remove_mod(&mine, |_| Err("the disk is read-only".to_owned()))
         .unwrap_err();
-    assert!(refused.user_message().contains("still in your MODS folder"), "{refused:?}");
+    assert!(refused.user_message().contains("still in the MODS folder"), "{refused:?}");
     assert_eq!(bench.mods(), ["Mine"]);
 }
 

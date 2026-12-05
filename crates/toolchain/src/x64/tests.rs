@@ -85,7 +85,7 @@ fn the_first_run_sentence_names_the_size_and_goes_once_set_up() {
     let cache = X64Cache::inside(dir.path());
     let sentence = first_run_expectation(&cache).unwrap();
     assert!(sentence.contains("GB"), "{sentence}");
-    assert!(sentence.contains("one time"), "{sentence}");
+    assert!(sentence.contains("once"), "{sentence}");
 
     fs::create_dir_all(cache.llvm_root()).unwrap();
     fs::create_dir_all(cache.sysroot()).unwrap();

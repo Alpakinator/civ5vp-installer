@@ -111,31 +111,30 @@ impl InstallError {
         match self {
             Self::Fetch(err) => err.message().to_owned(),
             Self::Build(err) => format!(
-                "{} You can try installing a Release instead, which is the most tested option.",
+                "{} Try a Release instead: it is the most tested.",
                 err.message()
             ),
             Self::MissingBuiltDll { .. } => {
-                "The DLL build finished but produced no file, so nothing was installed. \
-                 Your game is unchanged."
+                "The DLL build made no file, so nothing was installed. The game is unchanged."
                     .to_owned()
             }
-            Self::Cancelled => "Cancelled. Your game is unchanged.".to_owned(),
+            Self::Cancelled => "Cancelled. The game is unchanged.".to_owned(),
             Self::Deployment { path, .. } => format!(
                 "Could not write to {}. Check that the folder exists and is not read-only.",
                 path.display()
             ),
             Self::MissingInSource { item, name, .. } => match item {
                 SourceItem::Folder => format!(
-                    "The mod files are missing the \"{name}\" folder, so there is nothing to \
-                     install. Your game is unchanged."
+                    "The \"{name}\" folder is missing from the mod files, so nothing was \
+                     installed. The game is unchanged."
                 ),
                 SourceItem::File => format!(
-                    "The mod files are missing \"{name}\", so there is nothing to install. \
-                     Your game is unchanged."
+                    "\"{name}\" is missing from the mod files, so nothing was installed. \
+                     The game is unchanged."
                 ),
                 SourceItem::Contents => format!(
-                    "The \"{name}\" folder in the mod files does not contain what this \
-                     installer expects, so nothing was installed. Your game is unchanged."
+                    "The \"{name}\" folder in the mod files is not what the installer \
+                     expects, so nothing was installed. The game is unchanged."
                 ),
             },
             Self::UnusableGameFolder {
@@ -144,11 +143,11 @@ impl InstallError {
                 problem,
             } => match problem {
                 GameFolderProblem::NotChosen => {
-                    format!("Choose your {which} folder before installing.")
+                    format!("Choose the {which} folder before installing.")
                 }
                 GameFolderProblem::NotAbsolute => format!(
-                    "The {which} folder needs to be a full path starting from the root of the \
-                     drive, not \"{}\".",
+                    "The {which} folder needs a full path from the root of the drive, not \
+                     \"{}\".",
                     path.display()
                 ),
                 GameFolderProblem::NotADirectory => format!(
@@ -156,23 +155,22 @@ impl InstallError {
                     path.display()
                 ),
                 GameFolderProblem::NotBesideTheOthers => format!(
-                    "Your MODS and Text folders should both be inside the same \
+                    "The MODS and Text folders must be in the same \
                      \"Sid Meier's Civilization 5\" folder, but the {which} folder is at {}. \
-                     Pick them again, or let the installer detect them for you.",
+                     Pick them again, or let the installer find them.",
                     path.display()
                 ),
             },
             Self::UnsupportedConfiguration { message, .. } => message.clone(),
             Self::ModpackBaseUnavailable { .. } => {
-                "Building a Modpack needs a fresh copy of the data of the game first. Start \
-                 Civilization V, wait for the main menu, quit the game, and try again. \
-                 (Don't activate any mods on the way.)"
+                "A modpack needs a fresh copy of the game data first. Start Civilization V \
+                 without mods, wait for the main menu, quit, and try again."
                     .to_owned()
             }
-            Self::ModpackInTheWay { .. } => "Building a Modpack needs a fresh copy of the data \
-                 of the game, and with a Modpack installed the game no longer has one. Click \
-                 Uninstall, start Civilization V, wait for the main menu, quit the game, and try \
-                 again. Your game is unchanged."
+            Self::ModpackInTheWay { .. } => "A modpack needs a fresh copy of the game data, and \
+                 the game cannot make one while a modpack is installed. Click Uninstall, start \
+                 Civilization V, wait for the main menu, quit, and try again. Your game is \
+                 unchanged."
                 .to_owned(),
             Self::Modpack(err) => err.message().to_owned(),
         }

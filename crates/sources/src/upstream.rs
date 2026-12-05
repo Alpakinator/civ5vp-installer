@@ -49,8 +49,9 @@ pub const UPSTREAM_URL: &str = "https://github.com/VoxPopuliTeam/Vox-Populi.git"
 /// one thing `empty_working_tree` preserves.
 const CACHE_MARKER: &str = ".git/civ5vp-upstream-cache";
 
-const CACHE_MARKER_CONTENTS: &str = "This folder is the Civ 5 VP Installer's Upstream Cache. It is safe to delete when the \
-     installer is not running; the installer will fetch what it needs again.\n";
+const CACHE_MARKER_CONTENTS: &str = "The Civ 5 VP Installer keeps Vox Populi downloads here. \
+     You can delete this folder while the installer is closed: it downloads what it needs \
+     again.\n";
 
 /// Records which commit the working tree beside it was written from. Kept inside `.git` so it
 /// never shows up in the tree the Core walks.
@@ -175,8 +176,8 @@ impl UpstreamCache {
                     Stage::Fetch,
                     if released {
                         format!(
-                            "Could not reach the API to date {}'s DLL, but a Release tag \
-                             points at this commit - using the DLL it ships.",
+                            "Could not check how new the DLL in {} is, but this commit is a \
+                             Release, so the DLL that comes with it is used.",
                             target.label
                         )
                     } else {
@@ -190,7 +191,7 @@ impl UpstreamCache {
         if last_touched == commit {
             progress.report(
                 Stage::Fetch,
-                format!("{} ships the DLL it was released with.", target.label),
+                format!("{} comes with the DLL it was released with.", target.label),
             );
             return Ok(true);
         }
@@ -217,25 +218,25 @@ impl UpstreamCache {
         let stale = |why: &str| {
             progress.report(
                 Stage::Fetch,
-                format!("{label}'s checked-in DLL was last changed in {short}{why}."),
+                format!("The DLL in {label} was last changed in commit {short}{why}."),
             );
             false
         };
         match self.dll_sources_changed(last_touched, commit) {
             Ok(false) => {}
-            Ok(true) => return stale(", and the DLL's source code has changed since"),
-            Err(_) => return stale(" - what changed since could not be checked"),
+            Ok(true) => return stale(", and its source code has changed since"),
+            Err(_) => return stale(", and what changed since could not be checked"),
         }
         let release = match self.release_at(last_touched) {
             Ok(Some(release)) => release,
             Ok(None) => return stale(", which is not a Release"),
-            Err(_) => return stale(" - whether that is a Release could not be checked"),
+            Err(_) => return stale(", and whether that is a Release could not be checked"),
         };
         progress.report(
             Stage::Fetch,
             format!(
-                "{label} ships the DLL of {release}, and none of the DLL's source code has changed since - \
-                 using it."
+                "{label} comes with the DLL of {release}, and its source code has not changed \
+                 since, so that DLL is used."
             ),
         );
         true
@@ -346,7 +347,7 @@ impl UpstreamCache {
     ) -> Result<Vec<civ5vp_core::UnofficialVersion>, SourceError> {
         progress.report(
             Stage::Fetch,
-            "Looking up the changes between and since the newest releases.",
+            "Looking up the changes between recent releases and since the newest.",
         );
         let tags: Vec<String> = releases.iter().map(|name| release_tag_name(name)).collect();
         let mut versions = Vec::new();
@@ -414,7 +415,7 @@ impl UpstreamCache {
             progress.report(
                 Stage::Fetch,
                 format!(
-                    "{base} is {total} changes behind {head} - listing the oldest {}.",
+                    "{head} is {total} changes ahead of {base}. Only the oldest {} are listed.",
                     versions.len()
                 ),
             );
@@ -463,7 +464,7 @@ impl UpstreamCache {
 
         progress.report(
             Stage::Fetch,
-            format!("Downloading {} - only what is new.", target.label),
+            format!("Downloading what is new in {}.", target.label),
         );
         self.fetch(&repo, &self.url, &target, progress.interrupt_flag())?;
         if progress.is_cancelled() {

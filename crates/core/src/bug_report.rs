@@ -149,7 +149,10 @@ impl Core {
             text.push_str(&format!("  {}\n", part.name()));
         }
         if documents.is_none() {
-            text.push_str("  (the game's Documents folder was not found: no logs, no saves)\n");
+            text.push_str(
+                "  (The Civilization 5 Documents folder was not found, so there are no logs \
+                 or saves.)\n",
+            );
         }
         for skipped in &left_out {
             text.push_str(&format!("  left out: {skipped}\n"));
@@ -195,7 +198,7 @@ impl Core {
                 text.push_str(&format!(
                     "   Installed as: {}\n",
                     match installed.install_mode {
-                        InstallMode::Mods => "mods, ticked in the game's Mods menu",
+                        InstallMode::Mods => "mods, ticked in the Mods menu",
                         InstallMode::Modpack => "a modpack, loaded at startup",
                     }
                 ));
@@ -266,7 +269,7 @@ fn components(flavor: Flavor, forty_three: FortyThreeCivs) -> String {
             eui: crate::Eui::Disabled,
         } => "Vox Populi Non-EUI",
         Flavor::CommunityPatch => "Community Patch only",
-        Flavor::OwnModsOnly => return "none - only the player's own mods, in a modpack".to_owned(),
+        Flavor::OwnModsOnly => return "none - only other mods, in a modpack".to_owned(),
     };
     if forty_three == FortyThreeCivs::Enabled {
         format!("{base} (43 Civ version)")
@@ -314,7 +317,7 @@ pub fn bug_logging(folders: &GameFolders) -> Option<bool> {
 pub fn set_bug_logging(folders: &GameFolders, on: bool) -> Result<(), String> {
     let documents = folders
         .documents_root()
-        .ok_or("The game's Documents folder was not found.")?;
+        .ok_or("The Civilization 5 Documents folder was not found.")?;
     let config = documents.join("config.ini");
     let text = std::fs::read_to_string(&config)
         .map_err(|_| "Start the game once first: it writes its settings the first time.")?;

@@ -231,7 +231,7 @@ fn a_fork_commit_that_is_not_a_full_commit_id_is_refused_before_anything_is_fetc
             .materialize_patch64_source(&release("0.1b5h2"), &bad, None, &ProgressReporter::silent())
             .unwrap_err();
         assert!(
-            error.message().contains("does not name the source"),
+            error.message().contains("cannot tell which source code the 64-bit patch"),
             "{bad:?}: {}",
             error.message()
         );
@@ -259,7 +259,7 @@ fn a_source_the_lock_does_not_vouch_for_is_refused() {
             )
             .unwrap_err();
         assert!(
-            error.message().contains("is not the source its release"),
+            error.message().contains("The downloaded source code does not match the 64-bit patch"),
             "{tag}: {}",
             error.message()
         );
@@ -301,7 +301,7 @@ fn a_tag_the_fork_does_not_have_is_reported_as_missing() {
         )
         .unwrap_err();
     assert!(
-        error.message().contains("is not in its repository"),
+        error.message().contains("is missing from its repository"),
         "{}",
         error.message()
     );
@@ -364,7 +364,7 @@ fn a_tools_commit_that_was_not_published_is_said_to_be_missing() {
     assert!(
         error
             .message()
-            .contains("has not published the build tools it was built with (the tag export/x64-76216dd)"),
+            .contains("has not published its build tools at the tag export/x64-76216dd"),
         "{} | {}",
         error.message(),
         error.detail()
@@ -438,7 +438,7 @@ fn a_tag_without_the_tools_is_said_to_have_none() {
     assert!(
         error
             .message()
-            .contains("does not have its build tools at the tag 0.1b5h3"),
+            .contains("are not at the tag 0.1b5h3"),
         "{}",
         error.message()
     );

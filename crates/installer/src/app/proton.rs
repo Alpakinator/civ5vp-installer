@@ -164,7 +164,7 @@ impl InstallerApp {
             && let Some(documents) = folders.mods.parent()
         {
             text.push_str(&format!(
-                " The Documents folder in use is {}; under Proton it is inside \
+                " The Documents folder in use is {}. Under Proton it is inside \
                  steamapps/compatdata/8930/pfx.",
                 documents.display()
             ));
@@ -179,42 +179,44 @@ impl InstallerApp {
         let tried = setup.is_partly_set_up() || run.as_ref().is_some_and(|run| run.wow64_asked);
         let (state, colour) = if run.as_ref().is_some_and(ProtonRun::works) {
             if setup.is_set_up() {
-                ("Proton is set up, and it works: on the game's last run, Wine was outside \
-                  the game's 4 GB and the top of them was kept free.", theme::LAUREL)
+                ("Proton is set up, and it worked the last time the game ran.", theme::LAUREL)
             } else {
-                ("It works, set up another way: on the game's last run, Wine was outside the \
-                  game's 4 GB and the top of them was kept free.", theme::LAUREL)
+                ("Proton was set up another way, and it worked the last time the game ran.",
+                 theme::LAUREL)
             }
         } else if run.is_some() && tried {
-            ("Set up, but it did not work on the game's last run.", theme::EMBER)
+            ("Proton is set up, but it did not work the last time the game ran.", theme::EMBER)
         } else if let Some(crash) = setup.crash_at_startup() {
             // Said before the game is started, not only after it crashed: its launch options
             // ask for WoW64 without what keeps it alive there (a player's, 2026-12-05).
             (
                 match crash {
                     civ5vp_core::StartupCrash::NoOverride => {
-                        "As it is, the game crashes at startup: its launch options have \
+                        "The game will crash at startup: its launch options have \
                          PROTON_USE_WOW64=1 but not WINEDLLOVERRIDES=\"msimg32=n,b\". \
-                         Press Set up Proton to add it, or take PROTON_USE_WOW64=1 out."
+                         Press Set up Proton to add it, or remove PROTON_USE_WOW64=1."
                     }
                     civ5vp_core::StartupCrash::NoShim => {
-                        "As it is, the game crashes at startup: its launch options have \
-                         PROTON_USE_WOW64=1, but msimg32.dll is not beside the game. Press \
-                         Set up Proton to put it back."
+                        "The game will crash at startup: its launch options have \
+                         PROTON_USE_WOW64=1, but msimg32.dll is missing from the game folder. \
+                         Press Set up Proton to put it back."
                     }
                 },
                 theme::EMBER,
             )
         } else if setup.is_set_up() && setup.proton_too_old() {
-            ("Set up, but the game's Proton is too old to use it.", theme::GOLD_BRIGHT)
+            ("Proton is set up, but the version the game uses is too old for it.",
+             theme::GOLD_BRIGHT)
         } else if setup.is_set_up() {
-            ("Set up, but not yet seen working: start the game with the installer open, and \
-              it checks.", theme::GOLD_BRIGHT)
+            ("Proton is set up, but not checked yet. Start the game with the installer open, \
+              and it will check.", theme::GOLD_BRIGHT)
         } else if setup.is_partly_set_up() {
-            ("Only half set up: press Set up Proton to finish, or Undo.", theme::GOLD_BRIGHT)
+            ("Proton is only half set up. Press Set up Proton to finish, or Undo.",
+             theme::GOLD_BRIGHT)
         } else {
             (
-                "Not set up: a long Vox Populi game can run out of memory and crash.",
+                "Proton is not set up, so a long Vox Populi game can run out of memory and \
+                 crash.",
                 theme::GOLD_BRIGHT,
             )
         };
@@ -231,10 +233,10 @@ impl InstallerApp {
             // setup is as right for the newer Proton the player picks next.
             ui.label(
                 egui::RichText::new(format!(
-                    "The game last ran under Proton {version}, which does not read \
-                     PROTON_USE_WOW64: there the setup changes nothing. It needs Proton {} or \
-                     newer. In Steam, open the Properties of the game, then Compatibility, \
-                     choose a newer Proton, and start the game once.",
+                    "The game last ran under Proton {version}, which ignores this setup. It \
+                     needs Proton {} or newer: in Steam, right-click the game, choose \
+                     Properties, then Compatibility, pick a newer Proton, and start the game \
+                     once.",
                     civ5vp_core::WOW64_SINCE_PROTON
                 ))
                 .color(theme::EMBER),
@@ -243,29 +245,28 @@ impl InstallerApp {
         ui.add_space(4.0);
         // The same squeeze either way; what it costs differs (ADR-0024, the measurements).
         let squeeze = if self.patch64.is_sixty_four_bit() {
-            "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
-             Proton's default, the Linux side of Wine and the graphics driver live in those \
-             4 GB too, and take about 1 GB of them from the game. That is still a problem \
-             with the 64-bit patch: it moves the game's data out of the 4 GB, but the game's \
-             window and graphics stay in them, short of memory and slower for it. Setting up \
-             Proton changes two things:"
+            "Civilization V is a 32-bit game: it has 4 GB of memory for everything. By \
+             default, Proton puts Wine and the graphics driver in those 4 GB too, and they \
+             take about 1 GB from the game. The 64-bit patch moves the game data out, but the \
+             window and graphics stay inside, short of memory and slower. Setting up Proton \
+             changes two things:"
         } else {
-            "Civilization V is a 32-bit game, with 4 GB of memory for everything. Under \
-             Proton's default, the Linux side of Wine and the graphics driver live in those \
-             4 GB too, and take about 1 GB of them from the game - memory a long Vox Populi \
-             game runs out of. Setting up Proton changes two things:"
+            "Civilization V is a 32-bit game: it has 4 GB of memory for everything. By \
+             default, Proton puts Wine and the graphics driver in those 4 GB too, and they \
+             take about 1 GB from the game. A long Vox Populi game runs out of that memory. \
+             Setting up Proton changes two things:"
         };
         ui.label(egui::RichText::new(squeeze).small());
         ui.add_space(4.0);
-        ui.label(egui::RichText::new("1. The game's launch options in Steam").color(theme::GOLD_BRIGHT));
+        ui.label(egui::RichText::new("1. The launch options in Steam").color(theme::GOLD_BRIGHT));
         let why_wow64 = if self.patch64.is_sixty_four_bit() {
-            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory, outside the game's 4 GB: at \
-             turn 100 of a standard map, 2.4 GB free instead of 1.4 GB, and on an NVIDIA card 126 \
-             frames a second instead of 73. WINEDLLOVERRIDES makes Wine load the file below."
+            "PROTON_USE_WOW64=1 moves Wine out of the 4 GB. At turn 100 on a standard map, \
+             2.4 GB stay free instead of 1.4 GB, and an NVIDIA card draws 126 frames a second \
+             instead of 73. WINEDLLOVERRIDES makes Wine load the file below."
         } else {
-            "PROTON_USE_WOW64=1 runs Wine's side in 64-bit memory, leaving the 4 GB to the game: \
-             at turn 100 of a standard map, 2.2 GB free instead of 1.1 GB; late in a big game, \
-             1.7 GB instead of 0.4 GB. WINEDLLOVERRIDES makes Wine load the file below."
+            "PROTON_USE_WOW64=1 moves Wine out of the 4 GB and leaves them to the game. At \
+             turn 100 on a standard map, 2.2 GB stay free instead of 1.1 GB; late in a big \
+             game, 1.7 GB instead of 0.4 GB. WINEDLLOVERRIDES makes Wine load the file below."
         };
         ui.label(egui::RichText::new(why_wow64).small());
         options_line(ui, "Now", &setup.launch_options);
@@ -284,24 +285,24 @@ impl InstallerApp {
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(format!(
-                "2. {} beside CivilizationV_DX11.exe",
+                "2. {} next to CivilizationV_DX11.exe",
                 civ5vp_core::SHIM_FILE_NAME
             ))
             .color(theme::GOLD_BRIGHT),
         );
         ui.label(
             egui::RichText::new(
-                "With 64-bit memory the game crashes at startup: its memory reaches the very top \
-                 of the 4 GB, where a pointer wraps around. This 2.5 KB file reserves that top \
-                 64 KB and passes the one drawing function the game takes from Windows' \
-                 msimg32.dll on to the one of Wine. Its source is in the installer's repository.",
+                "Without this file, the change above makes the game crash at startup: its \
+                 memory reaches the very top of the 4 GB, where a pointer wraps around. This \
+                 2.5 KB file keeps that top 64 KB free and passes one drawing function on to \
+                 Wine. Its source is in the installer repository.",
             )
             .small(),
         );
         if setup.shim == ShimState::Other {
             ui.label(
                 egui::RichText::new(format!(
-                    "The game folder already holds another {}: it is replaced.",
+                    "The game folder already has a different {}. It will be replaced.",
                     civ5vp_core::SHIM_FILE_NAME
                 ))
                 .color(theme::EMBER),
@@ -317,7 +318,7 @@ impl InstallerApp {
         ui.horizontal(|ui| {
             let can_set_up = !busy && !setup.is_set_up() && setup.launch_options_after.is_ok();
             let set_up_why = if setup.is_set_up() {
-                "Already set up.".to_owned()
+                "It is already set up.".to_owned()
             } else if busy {
                 "Wait for the install to finish, and close the game.".to_owned()
             } else if steam_blocks {
@@ -341,15 +342,15 @@ impl InstallerApp {
                 let done = if setup.proton_too_old() {
                     "Both changes are made. They work once the game runs under a newer Proton."
                 } else {
-                    "Proton is set up. Start the game with the installer open: while it \
-                     runs, the installer checks that the setup took effect."
+                    "Proton is set up. Start the game with the installer open, and it will \
+                     check that the setup works."
                 };
                 self.proton_done(result, done);
             }
             if deco::button(ui, !busy && setup.is_partly_set_up(), egui::Button::new(UNDO_PROTON))
                 .tip(
-                    "Puts the launch options back as they were, and removes the installer's \
-                     msimg32.dll.",
+                    "Puts the launch options back as they were and removes the msimg32.dll \
+                     that the installer added.",
                 )
                 .clicked()
             {
@@ -366,7 +367,10 @@ impl InstallerApp {
             }
             if self.proton.steam_running
                 && deco::button(ui, true, egui::Button::new(CLOSE_STEAM))
-                    .tip("Asks Steam to close, as the Exit of Steam does. Start it again afterwards.")
+                    .tip(
+                        "Asks Steam to close, like choosing Exit in Steam. Start it again \
+                         afterwards.",
+                    )
                     .clicked()
             {
                 (self.launcher.close_steam)();
@@ -425,22 +429,21 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
     // A game gone in its first seconds under WoW64 without the shim is that crash, seen: Proton
     // Experimental 11 on a player's machine ended it half a second in (2026-12-05).
     let crash = match run.closed_after {
-        Some(0) => "nothing kept the top of the 4 GB free, and the game crashed at startup: it \
-                    closed less than a second after it started."
+        Some(0) => "nothing kept the top of the 4 GB free, so the game crashed at startup, less \
+                    than a second in."
             .to_owned(),
         Some(seconds) => format!(
-            "nothing kept the top of the 4 GB free, and the game crashed at startup: it closed \
-             {seconds} {} after it started.",
+            "nothing kept the top of the 4 GB free, so the game crashed at startup, {seconds} \
+             {} in.",
             if seconds == 1 { "second" } else { "seconds" }
         ),
-        None => "nothing kept the top of the 4 GB free, and the game can crash at startup like \
-                 this."
+        None => "nothing kept the top of the 4 GB free, so the game can crash at startup."
             .to_owned(),
     };
     if !run.wine_outside && !run.wow64_asked {
-        return "Wine was inside the game's 4 GB: PROTON_USE_WOW64=1 did not reach the game. \
-                Steam adds the launch options only to a game it starts itself, for the account \
-                they are set for: start it from Steam, or with Play here."
+        return "PROTON_USE_WOW64=1 did not reach the game. Steam adds launch options only \
+                when it starts the game itself, on the account they are set for. Start the game \
+                from Steam, or with Play here."
             .into();
     }
     if !run.wine_outside {
@@ -449,23 +452,24 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
             .as_deref()
             .map_or_else(String::new, |version| format!(" It ran under Proton {version}."));
         return format!(
-            "Wine was inside the game's 4 GB: PROTON_USE_WOW64=1 reached the game, but its \
-             Proton ignored it.{ran_under} In Steam, open the Properties of the game, then \
-             Compatibility, choose Proton {} or newer, and start the game once.",
+            "PROTON_USE_WOW64=1 reached the game, but that Proton version ignored it, so Wine \
+             stayed inside the 4 GB.{ran_under} In Steam, right-click the game, choose \
+             Properties, then Compatibility, pick Proton {} or newer, and start the game once.",
             civ5vp_core::WOW64_SINCE_PROTON
         );
     }
     if !run.override_asked {
         return format!(
-            "Wine was outside the game's 4 GB, but WINEDLLOVERRIDES=\"msimg32=n,b\" did not \
-             reach the game, so msimg32.dll was not loaded: {crash}"
+            "Wine was out of the 4 GB, but WINEDLLOVERRIDES=\"msimg32=n,b\" did not reach \
+             the game, so msimg32.dll was not loaded: {crash}"
         );
     }
     if !run.shim_loaded {
         return format!(
-            "Wine was outside the game's 4 GB, but it did not load the msimg32.dll beside \
+            "Wine was out of the 4 GB, but it did not load the msimg32.dll next to \
              CivilizationV_DX11.exe: {crash}"
         );
     }
-    format!("Wine was outside the game's 4 GB and loaded msimg32.dll beside the game, but {crash}")
+    format!("Wine was out of the 4 GB and loaded msimg32.dll, but {crash}")
+
 }

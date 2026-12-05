@@ -753,8 +753,8 @@ fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
             emblem: &["MOD"],
             label: "Neither - only other mods, as a modpack",
             note: None,
-            tip: Some("Neither the Community Patch nor Vox Populi: only other mods, built into one \
-                package the game loads by itself."),
+            tip: Some("This installs neither the Community Patch nor Vox Populi. Other mods are \
+                built into one package the game loads by itself."),
         },
     ]
 }
@@ -1331,9 +1331,10 @@ impl InstallerApp {
             }
             Screen::FailedInVoxPopuli => {
                 app.status = Status::Failed {
-                    message: "Building the Modpack failed in WorkerPlanner.sql, part of \
-                              \"(1) Community Patch\" and not one of your mods: it adds rows \
-                              that are already there. Hover over this for what can fix it."
+                    message: "The modpack could not be built. WorkerPlanner.sql in \
+                              \"(1) Community Patch\" failed: it adds rows that are already \
+                              there. That file is not from a mod you ticked. Hover here to see \
+                              how to fix it."
                         .to_owned(),
                     uninstall_first: false,
                     help: Some(civ5vp_modpack::FRESH_BASE_STEPS.to_owned()),
@@ -1341,7 +1342,7 @@ impl InstallerApp {
             }
             Screen::Failed => {
                 app.status = Status::Failed {
-                    message: "Could not download the mod files. Check your internet connection \
+                    message: "Could not download the mod files. Check the internet connection \
                               and try again."
                         .to_owned(),
                     uninstall_first: false,
@@ -1365,7 +1366,7 @@ impl InstallerApp {
             Status::Downloading => "Downloading…".to_owned(),
             Status::Checked(report) => {
                 if report.is_clean() {
-                    "Checked: nothing the game or ModBuddy would object to.".to_owned()
+                    "Checked. Neither the game nor ModBuddy would object to anything.".to_owned()
                 } else {
                     "Checked. Here is what to fix:".to_owned()
                 }
@@ -1660,13 +1661,9 @@ impl InstallerApp {
                         MODPACK_CHOICE,
                     )
                     .tip(
-                        "What you install here and the mods you tick under Other mods (from \
-                         your MODS folder), with the game's data they change, built into one \
-                         package the game loads at startup. More pleasant: no Mods menu to go \
-                         through and wait in every time. Works in multiplayer, and can be \
-                         shared as one folder. Making a modpack by hand was long and \
-                         complicated; here it's not, and you can rebuild it whenever you \
-                         change your mods.",
+                        "Everything ticked here is built into one package the game loads by \
+                         itself. There is no Mods menu to wait in, and it works in \
+                         multiplayer. Change a tick, then rebuild.",
                     );
                     ui.add_space(6.0);
                     deco::choice_value(
@@ -1678,8 +1675,8 @@ impl InstallerApp {
                     .tip(if forced {
                         "Other mods without Vox Populi can only go in as a modpack."
                     } else {
-                        "The mods go into your MODS folder. Play ticks them in the game's Mods \
-                         menu; there you press Next, and can tick or untick them yourself."
+                        "The mods go into the MODS folder, and Play ticks them in the Mods \
+                         menu. There you press Next, or change the ticks."
                     });
                 });
                 // The rule between the heading and the choices.
@@ -1736,8 +1733,8 @@ impl InstallerApp {
             None => String::new(),
         };
         match state {
-            _ if self.resolved.is_err() => "Choose the game's folders first.".to_owned(),
-            DeploymentState::NotInstalled => "Not installed yet.".to_owned(),
+            _ if self.resolved.is_err() => "Choose the game folders first.".to_owned(),
+            DeploymentState::NotInstalled => "Nothing is installed yet.".to_owned(),
             DeploymentState::Current => format!("{chosen}{patch} is installed{how}."),
             DeploymentState::NewerPatch64 { installed, newest } => {
                 format!("{chosen} with the 64-bit patch {installed} is installed; {newest} is out.")
@@ -1745,7 +1742,9 @@ impl InstallerApp {
             DeploymentState::OtherVersion { installed } => {
                 format!("{installed} is installed; {chosen} is chosen.")
             }
-            DeploymentState::OtherChoices => "Installed, with other choices than these.".to_owned(),
+            DeploymentState::OtherChoices => {
+                "What is installed differs from these choices.".to_owned()
+            }
         }
     }
 
@@ -1854,7 +1853,7 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
         };
         let (enabled, why) = if self.resolved.is_err() {
-            (false, "Choose the game's folders first.".to_owned())
+            (false, "Choose the game folders first.".to_owned())
         } else if self.busy() {
             (false, "Wait for this to finish.".to_owned())
         } else if self.writing() {
@@ -1870,7 +1869,7 @@ impl InstallerApp {
             match &self.versions {
                 VersionsState::Failed(message) => (
                     false,
-                    format!("{message} The button for that is under More options."),
+                    format!("{message} The Try again button is under More options."),
                 ),
                 _ => (
                     false,
@@ -1968,9 +1967,8 @@ impl InstallerApp {
                     egui::Button::new(egui::RichText::new(update.as_str()).small()),
                 )
                 .tip(why_not.unwrap_or_else(|| {
-                    "Installs it in place of what is installed now. A game you are in the middle \
-                     of may not load with a new version: finish it first, or keep playing with \
-                     Play."
+                    "Replaces what is installed now. A game in progress may not load with the \
+                     new version: finish it first, or keep playing with Play."
                         .to_owned()
                 }));
                 if button.clicked() {
@@ -1988,8 +1986,7 @@ impl InstallerApp {
                 } else if self.game_starting() {
                     "The game is starting."
                 } else {
-                    "Start the game with what is in it now, without installing the choices above \
-                     first."
+                    "Starts the game as it is now, without installing the choices above."
                 });
                 if quiet.clicked() {
                     self.start_launch();
@@ -2099,7 +2096,7 @@ impl InstallerApp {
                 self.resolved.is_ok(),
                 egui::Button::new(egui::RichText::new(FORCE_CLOSE).small()),
             )
-            .tip("Ends the game at once, without saving. Asks first.")
+            .tip("Ends the game at once, without saving. It asks first.")
             .clicked();
             if asked {
                 self.force_close_asked = true;
@@ -2135,7 +2132,7 @@ impl InstallerApp {
         crate::log_detail(&format!("force-close: ended {ended} processes of the game"));
         if ended == 0 {
             self.launch_note = Some((
-                "Found nothing of the game to close: Steam may still be starting or ending it."
+                "No game was found to close. Steam may still be starting or closing it."
                     .to_owned(),
                 true,
             ));
@@ -2170,11 +2167,11 @@ impl InstallerApp {
             deco::notice(ui, theme::EMBER, |ui| {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{subject} in the game's DLC folder: {names}. The game loads {it} at \
-                         every start, under whatever is installed here, and Vox Populi's data \
-                         is then loaded twice: unique buildings doubled, numbers changed twice. \
-                         To play what this installs, close the game and move {that_folder} out \
-                         of the DLC folder."
+                        "{subject} in the DLC folder: {names}. The game loads {it} at every \
+                         start, on top of what is installed here, so Vox Populi loads twice: \
+                         unique buildings are doubled and numbers change twice. To play what \
+                         is installed here, close the game and move {that_folder} out of the \
+                         DLC folder."
                     ))
                     .color(theme::EMBER),
                 );
@@ -2422,7 +2419,7 @@ impl InstallerApp {
             let _ = ui
                 .label(
                     egui::RichText::new(
-                        "Mods you add to your MODS folder show up here, to tick for playing.",
+                        "Mods in the MODS folder show up here. Tick them to play with them.",
                     )
                     .small()
                     .color(theme::PARCHMENT_DIM),
@@ -2455,8 +2452,9 @@ impl InstallerApp {
                     .or_else(|| {
                         (ticked && !left_out.is_empty()).then(|| {
                             format!(
-                                "Not in the pack: a pack takes a MODS folder whole, and \"{folder}\" \
-                                 also holds {}. Tick that too, or give this mod a separate folder.",
+                                "This is not in the pack: \"{folder}\" also holds {}, and a \
+                                 pack takes a folder whole. Tick that too, or move this mod to a \
+                                 separate folder.",
                                 left_out.join(", ")
                             )
                         })
@@ -2613,7 +2611,7 @@ impl InstallerApp {
                     .core
                     .mod_to_remove(folders, &self.launch_list, &id)
                     .map_err(|error| error.user_message().to_owned()),
-                Err(_) => Err("The game's folders are not found yet.".to_owned()),
+                Err(_) => Err("The game folders are not found yet.".to_owned()),
             };
             // On Windows, shown in Explorer for the player to delete there: to the Recycle
             // Bin, or after Explorer's own question - never by the installer (ADR-0031).
@@ -2622,8 +2620,8 @@ impl InstallerApp {
                 self.launch_note = Some(match removal {
                     Ok(removal) if crate::reveal::select(&removal.path) => (
                         format!(
-                            "\"{}\" is selected in Explorer: delete it there, to the Recycle \
-                             Bin. The list here follows.",
+                            "\"{}\" is selected in Explorer. Delete it there, and the list \
+                             here updates.",
                             removal.folder
                         ),
                         false,
@@ -2729,9 +2727,15 @@ impl InstallerApp {
                     let names: Vec<String> = carried.iter().map(label).collect();
                     Some((
                         if set.on {
-                            format!("Came back with it, since it uses them: {}.", names.join(", "))
+                            format!(
+                                "These were ticked too, because it uses them: {}.",
+                                names.join(", ")
+                            )
                         } else {
-                            format!("Went out with it, since they use it: {}.", names.join(", "))
+                            format!(
+                                "These were unticked too, because they use it: {}.",
+                                names.join(", ")
+                            )
                         },
                         false,
                     ))
@@ -2739,8 +2743,7 @@ impl InstallerApp {
                 Err(why) => Some((why.clone(), true)),
             };
             if set.outcome.is_ok() && self.install_mode == InstallMode::Modpack {
-                let built = "A modpack built before holds the parts it was built with, until \
-                             it is built again.";
+                let built = "The modpack keeps the old parts until it is built again.";
                 note = Some(match note {
                     Some((said, failed)) => (format!("{said} {built}"), failed),
                     None => (built.to_owned(), false),
@@ -2871,11 +2874,11 @@ impl InstallerApp {
     /// Why a mod of the catalogue cannot be downloaded, updated or taken back right now.
     fn why_no_mod_download(&self) -> Option<&'static str> {
         if self.game_running || self.game_starting() {
-            Some("Close the game first: it has its mods open.")
+            Some("Close the game first: it is using the mods.")
         } else if self.busy() || self.writing() {
             Some("Wait for what is running to finish.")
         } else if self.resolved.is_err() {
-            Some("The game's folders are not found yet.")
+            Some("The game folders are not found yet.")
         } else {
             None
         }
@@ -2948,11 +2951,10 @@ impl InstallerApp {
         deco::sub_fold(ui, MODS_TO_DOWNLOAD, offered.len(), &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "Mods for Vox Populi, picked for being well made and maintained (this \
-                     list will grow and change by itself). Download \
-                     gets the newest version from where its author keeps it and puts it in \
-                     your MODS folder, so it shows up in the list above with your other mods, \
-                     and the launcher looks for its updates.",
+                    "These are well-made, maintained mods for Vox Populi. This list grows and \
+                     changes by itself. Download puts the newest version in the MODS folder: \
+                     it then shows up in the list above, and the launcher checks it for \
+                     updates.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3006,7 +3008,7 @@ impl InstallerApp {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} is in your MODS folder already: it is in the list above.",
+                            "{} is already in the MODS folder, in the list above.",
                             listed.name
                         ))
                         .small()
@@ -3048,7 +3050,7 @@ impl InstallerApp {
     /// MODS, and then - see [`Self::adopt`] - its choices on the page.
     fn start_opening_shared(&mut self, zip: &Path, ctx: &egui::Context) {
         let Ok(folders) = self.resolved.clone() else {
-            self.shared_note = Some(("Choose the game's folders first.".to_owned(), true));
+            self.shared_note = Some(("Choose the game folders first.".to_owned(), true));
             return;
         };
         if self.busy() || !self.opening_shared.due(Duration::ZERO) {
@@ -3154,25 +3156,26 @@ impl InstallerApp {
                     self.adopt(&shared.configuration);
                     let added = match shared.mods_added.len() {
                         0 => String::new(),
-                        1 => ", and its mod was added to your MODS folder".to_owned(),
-                        n => format!(", and its {n} mods were added to your MODS folder"),
+                        1 => " Its mod is now in the MODS folder.".to_owned(),
+                        n => format!(" Its {n} mods are now in the MODS folder."),
                     };
                     let next = match &shared.dlc_difference {
                         None => format!(
-                            "Press \"Build the modpack\" at the top; afterwards your code \
-                             should be {}.",
+                            "Now press \"Build the modpack\" at the top. Your code should \
+                             then be {}.",
                             shared.expected.code
                         ),
                         Some(dlc) => format!(
-                            "It was built in a game with other DLC. {} So your code will not \
-                             be {}, however often you build: for the same code, everyone needs \
-                             the same DLC.",
+                            "It was built with other DLC. {} So your code will never be {}: \
+                             the same code needs the same DLC.",
                             dlc_difference_words(dlc),
                             shared.expected.code
                         ),
                     };
-                    self.shared_note =
-                        Some((format!("Opened. Its settings are now selected{added}. {next}"), false));
+                    self.shared_note = Some((
+                        format!("Opened: its settings are now selected.{added} {next}"),
+                        false,
+                    ));
                     self.shared_expected = Some((shared.expected, false));
                     self.shared_dlc = shared.dlc_difference;
                 }
@@ -3201,10 +3204,10 @@ impl InstallerApp {
             ui.label(
                 egui::RichText::new(
                     "To play together, everyone needs the same modpack. \"Share this \
-                     modpack\" saves yours as one file, with your mods in it. Send it to your \
-                     friends: they open it with \"Open a shared modpack\" (or drag it onto \
-                     this window) and press \"Build the modpack\". If everyone sees the same \
-                     code below, everyone has the same modpack.",
+                     modpack\" saves it as one file, mods included. Friends open it with \
+                     \"Open a shared modpack\" (or drop it on this window), then press \
+                     \"Build the modpack\". When everyone sees the same code below, everyone \
+                     has the same modpack.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3212,7 +3215,7 @@ impl InstallerApp {
             ui.add_space(4.0);
             let (line, colour) = match &self.pack_code {
                 Some(code) => (
-                    format!("Your modpack: {}", code.code),
+                    format!("Modpack code: {}", code.code),
                     theme::GOLD_BRIGHT,
                 ),
                 None if !self.pack_coding.due(Duration::ZERO) => {
@@ -3229,7 +3232,7 @@ impl InstallerApp {
                 if expected.code == code.code {
                     let _ = ui
                         .label(
-                            egui::RichText::new("Matches the shared modpack.")
+                            egui::RichText::new("It matches the shared modpack.")
                                 .color(theme::LAUREL),
                         )
                         .blocks_rays(ui);
@@ -3237,7 +3240,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "Doesn't match the shared modpack ({}): the DLC differ. {}",
+                                "It does not match the shared modpack ({}): the DLC differ. {}",
                                 expected.code,
                                 dlc_difference_words(dlc)
                             ))
@@ -3250,7 +3253,8 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "Doesn't match the shared modpack ({}). Different files: {}{}",
+                                "It does not match the shared modpack ({}). These files \
+                                 differ: {}{}",
                                 expected.code,
                                 shown.join(", "),
                                 if differ.len() > shown.len() {
@@ -3301,7 +3305,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "Saved as {} ({}). Send this file to the friends you play with.",
+                                "The modpack is saved as {} ({}). Send this file to your friends.",
                                 path.display(),
                                 human_size(size)
                             ))
@@ -3443,8 +3447,8 @@ impl InstallerApp {
             let _ = ui
                 .label(
                     egui::RichText::new(format!(
-                        "The game crashed{when}. A bug report gives Vox Populi's developers what \
-                         they need to find out why."
+                        "The game crashed{when}. A bug report helps the Vox Populi developers \
+                         find out why."
                     ))
                     .color(theme::EMBER),
                 )
@@ -3495,10 +3499,9 @@ impl InstallerApp {
         deco::fold(ui, REPORT_A_BUG, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "Vox Populi's developers can fix a bug when they have the game's logs, a \
-                     save from the turn before it, and for a crash the files the game wrote \
-                     about it. This puts them in one zip, with what is installed, to attach to a \
-                     report on their GitHub.",
+                    "To fix a bug, the Vox Populi developers need the game logs, a save from \
+                     the turn before it, and after a crash, the crash files. This packs them \
+                     into one zip, with what is installed, to attach to a report on GitHub.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3512,14 +3515,13 @@ impl InstallerApp {
                 })
                 .inner
                 .tip(if running {
-                    "The game is running: it writes its settings back when it closes."
+                    "Close the game first: it overwrites its settings when it closes."
                 } else if self.bug_logging.is_none() {
-                    "Start the game once first: it writes its settings the first time."
+                    "Start the game once first: that creates its settings."
                 } else {
                     "Turns on the logs Vox Populi asks for, and an autosave every turn. Turn it \
-                     on before the bug happens: the logs only say what happened while it was on. \
-                     The AI logs make late turns a little slower and can grow large - turn it off \
-                     when you are done."
+                     on before the bug happens: the logs only cover the time it is on. They \
+                     slow late turns a little and grow large, so turn it off when you are done."
                 });
             if logging.changed() {
                 switch = Some(on);
@@ -3534,7 +3536,7 @@ impl InstallerApp {
                 make = deco::button(ui, !making, egui::Button::new(MAKE_BUG_REPORT))
                     .tip_when_disabled("Packing the report…")
                     .clicked();
-                ui.hyperlink_to("Vox Populi's bug reports", civ5vp_core::VP_ISSUES_URL);
+                ui.hyperlink_to("Vox Populi bug reports", civ5vp_core::VP_ISSUES_URL);
             });
             match &self.report_result {
                 _ if making => {
@@ -3548,9 +3550,9 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "The report is in {}. Attach it to a new issue on Vox Populi's \
-                                 GitHub and say what happened. It holds file paths of your \
-                                 computer, with your user name in them.",
+                                "The report is in {}. Attach it to a new issue on the Vox \
+                                 Populi GitHub and say what happened. Note that it contains \
+                                 file paths with your user name in them.",
                                 path.display()
                             ))
                             .color(theme::LAUREL),
@@ -3576,7 +3578,7 @@ impl InstallerApp {
             self.look_for_the_game();
             if self.game_up() {
                 self.bug_logging_note = Some(
-                    "The game is running: it writes its settings back when it closes.".to_owned(),
+                    "Close the game first: it overwrites its settings when it closes.".to_owned(),
                 );
             } else {
                 match civ5vp_core::set_bug_logging(&folders, on) {
@@ -3772,8 +3774,8 @@ impl InstallerApp {
                     "43 Civs - room for 43 civilizations on a map",
                 )
                 .tip(
-                    "Installs the 43-civ build of the game's DLL, and the setup screen with \
-                     room to pick them. Needs the Community Patch.",
+                    "Installs a DLL and a setup screen that allow 43 civilizations. It needs \
+                     the Community Patch.",
                 )
             })
             .inner;
@@ -3791,10 +3793,10 @@ impl InstallerApp {
         // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
         // the player only finds out about after a two-hour game.
         let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine").tip(
-            "Replaces the game's Lua engine with LuaJIT. Map generation and the \
-                 interface get faster; AI turn times are decided by the mod's C++ code \
-                 and will not change. Your original file is saved, and put back if you \
-                 clear this box or uninstall. Some older Lua mods do not work with it.",
+            "Replaces the Lua engine of the game with LuaJIT. Map generation and the \
+                 interface get faster; AI turns do not, as they run in C++. The original \
+                 file is kept, and put back if you untick this or uninstall. Some older Lua \
+                 mods do not work with it.",
         );
         if engine.changed() {
             chosen = true;
@@ -3820,9 +3822,9 @@ impl InstallerApp {
         // the wrong one would look like the option did nothing.
         let theme = deco::checkbox(ui, &mut self.silent_menu, "Silence the main menu music")
             .tip(
-                "Replaces Brave New World's main menu theme with silence. Only that one \
-                 theme, which is the one that plays with Vox Populi. Your original file is saved, \
-                 and put back if you clear this box or uninstall.",
+                "Silences the Brave New World main menu theme, which is the one that plays \
+                 with Vox Populi. The original file is kept, and put back if you untick this \
+                 or uninstall.",
             );
         if theme.changed() {
             chosen = true;
@@ -3907,12 +3909,11 @@ impl InstallerApp {
             if deco::checkbox(
                 ui,
                 &mut own,
-                "Install from my own Vox Populi checkout",
+                "Install from a Vox Populi checkout on this computer",
             )
             .tip(
-                "Install from a Vox Populi repository folder on this computer, exactly as it is - \
-                 uncommitted changes too - instead of downloading a version. The DLL is built \
-                 from it.",
+                "Installs a Vox Populi repository folder exactly as it is, uncommitted \
+                 changes included, instead of downloading a version. The DLL is built from it.",
             )
             .changed()
             {
@@ -3956,8 +3957,8 @@ impl InstallerApp {
                     let why = match self.status {
                         Status::Installing => "Wait for the install to finish.",
                         Status::Downloading => "Wait for the download to finish.",
-                        Status::Checking => "Already checking.",
-                        _ => "Pick your checkout's folder first.",
+                        Status::Checking => "A check is already running.",
+                        _ => "Choose the checkout folder first.",
                     };
                     if deco::button(
                         ui,
@@ -3978,8 +3979,8 @@ impl InstallerApp {
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Check runs the game's database check, and holds each .modinfo against \
-                         its .civ5proj. It changes nothing.",
+                        "Check runs the database check of the game, and compares each .modinfo \
+                         with its .civ5proj. It changes nothing.",
                     )
                     .small()
                     .color(theme::PARCHMENT_DIM),
@@ -4102,21 +4103,21 @@ impl InstallerApp {
         }
         let starts = self.cache_starts.map(|(_, starts)| starts);
         let why_not = if self.game_running {
-            Some("Close the game first: it is writing them.")
+            Some("Close the game first: it is still writing its cache.")
         } else if self.busy() {
-            Some("Not while an install is running.")
+            Some("Wait for the install to finish.")
         } else {
             match starts {
                 Some(CacheStarts::Two) => None,
                 Some(CacheStarts::One) => Some(
-                    "The game has been started once since the last install. Start it once \
-                     more: the second start is compared with the first.",
+                    "The game has started once since the last install. Start it once more, \
+                     so there are two starts to compare.",
                 ),
                 Some(CacheStarts::NoCache) => Some(
-                    "The game has not been started since the last install, which empties \
-                     the cache. Start it twice: the second start is compared with the first.",
+                    "The game has not started since the last install emptied its cache. \
+                     Start it twice, so there are two starts to compare.",
                 ),
-                None => Some("Looking at the game's cache."),
+                None => Some("Looking at the game cache."),
             }
         };
         let clicked = deco::button(ui, why_not.is_none(), egui::Button::new(COMPARE_GAME_CACHE))
@@ -4124,10 +4125,10 @@ impl InstallerApp {
             .clicked();
         ui.label(
             egui::RichText::new(
-                "The game builds Civ5CoreDatabase.db and Civ5DebugDatabase.db in its cache \
-                 folder at every start. This compares the ones of its last start with the \
-                 ones of the start before: with the same install and the same mods loaded \
-                 they should be the same. It changes nothing.",
+                "At every start, the game builds Civ5CoreDatabase.db and \
+                 Civ5DebugDatabase.db in its cache folder. This compares the last start with \
+                 the one before. With the same install and the same mods, they should match. \
+                 It changes nothing.",
             )
             .small()
             .color(theme::PARCHMENT_DIM),
@@ -4401,7 +4402,7 @@ impl InstallerApp {
         ));
         self.launch_picks = Some(adopted);
         self.launch_note = Some((
-            "The other mods follow what you ticked in the game's Mods menu.".to_owned(),
+            "The ticks under Other mods now match those in the Mods menu.".to_owned(),
             false,
         ));
         self.remember();
@@ -4476,14 +4477,14 @@ impl InstallerApp {
             Ok(()) => {
                 crate::log_detail("cache: cleared by hand");
                 (
-                    "Cleared the game's cache. The game builds it again when it next starts."
+                    "The game cache is cleared. The game builds it again at the next start."
                         .to_owned(),
                     false,
                 )
             }
             Err(error) => {
                 crate::log_detail(&format!("cache: could not clear it: {error}"));
-                (format!("Could not clear the game's cache: {error}"), true)
+                (format!("Could not clear the game cache: {error}"), true)
             }
         });
     }
@@ -4534,8 +4535,8 @@ impl InstallerApp {
                     });
                 } else {
                     self.launch_note = Some((
-                        "Steam could not be asked to start the game. Start it from Steam: the \
-                         mods are ticked."
+                        "Could not ask Steam to start the game. Start it from Steam: the mods \
+                         are already ticked."
                             .to_owned(),
                         true,
                     ));
@@ -4859,7 +4860,7 @@ impl InstallerApp {
                 deco::page_label(
                     ui,
                     egui::RichText::new(format!(
-                        "Updated to {tag}. What is open is still the version before:"
+                        "Updated to {tag}. This window still runs the old version:"
                     ))
                     .color(theme::GOLD_BRIGHT),
                 );
@@ -5312,21 +5313,19 @@ impl InstallerApp {
                     // tools and under Microsoft's licence terms for some of them (ADR-0023), so
                     // it says so rather than describing the 32-bit build.
                     let hover = if self.patch64.is_sixty_four_bit() {
-                        "The 64-bit patch's release ships its 64-bit DLL. Tick this to compile \
-                         it here from the source of the patch instead, with the compiler of the \
-                         patch (LLVM 19.1.7) and, where the release publishes it, the \
-                         optimisation profile the release's DLL is tuned with; the 32-bit DLL it \
-                         falls back to stays the release's. The first build downloads about \
-                         1.6 GB of build tools (0.8 GB on Windows), among them Microsoft's C++ \
-                         runtime and Windows SDK files, which come under Microsoft's licence \
-                         terms. A DLL compiled here plays the same game as the release's. If it \
-                         cannot be compiled, the DLL of the release is installed and the \
-                         result says why."
+                        "A release of the 64-bit patch comes with its 64-bit DLL. Tick this to \
+                         compile that DLL here from source instead, with the same compiler \
+                         (LLVM 19.1.7) and, where the release publishes it, the same \
+                         optimisation profile. The 32-bit fallback DLL still comes from the \
+                         release. The first build downloads about 1.6 GB of build tools \
+                         (0.8 GB on Windows), including Microsoft C++ runtime and Windows SDK \
+                         files under Microsoft licence terms. The compiled DLL plays the same \
+                         game. If compiling fails, the release DLL is installed, and the result \
+                         says why."
                     } else {
-                        "A release ships the DLL it was built from, so the installer \
-                         deploys that one and has nothing to compile. Tick this to build \
-                         it here instead - the first build downloads the build tools, \
-                         which takes a while."
+                        "A release comes with its DLL already built, so nothing needs \
+                         compiling. Tick this to build it here instead. The first build \
+                         downloads the build tools, which takes a while."
                     };
                     changed |= deco::checkbox(ui, &mut self.compile_dll, "Compile the DLL myself")
                         .tip(hover)
@@ -5338,9 +5337,9 @@ impl InstallerApp {
                     "Unofficial versions - every change since the release before last",
                 )
                 .tip(
-                    "Also lists each change merged since the release before last, named by its \
-                     place after a release: 5.4.3.07 is the seventh after Release-5.4.3. Newer than \
-                     the release, and less tested.",
+                    "Also lists every change merged since the release before last. 5.4.3.07 \
+                     is the seventh change after Release-5.4.3. These are newer than the \
+                     release, and less tested.",
                 );
                 if self.show_unofficial
                     && let UnofficialState::Ready(list) = &self.unofficial
@@ -5431,7 +5430,7 @@ impl InstallerApp {
             ui.label(
                 egui::RichText::new(format!(
                     "The installer keeps its downloads, build files and settings in \
-                         {location} - currently {}.",
+                         {location}. They take up {} now.",
                     human_size(self.store_size.unwrap_or(0)),
                 ))
                 .small(),
@@ -5441,7 +5440,7 @@ impl InstallerApp {
                 let busy = self.busy();
                 if deco::button(ui, !busy, egui::Button::new("Clear stored data"))
                     .tip(
-                        "Deletes the installer's downloads, build tools and caches. The next \
+                        "Deletes the downloads, build tools and caches kept here. The next \
                          install downloads them again.",
                     )
                     .clicked()
@@ -5450,9 +5449,9 @@ impl InstallerApp {
                         Ok(()) => {
                             self.store_size = None;
                             self.store_note = Some(
-                                "Cleared. The next install will download and set up \
-                                 everything again. Your saved copy of the game's Lua engine \
-                                 was kept - it is the only one there is."
+                                "Cleared. The next install downloads and sets up everything \
+                                 again. The saved copy of the original Lua engine was kept: \
+                                 it is the only copy."
                                     .to_owned(),
                             );
                         }
@@ -5475,8 +5474,7 @@ impl InstallerApp {
             }
             ui.label(
                 egui::RichText::new(
-                    "Clearing never touches the game or its mods - only the folder of the \
-                         installer.",
+                    "Clearing never touches the game or its mods, only this folder.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -5516,7 +5514,7 @@ impl InstallerApp {
                 ui.ctx().copy_text(self.log_text_for_report(headline));
             }
             if deco::button(ui, true, egui::Button::new("Open log"))
-                .tip("Opens the installer's log, which records everything it did.")
+                .tip("Opens the log of everything the installer did.")
                 .clicked()
             {
                 self.open_log();
@@ -5834,7 +5832,7 @@ impl InstallerApp {
             let reporter = ProgressReporter::to_channel(progress_sender);
             let finished = core.uninstall(&folders, &reporter).map(|outcome| {
                 let summary = if outcome.removed.is_empty() && outcome.removed_files.is_empty() {
-                    "Nothing of Vox Populi was installed - your game is already unmodded."
+                    "Nothing was installed, so the game is already unmodded."
                         .to_owned()
                 } else {
                     let names: Vec<_> = outcome
@@ -5843,7 +5841,7 @@ impl InstallerApp {
                         .map(|folder| folder.label())
                         .collect();
                     format!(
-                        "Removed {}. Your game is back to how it was.",
+                        "Removed {}. The game is back to how it was.",
                         names.join(", ")
                     )
                 };
@@ -5991,8 +5989,7 @@ impl InstallerApp {
                 self.status = Status::Ready;
                 if replaced && self.install_mode == InstallMode::Modpack {
                     said.push_str(
-                        " A modpack built before still holds the version before, until it is \
-                         built again.",
+                        " The modpack keeps the old version until it is built again.",
                     );
                 }
                 self.launch_note = Some((said, warning));
@@ -6069,7 +6066,7 @@ impl InstallerApp {
             let elapsed = elapsed_label(run.started.elapsed());
             lines.push(match &self.status {
                 Status::Ready if self.cancelled => {
-                    format!("Cancelled after {elapsed}. Your game is unchanged.")
+                    format!("Cancelled after {elapsed}. The game is unchanged.")
                 }
                 Status::Failed { .. } => format!("Stopped after {elapsed} without finishing."),
                 _ => format!("Finished in {elapsed}."),
@@ -6349,18 +6346,18 @@ pub const FORCE_CLOSE_CONFIRM: &str = "Force-close";
 /// it - before the button is offered again.
 const FORCE_CLOSE_GIVES_UP: Duration = Duration::from_secs(20);
 /// More options' button that empties the game's cache folder, and what it says of itself.
-pub const CLEAR_CACHE: &str = "Clear the game's cache";
-const CLEAR_CACHE_TIP: &str = "Empties the game's cache folder, which it builds again when it \
-                               next starts - a start that takes a little longer. The usual cure \
-                               when the game behaves strangely after a crash or a change of \
-                               mods. Your saves and settings are not in it. The ticks of the \
-                               game's Mods menu are, and Play here ticks them again.";
+pub const CLEAR_CACHE: &str = "Clear the game cache";
+const CLEAR_CACHE_TIP: &str = "Empties the cache folder of the game, which the game builds again \
+                               at the next start. That start takes a little longer. It often \
+                               helps when the game acts strangely after a crash or a change of \
+                               mods. Saves and settings are not touched. The ticks in the Mods \
+                               menu are cleared, and Play ticks them again.";
 
 /// Under "Other mods": where the list comes from and what a tick does, in either mode.
-pub const OWN_MODS_IN_A_MODPACK: &str = "From your MODS folder: the ticked ones are built into \
-                                         the modpack, the rest are left out.";
-pub const OWN_MODS_IN_THE_MODS_MENU: &str = "From your MODS folder: the ticked ones are switched \
-                                             on in the game's Mods menu when you press Play.";
+pub const OWN_MODS_IN_A_MODPACK: &str = "These are in the MODS folder. The ticked ones are built \
+                                         into the modpack, and the rest are left out.";
+pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Play switches the \
+                                             ticked ones on in the Mods menu.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 /// Under the two, always: what to do in the game, so nothing is ticked twice.
 pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mods: the modpack \
@@ -6375,12 +6372,12 @@ pub const CANCELLING: &str = "Cancelling…";
 /// Beside a mod of several database files: unfolds its parts (ADR-0029). Followed by how many
 /// there are, and how many of them are on when not all.
 pub const MOD_PARTS: &str = "Parts";
-const MOD_PARTS_TIP: &str = "The database files this mod is made of. One that nothing else in \
-                             the mod uses can be left out.";
-const MOD_PARTS_NOTE: &str = "Untick what you do not want. A part can be left out when nothing \
-                              else in the mod uses what it adds; the mod's files stay as they \
-                              are. Choose before you start a game: a saved game expects the \
-                              parts it was made with, and in multiplayer everyone needs the same.";
+const MOD_PARTS_TIP: &str = "These are the database files of this mod. A file that nothing else \
+                             in the mod uses can be left out.";
+const MOD_PARTS_NOTE: &str = "Untick the parts you do not want. A part can be left out when \
+                              nothing else in the mod uses what it adds; no file is deleted. \
+                              Choose before you start a game: a saved game needs the parts it \
+                              was made with, and in multiplayer everyone needs the same ones.";
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 /// The fold that makes bug reports (ADR-0037).
@@ -6421,9 +6418,9 @@ pub const ASK_AGAIN: &str = "Ask again";
 /// Beside each of the player's mods: asks whether to move its folder to the trash.
 pub const REMOVE_MOD: &str = "Remove";
 const REMOVE_MOD_TIP: &str = if cfg!(windows) {
-    "Shows its folder in Explorer, selected, to delete there - to the Recycle Bin."
+    "Shows its folder in Explorer, so you can delete it there."
 } else {
-    "Moves its folder out of the MODS folder to the trash, after a question."
+    "Moves its folder to the trash. It asks first."
 };
 /// The two answers to that question.
 pub const KEEP_MOD: &str = "Keep it";
@@ -6433,10 +6430,9 @@ pub const MOVE_MOD_TO_TRASH: &str = "Move to the trash";
 pub const UPDATE_INSTALLER: &str = "Update the installer";
 /// After that: starts the version now in place.
 pub const RESTART_INSTALLER: &str = "Restart the installer";
-const UPDATE_INSTALLER_TIP: &str = "Downloads the new version from its release on GitHub, \
-                                    checks it against what the release recorded, and puts it \
-                                    in the place of this one. Nothing else on your machine \
-                                    changes, and no older version is kept.";
+const UPDATE_INSTALLER_TIP: &str = "Downloads the new version from GitHub, checks it, and \
+                                    replaces this one with it. Nothing else changes, and the \
+                                    old version is not kept.";
 /// How often the installer's releases are asked for a later version.
 const INSTALLER_ASKED_EVERY: Duration = Duration::from_secs(30 * 60);
 /// And how soon again when the answer was "could not ask" or "its file is not there yet".
@@ -6446,11 +6442,10 @@ pub const UPDATE_MOD: &str = "Update";
 /// Beside one kept where nothing says whether there is another version: it is downloaded to
 /// see.
 pub const CHECK_MOD: &str = "Check for update";
-const CHECK_MOD_TIP: &str = "Where this mod is kept does not say whether there is a newer \
-                             version, so this downloads it and compares. If it is another, it \
-                             takes the place of this one, which is kept; the installer then \
-                             says whether your saved games still load, and Revert brings this \
-                             one back.";
+const CHECK_MOD_TIP: &str = "The site of this mod does not show whether a newer version is \
+                             out, so this downloads it to compare. If it differs, it replaces \
+                             this one, which is kept. You are then told whether saved games \
+                             still load, and Revert brings this one back.";
 /// How often the authors of the downloaded mods are asked for another version.
 const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 
@@ -6561,27 +6556,24 @@ const CATALOGUE_FETCHED_EVERY: Duration = Duration::from_secs(30 * 60);
 pub type CatalogueFeed = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 /// Followed by the version it goes back to.
 pub const REVERT_MOD: &str = "Revert to version";
-const UPDATE_MOD_TIP: &str = "Its author has a newer version. This downloads it and puts it in \
-                              place of this one, which is kept. A new version of a mod can stop \
-                              saved games made with this one from loading: once it is downloaded \
-                              the installer says whether it does, and Revert brings this one \
-                              back.";
-const REVERT_MOD_TIP: &str = "Puts the version the last update replaced back in your MODS \
-                              folder. The one there now is kept, so this can be undone too.";
+const UPDATE_MOD_TIP: &str = "A newer version is out. This downloads it and replaces this one, \
+                              which is kept. A new version can stop saved games from loading: \
+                              after the download you are told whether it does, and Revert \
+                              brings this one back.";
+const REVERT_MOD_TIP: &str = "Brings back the version the last update replaced. The current one \
+                              is kept, so this can be undone too.";
 /// In the developers' section: the game's cache, its last start against the start before.
-pub const COMPARE_GAME_CACHE: &str = "Compare the game's cache with the start before";
-const CACHE_DIFFERENCE_NOTE: &str = "A difference is expected when other mods were loaded at one \
-                                     of the two starts, or - with mods through the Mods menu - \
-                                     when they were loaded at only one of them. With the same \
-                                     mods loaded both times, the game built its cache \
-                                     differently from the same files.";
+pub const COMPARE_GAME_CACHE: &str = "Compare the game cache with the start before";
+const CACHE_DIFFERENCE_NOTE: &str = "A difference is expected if the two starts loaded different \
+                                     mods. If they loaded the same mods, the game built its \
+                                     cache differently from the same files.";
 /// Under the bar: what opens the run's steps.
 pub const DETAILS: &str = "Details";
-const DETAILS_TIP: &str = "Every step of the run, as it happens.";
-pub const CANCELLED_NOTE: &str = "Cancelled. Your game is unchanged.";
-const CANCEL_TIP: &str = "Stops the install. Nothing of the game has been changed yet, and what \
-                          is already downloaded is kept for the next time.";
-const CANCELLING_TIP: &str = "Stopping at the next safe point. Your game is unchanged.";
+const DETAILS_TIP: &str = "Shows every step as it happens.";
+pub const CANCELLED_NOTE: &str = "Cancelled. The game is unchanged.";
+const CANCEL_TIP: &str = "Stops the install. The game has not been changed yet, and downloads \
+                          are kept for next time.";
+const CANCELLING_TIP: &str = "Stopping at the next safe point. The game is unchanged.";
 /// Why the main button waits while a Multiplayer job runs.
 const STILL_WORKING: &str = "Wait a moment: the launcher is still working on the modpack.";
 
@@ -6595,7 +6587,7 @@ const CANCEL_TOO_LATE_TIP: &str = "The files are going into the game now. That t
 pub const OPEN_THE_MODS_FOLDER: &str = "Open the MODS folder";
 /// Under the button when installing through the Mods menu would take a built pack out.
 const REMOVES_THE_MODPACK: &str =
-    "This takes the modpack out of the game - zip it first if you want to keep it.";
+    "This takes the modpack out of the game. Zip it first if you want to keep it.";
 
 /// What the button says on screen. The accessible name adds the folder - see [`folder_field`].
 ///
@@ -6696,8 +6688,8 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
         let count = validation.len();
         ui.label(
             egui::RichText::new(format!(
-                "The game's database check finds {count} problem{} this install brought. The \
-                 game loads it anyway, but what is listed will be missing or broken in the game:",
+                "The database check finds {count} problem{} from this install. The game \
+                 still loads, but what is listed will be missing or broken:",
                 if count == 1 { "" } else { "s" },
             ))
             .color(theme::NEGATIVE),
@@ -6713,7 +6705,7 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
         if count > FINDINGS_SHOWN {
             ui.label(
                 egui::RichText::new(format!(
-                    "...and {} more - the installer's log file lists every one.",
+                    "...and {} more. The installer log lists them all.",
                     count - FINDINGS_SHOWN
                 ))
                 .small()
@@ -6729,8 +6721,7 @@ fn overwritten_notice(ui: &mut egui::Ui, overwritten: &[String]) {
     deco::notice(ui, theme::GOLD, |ui| {
         ui.label(
             egui::RichText::new(
-                "Some of your mods change the same things, and each can have only one value \
-                 in the game:",
+                "Some mods change the same things, and only one value of each can apply:",
             )
             .color(theme::GOLD_BRIGHT),
         );
@@ -6836,10 +6827,12 @@ fn part_tip(part: &civ5vp_core::ModPart, why_not: Option<&str>) -> String {
     }
     let mut said = match (part.used_by.is_empty(), part.uses.is_empty()) {
         (true, true) => "Nothing else in this mod uses what it adds.".to_owned(),
-        (false, true) => format!("Goes out together with what uses it: {}.", names(&part.used_by)),
-        (true, false) => format!("Comes back together with what it uses: {}.", names(&part.uses)),
+        (false, true) => {
+            format!("Unticking it unticks what uses it too: {}.", names(&part.used_by))
+        }
+        (true, false) => format!("Ticking it ticks what it uses too: {}.", names(&part.uses)),
         (false, false) => format!(
-            "Goes out together with what uses it: {}. Comes back together with what it uses: {}.",
+            "Unticking it unticks what uses it too: {}. Ticking it ticks what it uses too: {}.",
             names(&part.used_by),
             names(&part.uses)
         ),
@@ -6856,11 +6849,13 @@ fn mod_outcome_said(outcome: &civ5vp_core::CatalogueOutcome) -> (String, bool) {
     use civ5vp_core::{CatalogueOutcome, SaveVerdict};
     match outcome {
         CatalogueOutcome::Downloaded { name, version } => (
-            format!("{name}, version {version}, is in your MODS folder. Tick it to play with it."),
+            format!(
+                "{name}, version {version}, is now in the MODS folder. Tick it to play with it."
+            ),
             false,
         ),
         CatalogueOutcome::AlreadyNewest { name, version } => (
-            format!("{name} is the newest there is already: version {version}."),
+            format!("{name} is already the newest version: {version}."),
             false,
         ),
         CatalogueOutcome::Updated {
@@ -6870,8 +6865,7 @@ fn mod_outcome_said(outcome: &civ5vp_core::CatalogueOutcome) -> (String, bool) {
             saves: SaveVerdict::Unaffected,
         } => (
             format!(
-                "{name} is updated from version {from} to {to}. It does not affect saved \
-                 games: yours load as before."
+                "{name} is updated from version {from} to {to}. Saved games still load."
             ),
             false,
         ),
@@ -6883,8 +6877,8 @@ fn mod_outcome_said(outcome: &civ5vp_core::CatalogueOutcome) -> (String, bool) {
         } => (
             format!(
                 "{name} is updated from version {from} to {to}. Saved games made with version \
-                 {from} ask for that version, and the game will not load them with this one. \
-                 \"{REVERT_MOD} {from}\" beside the mod puts it back."
+                 {from} will not load with it. To play them, press \"{REVERT_MOD} {from}\" \
+                 beside the mod."
             ),
             true,
         ),
@@ -6895,9 +6889,8 @@ fn mod_outcome_said(outcome: &civ5vp_core::CatalogueOutcome) -> (String, bool) {
             saves: SaveVerdict::MayBreak,
         } => (
             format!(
-                "{name} has changed and is still version {to}. It affects saved games, so \
-                 yours may not load as they did. \"{REVERT_MOD} {from}\" beside the mod puts \
-                 the files before back."
+                "{name} has changed but is still version {to}. Saved games may not load as \
+                 before. \"{REVERT_MOD} {from}\" beside the mod brings the old files back."
             ),
             true,
         ),
@@ -6912,18 +6905,18 @@ fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::
     let name = &file.file;
     match &file.verdict {
         DatabaseVerdict::Same => (
-            format!("{name}: the same as at the start before, byte for byte."),
+            format!("{name} is the same as at the start before, byte for byte."),
             theme::LAUREL,
         ),
         DatabaseVerdict::SameData => (
             format!(
-                "{name}: the same data as at the start before. The file is laid out \
-                 differently, which changes nothing for the game."
+                "{name} holds the same data as at the start before. Only the file layout \
+                 differs, which changes nothing for the game."
             ),
             theme::LAUREL,
         ),
         DatabaseVerdict::Different { tables } if tables.is_empty() => (
-            format!("{name}: not the same as at the start before."),
+            format!("{name} is not the same as at the start before."),
             theme::EMBER,
         ),
         DatabaseVerdict::Different { tables } => {
@@ -6934,7 +6927,7 @@ fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::
             };
             (
                 format!(
-                    "{name}: not the same as at the start before. {} table{} differ{}: \
+                    "{name} is not the same as at the start before. {} table{} differ{}: \
                      {named}{more}.",
                     tables.len(),
                     if tables.len() == 1 { "" } else { "s" },
@@ -6944,7 +6937,7 @@ fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::
             )
         }
         DatabaseVerdict::Unreadable(why) => (
-            format!("{name}: cannot be read as a database. {why}"),
+            format!("{name} cannot be read as a database. {why}"),
             theme::EMBER,
         ),
     }
@@ -6959,8 +6952,8 @@ fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
                 let count = findings.len();
                 ui.label(
                     egui::RichText::new(format!(
-                        "The game's database check finds {count} problem{}. The game loads the \
-                         data anyway, but what is listed will be missing or broken in the game:",
+                        "The database check finds {count} problem{}. The game still loads, but \
+                         what is listed will be missing or broken:",
                         if count == 1 { "" } else { "s" },
                     ))
                     .color(theme::NEGATIVE),
@@ -6995,7 +6988,7 @@ fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
                 if count > FINDINGS_SHOWN {
                     ui.label(
                         egui::RichText::new(format!(
-                            "...and {} more - the installer's log file lists every one.",
+                            "...and {} more. The installer log lists them all.",
                             count - FINDINGS_SHOWN
                         ))
                         .small()
@@ -7007,7 +7000,7 @@ fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
         DataCheck::Checked(_) => {
             deco::page_label(
                 ui,
-                egui::RichText::new("The game's database check finds nothing the mods broke.")
+                egui::RichText::new("The database check finds nothing the mods broke.")
                     .small()
                     .color(theme::LAUREL),
             );
@@ -7040,7 +7033,7 @@ fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
         ui.add_space(4.0);
         deco::notice(ui, theme::GOLD, |ui| {
             ui.label(
-                egui::RichText::new("Not what ModBuddy would build from the .civ5proj:")
+                egui::RichText::new("This is not what ModBuddy would build from the .civ5proj:")
                     .color(theme::GOLD_BRIGHT),
             );
             for drift in drifted {
