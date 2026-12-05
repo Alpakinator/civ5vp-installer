@@ -345,6 +345,15 @@ fn past_bracket(tokens: &[Token], open: usize) -> usize {
     tokens.len()
 }
 
+/// What stands between the bracket that opens `tokens` and the one that closes it at `end`
+/// (as [`past_bracket`] gives it). A file that ends on the opening bracket - a truncated
+/// `INSERT INTO Units (` - has nothing inside: slicing `1..end - 1` there panicked, on the
+/// background thread that lists a mod's parts, which then started again every frame and no
+/// mod's parts were ever listed (found 2026-12-05).
+fn inside_brackets(tokens: &[Token], end: usize) -> &[Token] {
+    tokens.get(1..end.saturating_sub(1)).unwrap_or_default()
+}
+
 /// The columns a row is known by to the rest of the game's data: its key as other rows name
 /// it.
 fn is_key_column(column: &str) -> bool {
@@ -477,7 +486,7 @@ fn insert_adds(rest: &[Token]) -> Adds {
     let (columns, body) = if rest.first() == Some(&Token::Punctuation('(')) {
         let end = past_bracket(rest, 0);
         let columns: Vec<String> =
-            split_outside_brackets(&rest[1..end.saturating_sub(1)], |token| {
+            split_outside_brackets(inside_brackets(rest, end), |token| {
                 *token == Token::Punctuation(',')
             })
             .into_iter()
@@ -493,7 +502,7 @@ fn insert_adds(rest: &[Token]) -> Adds {
             .into_iter()
             .filter(|row| row.first() == Some(&Token::Punctuation('(')))
             .map(|row| {
-                split_outside_brackets(&row[1..past_bracket(row, 0).saturating_sub(1)], |token| {
+                split_outside_brackets(inside_brackets(row, past_bracket(row, 0)), |token| {
                     *token == Token::Punctuation(',')
                 })
             })

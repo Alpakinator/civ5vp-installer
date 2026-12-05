@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- One of your mods with a database file cut off in the middle of a line (`INSERT INTO Units (`)
+  stopped the parts of every mod from being listed. Such a file is now read as far as it goes.
 - A modpack with one of your mods using `<InsertOrAbort>` (as the game's own Brave New World
   files do) failed to build, blaming the mod. It is now read as the game reads it.
 - After switching from the 64-bit patch to a modpack of only your own mods, the launcher

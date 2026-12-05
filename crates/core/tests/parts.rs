@@ -90,6 +90,17 @@ fn parts_that_use_nothing_of_each_other_go_out_one_by_one() {
     assert!(!root.join("A Mod.modinfo.all-parts").exists());
 }
 
+/// A file cut off at an opening bracket is read, not a panic: `mod_parts` panicked on it, on
+/// the thread that lists a mod's parts, which started again every frame (found 2026-12-05).
+#[test]
+fn a_file_cut_off_at_a_bracket_is_read() {
+    for cut in ["INSERT INTO Units (", "INSERT INTO Units (Type) VALUES ('A'), ("] {
+        let (_dir, root) = a_mod(&[("Costs.sql", COSTS), ("Units.sql", cut)]);
+        let parts = mod_parts(&root);
+        assert_eq!(parts.parts.len(), 2, "{cut}");
+    }
+}
+
 /// A part goes out with the parts that use what it adds, and comes back with the parts it
 /// uses.
 #[test]
