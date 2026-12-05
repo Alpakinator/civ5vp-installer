@@ -43,18 +43,27 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(1800);
 /// More than the installer is, many times over: a file that is not it is stopped here.
 const LARGEST_INSTALLER: u64 = 512 * 1024 * 1024;
 
-/// The file of a release that is the installer for the system this one was built for, as
-/// the release workflow names it. `None` on a system no file is published for: there the
-/// page says there is a newer version, and where to get its source.
-pub const fn asset_for_this_system() -> Option<&'static str> {
+/// The files of a release that hold the installer for the system this one was built for, as
+/// the release workflow names them, in the order they are taken: the first a release has.
+/// Empty on a system no file is published for: there the page says there is a newer
+/// version, and where to get its source.
+///
+/// On Linux the `.tar.gz` first, the bare file after it. The bare file is published only so
+/// that 1.0 and 1.1, which know no other, can update; once releases stop carrying it, every
+/// version from this one on still finds the archive (owner, 2026-12-05).
+pub const fn files_for_this_system() -> &'static [&'static str] {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some("civ5vp-installer-linux-x86_64")
+        &["civ5vp-installer-linux-x86_64.tar.gz", "civ5vp-installer-linux-x86_64"]
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        Some("civ5vp-installer-windows-x86_64.exe")
+        &["civ5vp-installer-windows-x86_64.exe"]
     } else {
-        None
+        &[]
     }
 }
+
+/// The ending of a file that holds the program in a tar archive, gzipped. Inside, the program
+/// is the one file named as the archive is without this ending.
+const ARCHIVE: &str = ".tar.gz";
 
 /// What asking for a newer version found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,9 +114,10 @@ impl Releases {
         format!("{}/releases/download/{tag}/{asset}", self.web)
     }
 
-    /// Ask whether there is a later release than `current`, and - with `asset` the file for
-    /// this system - whether that file is there to download. Two requests for headers.
-    pub fn look(&self, current: &str, asset: Option<&str>) -> Latest {
+    /// Ask whether there is a later release than `current`, and - with `files` those for this
+    /// system - whether one of them is there to download. A request for headers, and one for
+    /// each file until one is there.
+    pub fn look(&self, current: &str, files: &[&str]) -> Latest {
         use ureq::ResponseExt as _;
         // GitHub sends `releases/latest` to `releases/tag/<tag>`, and to the list of
         // releases when nothing has been released.
@@ -125,45 +135,64 @@ impl Releases {
         if numbers(&tag) <= numbers(current) {
             return Latest::Newest;
         }
-        let Some(asset) = asset else {
+        if files.is_empty() {
             return Latest::Newer { tag };
-        };
-        match head_status(&self.asset_url(&tag, asset)) {
-            Ok(true) => Latest::Newer { tag },
-            Ok(false) => Latest::NotReady { tag },
-            Err(why) => Latest::Unknown { why },
         }
+        for file in files {
+            match head_status(&self.asset_url(&tag, file)) {
+                Ok(true) => return Latest::Newer { tag },
+                Ok(false) => {}
+                Err(why) => return Latest::Unknown { why },
+            }
+        }
+        Latest::NotReady { tag }
     }
 
-    /// Download the file `asset` of release `tag` to `to`, and hold it against what GitHub
-    /// recorded of it: its length and its SHA-256. Anything else is removed and refused.
+    /// Download the first of `files` that release `tag` has, hold it against what GitHub
+    /// recorded of it - its length and its SHA-256 - and put the program it is, or holds, at
+    /// `to`. Anything else is removed and refused.
     pub fn download(
         &self,
         tag: &str,
-        asset: &str,
+        files: &[&str],
         to: &Path,
         progress: &ProgressReporter,
     ) -> Result<(), UpdateError> {
-        progress.report(Stage::Fetch, format!("Asking what {asset} of {tag} should be."));
+        progress.report(Stage::Fetch, format!("Asking what the files of {tag} should be."));
         let listed = get_text(&format!("{}/releases/tags/{tag}", self.api))
             .map_err(|why| UpdateError::not_now(format!("the release's list of files: {why}")))?;
-        let Some((length, sha256)) = recorded(&listed, asset) else {
+        let Some((asset, length, sha256)) = files
+            .iter()
+            .find_map(|file| recorded(&listed, file).map(|(length, sha)| (*file, length, sha)))
+        else {
             return Err(UpdateError::refused(format!(
-                "GitHub does not say what {asset} of {tag} should be"
+                "GitHub does not say what {} of {tag} should be",
+                files.join(" or ")
             )));
+        };
+        // An archive is downloaded beside `to`, and only the program is taken out of it.
+        let inside = asset.strip_suffix(ARCHIVE);
+        let fetched = match inside {
+            Some(_) => beside(to, ARCHIVE),
+            None => to.to_path_buf(),
         };
         let url = self.asset_url(tag, asset);
         // Loopback is the tests' own server; anything else is HTTPS or nothing.
         if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:")) {
             return Err(UpdateError::refused(format!("{url} is not an HTTPS address")));
         }
-        let result = fetch(&url, to, length, progress).and_then(|()| {
-            let found = civ5vp_core::sha256_hex_of_file(to)
-                .map_err(|error| UpdateError::disk(format!("read {}: {error}", to.display())))?;
+        let result = fetch(&url, &fetched, length, progress).and_then(|()| {
+            let found = civ5vp_core::sha256_hex_of_file(&fetched).map_err(|error| {
+                UpdateError::disk(format!("read {}: {error}", fetched.display()))
+            })?;
             if !found.eq_ignore_ascii_case(&sha256) {
                 return Err(UpdateError::refused(format!(
                     "{url}: SHA-256 {found}, the release records {sha256}"
                 )));
+            }
+            if let Some(program) = inside {
+                take_out(&fetched, program, to)
+                    .map_err(|why| UpdateError::refused(format!("{url}: {why}")))?;
             }
             if !is_a_program_of_this_system(to) {
                 return Err(UpdateError::refused(format!(
@@ -172,6 +201,9 @@ impl Releases {
             }
             Ok(())
         });
+        if inside.is_some() {
+            let _ = std::fs::remove_file(&fetched);
+        }
         if result.is_err() {
             let _ = std::fs::remove_file(to);
         }
@@ -392,6 +424,31 @@ fn recorded(release: &str, asset: &str) -> Option<(u64, String)> {
         .then(|| (length, sha256.to_ascii_lowercase()))
 }
 
+/// The file named `program` in the gzipped tar archive at `archive`, written to `to`. Nothing
+/// else in it is written anywhere, whatever its name or kind: only a plain file of exactly
+/// that name, no larger than [`LARGEST_INSTALLER`], is taken.
+fn take_out(archive: &Path, program: &str, to: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|error| format!("open: {error}"))?;
+    let mut entries = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for entry in entries.entries().map_err(|error| format!("not a tar.gz: {error}"))? {
+        let entry = entry.map_err(|error| format!("not a tar.gz: {error}"))?;
+        let named = entry.path().is_ok_and(|path| path.as_os_str() == program);
+        if !named || entry.header().entry_type() != tar::EntryType::Regular {
+            continue;
+        }
+        if entry.size() > LARGEST_INSTALLER {
+            return Err(format!("{program} inside is {} bytes, no installer", entry.size()));
+        }
+        let mut out = std::fs::File::create(to)
+            .map_err(|error| format!("create {}: {error}", to.display()))?;
+        let copied = std::io::copy(&mut entry.take(LARGEST_INSTALLER), &mut out)
+            .map_err(|error| format!("take out {program}: {error}"))?;
+        out.sync_all().map_err(|error| format!("flush {}: {error}", to.display()))?;
+        return (copied > 0).then_some(()).ok_or_else(|| format!("{program} inside is empty"));
+    }
+    Err(format!("it does not hold {program}"))
+}
+
 /// Whether the file at `path` begins as a program of the system this installer was built
 /// for does: an ELF file on Linux, a Windows executable on Windows.
 fn is_a_program_of_this_system(path: &Path) -> bool {
@@ -478,6 +535,7 @@ pub fn remove_leftovers(exe: &Path) {
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     };
     remove(&download_place(exe));
+    remove(&beside(&download_place(exe), ARCHIVE));
     let aside = set_aside_place(exe);
     if !remove(&aside) {
         // Restart starts the new version while the one before is still closing, and until
@@ -528,7 +586,7 @@ impl Published {
 
 impl SelfUpdate for Published {
     fn look(&self) -> Latest {
-        let latest = self.releases.look(CURRENT_VERSION, asset_for_this_system());
+        let latest = self.releases.look(CURRENT_VERSION, files_for_this_system());
         if let Latest::Unknown { why } = &latest {
             // The page says it could not ask; the log says why.
             crate::log_detail(&format!("update: could not ask for a newer version: {why}"));
@@ -537,15 +595,15 @@ impl SelfUpdate for Published {
     }
 
     fn can_update(&self) -> bool {
-        asset_for_this_system().is_some() && self.exe.is_some()
+        !files_for_this_system().is_empty() && self.exe.is_some()
     }
 
     fn update(&self, tag: &str, progress: &ProgressReporter) -> Result<(), UpdateError> {
-        let (Some(asset), Some(exe)) = (asset_for_this_system(), &self.exe) else {
-            return Err(UpdateError::disk("no file for this system, or no program path".to_owned()));
+        let (files, Some(exe)) = (files_for_this_system(), &self.exe) else {
+            return Err(UpdateError::disk("no program path".to_owned()));
         };
         let new = download_place(exe);
-        self.releases.download(tag, asset, &new, progress)?;
+        self.releases.download(tag, files, &new, progress)?;
         // From here the program file is changed, which is one rename: a cancel that came
         // before stops it, one that comes after is too late.
         if progress.is_cancelled() {
@@ -682,7 +740,7 @@ mod tests {
         let releases = Releases::at(base.clone(), base.clone());
         // Published, its file for this system still being uploaded: not offered yet.
         assert_eq!(
-            releases.look("1.0.0", Some(ASSET)),
+            releases.look("1.0.0", &[ASSET]),
             Latest::NotReady { tag: "v1.1.0".to_owned() }
         );
         answers.lock().unwrap().push((
@@ -690,14 +748,14 @@ mod tests {
             Answer::Body(program("new")),
         ));
         assert_eq!(
-            releases.look("1.0.0", Some(ASSET)),
+            releases.look("1.0.0", &[ASSET]),
             Latest::Newer { tag: "v1.1.0".to_owned() }
         );
         // 1.10 is later than 1.9 as numbers; the same and the older are the newest.
-        assert_eq!(releases.look("1.1.0", Some(ASSET)), Latest::Newest);
-        assert_eq!(releases.look("1.10.0", Some(ASSET)), Latest::Newest);
+        assert_eq!(releases.look("1.1.0", &[ASSET]), Latest::Newest);
+        assert_eq!(releases.look("1.10.0", &[ASSET]), Latest::Newest);
         assert_eq!(
-            releases.look("1.0.9", None),
+            releases.look("1.0.9", &[]),
             Latest::Newer { tag: "v1.1.0".to_owned() },
             "a system without a file is still told"
         );
@@ -711,7 +769,7 @@ mod tests {
             ("/releases/latest", Answer::RedirectTo("/releases".to_owned())),
             ("/releases", Answer::Body(Vec::new())),
         ]);
-        assert_eq!(Releases::at(base.clone(), base).look("1.0.0", Some(ASSET)), Latest::Newest);
+        assert_eq!(Releases::at(base.clone(), base).look("1.0.0", &[ASSET]), Latest::Newest);
 
         // A port nothing listens on.
         let closed = {
@@ -719,7 +777,7 @@ mod tests {
             format!("http://{}", listener.local_addr().unwrap())
         };
         assert!(matches!(
-            Releases::at(closed.clone(), closed).look("1.0.0", Some(ASSET)),
+            Releases::at(closed.clone(), closed).look("1.0.0", &[ASSET]),
             Latest::Unknown { .. }
         ));
     }
@@ -745,7 +803,7 @@ mod tests {
         let progress = ProgressReporter::silent();
 
         serve(new.len(), &sha256_of(&new), new.clone())
-            .download("v1.1.0", ASSET, &to, &progress)
+            .download("v1.1.0", &[ASSET], &to, &progress)
             .unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), new);
         std::fs::remove_file(&to).unwrap();
@@ -764,10 +822,120 @@ mod tests {
             ),
             (serve(new.len(), "not-a-checksum", new.clone()), "no checksum recorded"),
         ] {
-            let error = releases.download("v1.1.0", ASSET, &to, &progress).unwrap_err();
+            let error = releases.download("v1.1.0", &[ASSET], &to, &progress).unwrap_err();
             assert!(error.user_message().contains("is not the file"), "{what}: {error:?}");
             assert!(!to.exists(), "{what}: the refused download is removed");
         }
+    }
+
+    /// `{ASSET}.tar.gz`: a tar archive, gzipped, of `members` - names and contents.
+    fn archive_of(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut tar = tar::Builder::new(gz);
+        for (name, bytes) in members {
+            let mut header = tar::Header::new_gnu();
+            // Written into the header by hand: the crate refuses to write a name with `..`,
+            // and a forged archive is what the tests need to show such a name is never taken.
+            header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o755);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+            tar.append(&header, *bytes).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// A release's description of itself listing `files`: names, lengths and SHA-256s.
+    fn release_of(files: &[(&str, usize, String)]) -> Vec<u8> {
+        let assets: Vec<String> = files
+            .iter()
+            .enumerate()
+            .map(|(id, (name, length, sha256))| {
+                format!(
+                    r#"{{"url":"x","id":{id},"name":"{name}","size":{length},"digest":"sha256:{sha256}","browser_download_url":"x"}}"#
+                )
+            })
+            .collect();
+        format!(r#"{{"tag_name":"v1.1.0","assets":[{}]}}"#, assets.join(",")).into_bytes()
+    }
+
+    /// The release's `.tar.gz` is looked for and taken first, and only the program inside it is
+    /// taken out: what else the archive holds is written nowhere. The bare file is the
+    /// fallback, for releases without the archive (owner, 2026-12-05: drop the bare file once
+    /// no one needs it).
+    #[test]
+    fn the_archive_is_taken_first_and_only_the_program_comes_out_of_it() {
+        let archived = format!("{ASSET}{ARCHIVE}");
+        let files = [archived.as_str(), ASSET];
+        let new = program(" the new version, archived");
+        let archive = archive_of(&[
+            ("README", b"read me".as_slice()),
+            (ASSET, new.as_slice()),
+            ("../escaped", b"never written".as_slice()),
+        ]);
+        let (base, answers) = github(vec![
+            ("/releases/latest", Answer::RedirectTo("/releases/tag/v1.1.0".to_owned())),
+            ("/releases/tag/v1.1.0", Answer::Body(Vec::new())),
+        ]);
+        let releases = Releases::at(base.clone(), base);
+        assert_eq!(releases.look("1.0.0", &files), Latest::NotReady { tag: "v1.1.0".to_owned() });
+        answers.lock().unwrap().extend([
+            (
+                "/releases/tags/v1.1.0".to_owned(),
+                Answer::Body(release_of(&[(&archived, archive.len(), sha256_of(&archive))])),
+            ),
+            (format!("/releases/download/v1.1.0/{archived}"), Answer::Body(archive)),
+        ]);
+        assert_eq!(releases.look("1.0.0", &files), Latest::Newer { tag: "v1.1.0".to_owned() });
+
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("place");
+        std::fs::create_dir(&place).unwrap();
+        let to = place.join("installer.update");
+        let progress = ProgressReporter::silent();
+        releases.download("v1.1.0", &files, &to, &progress).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), new);
+        let left: Vec<_> =
+            std::fs::read_dir(&place).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(left, [to.file_name().unwrap()], "the archive is gone, nothing else came out");
+        assert!(!dir.path().join("escaped").exists());
+        std::fs::remove_file(&to).unwrap();
+
+        // An archive without the program, or with it empty, is refused, and nothing is left.
+        for (members, what) in [
+            (vec![("README", b"read me".as_slice())], "no program inside"),
+            (vec![(ASSET, b"".as_slice())], "an empty program"),
+        ] {
+            let archive = archive_of(&members);
+            let mut served = answers.lock().unwrap();
+            served.retain(|(path, _)| !path.starts_with("/releases/tags/v1.1.0"));
+            served.retain(|(path, _)| !path.ends_with(&archived));
+            served.push((
+                "/releases/tags/v1.1.0".to_owned(),
+                Answer::Body(release_of(&[(&archived, archive.len(), sha256_of(&archive))])),
+            ));
+            served.push((format!("/releases/download/v1.1.0/{archived}"), Answer::Body(archive)));
+            drop(served);
+            let error = releases.download("v1.1.0", &files, &to, &progress).unwrap_err();
+            assert!(error.user_message().contains("is not the file"), "{what}: {error:?}");
+            assert_eq!(std::fs::read_dir(&place).unwrap().count(), 0, "{what}: nothing left");
+        }
+
+        // A release without the archive: the bare file, as 1.0 and 1.1 take it.
+        let bare = program(" the new version, bare");
+        let mut served = answers.lock().unwrap();
+        served.retain(|(path, _)| !path.starts_with("/releases/tags/v1.1.0"));
+        served.retain(|(path, _)| !path.ends_with(&archived));
+        served.push((
+            "/releases/tags/v1.1.0".to_owned(),
+            Answer::Body(release_of(&[(ASSET, bare.len(), sha256_of(&bare))])),
+        ));
+        served.push((format!("/releases/download/v1.1.0/{ASSET}"), Answer::Body(bare.clone())));
+        drop(served);
+        assert_eq!(releases.look("1.0.0", &files), Latest::Newer { tag: "v1.1.0".to_owned() });
+        releases.download("v1.1.0", &files, &to, &progress).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), bare);
     }
 
     #[test]
@@ -791,25 +959,26 @@ mod tests {
     #[ignore = "asks GitHub and downloads the latest release of the installer"]
     fn the_published_releases_are_asked_and_downloaded_for_real() {
         let releases = Releases::published();
-        let asset = asset_for_this_system().expect("a file is published for this system");
-        let Latest::Newer { tag } = releases.look("0.0.1", Some(asset)) else {
+        let files = files_for_this_system();
+        assert!(!files.is_empty(), "a file is published for this system");
+        let Latest::Newer { tag } = releases.look("0.0.1", files) else {
             panic!("0.0.1 is older than anything published");
         };
         println!("the latest release is {tag}");
         assert_eq!(
-            releases.look(tag.trim_start_matches('v'), Some(asset)),
+            releases.look(tag.trim_start_matches('v'), files),
             Latest::Newest,
             "the latest release is not newer than itself"
         );
-        assert_eq!(releases.look("999.0.0", Some(asset)), Latest::Newest);
+        assert_eq!(releases.look("999.0.0", files), Latest::Newest);
 
         let dir = tempfile::tempdir().unwrap();
         let to = dir.path().join("installer.update");
         releases
-            .download(&tag, asset, &to, &ProgressReporter::silent())
+            .download(&tag, files, &to, &ProgressReporter::silent())
             .unwrap_or_else(|error| panic!("{} ({})", error.user_message(), error.log_detail()));
         println!(
-            "{asset} of {tag}: {} bytes, as the release records",
+            "the program of {tag}: {} bytes, held against the release",
             std::fs::metadata(&to).unwrap().len()
         );
     }
@@ -838,8 +1007,10 @@ mod tests {
             assert_ne!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o100, 0);
         }
 
-        // What an update cut short left - a download, a version set aside - goes at a start.
+        // What an update cut short left - a download, an archive, a version set aside - goes
+        // at a start.
         std::fs::write(download_place(&exe), b"half").unwrap();
+        std::fs::write(beside(&download_place(&exe), ARCHIVE), b"half").unwrap();
         std::fs::write(set_aside_place(&exe), b"old").unwrap();
         remove_leftovers(&exe);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);

@@ -35,6 +35,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Deflating a bug report into a .zip (`report_zip.rs`, ADR-0037), and its CRC-32: the same
 # crate the sources crate reads zips with, already in the binary.
 flate2 = "1"
+# The installer's own update on Linux takes it out of the release's `.tar.gz` (update.rs): the
+# same crate, at the same features, the toolchain crate reads the build tools' archives with.
+tar = { version = "0.4", default-features = false }
 # Readable UTC timestamps for support logs. Pure Rust, already brought in by gix;
 # std alone suffices because logs do not need local-time-zone data.
 # `tz-system`: the local time a trashed folder is noted with (the trash's own format).

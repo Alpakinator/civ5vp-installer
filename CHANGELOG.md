@@ -78,6 +78,8 @@ publishes binaries for.
 
 ### Changed
 
+- On Linux the launcher updates itself from the release's `.tar.gz`, taking only the
+  program out of it. It still takes the plain file from releases that have no archive.
 - One **Mods** section on the card for everything that goes into the game. Vox Populi comes
   first, in a frame of its own: its four editions side by side instead of a dropdown, then 32
   or 64 bits. Then your other mods, then the mods to download, which moved into the card. How

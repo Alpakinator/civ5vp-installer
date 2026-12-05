@@ -139,8 +139,10 @@ jobs:
              civ5vp-installer-windows-x86_64.exe
           # A browser saves a download without the permission to run it, so the bare Linux
           # file cannot be started as it arrives. A tar archive keeps that permission: once
-          # extracted the file runs. The bare file stays too, because the launcher's own
-          # update fetches it by that name (crates/installer/src/update.rs).
+          # extracted the file runs. The bare file stays for now only because 1.0 and 1.1
+          # update from it by that name; from 1.2 the update takes the archive first
+          # (crates/installer/src/update.rs, files_for_this_system). Drop it once few enough
+          # players are left on 1.1 or older: they would stop hearing of updates.
           # `download-artifact` drops the permission as well, hence the chmod first.
           chmod +x civ5vp-installer-linux-x86_64
           tar --owner=0 --group=0 --numeric-owner \
