@@ -2233,6 +2233,7 @@ fn recording_launcher() -> (
         steam_running: Arc::new(|| false),
         close_steam: Arc::new(|| false),
         read_process: Arc::new(|| None),
+        force_close: Arc::new(|_| 0),
     };
     (launcher, starts, running)
 }
@@ -5150,3 +5151,102 @@ fn the_own_mods_list_says_a_tick_puts_a_mod_in_the_modpack() {
     wait_for_label(&mut harness, civ5vp_installer::app::OWN_MODS_IN_A_MODPACK);
     assert!(harness.query_by_label("In the modpack").is_none());
 }
+
+/// The running game can be force-closed from the card, never by one click (owner,
+/// 2026-12-05): the small button opens a warning that progress is lost, "Keep playing" closes
+/// the warning, and only its "Force-close" ends the game - the player's own game, found by the
+/// folders the page knows.
+#[test]
+fn force_closing_the_game_asks_first() {
+    use civ5vp_installer::app::{FORCE_CLOSE, FORCE_CLOSE_CONFIRM, FORCE_CLOSE_WARNING};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let game = TempGame::new();
+    let (mut launcher, _, running) = recording_launcher();
+    let closes = Arc::new(AtomicUsize::new(0));
+    let mods_seen = Arc::new(std::sync::Mutex::new(None));
+    launcher.force_close = {
+        let (closes, mods_seen) = (Arc::clone(&closes), Arc::clone(&mods_seen));
+        Arc::new(move |folders: &civ5vp_core::GameFolders| {
+            closes.fetch_add(1, Ordering::SeqCst);
+            *mods_seen.lock().unwrap() = Some(folders.mods.clone());
+            2
+        })
+    };
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    harness.step();
+    assert!(harness.query_by_label(FORCE_CLOSE).is_none(), "nothing to close");
+
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    harness.get_by_label(FORCE_CLOSE).click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(closes.load(Ordering::SeqCst), 0, "the first click only asks");
+    assert!(harness.query_by_label(FORCE_CLOSE_WARNING).is_some());
+    harness.get_by_label("Keep playing").click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(closes.load(Ordering::SeqCst), 0);
+    assert!(harness.query_by_label(FORCE_CLOSE_WARNING).is_none(), "the warning is closed");
+
+    harness.get_by_label(FORCE_CLOSE).click_accesskit();
+    harness.step();
+    harness.step();
+    harness.get_by_label(FORCE_CLOSE_CONFIRM).click_accesskit();
+    harness.step();
+    harness.step();
+    assert_eq!(closes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        mods_seen.lock().unwrap().as_ref(),
+        Some(&game.documents_folder().join("MODS")),
+        "the player's own game"
+    );
+    wait_for_label(&mut harness, "Closing the game…");
+
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game was force-closed.");
+    assert!(harness.query_by_label(FORCE_CLOSE).is_none());
+}
+
+/// More options can empty the game's cache folder, and not while the game runs: the running
+/// game holds the databases in it.
+#[test]
+fn the_games_cache_can_be_cleared_by_hand_with_the_game_closed() {
+    use civ5vp_installer::app::CLEAR_CACHE;
+    use egui_kittest::kittest::NodeT as _;
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let cache = game.documents_folder().join("cache");
+    fs::create_dir_all(cache.join("images")).unwrap();
+    fs::write(cache.join("Civ5CoreDatabase.db"), "core").unwrap();
+    fs::write(cache.join("images").join("a.dds"), "image").unwrap();
+    let saves = game.documents_folder().join("Saves");
+    fs::create_dir_all(&saves).unwrap();
+    fs::write(saves.join("AutoSave.Civ5Save"), "save").unwrap();
+    let (launcher, _, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    harness.step();
+    // More options stands open on a first start.
+    wait_for_label(&mut harness, CLEAR_CACHE);
+
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    assert!(harness.get_by_label(CLEAR_CACHE).accesskit_node().is_disabled());
+
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    for _ in 0..5 {
+        harness.step();
+    }
+    harness.get_by_label(CLEAR_CACHE).click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(cache.is_dir(), "the folder stays, empty");
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+    assert!(saves.join("AutoSave.Civ5Save").exists(), "saves are not the cache");
+    wait_for_label(&mut harness, "Cleared the game's cache.");
+}
+

@@ -346,6 +346,9 @@ pub struct GameLauncher {
     /// What Linux shows of the running game, once it has settled: whether the Proton setup took
     /// effect (ADR-0024). Blocks until then; `None` without a game to read.
     pub read_process: Arc<dyn Fn() -> Option<civ5vp_core::GameProcess> + Send + Sync>,
+    /// Ending the player's game, after the player has confirmed it: how many of its processes
+    /// were ended.
+    pub force_close: Arc<dyn Fn(&civ5vp_core::GameFolders) -> usize + Send + Sync>,
 }
 
 impl GameLauncher {
@@ -357,6 +360,7 @@ impl GameLauncher {
             steam_running: Arc::new(crate::game_process::steam_is_running),
             close_steam: Arc::new(crate::reveal::close_steam),
             read_process: Arc::new(crate::game_process::read_game_process),
+            force_close: Arc::new(crate::game_process::force_close_game),
         }
     }
 
@@ -371,6 +375,10 @@ impl GameLauncher {
             steam_running: Arc::new(|| false),
             close_steam: Arc::new(|| false),
             read_process: Arc::new(|| None),
+            force_close: Arc::new(|_| {
+                crate::log_detail("force-close: no game launcher wired in, nothing ended");
+                0
+            }),
         }
     }
 }
@@ -604,6 +612,12 @@ pub struct InstallerApp {
     game_changes_due: bool,
     /// What the last Launch said: the sentence, and whether it went wrong.
     launch_note: Option<(String, bool)>,
+    /// Force-close was pressed and its warning is open, waiting for the second click.
+    force_close_asked: bool,
+    /// When the game was force-closed, until it is seen closed.
+    force_closing: Option<Instant>,
+    /// What clearing the game's cache by hand came to: the sentence, and whether it failed.
+    cache_note: Option<(String, bool)>,
     /// The last install was cancelled: said under the main button until the next run.
     cancelled: bool,
     launcher: GameLauncher,
@@ -982,6 +996,9 @@ impl InstallerApp {
             cache_comparison: None,
             game_changes_due: true,
             launch_note: None,
+            force_close_asked: false,
+            force_closing: None,
+            cache_note: None,
             cancelled: false,
             launcher: GameLauncher::inert(),
             more_open: false,
@@ -1146,6 +1163,9 @@ impl InstallerApp {
             cache_comparison: None,
             game_changes_due: false,
             launch_note: None,
+            force_close_asked: false,
+            force_closing: None,
+            cache_note: None,
             cancelled: false,
             launcher: GameLauncher::inert(),
             more_open: false,
@@ -1802,6 +1822,9 @@ impl InstallerApp {
             },
             // What the click did, on the button itself (owner, 2026-12-05): the line under it
             // comes only once the game is seen, every two seconds.
+            _ if play && self.game_running && self.force_closing.is_some() => {
+                "Closing…".to_owned()
+            }
             _ if play && self.game_running => "Playing".to_owned(),
             _ if play && self.game_starting() => "Starting…".to_owned(),
             _ if shared_unbuilt && !play => "Build the modpack".to_owned(),
@@ -1948,10 +1971,15 @@ impl InstallerApp {
                     self.start_launch();
                 }
             }
+            if !self.game_running {
+                // Closed: nothing left to ask.
+                self.force_close_asked = false;
+            }
             if self.game_running {
                 let _ = ui
                     .label(egui::RichText::new("The game is running.").color(theme::PARCHMENT_DIM))
                     .blocks_rays(ui);
+                self.force_close_row(ui);
             } else if let Some((note, failed)) = &self.launch_note {
                 let colour = if *failed { theme::EMBER } else { theme::LAUREL };
                 let _ = ui
@@ -1959,6 +1987,71 @@ impl InstallerApp {
                     .blocks_rays(ui);
             }
         });
+    }
+
+    /// Under a running game, a small button to force-close it. A click on it only asks: the
+    /// warning opens under it, and only its own button ends the game (owner, 2026-12-05).
+    fn force_close_row(&mut self, ui: &mut egui::Ui) {
+        // A game still up long after it was ended is offered again, not "closing" for ever.
+        if self.force_closing.is_some_and(|at| at.elapsed() > FORCE_CLOSE_GIVES_UP) {
+            self.force_closing = None;
+        }
+        if self.force_closing.is_some() {
+            let _ = ui
+                .label(egui::RichText::new("Closing the game…").small().color(theme::PARCHMENT_DIM))
+                .blocks_rays(ui);
+            return;
+        }
+        ui.add_space(2.0);
+        if !self.force_close_asked {
+            let asked = deco::button(
+                ui,
+                self.resolved.is_ok(),
+                egui::Button::new(egui::RichText::new(FORCE_CLOSE).small()),
+            )
+            .tip("Ends the game at once, without saving. Asks first.")
+            .clicked();
+            if asked {
+                self.force_close_asked = true;
+            }
+            return;
+        }
+        let _ = ui
+            .label(egui::RichText::new(FORCE_CLOSE_WARNING).color(theme::EMBER))
+            .blocks_rays(ui);
+        ui.add_space(4.0);
+        // Keeping the game is the default, so it is on the left.
+        let (keep, close) = deco::centered_row(ui, "force-close", |ui| {
+            let keep = deco::button(ui, true, egui::Button::new("Keep playing")).clicked();
+            let close = deco::button(ui, true, egui::Button::new(FORCE_CLOSE_CONFIRM))
+                .tip("Ends the game now. Anything not saved is lost.")
+                .clicked();
+            (keep, close)
+        });
+        if keep {
+            self.force_close_asked = false;
+        } else if close {
+            self.force_close_asked = false;
+            self.force_close();
+        }
+    }
+
+    /// End the game, the player having said so twice.
+    fn force_close(&mut self) {
+        let Ok(folders) = &self.resolved else {
+            return;
+        };
+        let ended = (self.launcher.force_close)(folders);
+        crate::log_detail(&format!("force-close: ended {ended} processes of the game"));
+        if ended == 0 {
+            self.launch_note = Some((
+                "Found nothing of the game to close: Steam may still be starting or ending it."
+                    .to_owned(),
+                true,
+            ));
+            return;
+        }
+        self.force_closing = Some(Instant::now());
     }
 
     /// A pack in the game's DLC folder that the installer did not build: said on the card,
@@ -3542,7 +3635,21 @@ impl InstallerApp {
                 {
                     self.start_uninstall();
                 }
+                if deco::button(
+                    ui,
+                    !busy && !self.writing() && !game_up && self.resolved.is_ok(),
+                    egui::Button::new(CLEAR_CACHE),
+                )
+                .tip(if game_up { GAME_IN_THE_WAY } else { CLEAR_CACHE_TIP })
+                .clicked()
+                {
+                    self.clear_cache();
+                }
             });
+            if let Some((note, failed)) = &self.cache_note {
+                let colour = if *failed { theme::EMBER } else { theme::LAUREL };
+                ui.label(egui::RichText::new(note.as_str()).color(colour));
+            }
             ui.add_space(6.0);
             self.menu_entry_row(ui, false);
             ui.add_space(6.0);
@@ -4165,8 +4272,11 @@ impl InstallerApp {
         }
         // Closed: what the player ticked there is in its database now.
         if was_running && !self.game_running {
-            // "Starting the game" was said of that run.
-            self.launch_note = None;
+            // "Starting the game" was said of that run; a force-close is said once it is done.
+            self.launch_note = self
+                .force_closing
+                .take()
+                .map(|_| ("The game was force-closed.".to_owned(), false));
             self.game_changes_due = true;
             self.refresh_launch_list();
             // The game may have made its first config.ini, or the patch switched itself
@@ -4259,6 +4369,32 @@ impl InstallerApp {
         self.game_probe.forget();
         self.game_running = (self.launcher.is_running)();
         self.game_checked = Some(Instant::now());
+    }
+
+    /// Empty the game's cache folder, the game closed (More options).
+    fn clear_cache(&mut self) {
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        // Looked at again now: the running game holds the databases in it.
+        self.look_for_the_game();
+        if self.game_running || self.game_starting() || self.busy() || self.writing() {
+            return;
+        }
+        self.cache_note = Some(match civ5vp_core::clear_the_game_cache(&folders) {
+            Ok(()) => {
+                crate::log_detail("cache: cleared by hand");
+                (
+                    "Cleared the game's cache. The game builds it again when it next starts."
+                        .to_owned(),
+                    false,
+                )
+            }
+            Err(error) => {
+                crate::log_detail(&format!("cache: could not clear it: {error}"));
+                (format!("Could not clear the game's cache: {error}"), true)
+            }
+        });
     }
 
     /// Write the Launch ticks into the game's Mods menu, then ask Steam to start the game.
@@ -6110,6 +6246,22 @@ const FLAVOR_SHOWN: [&str; 4] =
 /// Over the player's mods besides Vox Populi, under its block.
 pub const OTHER_MODS_HEADING: &str = "Other mods";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
+/// The small button under a running game, its warning, and the button that does it.
+pub const FORCE_CLOSE: &str = "Force-close the game";
+pub const FORCE_CLOSE_WARNING: &str = "Force-close the game?\nIt ends at once, without saving: \
+                                       everything since your last save is lost.";
+pub const FORCE_CLOSE_CONFIRM: &str = "Force-close";
+/// How long after a force-close the game may take to be seen closed - Wine and Steam end after
+/// it - before the button is offered again.
+const FORCE_CLOSE_GIVES_UP: Duration = Duration::from_secs(20);
+/// More options' button that empties the game's cache folder, and what it says of itself.
+pub const CLEAR_CACHE: &str = "Clear the game's cache";
+const CLEAR_CACHE_TIP: &str = "Empties the game's cache folder, which it builds again when it \
+                               next starts - a start that takes a little longer. The usual cure \
+                               when the game behaves strangely after a crash or a change of \
+                               mods. Your saves and settings are not in it. The ticks of the \
+                               game's Mods menu are, and Play here ticks them again.";
+
 /// Under "Other mods": where the list comes from and what a tick does, in either mode.
 pub const OWN_MODS_IN_A_MODPACK: &str = "From your MODS folder: the ticked ones are built into \
                                          the modpack, the rest are left out.";

@@ -228,10 +228,107 @@ fn is_the_game(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("civilizationv")
 }
 
+/// Force-close the player's game, on the player's say-so twice over (owner, 2026-12-05): its
+/// EXE first, then the 64-bit patch's server beside it. Only processes of the player's own
+/// game: under Proton, those whose Wine prefix holds the player's MODS folder; on Windows,
+/// those whose EXE is in the game's folder. Never a copy of the game run from elsewhere - this
+/// machine runs test copies beside the real one - and never Wine's server or Steam's
+/// processes: they end by themselves once the game has, and Wine's server ended first leaves
+/// the game spinning on as a zombie. How many processes it ended.
+pub fn force_close_game(folders: &civ5vp_core::GameFolders) -> usize {
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Never),
+    );
+    let candidates: Vec<_> = system
+        .processes()
+        .iter()
+        .filter(|(_, process)| {
+            let name = process.name().to_string_lossy();
+            is_the_game(&name) || name.eq_ignore_ascii_case(PATCH_SERVER)
+        })
+        .map(|(pid, _)| *pid)
+        .collect();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&candidates),
+        false,
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always)
+            .with_environ(UpdateKind::Always),
+    );
+    let mut ended = 0;
+    for servers in [false, true] {
+        for pid in &candidates {
+            let Some(process) = system.process(*pid) else {
+                continue;
+            };
+            let name = process.name().to_string_lossy();
+            let server = !is_the_game(&name);
+            if server != servers
+                || (server && !is_the_patch_server(process.exe(), process.cmd()))
+                || !is_the_players(process, folders)
+            {
+                continue;
+            }
+            let ended_it = process.kill();
+            crate::log_detail(&format!(
+                "force-close: {name} ({pid}) {}",
+                if ended_it { "ended" } else { "could not be ended" }
+            ));
+            ended += usize::from(ended_it);
+        }
+    }
+    ended
+}
+
+/// The 64-bit patch's server, which the game runs beside itself: `VP64/server.exe`.
+const PATCH_SERVER: &str = "server.exe";
+
+/// Whether a process named [`PATCH_SERVER`] is the patch's: its program in a `VP64` folder.
+fn is_the_patch_server(exe: Option<&std::path::Path>, arguments: &[std::ffi::OsString]) -> bool {
+    let program = exe
+        .map(|exe| exe.to_string_lossy().into_owned())
+        .into_iter()
+        .chain(arguments.first().map(|first| first.to_string_lossy().into_owned()));
+    program
+        .map(|path| path.to_ascii_lowercase().replace('\\', "/"))
+        .any(|path| path.ends_with("/vp64/server.exe"))
+}
+
+/// Whether `process` is of the player's own game, as [`force_close_game`] says.
+fn is_the_players(process: &sysinfo::Process, folders: &civ5vp_core::GameFolders) -> bool {
+    if cfg!(windows) {
+        process.exe().is_some_and(|exe| within(exe, &folders.game_root))
+    } else {
+        process
+            .environ()
+            .iter()
+            .filter_map(|variable| variable.to_str()?.strip_prefix("WINEPREFIX="))
+            .any(|prefix| within(&folders.mods, std::path::Path::new(prefix)))
+    }
+}
+
+/// Whether `path` is `root` or inside it, the two as the system resolves them where it can.
+fn within(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let resolved = |path: &std::path::Path| {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // Windows' names are the same in any case.
+        if cfg!(windows) {
+            std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
+        } else {
+            path
+        }
+    };
+    resolved(path).starts_with(resolved(root))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::{is_steam, is_the_game, launches_the_game};
+    use super::{is_steam, is_the_game, is_the_patch_server, launches_the_game, within};
 
     fn arguments(line: &str) -> Vec<std::ffi::OsString> {
         line.split(' ').map(std::ffi::OsString::from).collect()
@@ -301,5 +398,35 @@ mod tests {
         for name in ["civ5vp-installer", "steam", "Civ5Launcher", "wineserver"] {
             assert!(!is_the_game(name), "{name}");
         }
+    }
+
+    /// The patch's server is the `server.exe` in `VP64`, as Proton's command line and Windows'
+    /// program path say it; any other `server.exe` is no one the force-close ends.
+    #[test]
+    fn the_patch_server_is_the_one_in_vp64() {
+        let proton = arguments(
+            r"S:\steamapps\common\Civ\Assets\DLC\VP_MODPACK\Mods\(1)_CP\VP64\server.exe --remote",
+        );
+        assert!(is_the_patch_server(None, &proton));
+        let windows =
+            std::path::Path::new(r"C:\Games\Civ\MODS\(1) Community Patch\VP64\server.exe");
+        assert!(is_the_patch_server(Some(windows), &[]));
+        assert!(!is_the_patch_server(None, &arguments(r"C:\SQL\server.exe")));
+        assert!(!is_the_patch_server(Some(std::path::Path::new("/usr/bin/server.exe")), &[]));
+    }
+
+    /// Only the player's own game: a process inside the folder given, not one beside it whose
+    /// name merely begins the same (`compatdata/8930-test` is not `compatdata/8930`).
+    #[test]
+    fn a_process_is_the_players_only_inside_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("8930").join("pfx");
+        let mods = prefix.join("drive_c").join("MODS");
+        let copy = dir.path().join("8930-test").join("pfx");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&copy).unwrap();
+        assert!(within(&mods, &prefix));
+        assert!(!within(&mods, &copy));
+        assert!(!within(&copy.join("drive_c"), &dir.path().join("8930")));
     }
 }

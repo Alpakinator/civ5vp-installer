@@ -1401,6 +1401,13 @@ pub(crate) fn deployed_dll_home(folders: &GameFolders, mode: crate::InstallMode)
     }
 }
 
+/// Empty the game's `cache` folder on the player's say-so (More options), the game closed: it
+/// builds it again at its next start. The ticks of its Mods menu are in it and go with it; Play
+/// here writes them again (`launch.rs`). Saves, settings and `ModUserData` are not in it.
+pub fn clear_the_game_cache(folders: &GameFolders) -> Result<(), InstallError> {
+    clear_game_cache(folders, &ProgressReporter::silent())
+}
+
 /// Empty the game's `cache` folder - the one path outside the Claimed Folders the installer
 /// may touch, and the fix for the stale-cache corruption the community works around by
 /// hand. `ModUserData` is its sibling and is deliberately left alone.

@@ -8,6 +8,10 @@ publishes binaries for.
 
 ### Added
 
+- A small "Force-close the game" button under the main button while the game runs, for a
+  game that hangs. It only asks: a warning opens, and only its own "Force-close" ends the game.
+  It ends only your own game (and the 64-bit patch's server), never other copies.
+- "Clear the game's cache" in More options, while the game is closed.
 - **Mods to download** can be searched, and each kind of mod folds away. The search is
   forgiving: a plural finds the singular ("promotions" finds the Promotion Tree), initials
   find the words they stand for ("TSL", "IGE"), a mod is found by what it is about ("India"

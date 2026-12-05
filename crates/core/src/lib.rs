@@ -107,7 +107,7 @@ pub use error::{GameFolderProblem, InstallError, SourceItem};
 pub use fingerprint::{
     DLL_SOURCE_INPUT_ROOTS, DllProvenance, dll_source_identity, label_in_sidecar,
 };
-pub use install::{Core, InstallOutcome, UninstallOutcome};
+pub use install::{Core, InstallOutcome, UninstallOutcome, clear_the_game_cache};
 pub use launch::{
     LaunchList, LaunchMod, LaunchOutcome, LaunchTicks, MODS_DATABASE_FILE_NAME, ModDetails,
     registrations_for_every_mod,
