@@ -1680,9 +1680,34 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Re
 /// runs out from them and in ([`ray_tracery_on`]). A rule runs out from it either side, and
 /// it is the sun of the card's [`RayField`]. A screen reader reads a button with its label;
 /// the capitals are only drawn.
-pub fn main_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
-    ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label)).inner
+///
+/// A `caption` is set into the rules, its two halves either side of the button in the gap
+/// between the rays that leave it level, where it hides none of them (owner, 2026-12-05: a
+/// broad line under the button blocked a lot of the rays). Read as `spoken`. Whether it was:
+/// a half wider than its rule is not, and the caller says it some other way.
+pub fn main_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: &str,
+    caption: Option<&Caption<'_>>,
+) -> (egui::Response, bool) {
+    ui.add_enabled_ui(enabled, |ui| plaque_button(ui, label, caption)).inner
 }
+
+/// Words on the main button's rules: what the game is doing, said short, either side.
+pub struct Caption<'a> {
+    /// Ends at the left of the button.
+    pub left: &'a str,
+    /// Begins at the right of it.
+    pub right: &'a str,
+    /// The whole of it as a sentence, for a screen reader, or for a line under the button.
+    pub spoken: &'a str,
+    pub colour: Color32,
+}
+
+/// A caption's size, and the room between its words and the rule they break.
+const CAPTION_SIZE: f32 = 14.0;
+const CAPTION_GAP: f32 = 8.0;
 
 /// The medallion: the radius of its outer frame, and the width of a frame's band. The two
 /// frames lie against each other, nothing between them (owner, 2026-11-30): in line, their
@@ -1738,7 +1763,11 @@ fn plaque_id() -> egui::Id {
     egui::Id::new("civ5vp-plaque")
 }
 
-fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+fn plaque_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    caption: Option<&Caption<'_>>,
+) -> (egui::Response, bool) {
     let enabled = ui.is_enabled();
     let face = medal_face();
     let (caps, size) = medal_caption(ui, &label.to_uppercase(), face - MEDAL_PADDING);
@@ -1771,10 +1800,53 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         crate::motion::GLIDE * 2.5,
     );
     let drawn = |within| PlaqueDrawn { rect, within };
+    let middle = (centre.y - pixel.max(1.0)).round_to_pixels(ppp);
+    let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+    let mut spans = [
+        (left + PLAQUE_RULE_ENDS[1], rect.left() - PLAQUE_RULE_ENDS[0]),
+        (rect.right() + PLAQUE_RULE_ENDS[0], right - PLAQUE_RULE_ENDS[1]),
+    ];
+    // The caption's halves, each by the button, the rule going on beyond it: only both, each
+    // on its own rule, or neither.
+    let font = egui::FontId::proportional(CAPTION_SIZE);
+    let halves = caption.and_then(|caption| {
+        let [on_left, on_right] = [caption.left, caption.right]
+            .map(|text| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), caption.colour));
+        let fits = |galley: &Arc<egui::Galley>, (from, to): (f32, f32)| {
+            galley.size().x <= to - from
+        };
+        (fits(&on_left, spans[0]) && fits(&on_right, spans[1])).then_some((on_left, on_right))
+    });
+    if let (Some(caption), Some((on_left, on_right))) = (caption, &halves) {
+        let row_height = 1.0_f32.max(pixel);
+        let top = middle + row_height - on_left.size().y / 2.0;
+        let at_left = pos2(spans[0].1 - on_left.size().x, top).round_to_pixels(ppp);
+        let at_right = pos2(spans[1].0, top).round_to_pixels(ppp);
+        let words = Rect::from_min_size(at_left, on_left.size())
+            .union(Rect::from_min_size(at_right, on_right.size()));
+        let said = ui.interact(words, ui.id().with("plaque-caption"), egui::Sense::hover());
+        said.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, caption.spoken)
+        });
+        if ui.is_rect_visible(row) {
+            for (at, galley) in [(at_left, on_left), (at_right, on_right)] {
+                if !galley.is_empty() {
+                    ui.painter().galley(at, Arc::clone(galley), caption.colour);
+                }
+            }
+        }
+        if !on_left.is_empty() {
+            spans[0].1 = at_left.x - CAPTION_GAP;
+        }
+        if !on_right.is_empty() {
+            spans[1].0 = at_right.x + on_right.size().x + CAPTION_GAP;
+        }
+    }
+    let captioned = halves.is_some();
     if !ui.is_rect_visible(row) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(plaque_id(), drawn(None)));
-        return response;
+        return (response, captioned);
     }
     let pressed = response.is_pointer_button_down_on() && over;
     let tones = if over { tones_for(&response) } else if enabled { Tones::PANEL } else { Tones::QUIET };
@@ -1782,12 +1854,7 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 
     // A rule either side, at the middle of its height, touching neither it nor the panel's
     // rim, plain at both ends: they lie in the gap between the two rays that leave it level.
-    let middle = (centre.y - pixel.max(1.0)).round_to_pixels(ppp);
-    let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
-    for (from, to) in [
-        (left + PLAQUE_RULE_ENDS[1], rect.left() - PLAQUE_RULE_ENDS[0]),
-        (rect.right() + PLAQUE_RULE_ENDS[0], right - PLAQUE_RULE_ENDS[1]),
-    ] {
+    for (from, to) in spans {
         if to - from > 12.0 {
             rule(ui.painter(), from..=to, middle, 1.0, pixel);
         }
@@ -1862,14 +1929,15 @@ fn plaque_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
             .add(Shape::galley(at + by, Arc::clone(&drop), Color32::BLACK));
     }
     ui.painter().add(Shape::galley(at, galley, colour));
-    // Over the label: the tracery's place inside the medallion. It runs in to the very
-    // middle and covers the word (owner, 2026-11-30): while the game is on the button is not
-    // one to press, and the lines over it say so.
+    // The frames' marks and pieces, lit while the game is on; and over them and the label the
+    // rays' place inside the medallion. They run from its very middle and cover the word
+    // (owner, 2026-11-30): while the game is on the button is not one to press, and the lines
+    // over it say so. The pieces lie under them, the rays running across (2026-12-05).
+    medal_tracery(ui, centre);
     let within = ui.painter().add(Shape::Noop);
     ui.ctx()
         .data_mut(|data| data.insert_temp(plaque_id(), drawn(Some(within))));
-    medal_tracery(ui, centre);
-    response
+    (response, captioned)
 }
 
 /// How much of a wonder's painting's light the face shows, of 1: off, pressed, at rest, and
@@ -1991,7 +2059,12 @@ fn medal_frames_drawn(
     let pixel = 1.0 / ppp;
     let square = |radius: f32| Rect::from_center_size(centre, egui::Vec2::splat(2.0 * radius));
     let quiet = if enabled { Tones::PANEL } else { Tones::QUIET };
-    for (outer, _) in medal_frames(turn) {
+    // The channels the rays run through, lighter than the band between them, turning with
+    // their frame (owner, 2026-12-05: they say what the rays will do).
+    let channel = theme::QUIET_TOP
+        .lerp_to_gamma(theme::GOLD, 0.5)
+        .gamma_multiply(if enabled { MEDAL_CHANNEL + 0.04 * lit } else { MEDAL_CHANNEL / 2.0 });
+    for (outer, turned) in medal_frames(turn) {
         shapes.push(ring(
             centre,
             outer - RIM / 2.0,
@@ -1999,6 +2072,7 @@ fn medal_frames_drawn(
             Color32::from_black_alpha(96),
             pixel,
         ));
+        shapes.push(medal_channels(centre, outer - RIM / 2.0, outer - MEDAL_BAND, turned, channel));
         shapes.push(rim(&rounded(square(outer), outer, ppp), tones, pixel));
     }
     let line = quiet.side.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
@@ -2024,6 +2098,32 @@ fn medal_frames_drawn(
         if enabled { lerp(tone, theme::GOLD_BRIGHT, 0.35 * lit) } else { tone }
     };
     medal_strips(shapes, centre, turn, &gold, Color32::from_black_alpha(215));
+}
+
+/// How strongly the rays' channels across the frames show their colour.
+const MEDAL_CHANNEL: f32 = 0.16;
+
+/// The channels across a frame's band from `outer` in to `inner`, turned `turn`: between the
+/// marks that are a ray's edges, where the ray runs once the frames are in line.
+fn medal_channels(centre: Pos2, outer: f32, inner: f32, turn: f32, colour: Color32) -> Shape {
+    const STEPS: u32 = 8;
+    let half = RAY_PITCH_ANGLE.to_radians() / 4.0;
+    let mut mesh = egui::Mesh::default();
+    for ray in 0..2 * RAYS_A_SIDE {
+        let middle = RAY_PITCH_ANGLE.to_radians() * (ray as f32 + 0.5) + turn;
+        let base = mesh.vertices.len() as u32;
+        for step in 0..=STEPS {
+            let angle = middle - half + 2.0 * half * step as f32 / STEPS as f32;
+            mesh.colored_vertex(on_circle(centre, outer, angle), colour);
+            mesh.colored_vertex(on_circle(centre, inner, angle), colour);
+        }
+        for step in 0..STEPS {
+            let corner = base + 2 * step;
+            mesh.add_triangle(corner, corner + 1, corner + 3);
+            mesh.add_triangle(corner, corner + 3, corner + 2);
+        }
+    }
+    Shape::mesh(mesh)
 }
 
 /// A mark across the frame whose outer edge is `outer` from `centre`, at `angle`: from just
@@ -2585,8 +2685,9 @@ impl RayField {
         // No rays while the game is off (owner, 2026-11-30): they grow out of the button
         // with the lines along their edges when Play starts the game, so the whole show is a
         // surprise, and run back into it with them when the game closes.
-        let grown = tracery_now(ui.ctx())
-            .map_or(0.0, |(since_on, _, _)| (since_on - MEDAL_TURN_TIME) * TRACERY_EDGE_SPEED);
+        let grown = tracery_now(ui.ctx()).map_or(0.0, |(since_on, _, _)| {
+            ((since_on - MEDAL_TURN_TIME) * TRACERY_EDGE_SPEED).max(0.0)
+        });
         let (mesh, rays) = ray_mesh(
             origin,
             &RayBlock::disc(origin, MEDAL_RADIUS),
@@ -2609,13 +2710,14 @@ impl RayField {
             );
         });
 
-        // The tracery, while the game is on. The edges are drawn first, all at one speed, so
-        // the longest sets when the rest begins: said for the medallion's part of it too.
+        // The tracery, while the game is on. The edges are drawn first, out from the button's
+        // centre all at one speed, so the longest sets when the rest begins: said for the
+        // medallion's part of it too.
         let longest = rays
             .iter()
             .flat_map(|ray| [ray.edges.first(), ray.edges.last()])
             .flatten()
-            .map(|(leaves, clear)| clear - leaves)
+            .map(|(_, clear)| *clear)
             .fold(0.0, f32::max);
         let inside_from = longest / TRACERY_EDGE_SPEED + TRACERY_PAUSE;
         // No later than this is all of it drawn: the frames' turn, the edges, and the longest
@@ -2631,57 +2733,26 @@ impl RayField {
         if let Some((since_on, shown, _)) = tracery_now(ui.ctx()) {
             // Once the medallion's frames have turned into line and their pieces have met.
             let elapsed = since_on - MEDAL_TURN_TIME;
-            let (lines, drawn) =
-                ray_tracery(origin, &rays, elapsed, shown, inside_from, TraceryWay::Outward);
+            let (lines, drawn) = ray_tracery(origin, &rays, elapsed, shown, inside_from);
             painter.set(self.1, Shape::Vec(lines));
-            // Inside the medallion the same lines, on the same rays, back from its outer rim
-            // across both frames to its very middle, over its label - and under them the
-            // rays' fill, one gradient with the rays outside (owner, 2026-12-05).
+            // Inside the medallion the same lines on the same rays, and under them the rays'
+            // fill: from its very middle, over its label, out across both frames, where they
+            // go on as the rays outside - one gradient, one pattern, grown out from the centre
+            // (owner, 2026-12-05).
             let mut drawn_within = true;
             if let Some(slot) = within {
-                let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
                 let inward: Vec<RayDrawn> = rays
                     .iter()
-                    .map(|ray| {
-                        // From the outer rim, across the two frames, in to the middle.
-                        RayDrawn {
-                            from: ray.from,
-                            to: ray.to,
-                            leaves: vec![MEDAL_RADIUS; ray.leaves.len()],
-                            edges: vec![(0.0, MEDAL_RADIUS); ray.leaves.len()],
-                        }
+                    .map(|ray| RayDrawn {
+                        from: ray.from,
+                        to: ray.to,
+                        leaves: vec![0.0; ray.leaves.len()],
+                        edges: vec![(0.0, MEDAL_RADIUS); ray.leaves.len()],
                     })
                     .collect();
-                // As long in the drawing as the rays outside are (owner, 2026-11-30): the
-                // longest way in takes what the longest way out to the panel's rim takes.
-                let panel = RayBlock::rect(bounds);
-                let way_out = rays
-                    .iter()
-                    .map(|ray| {
-                        let middle = (ray.from + ray.to) / 2.0;
-                        let (near, far) = ray.span(middle);
-                        far.min(panel.left(origin, direction(middle))) - near
-                    })
-                    .fold(1.0, f32::max);
-                let way_in = inward
-                    .iter()
-                    .map(|ray| {
-                        let (near, far) = ray.span((ray.from + ray.to) / 2.0);
-                        far - near
-                    })
-                    .fold(1.0, f32::max);
-                let (lines, all) = ray_tracery(
-                    origin,
-                    &inward,
-                    elapsed,
-                    shown,
-                    inside_from,
-                    TraceryWay::Inward(TRACERY_SPEED * way_in / way_out),
-                );
-                // The fill shows as the rays outside grow out of the button, and goes as they
-                // run back into it.
-                let fill = colour.gamma_multiply(strength * (grown / MEDAL_RADIUS).clamp(0.0, 1.0));
-                let within_fill = ray_fill_within(origin, &inward, fill, 1.0 / ppp);
+                let (lines, all) = ray_tracery(origin, &inward, elapsed, shown, inside_from);
+                let fill = colour.gamma_multiply(strength);
+                let within_fill = ray_fill_within(origin, &inward, grown, fill, 1.0 / ppp);
                 let mut shapes = vec![Shape::mesh(within_fill)];
                 shapes.extend(lines);
                 ui.painter().set(slot, Shape::Vec(shapes));
@@ -2845,32 +2916,19 @@ impl RayDrawn {
     }
 }
 
-/// Which way the tracery is drawn on a stretch: outward from the button's edge at
-/// [`TRACERY_SPEED`], or inside the button, back from its edge, at a speed of its own.
-#[derive(Clone, Copy)]
-enum TraceryWay {
-    Outward,
-    Inward(f32),
-}
-
 /// The tracery over `rays`, `elapsed` seconds after the game came on, at `shown` of its
 /// strength, its insides beginning `inside_from` seconds in; and whether all of it is drawn
-/// yet. Outside the button it is drawn outward from the button's edge. Inward, on the
-/// stretches inside the button, all of it is drawn with the insides, back from the button's
-/// edge toward its middle: the same lines on the same rings, so the pattern runs unbroken
-/// through the button's edge.
+/// yet. Every line runs out from the button's centre (owner, 2026-12-05), and is drawn on a
+/// ray's stretch once it has come that far: inside the button and outside it, the same lines
+/// on the same rings, so the pattern runs unbroken through the button's edge.
 fn ray_tracery(
     origin: Pos2,
     rays: &[RayDrawn],
     elapsed: f32,
     shown: f32,
     inside_from: f32,
-    way: TraceryWay,
 ) -> (Vec<Shape>, bool) {
-    let (inward, speed) = match way {
-        TraceryWay::Outward => (false, TRACERY_SPEED),
-        TraceryWay::Inward(speed) => (true, speed),
-    };
+    let speed = TRACERY_SPEED;
     let colour = theme::GOLD_BRIGHT.gamma_multiply(TRACERY_ALPHA * shown);
     // The pen in hand: the edges' first, then the insides'.
     let pen = std::cell::Cell::new(Stroke::new(TRACERY_EDGE_LINE, colour));
@@ -2932,15 +2990,11 @@ fn ray_tracery(
     };
 
     let inside = (elapsed - inside_from) * speed;
-    // The edges: outside the button first, all at one speed; inside it, with the rest.
+    // The edges first, all at one speed, from the centre.
     for ray in rays {
         for angle in [ray.from, ray.to] {
             let (near, far) = ray.span(angle);
-            if inward {
-                line(ray, &[(angle, far), (angle, near)], inside);
-            } else {
-                line(ray, &[(angle, near), (angle, far)], elapsed * TRACERY_EDGE_SPEED);
-            }
+            line(ray, &[(angle, near), (angle, far)], elapsed * TRACERY_EDGE_SPEED - near);
         }
     }
     if inside <= 0.0 {
@@ -2957,11 +3011,7 @@ fn ray_tracery(
         let middle = (ray.from + ray.to) / 2.0;
         let (near, far) = ray.span(middle);
         // The middle line, and the chevron at each ring it has passed.
-        if inward {
-            line(ray, &[(middle, far), (middle, near)], inside);
-        } else {
-            line(ray, &[(middle, near), (middle, far)], inside);
-        }
+        line(ray, &[(middle, near), (middle, far)], inside - near);
         let mut point = TRACERY_FIRST;
         // Where the arms before this chevron's turned: this one's run back to there.
         let mut turned_before: Option<f32> = None;
@@ -2970,7 +3020,7 @@ fn ray_tracery(
         while point / to_edge < far {
             let next = point + (point * (TRACERY_GROWTH - 1.0)).max(TRACERY_LEAST_STEP);
             // How much of this chevron is drawn: from when the middle line reaches its point.
-            let reached = inside - if inward { far - point } else { point - near };
+            let reached = inside - point;
             if next <= near {
                 // Nearer than this stretch; the next chevron's arms still run back to it.
                 turned_before = (point >= TRACERY_WHOLE_FROM).then_some(point / to_halfway);
@@ -3062,26 +3112,33 @@ fn ray_tone(colour: Color32, distance: f32) -> Color32 {
 /// The rays' fill inside the button: each of `rays` a fan from `origin` out to the button's
 /// outer rim, toned by distance as the rays outside are, so the two are one gradient, soft
 /// along its sides. `colour` is a ray at the centre.
-fn ray_fill_within(origin: Pos2, rays: &[RayDrawn], colour: Color32, pixel: f32) -> egui::Mesh {
+fn ray_fill_within(
+    origin: Pos2,
+    rays: &[RayDrawn],
+    reach: f32,
+    colour: Color32,
+    pixel: f32,
+) -> egui::Mesh {
     const SLICES: usize = 12;
     let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
     let clockwise = |angle: f32| vec2(angle.cos(), angle.sin());
     let mut mesh = egui::Mesh::default();
-    if colour.a() == 0 {
+    let reach = reach.min(MEDAL_RADIUS);
+    if colour.a() == 0 || reach <= 0.0 {
         return mesh;
     }
-    let rim = ray_tone(colour, MEDAL_RADIUS);
+    let rim = ray_tone(colour, reach);
     for ray in rays {
         let centre = mesh.vertices.len() as u32;
         mesh.colored_vertex(origin, ray_tone(colour, 0.0));
         for k in 0..=SLICES {
             let at = ray.from + (ray.to - ray.from) * k as f32 / SLICES as f32;
-            mesh.colored_vertex(origin + direction(at) * MEDAL_RADIUS, rim);
+            mesh.colored_vertex(origin + direction(at) * reach, rim);
             if k > 0 {
                 mesh.add_triangle(centre, centre + k as u32, centre + k as u32 + 1);
             }
         }
-        let span = (0.0, MEDAL_RADIUS);
+        let span = (0.0, reach);
         for (at, aside) in [(ray.from, -clockwise(ray.from)), (ray.to, clockwise(ray.to))] {
             ray_feather(&mut mesh, origin, direction(at), span, aside, colour, pixel);
         }
@@ -3183,11 +3240,11 @@ fn ray_mesh(
                 })
                 .collect();
             // What the tracery is drawn on is the whole ray; what is filled is as much of it
-            // as has grown out of the button - none while the game is off.
+            // as has grown out from the button's centre - none while the game is off.
             let whole = edges;
             let edges: Vec<(f32, f32, f32)> = whole
                 .iter()
-                .map(|(at, leaves, clear)| (*at, *leaves, clear.min(leaves + grown.max(0.0))))
+                .map(|(at, leaves, clear)| (*at, *leaves, clear.min(grown).max(*leaves)))
                 .collect();
             let base = mesh.vertices.len() as u32;
             for (k, (at, leaves, clear)) in edges.iter().enumerate().filter(|_| grown > 0.0) {

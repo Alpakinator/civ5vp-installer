@@ -215,7 +215,9 @@ between them: each a 9 px band, sunk (black at 38%), under the Panel rim's 2 px 
 1 px gold line round the face. Across each band stand **the rays' outlines as marks** - one 2 px
 gold mark for each edge of each ray, forty round, 9 degrees apart - from the frame's outer line to
 its inner edge, so that with the frames in line a mark on one and a mark on the other are one
-line. Inside the inner frame the face, 132 px across, in the buttons' shaded fill, and on it the
+line. Between the two marks of each ray its **channel** across the band is lighter: the rays'
+colour at 16% (a touch more under the pointer, half while off), turning with its frame, so at
+rest the frames already say where the rays will run (owner, 2026-12-05). Inside the inner frame the face, 132 px across, in the buttons' shaded fill, and on it the
 label in spaced capitals over a dark drop: in one to three centred lines, at the largest of 20,
 18, 16, 15, 14 and 13 px at which every line lies inside the face.
 
@@ -263,12 +265,20 @@ install back there). It is round to the pointer: the corners of the square it st
 it. **A rule runs out from it either side**, at the middle of its height - the Art Deco
 separator - starting 16 px from it and ending 22 px short of the panel's edge, touching neither,
 plain at both ends. What is installed and what the last run said come under it.
+**While the game starts and runs, the rules carry a caption** (owner, 2026-12-05: a broad line
+under the button blocked a lot of the rays): set into the rules in the gap between the two level
+rays, 14 px, its halves either side by the button and the rule going on beyond each, 8 px
+from it - "Starting the game" in Laurel or "The game is running" in Parchment dim on the left,
+what it started with on the right ("12 mods ticked in Mods", "with the Modpack", "without
+mods"). It hides no ray. A screen reader hears it as one sentence; in a window too narrow for a
+half it goes under the button, whole. Failures and anything long stay under the button.
 
 **The rays are not there while the game is off** (owner, 2026-11-30: so that the drawing of them
 is a surprise). At rest the card holds the medallion and its rule, nothing else. When Play starts
-the game, each ray grows out of the button behind the lines along its edges, at their speed, so
-rays and tracery arrive as one drawing; when the game closes they run back into the button with
-those lines and are gone. They are always in the quiet tone - the same while the game is on and
+the game, each ray grows out from the button's very centre (owner, 2026-12-05: not out of the
+frames, in and out) behind the lines along its edges, at their speed, across the face and both
+frames and on over the card, so rays and tracery arrive as one drawing; when the game closes
+they run back into the centre with those lines and are gone. They are always in the quiet tone - the same while the game is on and
 while they run back under a button that is lit again - never gold, and no brighter under the
 pointer. What follows is the rays as they are once grown.
 
@@ -306,8 +316,8 @@ within it, a frame round finer leading.
    in 0.7 s, from rest, gathering speed, to a dead stop as their two pieces fit: their marks
    come to stand on the rays' edges, one line across both frames, and marks and pieces light in
    the tracery's gold as they arrive. Nothing else is drawn until they have.
-1. A line along each edge of each ray, out from the medallion, all at one speed (370 px a
-   second): the marks on the frames, carried on.
+1. A line along each edge of each ray, out from the button's centre, all at one speed (370 px a
+   second), across the face, along the marks on the frames, and on.
 2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
    second). As it passes each ring - 24 px from the button's centre, then each 9% further and no
    less than 7 px, the same on every ray - a chevron is drawn back from it. From 70 px out, where
@@ -315,18 +325,18 @@ within it, a frame round finer leading.
    ray's edges, then run back along that halfway line to the arms before; from each arm's turn a
    quarter arch springs, leaving along the halfway line and meeting the ray's edge square on,
    80% of the way to the next ring. Nearer, the arms run straight to the ray's edges.
-3. With the insides, **the same pattern fills the button**: the same lines on the same rays and
-   rings, drawn back from the button's outer rim, across both frames (owner, 2026-12-05: they
-   stopped inside the frames), all the way to its middle, **over its words**
-   (owner, 2026-11-30: at first it stopped at the label): the lines meet in the centre and cover
-   the label, which says the button is not one to press while the game is on. It takes as long
-   as the rays outside take to reach the panel's rim, so both are done together.
+3. **The same pattern fills the button**: everything above is measured from the button's centre
+   and drawn out from it (owner, 2026-12-05), so the same lines on the same rays and rings start
+   at its middle, **over its words** (owner, 2026-11-30: at first it stopped at the label), and
+   run across both frames (2026-12-05: they stopped inside the frames) onto the card unbroken.
+   The lines meet in the centre and cover the label, which says the button is not one to press
+   while the game is on. The rays, their fill and their lines lie over the frames' lit pieces.
 
 The tracery stays while the game is on - also when the installer is opened beside a running
 game. When the game is closed, all of it is played in reverse at the speed it was drawn (owner,
 2026-11-30): the pattern in the button and the insides of the rays run back, chevron by chevron,
 to their middle lines, and those into the button; after the 0.12 s, the lines along the rays'
-edges run back into the frames' marks; and last the two frames turn back out of line, to a rest,
+edges run back into the centre; and last the two frames turn back out of line, to a rest,
 their gold going out as they part. It runs back from where the drawing stood, so a game closed
 before the tracery was whole undoes only what was drawn; a game started again meanwhile draws on
 from there. The button itself is dimmed while the game is on, as it cannot be pressed; its

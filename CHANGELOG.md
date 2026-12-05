@@ -85,6 +85,12 @@ publishes binaries for.
 ### Changed
 
 - After a click on Play, the button says "Starting…", then "Playing" while the game runs.
+- While the game starts and runs, what it started with is written into the lines either side
+  of the Play button ("Starting the game · 12 mods ticked in Mods"), not in a line under it
+  that hid many of the rays.
+- The rays grow out from the very centre of the Play button, across its two rings and on over
+  the card, and run back into it; they are drawn over the rings' gold pieces. The rings'
+  sections the rays run through are lighter, even at rest.
 - The rays round the Play button while the game runs are filled more warmly: strongest at the
   button, fading as they spread. They now run through the button's two rings to its centre,
   fill and pattern alike, as one gradient.

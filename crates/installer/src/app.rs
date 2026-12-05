@@ -525,6 +525,10 @@ pub struct InstallerApp {
     /// When Play last started the game, until the game is seen running: from the click, not
     /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
+    /// What Play started the game with, said on the main button's rules while the game starts
+    /// and runs: how many mods it ticked, and whether a modpack is in. `None` for a game
+    /// started some other way.
+    launched_with: Option<(usize, bool)>,
     game_checked: Option<Instant>,
     /// The timers' work, off the thread that draws: whether the game runs, the Launch list,
     /// the extra mods and other packs, and the note of the game's cache.
@@ -953,6 +957,7 @@ impl InstallerApp {
             menu: None,
             game_running: false,
             launch_started: None,
+            launched_with: None,
             game_checked: None,
             game_probe: Background::default(),
             launch_listing: Background::default(),
@@ -1120,6 +1125,7 @@ impl InstallerApp {
             // A picture never looks at the machine's processes.
             game_running: false,
             launch_started: None,
+            launched_with: None,
             game_checked: Some(Instant::now()),
             game_probe: Background::default(),
             launch_listing: Background::default(),
@@ -1885,9 +1891,25 @@ impl InstallerApp {
             });
         let clicked = ui
             .vertical_centered(|ui| {
-                let clicked = deco::main_button(ui, enabled, &label)
-                    .tip_when_disabled(why)
-                    .clicked();
+                let caption = self.button_caption();
+                let (button, captioned) = deco::main_button(
+                    ui,
+                    enabled,
+                    &label,
+                    caption.as_ref().map(|(left, right, spoken, colour)| deco::Caption {
+                        left,
+                        right,
+                        spoken,
+                        colour: *colour,
+                    }).as_ref(),
+                );
+                let clicked = button.tip_when_disabled(why).clicked();
+                // Too long for the rules, in a narrow window: under the button.
+                if let Some((_, _, spoken, colour)) = caption.filter(|_| !captioned) {
+                    let _ = ui
+                        .label(egui::RichText::new(spoken).color(colour))
+                        .blocks_rays(ui);
+                }
                 if removes_the_pack {
                     ui.add_space(2.0);
                     let _ = ui
@@ -1976,9 +1998,6 @@ impl InstallerApp {
                 self.force_close_asked = false;
             }
             if self.game_running {
-                let _ = ui
-                    .label(egui::RichText::new("The game is running.").color(theme::PARCHMENT_DIM))
-                    .blocks_rays(ui);
                 self.force_close_row(ui);
             } else if let Some((note, failed)) = &self.launch_note {
                 let colour = if *failed { theme::EMBER } else { theme::LAUREL };
@@ -1989,6 +2008,61 @@ impl InstallerApp {
         });
     }
 
+    /// What the game is doing, for the main button's rules: its left half, its right half, the
+    /// whole as a sentence, and its colour. Short, routine words only - a failure is said
+    /// under the button, in full.
+    fn button_caption(&self) -> Option<(String, String, String, egui::Color32)> {
+        // Its right half, and the same said whole after "Starting the game" or "The game is
+        // running.".
+        let (right, starting, running) = match self.launched_with {
+            Some((0, true)) => (
+                "with the Modpack".to_owned(),
+                " with the Modpack.".to_owned(),
+                " It runs with the Modpack.".to_owned(),
+            ),
+            Some((0, false)) => (
+                "without mods".to_owned(),
+                " without mods.".to_owned(),
+                " It runs without mods.".to_owned(),
+            ),
+            Some((1, _)) => (
+                "1 mod ticked in Mods".to_owned(),
+                ": 1 mod is ticked in Mods.".to_owned(),
+                " 1 mod is ticked in Mods.".to_owned(),
+            ),
+            Some((n, _)) => (
+                format!("{n} mods ticked in Mods"),
+                format!(": {n} mods are ticked in Mods."),
+                format!(" {n} mods are ticked in Mods."),
+            ),
+            None => (String::new(), ".".to_owned(), String::new()),
+        };
+        if self.game_running && self.force_closing.is_some() {
+            Some((
+                "Closing the game".to_owned(),
+                String::new(),
+                "Closing the game…".to_owned(),
+                theme::PARCHMENT_DIM,
+            ))
+        } else if self.game_running {
+            Some((
+                "The game is running".to_owned(),
+                right,
+                format!("The game is running.{running}"),
+                theme::PARCHMENT_DIM,
+            ))
+        } else if self.game_starting() {
+            Some((
+                "Starting the game".to_owned(),
+                right,
+                format!("Starting the game{starting}"),
+                theme::LAUREL,
+            ))
+        } else {
+            None
+        }
+    }
+
     /// Under a running game, a small button to force-close it. A click on it only asks: the
     /// warning opens under it, and only its own button ends the game (owner, 2026-12-05).
     fn force_close_row(&mut self, ui: &mut egui::Ui) {
@@ -1996,10 +2070,8 @@ impl InstallerApp {
         if self.force_closing.is_some_and(|at| at.elapsed() > FORCE_CLOSE_GIVES_UP) {
             self.force_closing = None;
         }
+        // Closing is said on the main button's rules.
         if self.force_closing.is_some() {
-            let _ = ui
-                .label(egui::RichText::new("Closing the game…").small().color(theme::PARCHMENT_DIM))
-                .blocks_rays(ui);
             return;
         }
         ui.add_space(2.0);
@@ -4277,6 +4349,7 @@ impl InstallerApp {
                 .force_closing
                 .take()
                 .map(|_| ("The game was force-closed.".to_owned(), false));
+            self.launched_with = None;
             self.game_changes_due = true;
             self.refresh_launch_list();
             // The game may have made its first config.ini, or the patch switched itself
@@ -4429,20 +4502,18 @@ impl InstallerApp {
                 log_launch(&outcome);
                 if (self.launcher.start)() {
                     self.launch_started = Some(Instant::now());
-                    let ticked = outcome.ticks.ticks.len();
-                    let mut note = match (ticked, self.launch_list.modpack_deployed()) {
-                        (0, true) => "Starting the game with the Modpack.".to_owned(),
-                        (0, false) => "Starting the game without mods.".to_owned(),
-                        (1, _) => "Starting the game: 1 mod is ticked in Mods.".to_owned(),
-                        (n, _) => format!("Starting the game: {n} mods are ticked in Mods."),
-                    };
-                    if sixty_four {
-                        note.push_str(
-                            " The 64-bit patch runs in the DirectX 11 version: pick that one if \
-                             Steam asks.",
-                        );
-                    }
-                    self.launch_note = Some((note, false));
+                    // What it started with is said on the main button's rules; under it, only
+                    // what Steam may ask.
+                    self.launched_with =
+                        Some((outcome.ticks.ticks.len(), self.launch_list.modpack_deployed()));
+                    self.launch_note = sixty_four.then(|| {
+                        (
+                            "The 64-bit patch runs in the DirectX 11 version: pick that one if \
+                             Steam asks."
+                                .to_owned(),
+                            false,
+                        )
+                    });
                 } else {
                     self.launch_note = Some((
                         "Steam could not be asked to start the game. Start it from Steam: the \
