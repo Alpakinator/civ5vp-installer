@@ -662,10 +662,14 @@ pub fn mod_parts(mod_root: &Path) -> ModParts {
     // told to run. A part one of them uses stays.
     let mut others = Vec::new();
     text_files(mod_root, &mut others);
-    let part_paths: BTreeSet<&PathBuf> = paths.iter().flatten().collect();
+    // Compared as the disk spells them: on Windows the modinfo's spelling opens the file too,
+    // so a part was found as `SQL/Units.sql` and listed as `Sql/units.sql`, and every part was
+    // its own "other file that uses it" - all of them "It stays" (found 2026-12-05).
+    let real = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+    let part_paths: BTreeSet<PathBuf> = paths.iter().flatten().map(real).collect();
     let other_words: Vec<(String, BTreeSet<String>)> = others
         .iter()
-        .filter(|path| !part_paths.contains(path))
+        .filter(|path| !part_paths.contains(&real(path)))
         .filter_map(|path| {
             let name = path
                 .strip_prefix(mod_root)

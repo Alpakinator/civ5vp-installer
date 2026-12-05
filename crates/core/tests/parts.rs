@@ -90,6 +90,26 @@ fn parts_that_use_nothing_of_each_other_go_out_one_by_one() {
     assert!(!root.join("A Mod.modinfo.all-parts").exists());
 }
 
+/// On Windows a modinfo spelling a file in another case than the disk still opens it, and the
+/// part is still that file: read as two, every part was its own "other file that uses it",
+/// and all of them stayed (found 2026-12-05). Only Windows' disks show it; the release
+/// workflow runs this there.
+#[test]
+#[cfg(windows)]
+fn a_part_spelled_in_another_case_is_still_its_file() {
+    let (_dir, root) = a_mod(&[("SQL/Costs.sql", COSTS), ("SQL/Combat.sql", COMBAT)]);
+    let modinfo = fs::read_to_string(root.join("A Mod.modinfo")).unwrap();
+    fs::write(root.join("A Mod.modinfo"), modinfo.replace("SQL/Costs.sql", "sql/COSTS.SQL"))
+        .unwrap();
+    let parts = mod_parts(&root);
+    assert!(parts.offers_a_choice());
+    assert!(
+        parts.parts.iter().all(|part| part.fixed.is_none()),
+        "{:?}",
+        parts.parts.iter().map(|part| &part.fixed).collect::<Vec<_>>()
+    );
+}
+
 /// A file cut off at an opening bracket is read, not a panic: `mod_parts` panicked on it, on
 /// the thread that lists a mod's parts, which started again every frame (found 2026-12-05).
 #[test]
