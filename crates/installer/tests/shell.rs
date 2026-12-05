@@ -5021,3 +5021,51 @@ fn bug_logging_waits_for_the_game_in_dev_mode_too() {
         "LoggingEnabled = 0\n"
     );
 }
+
+/// The window's close waits for what is writing: an install still preparing is cancelled, and
+/// the window closes once it has stopped. The window's X ended the program, its worker with it,
+/// whatever it was writing (found 2026-12-05).
+#[test]
+fn closing_the_window_mid_install_cancels_it_then_closes() {
+    use std::sync::atomic::AtomicBool;
+    let game = TempGame::new();
+    let held = Arc::new(AtomicBool::new(true));
+    let core = Arc::new(placeholder::core_holding_the_build(
+        game.temp_path().join("app-data"),
+        Arc::clone(&held),
+    ));
+    let app =
+        InstallerApp::launch(core, game.store(), &game.locations()).with_notices_settled();
+    let mut harness = harness_over(app);
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    let before = files_under(&game.mods_folder());
+    click_install(&mut harness);
+    open_the_details(&mut harness);
+    wait_for_label(&mut harness, "Writing a placeholder DLL");
+
+    let commands = |harness: &Harness<'_, InstallerApp>| {
+        harness
+            .output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|output| output.commands.clone())
+            .unwrap_or_default()
+    };
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    harness.step();
+    assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    wait_for_label(&mut harness, "Cancelled. Your game is unchanged.");
+    assert_eq!(files_under(&game.mods_folder()), before, "nothing reached the game");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !commands(&harness).contains(&egui::ViewportCommand::Close) {
+        assert!(std::time::Instant::now() < deadline, "the window closes once it stopped");
+        harness.step();
+    }
+}

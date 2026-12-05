@@ -579,6 +579,8 @@ pub struct InstallerApp {
     mod_parts_reading: Background<Vec<(String, PartsOf, civ5vp_core::ModParts)>>,
     /// A part being left out or put back.
     mod_part_setting: Background<PartSet>,
+    /// The window was asked to close while something wrote: it closes once that is done.
+    closing: bool,
     /// The mods whose parts are unfolded, by ID.
     mod_parts_open: BTreeSet<String>,
     /// A mod the player asked to remove (ADR-0031), by ID: what the removal would take, or why
@@ -968,6 +970,7 @@ impl InstallerApp {
             mod_parts: BTreeMap::new(),
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
+            closing: false,
             mod_parts_open: BTreeSet::new(),
             mod_removal: None,
             trash: Arc::new(|_: &std::path::Path| {
@@ -1131,6 +1134,7 @@ impl InstallerApp {
             mod_parts: BTreeMap::new(),
             mod_parts_reading: Background::default(),
             mod_part_setting: Background::default(),
+            closing: false,
             mod_parts_open: BTreeSet::new(),
             mod_removal: None,
             trash: Arc::new(|_: &std::path::Path| {
@@ -1357,6 +1361,7 @@ impl InstallerApp {
             self.drawn_on = Some(ui.ctx().clone());
         }
         self.poll();
+        self.hold_the_window_open(ui.ctx());
         // A preview of the page mid-install: the frames half way, as a real one would show.
         if self.running.is_none() && matches!(self.status, Status::Installing) {
             deco::turn_frames_by_install(ui.ctx(), 0.5);
@@ -2005,6 +2010,9 @@ impl InstallerApp {
                         self.details_toggle(ui);
                     });
                 });
+                if self.closing {
+                    ui.label(egui::RichText::new(CLOSING_WHEN_DONE).color(theme::GOLD_BRIGHT));
+                }
                 self.details(ui);
                 // Clear of the rule over the mod list, which the button would stand on.
                 ui.add_space(6.0);
@@ -5394,6 +5402,47 @@ impl InstallerApp {
     }
 
     /// Whether a worker is running: nothing else may start meanwhile.
+    /// Something is writing the game, the MODS folder, the program or a file it keeps: an
+    /// install or Uninstall, a Check, a download, the installer's own update, or one of the
+    /// Multiplayer jobs.
+    fn writing(&self) -> bool {
+        self.running.is_some()
+            || !self.opening_shared.due(Duration::ZERO)
+            || !self.sharing.due(Duration::ZERO)
+            || !self.mod_part_setting.due(Duration::ZERO)
+    }
+
+    /// The window's close waits for what is writing. The process ended with the window, and
+    /// its worker with it: mid-Sync, mid-Uninstall, or with this program's file half replaced,
+    /// leaving the half-written game Cancel is refused to never leave (found 2026-12-05). A run
+    /// that can still be cancelled is cancelled; one that cannot is waited for; then the
+    /// window closes by itself.
+    fn hold_the_window_open(&mut self, ctx: &egui::Context) {
+        let writing = self.writing();
+        if writing && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.closing {
+                self.closing = true;
+                let cancelled = self
+                    .running
+                    .as_ref()
+                    .and_then(|run| run.cancel.as_ref())
+                    .is_some_and(civ5vp_core::CancelToken::cancel);
+                if cancelled {
+                    self.activity
+                        .push("Cancelling: stopping at the next safe point.".to_owned());
+                }
+            }
+        }
+        if self.closing {
+            if writing {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
     fn busy(&self) -> bool {
         matches!(
             self.status,
@@ -6181,6 +6230,10 @@ pub const CANCELLED_NOTE: &str = "Cancelled. Your game is unchanged.";
 const CANCEL_TIP: &str = "Stops the install. Nothing of the game has been changed yet, and what \
                           is already downloaded is kept for the next time.";
 const CANCELLING_TIP: &str = "Stopping at the next safe point. Your game is unchanged.";
+/// Under the running line once the window was asked to close.
+pub const CLOSING_WHEN_DONE: &str = "The launcher closes as soon as this is done: it is never \
+                                     stopped halfway.";
+
 const CANCEL_TOO_LATE_TIP: &str = "The files are going into the game now. That takes a few \
                                    seconds and is never stopped halfway.";
 /// Beside the mod list's heading: the folder the list is read from.

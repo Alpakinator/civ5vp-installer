@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Fixed
 
+- Closing the launcher's window while it installed, uninstalled or updated itself stopped
+  the work wherever it was, which could leave the game half written. Now the window waits:
+  a run that can still be cancelled is cancelled, one that cannot is finished, and then the
+  window closes by itself.
 - On Linux, **Undo** of the Proton setup lost the `msimg32.dll` that was in the game folder
   before, if **Clear stored data** had been pressed in between. What Undo puts back is now
   kept with the other backups, which clearing leaves alone.
