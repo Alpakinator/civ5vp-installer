@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Fixed
 
+- The frames of the main button turn smoothly forward while an install runs. They jumped
+  ahead, turned back and jumped again, because they followed the install's steps, which do
+  not come in order; and an install with choices never timed before had no measure. They now
+  turn by time, measured by your earlier installs.
 - On Linux, launch options that turn on `PROTON_USE_WOW64=1` without the `msimg32.dll` fix
   beside the game, or without its `WINEDLLOVERRIDES`, crash the game at startup. The Proton
   section now says so before the game is started, not only "Not set up", and Set up Proton

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use civ5vp_core::{
     BuildConfiguration, Core, DllSource, Flavor, FortyThreeCivs, InstallConfiguration,
-    InstallMode, InstallationSource, LuaJitEngine, Stage, install_share,
+    InstallMode, InstallationSource, LuaJitEngine, install_share,
 };
 use support::{
     FixtureModpackAssembler, FixtureSourceProvider, GameFixture, MarkerToolchainRunner,
@@ -62,27 +62,43 @@ fn an_install_is_remembered_by_its_choices_and_the_latest_counts() {
     );
 }
 
+/// The frames turn by time alone, at the expected pace until most of the way, then easing off:
+/// never backwards, never in a jump, never at the end before it is. They went by the step the
+/// install reported where no length was remembered, and the steps come back round, so the frames
+/// turned forward, back and forward again (found 2026-12-05).
 #[test]
-fn the_share_follows_last_times_length_and_waits_short_of_the_end() {
-    let last = Some(Duration::from_secs(100));
-    let share = |seconds: u64| install_share(last, Duration::from_secs(seconds), None);
+fn the_share_moves_smoothly_forward_and_never_reaches_the_end_early() {
+    let expected = Duration::from_secs(100);
+    let share = |tenths: u64| install_share(expected, Duration::from_millis(100 * tenths));
     assert!((share(0) - 0.0).abs() < 1e-6);
-    assert!((share(25) - 0.25).abs() < 1e-6);
-    assert!((share(90) - 0.9).abs() < 1e-6);
-    assert!((share(100) - 0.95).abs() < 1e-6, "never at the end before it is");
-    assert!((share(400) - 0.95).abs() < 1e-6);
+    assert!((share(250) - 0.25).abs() < 1e-6, "at the expected pace");
+    assert!((share(800) - 0.8).abs() < 1e-6);
+    assert!(share(1000) > 0.9 && share(1000) < 0.97, "{}", share(1000));
+    let mut before = share(0);
+    for tenths in 1..=100_000 {
+        let now = share(tenths);
+        assert!(now >= before, "backwards at {tenths}");
+        assert!(now - before <= 0.001 + 1e-6, "a jump at {tenths}");
+        assert!(now < 1.0, "at the end before it is, at {tenths}");
+        before = now;
+    }
 }
 
+/// An install never timed is measured by the others: the middle of their lengths, or half a
+/// minute with none. It went by the steps then, the one way that jumped (found 2026-12-05).
 #[test]
-fn with_nothing_remembered_the_share_goes_by_the_step() {
-    let at = |stage| install_share(None, Duration::from_secs(10), stage);
-    let steps = [
-        at(None),
-        at(Some(Stage::Fetch)),
-        at(Some(Stage::Build)),
-        at(Some(Stage::Modpack)),
-        at(Some(Stage::Sync)),
-    ];
-    assert!(steps.windows(2).all(|pair| pair[0] < pair[1]), "{steps:?}");
-    assert!(steps[4] < 1.0);
+fn choices_never_timed_are_measured_by_the_other_installs() {
+    let game = GameFixture::new();
+    let core = core_over(&game);
+    let mods = configuration(InstallMode::Mods);
+    let modpack = configuration(InstallMode::Modpack);
+    assert_eq!(core.expected_install_time(&mods), Duration::from_secs(30));
+    core.record_install_time(&modpack, Duration::from_secs(20));
+    assert_eq!(core.expected_install_time(&mods), Duration::from_secs(20));
+    core.record_install_time(&mods, Duration::from_secs(50));
+    assert_eq!(core.expected_install_time(&mods), Duration::from_secs(50), "its own first");
+    let mut other = configuration(InstallMode::Mods);
+    other.extra_mods = vec!["Quest Log".to_owned()];
+    // 20 and 50 remembered: the middle one of the sorted lengths.
+    assert_eq!(core.expected_install_time(&other), Duration::from_secs(50));
 }

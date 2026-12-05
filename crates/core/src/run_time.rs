@@ -8,15 +8,20 @@
 
 use std::time::Duration;
 
-use crate::{Core, InstallConfiguration, Stage};
+use crate::{Core, InstallConfiguration};
 
 /// The remembered lengths: a line for each install, `<key> <seconds>`, the newest last.
 const FILE: &str = "install-times.txt";
 /// How many different installs are remembered; the oldest go first.
 const KEPT: usize = 24;
-/// The share the frames wait at while the install runs past last time's length: in sight of
-/// the end, never at it before it is.
-const WAITING_SHARE: f32 = 0.95;
+/// The share the frames ease toward while the install runs past its expected length: in sight
+/// of the end, never at it before it is.
+const WAITING_SHARE: f32 = 0.97;
+/// Up to this share the frames turn at the expected pace; past it they ease off toward
+/// [`WAITING_SHARE`], at first as fast, so the turn has no kink.
+const EASING_FROM: f32 = 0.8;
+/// The length expected of an install when none was ever timed here.
+const NO_TIME_YET: Duration = Duration::from_secs(30);
 
 impl Core {
     /// How long the install of `configuration` took the last time it finished.
@@ -31,6 +36,26 @@ impl Core {
             let seconds = seconds.trim().parse::<f64>().ok()?;
             (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
         })
+    }
+
+    /// How long the install of `configuration` is expected to take: its own last length, or,
+    /// for choices never timed, the middle of the lengths remembered for the others - an
+    /// install is an install, and that is a closer guess than none - or, with none at all, half
+    /// a minute. Only ever a measure for the frames' turn.
+    pub fn expected_install_time(&self, configuration: &InstallConfiguration) -> Duration {
+        if let Some(last) = self.last_install_time(configuration) {
+            return last;
+        }
+        let text = std::fs::read_to_string(self.work_dir.join(FILE)).unwrap_or_default();
+        let mut lengths: Vec<f64> = text
+            .lines()
+            .filter_map(|line| line.split_once(' ')?.1.trim().parse::<f64>().ok())
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .collect();
+        lengths.sort_by(f64::total_cmp);
+        lengths
+            .get(lengths.len() / 2)
+            .map_or(NO_TIME_YET, |seconds| Duration::from_secs_f64(*seconds))
     }
 
     /// The install of `configuration` finished, in `took`.
@@ -50,20 +75,20 @@ impl Core {
     }
 }
 
-/// How far an install has come, from 0 to under 1: the share of `last` - its length last time -
-/// that `elapsed` is, waiting short of the end past it. With no length to go by, by the step it
-/// is at (`stage`), each step a fixed share on.
-pub fn install_share(last: Option<Duration>, elapsed: Duration, stage: Option<Stage>) -> f32 {
-    if let Some(last) = last.filter(|last| !last.is_zero()) {
-        return (elapsed.as_secs_f32() / last.as_secs_f32()).min(WAITING_SHARE);
+/// How far an install has come, from 0 to under 1, by time alone: the share of `expected` that
+/// `elapsed` is, up to [`EASING_FROM`]; past it, easing toward [`WAITING_SHARE`] and never
+/// reaching it. It never goes back and never jumps. It went by the step the install reported
+/// where no length was remembered, and the steps come back round - the 64-bit patch is fetched
+/// after the DLL is built, and mod files are completed late - so the frames turned forward, back
+/// and forward again (found 2026-12-05).
+pub fn install_share(expected: Duration, elapsed: Duration) -> f32 {
+    let expected = expected.as_secs_f32().max(1.0);
+    let through = elapsed.as_secs_f32() / expected;
+    if through <= EASING_FROM {
+        return through;
     }
-    match stage {
-        None => 0.0,
-        Some(Stage::Fetch) => 0.05,
-        Some(Stage::Build) => 0.35,
-        Some(Stage::Modpack | Stage::Check) => 0.65,
-        Some(Stage::Sync) => 0.9,
-    }
+    let room = WAITING_SHARE - EASING_FROM;
+    EASING_FROM + room * (1.0 - (-(through - EASING_FROM) / room).exp())
 }
 
 /// An install's choices as a short key: two installs with the same choices have the same one.

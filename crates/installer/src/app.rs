@@ -5462,7 +5462,7 @@ impl InstallerApp {
 
         // How long the same install took last time: the frames of the main button turn by the
         // share of it gone, from rest.
-        let last_time = self.core.last_install_time(&configuration);
+        let last_time = Some(self.core.expected_install_time(&configuration));
         if let Some(ctx) = &self.drawn_on {
             deco::turn_frames_by_install(ctx, 0.0);
         }
@@ -5697,7 +5697,8 @@ impl InstallerApp {
         }
         // The frames of the main button, turned by how far the install has come.
         if let (Some((_, last)), Some(ctx)) = (&run.timed, &self.drawn_on) {
-            let share = civ5vp_core::install_share(*last, run.started.elapsed(), run.stage);
+            let expected = last.unwrap_or_default();
+            let share = civ5vp_core::install_share(expected, run.started.elapsed());
             deco::turn_frames_by_install(ctx, share);
         }
 
