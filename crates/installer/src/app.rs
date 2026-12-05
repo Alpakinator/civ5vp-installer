@@ -2793,7 +2793,7 @@ impl InstallerApp {
         if self.busy() || !self.opening_shared.due(Duration::ZERO) {
             return;
         }
-        if self.game_in_the_way() {
+        if self.game_up() {
             self.shared_note = Some((GAME_IN_THE_WAY.to_owned(), true));
             return;
         }
@@ -3243,7 +3243,7 @@ impl InstallerApp {
                 .color(theme::PARCHMENT_DIM),
             );
             ui.add_space(4.0);
-            let running = self.game_in_the_way();
+            let running = self.game_up();
             let mut on = self.bug_logging == Some(true);
             let logging = ui
                 .add_enabled_ui(self.bug_logging.is_some() && !running, |ui| {
@@ -3313,7 +3313,7 @@ impl InstallerApp {
         self.report_open = open;
         if let Some(on) = switch {
             self.look_for_the_game();
-            if self.game_in_the_way() {
+            if self.game_up() {
                 self.bug_logging_note = Some(
                     "The game is running: it writes its settings back when it closes.".to_owned(),
                 );
@@ -4043,7 +4043,14 @@ impl InstallerApp {
         if let Some(starts) = self.cache_noting.take() {
             self.cache_starts = Some((Instant::now(), starts));
         }
-        if self.game_changes_due && self.game_checked.is_some() && !self.game_running {
+        // Not while something runs: `take_game_changes` waits it out, and the flag cleared
+        // here meanwhile dropped the game's Mods-menu changes until the next start - a Play
+        // before then wrote the old picks over them (found 2026-12-05).
+        if self.game_changes_due
+            && self.game_checked.is_some()
+            && !self.game_running
+            && !self.busy()
+        {
             self.game_changes_due = false;
             self.take_game_changes();
         }
@@ -4153,7 +4160,15 @@ impl InstallerApp {
     /// from a developer's own checkout: redeploying Lua and SQL into a running game is what
     /// that is for (spec, story 32).
     fn game_in_the_way(&self) -> bool {
-        (self.game_running || self.game_starting()) && !self.dev_mode()
+        self.game_up() && !self.dev_mode()
+    }
+
+    /// The game is running, or starting: whatever Dev mode allows. Its settings files and Mods
+    /// menu are written back when it closes, so what changes them waits for it even in Dev
+    /// mode, whose exemption is for redeploying the DLL; the bug-logging switch wrote
+    /// config.ini under a running game there, and the game wrote it back (found 2026-12-05).
+    fn game_up(&self) -> bool {
+        self.game_running || self.game_starting()
     }
 
     /// Look for the game now, not as of the last poll: before something that must not run

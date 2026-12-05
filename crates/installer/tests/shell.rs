@@ -4990,3 +4990,34 @@ fn a_newer_release_is_offered_to_a_player_who_followed_the_newest() {
         }
     }
 }
+
+/// The bug-logging switch waits for the game to close in Dev mode too: Dev mode lets an install
+/// redeploy into a running game, but the game writes config.ini back when it closes, and the
+/// switch wrote it under the running game - the developer then had no logs (found 2026-12-05).
+#[test]
+fn bug_logging_waits_for_the_game_in_dev_mode_too() {
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let documents = game.documents_folder();
+    fs::write(documents.join("config.ini"), "LoggingEnabled = 0\n").unwrap();
+    let (launcher, _, running) = recording_launcher();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()).with_game_launcher(launcher),
+        );
+    settle(&mut harness);
+    enter_dev_mode(&mut harness, &game.temp_path().join("checkout").display().to_string());
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+    harness.get_by_label("Report a bug").click_accesskit();
+    settle(&mut harness);
+    harness.get_by_label(civ5vp_installer::BUG_LOGGING).click_accesskit();
+    settle(&mut harness);
+    assert_eq!(
+        fs::read_to_string(documents.join("config.ini")).unwrap(),
+        "LoggingEnabled = 0\n"
+    );
+}
