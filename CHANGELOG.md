@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Fixed
 
+- After switching from the 64-bit patch to a modpack of only your own mods, the launcher
+  could turn the old patch's settings back on at the next start, though the game no longer
+  ran the patch: the game then drew no forests and no fog of war, and the page asked to
+  apply changes for good.
 - A player who installed the newest Vox Populi release was never offered the next one: the
   launcher remembered the release by its name, and reopened as if that release had been
   chosen on purpose. It now remembers that the player follows the newest release, and offers

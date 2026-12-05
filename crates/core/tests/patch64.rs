@@ -640,6 +640,62 @@ fn a_32_bit_modpack_is_32_bit_whatever_is_left_in_mods() {
     );
 }
 
+/// A Modpack of the player's own mods holds no Community Patch, so no patch: the one an
+/// earlier 64-bit install left in MODS is not the game's any more. Read as "no Community Patch
+/// in the pack, so look in MODS", it was found there, its switch was turned back on at the next
+/// start - the game without the proxy, drawing no forests and no fog - and the page read
+/// "Apply changes" for good (found 2026-12-05).
+#[test]
+fn a_modpack_of_own_mods_does_not_switch_a_patch_left_in_mods_back_on() {
+    let setup = setup();
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    for (file, text) in [
+        ("DLC/Expansion2/UI/InGame/InGame.lua", "-- base\n"),
+        ("DLC/Expansion2/UI/InGame/CityView/CityView.lua", "-- base\n"),
+        ("DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua", "-- base\n"),
+        (
+            "DLC/Expansion2/Gameplay/CIV5Fixture.xml",
+            "<?xml version=\"1.0\"?>\n<GameData>\n</GameData>\n",
+        ),
+        (
+            "MODS/Even More Bonuses/Even More Bonuses.modinfo",
+            "<Mod id=\"11111111-2222-3333-4444-555555555555\" version=\"3\">\n\
+             <Actions><OnModActivated>\n\
+             <UpdateDatabase>Data/MoreBonuses.sql</UpdateDatabase>\n\
+             </OnModActivated></Actions>\n</Mod>",
+        ),
+        ("MODS/Even More Bonuses/Data/MoreBonuses.sql", "UPDATE Defines SET Value = 2;"),
+    ] {
+        setup.game.plant(file, text);
+    }
+    let snapshot = setup.game.work_dir().join("modpack-base");
+    fs::create_dir_all(&snapshot).unwrap();
+    fs::write(snapshot.join("Civ5DebugDatabase.db"), "pristine base").unwrap();
+    fs::write(snapshot.join("Localization-Merged.db"), "pristine text").unwrap();
+    let own = InstallConfiguration {
+        source: InstallationSource::unchosen(),
+        flavor: Flavor::OwnModsOnly,
+        install_mode: InstallMode::Modpack,
+        extra_mods: vec!["Even More Bonuses".to_owned()],
+        ..release_2_0(Patch64Choice::ThirtyTwoBit)
+    };
+    install(&setup, &own).unwrap();
+    let game = &setup.game;
+    let folders = game.folders();
+    assert!(game.game_root().join(KEPT).exists(), "the patch is left in MODS");
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+    assert_eq!(
+        setup.core.patch64_status(&folders),
+        Patch64Status::NotInstalled
+    );
+    assert_eq!(setup.core.settle_patch64_switch(&folders), None);
+    assert_eq!(game.read("config.ini"), CONFIG_INI, "the switch stays off");
+    assert_eq!(
+        setup.core.deployment_state(&own, &folders),
+        civ5vp_core::DeploymentState::Current
+    );
+}
+
 /// A player who deletes config.ini - the usual first step when the game misbehaves - can
 /// still uninstall: there is nothing left in it to put back.
 #[test]

@@ -53,13 +53,16 @@ pub(crate) fn switch_files(folders: &GameFolders) -> Option<SwitchFiles> {
 /// Where the patch is installed now, if it is: the folder of the DLL it sits beside, in MODS
 /// or inside the Modpack.
 ///
-/// A Modpack that holds the Community Patch is what the game runs, at every start: the patch
-/// is installed if it is in there, and not if it is not - whatever an earlier install
-/// through the Mods menu left in MODS, which a Modpack install keeps (`Plan::removed_folders`)
-/// and the game no longer loads.
+/// A Modpack is what the game runs, at every start: the patch is installed if it is in the
+/// pack's Community Patch, and not if it is not - whatever an earlier install through the
+/// Mods menu left in MODS, which a Modpack install keeps (`Plan::removed_folders`) and the
+/// game no longer loads. That holds for a pack without the Community Patch too, a pack of the
+/// player's own mods: read as "no Community Patch in the pack, so look in MODS", it found a
+/// leftover patch the game no longer runs, and its switch was turned back on at the next
+/// start - the game without the proxy, drawing no forests and no fog (found 2026-12-05).
 pub(crate) fn installed_home(folders: &GameFolders) -> Option<(InstallMode, PathBuf)> {
     let in_the_pack = crate::install::deployed_dll_home(folders, InstallMode::Modpack);
-    let (mode, home) = if in_the_pack.is_dir() {
+    let (mode, home) = if crate::ClaimedFolder::Modpack.path_in(folders).is_dir() {
         (InstallMode::Modpack, in_the_pack)
     } else {
         (
