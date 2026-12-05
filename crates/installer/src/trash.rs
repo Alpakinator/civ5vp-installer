@@ -86,6 +86,14 @@ pub(crate) mod freedesktop {
             .parent()
             .ok_or_else(|| format!("{} has no folder above it", path.display()))?;
         std::fs::symlink_metadata(path).map_err(|error| format!("it cannot be read: {error}"))?;
+        // The folders above as they really are: the top of the disk is looked for up them,
+        // and a link on the way - a Steam library reached through one - stopped the search at
+        // the link, so the trash was made inside the game's own folders, where no file manager
+        // looks (found 2026-12-05). The thing itself, a link or not, is what is moved.
+        let parent = std::fs::canonicalize(parent)
+            .map_err(|error| format!("{} cannot be read: {error}", parent.display()))?;
+        let path = &parent.join(name);
+        let parent = parent.as_path();
         let disk = device(parent)?;
 
         let (trash, original) = if device(nearest_existing(home_trash))? == disk {
@@ -238,6 +246,7 @@ pub(crate) mod freedesktop {
         #[test]
         fn a_folder_goes_to_the_trash_with_where_it_was_and_when() {
             let (_dir, home_trash, mod_folder) = place();
+            let mod_folder = std::fs::canonicalize(&mod_folder).unwrap();
             move_to_trash(&mod_folder, &home_trash, 1000, "2026-12-01T17:05:09").unwrap();
             assert!(!mod_folder.exists());
             let kept = home_trash.join("files/Quest Log (v 2.9)");
@@ -253,6 +262,24 @@ pub(crate) mod freedesktop {
                 )
             );
             assert!(escaped_path.contains("Quest%20Log%20%28v%202.9%29"), "{escaped_path}");
+        }
+
+        /// Where it was is said as the folders really are, not through a link on the way: the
+        /// trash of the disk is looked for up those folders, and a link stopped the search
+        /// short of the disk's top (found 2026-12-05).
+        #[test]
+        fn where_it_was_is_said_without_the_links_on_the_way() {
+            let (dir, home_trash, _) = place();
+            let real = std::fs::canonicalize(dir.path()).unwrap();
+            std::os::unix::fs::symlink(real.join("MODS"), real.join("linked")).unwrap();
+            let through_the_link = real.join("linked/Quest Log (v 2.9)");
+            move_to_trash(&through_the_link, &home_trash, 1000, "2026-12-01T17:05:09").unwrap();
+            let info =
+                std::fs::read_to_string(home_trash.join("info/Quest Log (v 2.9).trashinfo"))
+                    .unwrap();
+            let real_path = escaped(real.join("MODS/Quest Log (v 2.9)").as_os_str().as_bytes());
+            assert!(info.contains(&format!("Path={real_path}\n")), "{info}");
+            assert!(real.join("linked").is_dir(), "the link itself stays");
         }
 
         /// A second of the same name is kept beside the first, not over it.
