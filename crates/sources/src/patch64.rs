@@ -163,6 +163,26 @@ impl Patch64Cache {
         release: &Patch64Release,
         progress: &ProgressReporter,
     ) -> Result<Patch64Payload, BoundaryError> {
+        // One at a time: the options page reads the patch while an install may be fetching
+        // it too, and the two wrote the same `.download` and unpacked into the same staging
+        // folder - one truncated the other's file, then kept writing into the installer the
+        // first had renamed into place (found 2026-12-05). The second waits, then finds it all
+        // here; a cancel still stops it while it waits.
+        let _one_at_a_time = loop {
+            match MATERIALIZING.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if progress.is_cancelled() {
+                        return Err(BoundaryError::new(
+                            "Cancelled.",
+                            "cancelled while another download of the 64-bit patch ran",
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        };
         let folder = self.root.join(cache_folder_name(release));
         fs::create_dir_all(&folder)
             .map_err(|error| cache_unwritable(format!("create {}: {error}", folder.display())))?;
@@ -989,6 +1009,9 @@ fn verify_packs(packs: &Path, lists: &[(String, Vec<(String, String)>)]) -> Resu
     Ok(())
 }
 
+/// Held by [`Patch64Cache::materialize`] while it fetches and unpacks.
+static MATERIALIZING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Extract both packs into a fresh folder beside `packs`, check every file against the
 /// installer's list, then put the folder in `packs`' place: a half unpack is never used.
 fn unpack(
@@ -1314,6 +1337,43 @@ fn cache_unwritable(detail: String) -> BoundaryError {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// One fetch of the patch at a time: a second waits for the first, and a cancel stops it
+    /// while it waits, before it has written anything. Two at once - the options page and an
+    /// install - wrote the same `.download` (found 2026-12-05).
+    #[test]
+    fn a_second_fetch_waits_for_the_first_and_can_be_cancelled_meanwhile() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Patch64Cache::with_url_bases(
+            root.path().to_path_buf(),
+            "http://127.0.0.1:9",
+            "http://127.0.0.1:9",
+        );
+        let release = Patch64Release {
+            label: "0.1b6".to_owned(),
+            tag: "0.1b6".to_owned(),
+            vp_release: "Release-5.5".to_owned(),
+            forty_three_civs: true,
+            asset_name: "VP64.exe".to_owned(),
+            asset_url: "http://127.0.0.1:9/VP64.exe".to_owned(),
+            size: 10,
+            sha256: None,
+            published: String::new(),
+            prerelease: false,
+            profile: None,
+        };
+        let token = civ5vp_core::CancelToken::new();
+        let progress = ProgressReporter::silent().cancellable(token.clone());
+        let held = MATERIALIZING.lock().unwrap();
+        let waiting = std::thread::spawn(move || cache.materialize(&release, &progress));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished(), "it waits for the first");
+        token.cancel();
+        let stopped = waiting.join().unwrap();
+        drop(held);
+        assert!(stopped.is_err());
+        assert!(fs::read_dir(root.path()).unwrap().next().is_none(), "nothing written");
+    }
 
     /// PascalScript bytes holding `texts` as unicode constants of type `tag`, with noise
     /// between them as compiled code has.

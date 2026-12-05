@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- The 64-bit patch could be downloaded twice at once, by its options and by an install, and
+  the two wrote the same file. The second now waits for the first.
 - Install, Uninstall and Play wait while a shared modpack is being opened or shared: a build
   started meanwhile could read its mods half copied.
 - Closing the launcher's window while it installed, uninstalled or updated itself stopped
