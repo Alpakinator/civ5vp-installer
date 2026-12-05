@@ -436,9 +436,31 @@ fn fetch_with(
             .map_err(|error| io_error("remove a damaged download", &final_path, &error))?;
     }
 
+    // A `.part` already whole - the installer closed between the last byte and the rename -
+    // is taken as it is. Resumed, it asked for the bytes after its end, which a server answers
+    // with 416 at every try: that download failed for good (found 2026-12-05). A ledger beside
+    // it knows what is missing, so only a `.part` without one is hashed.
+    let whole_already = partial_path.is_file()
+        && !sidecar_path.exists()
+        && hash_file(&partial_path)? == wanted.sha256;
+
     // A pass that stops early leaves its bytes in the `.part` and its progress in the
     // ledger, so picking the download up again asks only for what is still missing. This is
     // what keeps one dropped connection from costing the user a click and an hour.
+    if !whole_already {
+        fetch_into_partial(source, wanted, &partial_path, &sidecar_path, progress, tuning)?;
+    }
+    finish(wanted, &partial_path, &sidecar_path, &final_path, progress, started)
+}
+
+fn fetch_into_partial(
+    source: &dyn ByteSource,
+    wanted: Wanted<'_>,
+    partial_path: &Path,
+    sidecar_path: &Path,
+    progress: &ProgressReporter,
+    tuning: Tuning,
+) -> Result<(), ToolchainError> {
     with_retries(
         tuning.passes,
         tuning.backoff,
@@ -455,24 +477,34 @@ fn fetch_with(
                 fetched_in_parallel = parallel_download(
                     source,
                     wanted,
-                    &partial_path,
-                    &sidecar_path,
+                    partial_path,
+                    sidecar_path,
                     progress,
                     tuning,
                 )?;
             }
             if !fetched_in_parallel {
-                download_to_partial(source, wanted, &partial_path, progress)?;
+                download_to_partial(source, wanted, partial_path, progress)?;
             }
             Ok(())
         },
-    )?;
+    )
+}
 
-    let actual = hash_file(&partial_path)?;
+/// Check the `.part` against the pin and rename it into place.
+fn finish(
+    wanted: Wanted<'_>,
+    partial_path: &Path,
+    sidecar_path: &Path,
+    final_path: &Path,
+    progress: &ProgressReporter,
+    started: Instant,
+) -> Result<PathBuf, ToolchainError> {
+    let actual = hash_file(partial_path)?;
     if actual != wanted.sha256 {
         // Do not keep it: resuming from bytes that are already wrong would loop forever.
-        let _ = fs::remove_file(&partial_path);
-        let _ = fs::remove_file(&sidecar_path);
+        let _ = fs::remove_file(partial_path);
+        let _ = fs::remove_file(sidecar_path);
         return Err(ToolchainError::new(
             format!(
                 "The download of {} came out damaged. Check your connection and try again.",
@@ -486,9 +518,9 @@ fn fetch_with(
     }
 
     // The rename is the commit point: `<name>` exists only once its contents are proven.
-    fs::rename(&partial_path, &final_path)
-        .map_err(|error| io_error("finish a download", &final_path, &error))?;
-    let _ = fs::remove_file(&sidecar_path);
+    fs::rename(partial_path, final_path)
+        .map_err(|error| io_error("finish a download", final_path, &error))?;
+    let _ = fs::remove_file(sidecar_path);
     // With the time it took, because a slow bootstrap is only explainable from the log if
     // the log says which download was slow.
     progress.report(
@@ -500,7 +532,7 @@ fn fetch_with(
             human_duration(started.elapsed())
         ),
     );
-    Ok(final_path)
+    Ok(final_path.to_path_buf())
 }
 
 /// Run `attempt` until it succeeds or the tries run out, pausing longer after each failure.
@@ -1512,6 +1544,29 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(&path).unwrap(), content);
         assert_eq!(complete.opens.lock().unwrap().as_slice(), &[100_000u64]);
+    }
+
+    /// A `.part` already whole - the installer closed between the last byte and the rename -
+    /// is taken without asking the server again. Resumed, it asked for the bytes after its end,
+    /// which a real server answers with 416 at every try (found 2026-12-05).
+    #[test]
+    fn a_whole_partial_is_taken_without_asking_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let content = content();
+        let pinned = pinned_for(&content);
+        fs::write(dir.path().join("artifact.bin.part"), &content).unwrap();
+
+        let source = FakeSource::new(content.clone(), vec![]);
+        let path = fetch_tuned(
+            &source,
+            &pinned,
+            dir.path(),
+            &ProgressReporter::silent(),
+            sequential(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), content);
+        assert_eq!(source.open_count(), 0);
     }
 
     /// The Wayback Machine answers a ranged request with nothing at all often enough that
