@@ -32,3 +32,24 @@ meet, since nothing reports it - went unsaid; and through the Mods menu none of 
 
 - What a Mods-menu install checked is the ticks at Install. Ticks changed afterwards - on the
   page or in the game's Mods menu - are not checked until the next install.
+
+## The Mods menu's order, measured (2026-12-06)
+
+The order the game activates ticked mods in is known now: **the `Mods` table's RowID order in
+`cache/Civ5ModsDatabase.db`**, then each mod moved after what its `<Dependencies>` and
+`<References>` name (civ5-headless's `database-builder.md`). Three probe mods, each adding one
+row to a table on activation - folder order A, C, B, name order A, B, C, ID order B, C, A -
+were ticked and activated as the Mods menu's Next does (`Modding.ActivateEnabledMods`) on two
+test copies of the game:
+
+- all three new at once: registered as rows A, C, B (the game's scan of MODS, by folder name),
+  run A, C, B - neither name nor ID order;
+- B registered by a start before A and C were put in: rows B, A, C, run B, A, C - row order,
+  not folder order.
+
+A new mod gets the next row when a start first finds it, and keeps it; a cleared cache loses
+the table, and the next start numbers every mod again by folder name. So the same mods can load
+in a different order on two machines - one with a history of adding them one by one, one with a
+fresh cache - and a Mods-menu game between them can differ in whose value is used. Not acted on
+yet: the installer writes these rows for Play's ticks (`crates/modpack/src/ticks.rs`), so it
+could read the order to name the winner here too, or set it.
