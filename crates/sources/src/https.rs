@@ -27,6 +27,9 @@ use ureq::ResponseExt;
 
 /// How long a TCP and TLS handshake may take - gix's own backends use the same.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// From the request sent to the answer's head. GitHub counts the objects of a fetch before it
+/// answers: seconds for this repository.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The same cap as curl's default, which gix's backends mirror.
 const MAX_REDIRECTS: u32 = 50;
@@ -173,9 +176,13 @@ impl Http for Ureq {
 
 /// The worker: one agent, so the requests of a connection share its kept-alive socket.
 fn serve(requests: &Receiver<Request>, responses: &SyncSender<Response>) {
+    // The answer's head is bounded too: a server that took the request and then said nothing
+    // held the clone for ever (found 2026-12-05). Not its body - a pack is minutes on a slow
+    // line, and ureq's body timeout is for the whole of it.
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(RESPONSE_TIMEOUT))
             .build(),
     );
     // Decided by the first request and kept for the connection, as gix's backends do.

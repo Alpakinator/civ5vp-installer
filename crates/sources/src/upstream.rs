@@ -29,6 +29,7 @@ use std::fs;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use civ5vp_core::{MaterializedSource, ProgressReporter, Stage, Version};
 use gix::remote::Direction;
@@ -251,7 +252,8 @@ impl UpstreamCache {
             url: url.clone(),
             detail,
         };
-        let mut response = ureq::get(&url)
+        let mut response = api_agent()
+            .get(&url)
             // GitHub's API refuses requests without a User-Agent.
             .header("User-Agent", "civ5vp-installer")
             .header("Accept", "application/vnd.github+json")
@@ -292,7 +294,8 @@ impl UpstreamCache {
             url: url.clone(),
             detail,
         };
-        let mut response = ureq::get(&url)
+        let mut response = api_agent()
+            .get(&url)
             // GitHub's API refuses requests without a User-Agent.
             .header("User-Agent", "civ5vp-installer")
             .header("Accept", "application/vnd.github+json")
@@ -388,7 +391,8 @@ impl UpstreamCache {
             url: url.clone(),
             detail,
         };
-        let mut response = ureq::get(&url)
+        let mut response = api_agent()
+            .get(&url)
             // GitHub's API refuses requests without a User-Agent.
             .header("User-Agent", "civ5vp-installer")
             .header("Accept", "application/vnd.github+json")
@@ -997,6 +1001,20 @@ fn windows_checkout_options(
     Ok(options)
 }
 
+
+/// The agent for GitHub's API: a few kilobytes each, so every wait is bounded. ureq's own
+/// agent waits for ever, and a connection that went quiet held the version list, or an
+/// install's "is the DLL up to date", with nothing to stop it but closing the program (found
+/// 2026-12-05).
+fn api_agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_recv_body(Some(Duration::from_secs(60)))
+            .build(),
+    )
+}
 #[cfg(test)]
 // The crate-level deny is for code the UI can reach; tests may unwrap.
 #[allow(clippy::unwrap_used)]
