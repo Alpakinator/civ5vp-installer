@@ -6079,7 +6079,7 @@ pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";
 /// The search box over the mods to download: its name, and what it says while empty.
 pub const SEARCH_MODS: &str = "Search the mods to download";
-const SEARCH_MODS_HINT: &str = "Search: a name, an author, a kind, a civ…";
+const SEARCH_MODS_HINT: &str = "Search by name, author, type or civ";
 pub const CLEAR_SEARCH: &str = "Clear";
 /// In About, where a later version could not be asked for.
 pub const ASK_AGAIN: &str = "Ask again";
