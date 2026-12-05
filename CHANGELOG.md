@@ -78,6 +78,7 @@ publishes binaries for.
 
 ### Changed
 
+- After a click on Play, the button says "Starting…", then "Playing" while the game runs.
 - The rays round the Play button while the game runs are filled more warmly: strongest at the
   button, fading as they spread. They now run through the button's two rings to its centre,
   fill and pattern alike, as one gradient.

@@ -1800,6 +1800,10 @@ impl InstallerApp {
                 Status::Downloading => "Downloading…".to_owned(),
                 _ => "Installing…".to_owned(),
             },
+            // What the click did, on the button itself (owner, 2026-12-05): the line under it
+            // comes only once the game is seen, every two seconds.
+            _ if play && self.game_running => "Playing".to_owned(),
+            _ if play && self.game_starting() => "Starting…".to_owned(),
             _ if shared_unbuilt && !play => "Build the modpack".to_owned(),
             DeploymentState::Current => "Play".to_owned(),
             _ if play => "Play".to_owned(),

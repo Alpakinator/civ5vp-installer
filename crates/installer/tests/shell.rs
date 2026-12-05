@@ -2786,12 +2786,12 @@ fn play_is_off_from_the_click_until_the_game_has_closed() {
     harness.step();
     harness.step();
     assert_eq!(starts.load(Ordering::SeqCst), 1);
-    // Not seen running yet, and already off.
+    // Not seen running yet, and already off, saying so on the button (owner, 2026-12-05).
     assert!(
-        harness.get_by_label("Play").accesskit_node().is_disabled(),
+        harness.get_by_label("Starting…").accesskit_node().is_disabled(),
         "Play is off while the game starts"
     );
-    harness.get_by_label("Play").click_accesskit();
+    harness.get_by_label("Starting…").click_accesskit();
     harness.step();
     harness.step();
     assert_eq!(starts.load(Ordering::SeqCst), 1, "a second click starts nothing");
@@ -2799,7 +2799,7 @@ fn play_is_off_from_the_click_until_the_game_has_closed() {
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "The game is running.");
-    assert!(harness.get_by_label("Play").accesskit_node().is_disabled());
+    assert!(harness.get_by_label("Playing").accesskit_node().is_disabled());
 
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
@@ -2959,7 +2959,7 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
 }
 
 /// A game started with what is installed, from the quieter button, is the main button's too
-/// while it is on: the main button reads Play, off, in place of what it offered, and offers
+/// while it is on: the main button reads Starting…, off, in place of what it offered, and offers
 /// that again once the game has closed.
 #[test]
 fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
@@ -2989,8 +2989,8 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     harness.step();
     harness.step();
     assert_eq!(starts.load(Ordering::SeqCst), 1);
-    wait_for_exact_label(&mut harness, "Play");
-    assert!(harness.get_by_label("Play").accesskit_node().is_disabled());
+    wait_for_exact_label(&mut harness, "Starting…");
+    assert!(harness.get_by_label("Starting…").accesskit_node().is_disabled());
     assert!(
         harness.query_by_label("Play what is installed").is_none(),
         "one Play at a time"
@@ -3023,7 +3023,7 @@ fn play_waits_for_the_game_to_close() {
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "The game is running.");
 
-    harness.get_by_label("Play").click_accesskit();
+    harness.get_by_label("Playing").click_accesskit();
     harness.step();
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert_eq!(mods_database(&game), written);
