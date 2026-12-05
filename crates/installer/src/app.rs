@@ -1610,8 +1610,9 @@ impl InstallerApp {
                     MODPACK_CHOICE,
                 )
                 .tip(
-                    "The mods and the game's data they change, built into one package the game \
-                     loads at startup. More pleasant: no Mods menu to go through and wait in \
+                    "What you install here and the mods you tick under Your mods (from your \
+                     MODS folder), with the game's data they change, built into one package the \
+                     game loads at startup. More pleasant: no Mods menu to go through and wait in \
                      every time. Works in multiplayer, and can be shared as one folder. Making \
                      a modpack by hand was long and complicated; here it's not, and you can \
                      rebuild it whenever you change your mods.",
@@ -2133,11 +2134,10 @@ impl InstallerApp {
     fn own_mods_list(&mut self, ui: &mut egui::Ui) -> bool {
         let modpack = self.install_mode == InstallMode::Modpack;
         let mods: Vec<civ5vp_core::LaunchMod> = self.launch_list.own_mods().cloned().collect();
-        let heading = if modpack {
-            "In the modpack"
-        } else {
-            "Your mods"
-        };
+        // One heading either way: "In the modpack" read as if every mod listed were in it, and
+        // players asked whether a pack takes their MODS folder at all (2026-12-05). The line
+        // under it says both: where the list comes from, and what a tick does.
+        let heading = "Your mods";
         // Where the list comes from, a click from the list: a player adds, removes and updates
         // mods there, and the list follows (owner, 2026-11-30).
         let mods_folder = self
@@ -2167,6 +2167,19 @@ impl InstallerApp {
             ui.add_space(6.0);
             self.mods_forum_link(ui);
         });
+        if !mods.is_empty() {
+            let _ = ui
+                .label(
+                    egui::RichText::new(if modpack {
+                        OWN_MODS_IN_A_MODPACK
+                    } else {
+                        OWN_MODS_IN_THE_MODS_MENU
+                    })
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                )
+                .blocks_rays(ui);
+        }
         if mods.is_empty() {
             let _ = ui
                 .label(
@@ -6033,6 +6046,11 @@ fn folder_field(ui: &mut egui::Ui, caption: &str, value: &mut String) -> FolderR
 const OPEN_LABEL: &str = "Open";
 /// The two ways the selection reaches the game, as the card names them.
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
+/// Under "Your mods": where the list comes from and what a tick does, in either mode.
+pub const OWN_MODS_IN_A_MODPACK: &str = "From your MODS folder: the ticked ones are built into \
+                                         the modpack, the rest are left out.";
+pub const OWN_MODS_IN_THE_MODS_MENU: &str = "From your MODS folder: the ticked ones are switched \
+                                             on in the game's Mods menu when you press Play.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";

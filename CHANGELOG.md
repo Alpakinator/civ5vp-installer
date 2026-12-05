@@ -74,6 +74,10 @@ publishes binaries for.
 
 ### Changed
 
+- The list of your own mods says, right under its heading, that the mods come from your MODS
+  folder and what ticking one does: built into the modpack, or switched on in the game's Mods
+  menu at Play. Its heading is "Your mods" in both modes; "In the modpack" read as if every
+  listed mod were in it.
 - Vox Populi's new names: its repository is now `VoxPopuliTeam/Vox-Populi` (it was
   `LoneGazebo/Community-Patch-DLL`) and its CivFanatics forum is "Vox Populi". The launcher
   downloads from the new address, links to the new pages, and Dev mode asks for your

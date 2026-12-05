@@ -5133,3 +5133,20 @@ fn wow64_alone_is_said_to_crash_the_game_before_it_runs() {
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "but msimg32.dll is not beside the game");
 }
+
+/// The list of the player's own mods says where they come from and what a tick does, in either
+/// mode: players asked whether a modpack takes their MODS folder at all, and whether it takes
+/// all of it (2026-12-05).
+#[test]
+fn the_own_mods_list_says_a_tick_puts_a_mod_in_the_modpack() {
+    let game = TempGame::new();
+    plant_mod(&game, "Quest Log", "aaaaaaaa-0000-0000-0000-00000000000a", None);
+    let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Your mods");
+    wait_for_label(&mut harness, civ5vp_installer::app::OWN_MODS_IN_THE_MODS_MENU);
+    harness.get_by_label(civ5vp_installer::app::MODPACK_CHOICE).click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, civ5vp_installer::app::OWN_MODS_IN_A_MODPACK);
+    assert!(harness.query_by_label("In the modpack").is_none());
+}
