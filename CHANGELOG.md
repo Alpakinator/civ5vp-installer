@@ -74,6 +74,11 @@ publishes binaries for.
 
 ### Changed
 
+- One **Mods** section on the card for everything that goes into the game. Vox Populi comes
+  first, in a frame of its own: its four editions side by side instead of a dropdown, then 32
+  or 64 bits. Then your other mods, then the mods to download, which moved into the card. How
+  it all reaches the game (through the Mods menu or as a modpack) sits on the section's
+  heading. The main button is now at the top of the card.
 - The list of your own mods says, right under its heading, that the mods come from your MODS
   folder and what ticking one does: built into the modpack, or switched on in the game's Mods
   menu at Play. Its heading is "Your mods" in both modes; "In the modpack" read as if every

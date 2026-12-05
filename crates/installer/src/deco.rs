@@ -781,6 +781,19 @@ pub fn panel<R>(
     )
 }
 
+/// A group inside a panel: a quiet rim round a ground a shade above the panel's, for one thing
+/// the panel holds apart from the rest - Vox Populi, first among the card's mods. No fans and
+/// no caption: it is not a section.
+pub fn group<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let ground = Color32::from_rgba_unmultiplied(
+        theme::RAISED_NAVY.r(),
+        theme::RAISED_NAVY.g(),
+        theme::RAISED_NAVY.b(),
+        150,
+    );
+    framed(ui, ground, Tones::QUIET, false, None, contents)
+}
+
 /// The notice variant of the panel: the rim takes an outcome accent and the ground warms very
 /// slightly toward it; the text stays parchment - the rim carries the tone. No fans: a notice
 /// is a message within a section, not a section.
@@ -3463,6 +3476,69 @@ pub fn emblem_choice<T: PartialEq>(
     response
 }
 
+/// A choice with letters on its ring - the emblem dropdown's line, standing on its own beside
+/// its siblings: the editions of Vox Populi side by side. `shown` is on the card, short enough
+/// for four in a row; `spoken` is the whole name, for a screen reader and the tests. Under the
+/// pointer, the ring says what its letters stand for and the words say `tip`, as the dropdown's
+/// cards did.
+pub fn lettered_choice<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    chosen: T,
+    letters: &[&str],
+    shown: &str,
+    spoken: &str,
+    tip: Option<&str>,
+) -> egui::Response {
+    let selected = *current == chosen;
+    let enabled = ui.is_enabled();
+    let words = egui::WidgetText::from(egui::RichText::new(shown)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let size = vec2(CARD_RING + CARD_GAP + words.size().x + CARD_END, CARD_RING);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let tones = tones_for(&response);
+    let fill = if !enabled {
+        theme::PANEL_NAVY
+    } else if selected || tones != Tones::PANEL {
+        theme::RAISED_HOVER
+    } else {
+        theme::RAISED_NAVY
+    };
+    let ink = match (enabled, selected) {
+        (false, true) => theme::GOLD,
+        (false, false) => theme::PARCHMENT_DIM,
+        (true, true) => theme::GOLD_BRIGHT,
+        (true, false) if tones != Tones::PANEL => theme::PARCHMENT_BRIGHT,
+        (true, false) => theme::PARCHMENT,
+    };
+    let brightness = match (enabled, selected) {
+        (false, _) => RING_SUNK,
+        (true, true) => 1.0,
+        (true, false) if tones != Tones::PANEL => RING_ACTIVE,
+        (true, false) => RING_QUIET,
+    };
+    let ring = card(ui, rect, fill, tones, true);
+    emblem(ui, ring, brightness, letters);
+    card_words(ui, ring, &words, None, ink);
+    if tip_shown(&response) && ui.rect_contains_pointer(ring) {
+        show_tip(&response, emblem_tip(letters).into());
+    } else if let Some(tip) = tip.filter(|_| tip_shown(&response)) {
+        show_tip(&response, tip.into());
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, spoken)
+    });
+    if response.clicked() && !selected {
+        *current = chosen;
+        response.mark_changed();
+    }
+    response
+}
+
 /// A picture a choice button can carry before its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceIcon {
@@ -4073,7 +4149,7 @@ pub fn emblem_meaning(letters: &str) -> Option<&'static str> {
         "CP" => Some("Community Patch"),
         "VP" => Some("Vox Populi"),
         "EUI" => Some("Enhanced User Interface"),
-        "MOD" => Some("Only your own mods, as a modpack"),
+        "MOD" => Some("Only other mods, as a modpack"),
         _ => None,
     }
 }

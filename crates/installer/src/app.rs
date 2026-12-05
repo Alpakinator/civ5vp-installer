@@ -733,9 +733,9 @@ fn flavor_choices() -> [deco::EmblemChoice<Flavor>; 4] {
         deco::EmblemChoice {
             value: Flavor::OwnModsOnly,
             emblem: &["MOD"],
-            label: "Neither - only your own mods, as a modpack",
+            label: "Neither - only other mods, as a modpack",
             note: None,
-            tip: Some("Neither the Community Patch nor Vox Populi: your own mods, built into one \
+            tip: Some("Neither the Community Patch nor Vox Populi: only other mods, built into one \
                 package the game loads by itself."),
         },
     ]
@@ -1459,9 +1459,6 @@ impl InstallerApp {
                         self.crash_note(ui);
                         ui.add_space(6.0);
                     }
-                    if self.mods_to_download(ui) {
-                        ui.add_space(6.0);
-                    }
                     if self.multiplayer(ui) {
                         ui.add_space(6.0);
                     }
@@ -1508,46 +1505,11 @@ impl InstallerApp {
         deco::panel(ui, None, |ui| {
             // Under everything on the card: the rays, painted once the card is laid out.
             let rays = deco::ray_field(ui);
-            // One dropdown rather than four radios: the Civilopedia search's cards, each with
-            // the selection's emblem. "Mods to install" names it to a screen reader.
-            if std::mem::take(&mut self.open_flavor_list) {
-                deco::open_emblem_dropdown(ui, "flavor");
-            }
-            let picked = deco::centered_row(ui, "flavor", |ui| {
-                deco::emblem_dropdown(
-                    ui,
-                    "flavor",
-                    "Mods to install",
-                    &mut self.flavor,
-                    &flavor_choices(),
-                    "What goes into the game: Vox Populi, with or without its Enhanced User \
-                     Interface; the Community Patch alone; or only your own mods, as a modpack.",
-                )
-            });
-            if picked.changed() {
-                // Only your own mods exist only as a modpack.
-                if !self.flavor.is_legal_with(self.install_mode) {
-                    self.install_mode = InstallMode::Modpack;
-                }
-                // The header above names the Flavor and has been drawn already; redraw
-                // the frame rather than show the old name until the mouse next moves.
-                ui.ctx()
-                    .request_discard("the header's emblem follows the Flavor");
-                chosen = true;
-            }
-            ui.add_space(6.0);
-            chosen |= self.how_it_reaches_the_game(ui);
-            ui.add_space(6.0);
-            let with_patch = self.flavor.includes_community_patch();
-            chosen |= crate::motion::reveal(ui, "bitness", with_patch, |ui| {
-                let changed = self.bitness_choice(ui);
-                ui.add_space(6.0);
-                changed
-            })
-            .unwrap_or(false);
             let state = self.deployment_state();
-            // Room for the rays to leave the medallion under what is above it.
-            ui.add_space(26.0);
+            // The one button first: what it does follows from the choices under it, and a long
+            // list of mods never pushes it off the window. A choice made below this frame
+            // discards the frame, so the button never shows the choice before.
+            ui.add_space(14.0);
             self.main_button(ui, &state);
             // What is installed, and what the last run said, come under it.
             ui.add_space(10.0);
@@ -1563,11 +1525,20 @@ impl InstallerApp {
             });
             crate::motion::morph(ui, "other-packs", |ui| self.other_packs_notice(ui));
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
-            ui.add_space(4.0);
-            // Again, after the dropdown: a Flavor picked this frame changes what a pack can
-            // carry, and the list below must say so in the same frame.
+            ui.add_space(10.0);
+            // Then everything that goes into the game, one section (owner, 2026-12-05): how it
+            // gets there on the heading's row, Vox Populi first and apart, then your mods, then
+            // the mods to download.
+            chosen |= self.how_it_reaches_the_game(ui);
+            ui.add_space(6.0);
+            chosen |= self.vox_populi_block(ui);
+            ui.add_space(8.0);
+            // Again, after the editions: one picked this frame changes what a pack can carry,
+            // and the list below must say so in the same frame.
             self.settle_extra_mods();
             chosen |= crate::motion::morph(ui, "own-mods", |ui| self.own_mods_list(ui));
+            ui.add_space(6.0);
+            self.mods_to_download(ui);
             // The rays and their tracery, from a start that worked until the game is closed -
             // while the main button is the game's, Play. With nothing installed the button
             // offers an install, and that never draws them (owner, 2026-11-30).
@@ -1583,47 +1554,125 @@ impl InstallerApp {
         }
     }
 
+    /// Vox Populi, first among the mods and apart from them (owner, 2026-12-05: it is a mod too,
+    /// in a place of its own at their top): which of it, as four cards side by side - the whole
+    /// choice in sight, where a dropdown hid three of them - and, with the Community Patch in,
+    /// 32 or 64 bits.
+    fn vox_populi_block(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut chosen = false;
+        deco::group(ui, |ui| {
+            // The header's tile asks for the choice of what to install: brought into view.
+            if std::mem::take(&mut self.open_flavor_list) {
+                ui.scroll_to_cursor(Some(egui::Align::Center));
+            }
+            // No heading: the cards' words say what the block is (owner, 2026-12-05).
+            let mut flavor = self.flavor.clone();
+            // One centred row, as the bits under it: four cards fit the narrowest window
+            // (900 px) with room to spare.
+            deco::centered_row(ui, "editions", |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                for (choice, shown) in flavor_choices().into_iter().zip(FLAVOR_SHOWN) {
+                    deco::lettered_choice(
+                        ui,
+                        &mut flavor,
+                        choice.value,
+                        choice.emblem,
+                        shown,
+                        choice.label,
+                        choice.tip,
+                    );
+                }
+            });
+            if flavor != self.flavor {
+                self.flavor = flavor;
+                // Only your own mods exist only as a modpack.
+                if !self.flavor.is_legal_with(self.install_mode) {
+                    self.install_mode = InstallMode::Modpack;
+                }
+                // The button above, and the header's tile, name the choice and are drawn
+                // already: draw the frame again rather than show the old one.
+                ui.ctx().request_discard("the page follows the edition of Vox Populi");
+                chosen = true;
+            }
+            let with_patch = self.flavor.includes_community_patch();
+            chosen |= crate::motion::reveal(ui, "bitness", with_patch, |ui| {
+                ui.add_space(8.0);
+                let changed = self.bitness_choice(ui);
+                if changed {
+                    ui.ctx().request_discard("the button follows the 32 or 64 bits");
+                }
+                changed
+            })
+            .unwrap_or(false);
+        });
+        chosen
+    }
+
     /// How the selection reaches the game: through the Mods menu, or as a Modpack - two tiles
     /// side by side, each said by its tooltip.
     fn how_it_reaches_the_game(&mut self, ui: &mut egui::Ui) -> bool {
         let before = self.install_mode;
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
-        ui.add_enabled_ui(!forced, |ui| {
-            deco::centered_row(ui, "install-mode", |ui| {
-                deco::choice_value(
-                    ui,
-                    &mut self.install_mode,
-                    InstallMode::Mods,
-                    MODS_MENU_CHOICE,
+        // The section's heading, with how all of it reaches the game at its right end: the
+        // choice is the whole section's, Vox Populi's and your mods' alike.
+        ui.horizontal(|ui| {
+            let _ = ui
+                .label(
+                    egui::RichText::new(MODS_HEADING)
+                        .heading()
+                        .color(theme::HEADING),
                 )
-                .tip(if forced {
-                    "Your own mods without Vox Populi can only go in as a modpack."
-                } else {
-                    "The mods go into your MODS folder. Play ticks them in the game's Mods menu; \
-                     there you press Next, and can tick or untick them yourself."
+                .blocks_rays(ui);
+            ui.add_space(10.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(!forced, |ui| {
+                    // Right to left: the default, the Mods menu, still ends up on the left.
+                    deco::choice_value(
+                        ui,
+                        &mut self.install_mode,
+                        InstallMode::Modpack,
+                        MODPACK_CHOICE,
+                    )
+                    .tip(
+                        "What you install here and the mods you tick under Other mods (from \
+                         your MODS folder), with the game's data they change, built into one \
+                         package the game loads at startup. More pleasant: no Mods menu to go \
+                         through and wait in every time. Works in multiplayer, and can be \
+                         shared as one folder. Making a modpack by hand was long and \
+                         complicated; here it's not, and you can rebuild it whenever you \
+                         change your mods.",
+                    );
+                    ui.add_space(6.0);
+                    deco::choice_value(
+                        ui,
+                        &mut self.install_mode,
+                        InstallMode::Mods,
+                        MODS_MENU_CHOICE,
+                    )
+                    .tip(if forced {
+                        "Other mods without Vox Populi can only go in as a modpack."
+                    } else {
+                        "The mods go into your MODS folder. Play ticks them in the game's Mods \
+                         menu; there you press Next, and can tick or untick them yourself."
+                    });
                 });
-                ui.add_space(6.0);
-                deco::choice_value(
-                    ui,
-                    &mut self.install_mode,
-                    InstallMode::Modpack,
-                    MODPACK_CHOICE,
-                )
-                .tip(
-                    "What you install here and the mods you tick under Your mods (from your \
-                     MODS folder), with the game's data they change, built into one package the \
-                     game loads at startup. More pleasant: no Mods menu to go through and wait in \
-                     every time. Works in multiplayer, and can be shared as one folder. Making \
-                     a modpack by hand was long and complicated; here it's not, and you can \
-                     rebuild it whenever you change your mods.",
-                );
+                // The rule between the heading and the choices.
+                let room = ui.available_rect_before_wrap();
+                if room.width() > 20.0 {
+                    let y = room.center().y;
+                    ui.painter().hline(
+                        (room.left() + 4.0)..=(room.right() - 10.0),
+                        y,
+                        egui::Stroke::new(1.0, theme::GOLD_DARK),
+                    );
+                }
             });
         });
         // What either means is said by its tooltip; the card says only why a modpack is the one
         // way, when it is.
         let says = (forced && self.install_mode == InstallMode::Modpack).then_some(
-            "Your own mods, built into one package the game loads by itself - only a modpack can \
-             hold them without Vox Populi.",
+            "Other mods alone, built into one package the game loads by itself - only a \
+             modpack can hold them without Vox Populi.",
         );
         crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
             if let Some(says) = says {
@@ -2137,7 +2186,9 @@ impl InstallerApp {
         // One heading either way: "In the modpack" read as if every mod listed were in it, and
         // players asked whether a pack takes their MODS folder at all (2026-12-05). The line
         // under it says both: where the list comes from, and what a tick does.
-        let heading = "Your mods";
+        // "Other mods", not "Your mods": Vox Populi, in its block above, is the player's mod
+        // too (owner, 2026-12-05).
+        let heading = OTHER_MODS_HEADING;
         // Where the list comes from, a click from the list: a player adds, removes and updates
         // mods there, and the list follows (owner, 2026-11-30).
         let mods_folder = self
@@ -2707,7 +2758,7 @@ impl InstallerApp {
             .filter(|entry| entry.standing != civ5vp_core::CatalogueStanding::NotDownloaded)
             .map(|entry| entry.listed.clone())
             .collect();
-        deco::fold(ui, MODS_TO_DOWNLOAD, &mut open, |ui| {
+        deco::sub_fold(ui, MODS_TO_DOWNLOAD, offered.len(), &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
                     "Mods for Vox Populi, picked for being well made and maintained (this \
@@ -4145,7 +4196,7 @@ impl InstallerApp {
         ));
         self.launch_picks = Some(adopted);
         self.launch_note = Some((
-            "Your mods follow what you ticked in the game's Mods menu.".to_owned(),
+            "The other mods follow what you ticked in the game's Mods menu.".to_owned(),
             false,
         ));
         self.remember();
@@ -6045,8 +6096,16 @@ fn folder_field(ui: &mut egui::Ui, caption: &str, value: &mut String) -> FolderR
 /// because three `Open`s stacked read as a column rather than as three separate offers.
 const OPEN_LABEL: &str = "Open";
 /// The two ways the selection reaches the game, as the card names them.
+/// The card's section of everything that goes into the game: Vox Populi first, then your mods.
+pub const MODS_HEADING: &str = "Mods";
+/// The editions' words on their cards, in [`flavor_choices`]' order: short enough for four in
+/// a row. A screen reader hears the whole name, the choice's label.
+const FLAVOR_SHOWN: [&str; 4] =
+    ["Vox Populi + EUI", "Vox Populi", "Community Patch", "Only other mods"];
+/// Over the player's mods besides Vox Populi, under its block.
+pub const OTHER_MODS_HEADING: &str = "Other mods";
 pub const MODS_MENU_CHOICE: &str = "Through the Mods menu";
-/// Under "Your mods": where the list comes from and what a tick does, in either mode.
+/// Under "Other mods": where the list comes from and what a tick does, in either mode.
 pub const OWN_MODS_IN_A_MODPACK: &str = "From your MODS folder: the ticked ones are built into \
                                          the modpack, the rest are left out.";
 pub const OWN_MODS_IN_THE_MODS_MENU: &str = "From your MODS folder: the ticked ones are switched \

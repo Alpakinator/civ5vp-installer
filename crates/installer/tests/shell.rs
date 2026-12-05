@@ -274,31 +274,35 @@ fn field_value(harness: &mut Harness<'_, InstallerApp>, label: &str) -> String {
 
 /// What the "What to install" list is called to a screen reader. The panel's heading is a
 /// label of its own, so the list has a name of its own.
-const FLAVOR_LIST: &str = "Mods to install";
+/// The editions of Vox Populi, as a screen reader names their cards: the whole of what each
+/// installs.
+const FLAVORS: [&str; 4] = [
+    "Community Patch + Vox Populi + Enhanced User Interface",
+    "Community Patch + Vox Populi",
+    "Community Patch only",
+    "Neither - only other mods, as a modpack",
+];
 
-/// Pick what to install the way a player does: open the list, click the line.
 #[track_caller]
 fn pick_flavor(harness: &mut Harness<'_, InstallerApp>, label: &str) {
-    // Opened as a screen reader opens it: an opened section below may have scrolled the
-    // card's top under the header, where a pointer click lands on nothing.
-    harness.get_by_label(FLAVOR_LIST).click_accesskit();
-    // Two frames: egui lays a new popup out once unseen, and it takes clicks from the next.
+    // Picked as a screen reader picks it: an opened section below may have scrolled the card's
+    // top under the header, where a pointer click lands on nothing.
+    harness.get_by_label(label).click_accesskit();
     harness.step();
-    harness.step();
-    // Picked with the pointer, which closes the list as a player's click does.
-    harness.get_by_label(label).click();
     harness.step();
 }
 
-/// The line the "What to install" list shows as chosen: its value, as a screen reader reads
-/// a closed dropdown.
+/// The edition whose card is chosen, as a screen reader reads a group of radio buttons.
 fn chosen_flavor(harness: &mut Harness<'_, InstallerApp>) -> String {
     use egui_kittest::kittest::NodeT as _;
-    harness
-        .get_by_label(FLAVOR_LIST)
-        .accesskit_node()
-        .value()
+    FLAVORS
+        .into_iter()
+        .find(|label| {
+            harness.get_by_label(label).accesskit_node().toggled()
+                == Some(egui::accesskit::Toggled::True)
+        })
         .unwrap_or_default()
+        .to_owned()
 }
 
 /// Whether a radio button or checkbox is on, read the way a screen reader reads it.
@@ -620,7 +624,7 @@ fn a_mod_is_offered_while_the_selection_brings_what_it_plugs_into() {
             .is_disabled()
     );
 
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     assert!(
         harness
@@ -776,7 +780,7 @@ fn a_second_game_dll_comes_back_when_the_first_is_unticked() {
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.step();
     assert!(!harness.get_by_label("Beta").accesskit_node().is_disabled());
@@ -810,7 +814,7 @@ fn neither_greys_out_the_source_and_keeps_it() {
         assert!(!harness.get_by_label(row).accesskit_node().is_disabled());
     }
 
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.step();
     for row in source_rows {
@@ -944,7 +948,7 @@ fn the_emblem_names_what_the_selection_installs() {
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.get_by_label("Civilization 5 MOD Launcher");
 
@@ -963,13 +967,10 @@ fn neither_and_installing_as_mods_cannot_be_picked_together() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
-    let neither = "Neither - only your own mods, as a modpack";
+    let neither = "Neither - only other mods, as a modpack";
     let forty_three = "43 Civs - room for 43 civilizations on a map";
 
     assert!(!is_ticked(&mut harness, MODPACK));
-    harness.get_by_label(FLAVOR_LIST).click();
-    harness.step();
-    harness.step();
     assert!(!harness.get_by_label(neither).accesskit_node().is_disabled());
     assert!(
         !harness
@@ -978,7 +979,7 @@ fn neither_and_installing_as_mods_cannot_be_picked_together() {
             .is_disabled()
     );
 
-    harness.get_by_label(neither).click();
+    harness.get_by_label(neither).click_accesskit();
     harness.step();
     harness.step();
 
@@ -1016,7 +1017,7 @@ fn a_modpack_of_only_your_own_mods_is_built_from_the_screen() {
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     // Below the fold at the design-minimum size, like Install: pressed the way a screen
     // reader presses it.
@@ -1054,7 +1055,7 @@ fn the_button_says_play_the_moment_the_build_finishes() {
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
@@ -1108,7 +1109,7 @@ fn the_links_follow_what_is_chosen_and_open_their_place() {
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     wait_for_label(&mut harness, links::CIV5_MODS_LABEL);
     assert!(
         harness
@@ -1129,9 +1130,9 @@ fn the_mods_folder_opens_from_beside_the_mod_list() {
             |ui, app: &mut InstallerApp| app.show(ui),
             game.launch(&game.locations()),
         );
-    wait_for_label(&mut harness, "Your mods");
+    wait_for_label(&mut harness, civ5vp_installer::app::OTHER_MODS_HEADING);
     let button = harness.get_by_label(civ5vp_installer::OPEN_THE_MODS_FOLDER);
-    let heading = harness.get_by_label("Your mods");
+    let heading = harness.get_by_label(civ5vp_installer::app::OTHER_MODS_HEADING);
     assert!(
         (button.rect().center().y - heading.rect().center().y).abs() < 12.0,
         "the button sits on the heading's line"
@@ -1375,7 +1376,7 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     harness.step();
     harness.get_by_label(note);
 
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.step();
     assert!(harness.query_by_label(note).is_none(), "own mods only");
@@ -1713,7 +1714,7 @@ fn the_unofficial_toggle_lists_the_changes_since_the_newest_release() {
     wait_for_combo_value(&mut harness, "Latest Release-5.2");
 
     // Off by default - and "latest development version" is no longer an offer either.
-    harness.get_by_label("Version").click();
+    harness.get_by_label("Version").click_accesskit();
     harness.step();
     assert!(
         harness
@@ -1729,14 +1730,14 @@ fn the_unofficial_toggle_lists_the_changes_since_the_newest_release() {
             .is_none(),
         "unofficial versions are not offered by default"
     );
-    harness.get_by_label("Version").click();
+    harness.get_by_label("Version").click_accesskit();
     harness.step();
 
     harness
         .get_by_label("Unofficial versions - every change since the release before last")
-        .click();
+        .click_accesskit();
     harness.step();
-    harness.get_by_label("Version").click();
+    harness.get_by_label("Version").click_accesskit();
     for _ in 0..100 {
         harness.step();
         if harness
@@ -2457,7 +2458,7 @@ fn the_first_run_notice_is_read_once() {
     );
     assert!(harness.query_by_label_contains("without warranty").is_some());
     // The page is all there under it.
-    assert!(harness.query_by_label("Mods to install").is_some());
+    assert!(harness.query_by_label(FLAVORS[0]).is_some());
     assert!(harness.query_by_label("About and licences").is_some());
 
     harness.get_by_label("OK, now go away").click_accesskit();
@@ -2530,7 +2531,7 @@ fn an_install_that_downloads_no_build_tools_asks_nothing() {
         })
         .expect("the store takes settings");
     let mut harness = harness_over(game.first_launch(&game.locations()));
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     assert!(
         harness
@@ -2890,7 +2891,7 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(
         &mut harness,
-        "Your mods follow what you ticked in the game's Mods menu.",
+        "The other mods follow what you ticked in the game's Mods menu.",
     );
     assert!(!is_ticked(&mut harness, "Base Mod"));
     assert!(is_ticked(&mut harness, "Solo Mod"));
@@ -2951,7 +2952,7 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     let mut next = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
     wait_for_label(
         &mut next,
-        "Your mods follow what you ticked in the game's Mods menu.",
+        "The other mods follow what you ticked in the game's Mods menu.",
     );
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(is_ticked(&mut next, "Solo Mod"));
@@ -3758,20 +3759,19 @@ fn the_emblem_letters_say_what_they_stand_for() {
 
     pick_flavor(&mut harness, "Community Patch + Vox Populi + Enhanced User Interface");
     harness.step();
-    let choice = harness.get_by_label("Mods to install").rect();
+    let choice = harness.get_by_label(FLAVORS[0]).rect();
     harness.hover_at(egui::pos2(choice.left() + choice.height() / 2.0, choice.center().y));
     harness.step();
     assert!(harness.query_by_label_contains("VP: Vox Populi").is_some());
     assert!(harness.query_by_label_contains("EUI: Enhanced User Interface").is_some());
-    // Over its words, the box says what the choice is about instead.
-    harness.hover_at(choice.center());
+    // Over its words, the card says what the choice is instead.
+    harness.hover_at(egui::pos2(choice.right() - 20.0, choice.center().y));
     harness.step();
-    assert!(harness.query_by_label_contains("What goes into the game").is_some());
+    assert!(harness.query_by_label_contains("EUI: Enhanced User Interface.").is_some());
+    assert!(harness.query_by_label_contains("Vox Populi: ").is_some());
     assert!(harness.query_by_label_contains("VP: Vox Populi").is_none());
 
-    // Each choice in the open list says what it is, as Vox Populi's own README says it.
-    harness.get_by_label("Mods to install").click_accesskit();
-    harness.step();
+    // Each edition's card says what it is, as Vox Populi's own README says it.
     let only = harness.get_by_label("Community Patch only").rect();
     harness.hover_at(only.center());
     // The popup's tip shows on the frame after the hover.
@@ -4279,7 +4279,7 @@ fn a_modpack_in_the_way_is_uninstalled_from_the_notice() {
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
@@ -4443,7 +4443,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.get_by_label("My Modmod").click_accesskit();
     harness.step();
@@ -4594,7 +4594,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
         harness.step();
         harness.get_by_label(MODPACK).click_accesskit();
         harness.step();
-        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
         harness.step();
         harness.get_by_label(name).click_accesskit();
         harness.step();
@@ -4610,7 +4610,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     harness.step();
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
-    pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
     harness.step();
     harness.get_by_label("Common Mod").click_accesskit();
     harness.step();
@@ -4679,7 +4679,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
         harness.step();
         harness.get_by_label(MODPACK).click_accesskit();
         harness.step();
-        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
         harness.step();
         harness.get_by_label("Common Mod").click_accesskit();
         harness.step();
@@ -4774,7 +4774,7 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         harness.step();
         harness.get_by_label(MODPACK).click_accesskit();
         harness.step();
-        pick_flavor(&mut harness, "Neither - only your own mods, as a modpack");
+        pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
         harness.step();
         harness.get_by_label("Common Mod").click_accesskit();
         harness.step();
@@ -5143,7 +5143,7 @@ fn the_own_mods_list_says_a_tick_puts_a_mod_in_the_modpack() {
     plant_mod(&game, "Quest Log", "aaaaaaaa-0000-0000-0000-00000000000a", None);
     let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
     settle(&mut harness);
-    wait_for_label(&mut harness, "Your mods");
+    wait_for_label(&mut harness, civ5vp_installer::app::OTHER_MODS_HEADING);
     wait_for_label(&mut harness, civ5vp_installer::app::OWN_MODS_IN_THE_MODS_MENU);
     harness.get_by_label(civ5vp_installer::app::MODPACK_CHOICE).click_accesskit();
     settle(&mut harness);
