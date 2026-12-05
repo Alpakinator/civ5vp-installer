@@ -586,6 +586,15 @@ fn the_switch_off_is_the_first_thing_an_install_without_the_patch_does() {
     fs::set_permissions(&config, permissions).unwrap();
     assert!(refusal.is_err());
     assert_eq!(setup.game.files(), before);
+    // And what is installed is still known: the record was set to "unfinished" before the
+    // switch refused, and the page took Play away from a game nothing had touched (found
+    // 2026-12-05).
+    assert_eq!(
+        setup
+            .core
+            .deployment_state(&release_2_0(Patch64Choice::newest()), &setup.game.folders()),
+        civ5vp_core::DeploymentState::Current
+    );
 }
 
 /// A Modpack is what the game runs once it is in. Going from 64-bit through the Mods menu to

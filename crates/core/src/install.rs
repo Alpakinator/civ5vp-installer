@@ -388,9 +388,6 @@ impl Core {
         if !progress.commit() {
             return Err(InstallError::Cancelled);
         }
-        // From here the game is written: until the record below, it is not what the last
-        // record says.
-        crate::deployed::begin(&self.work_dir, &plan.folders);
         let mut outcome = self.sync(
             plan,
             &Built {
@@ -873,11 +870,6 @@ impl Core {
         } = *built;
         progress.report(Stage::Sync, "Installing into the game.");
 
-        // The 64-bit patch's switch first, when the patch is leaving: putting the game's own
-        // settings back is the one step here that can refuse, and a refusal must find the
-        // game as it was.
-        let patch64_mode_off = self.patch64_before_sync(plan, patch64.is_some(), progress)?;
-
         // Resolved before a single deletion, not between them. `fetch` has already checked the
         // same thing, but Sync must not depend on that: the moment this runs after a removal
         // it becomes a way for a Deployment to stop half-done, and the game must never be
@@ -887,6 +879,18 @@ impl Core {
             Some(from) => self.resolve_sources(plan, &from.root)?,
             None => Resolved::default(),
         };
+
+        // The 64-bit patch's switch next, when the patch is leaving: putting the game's own
+        // settings back is the one step here that can refuse, and a refusal must find the
+        // game as it was.
+        let patch64_mode_off = self.patch64_before_sync(plan, patch64.is_some(), progress)?;
+
+        // From here the game is written: until the record at the end, it is not what the last
+        // record says. Not before the two refusals above, which leave the game as it was: the
+        // record of what is installed was replaced by "unfinished" before them, and a refused
+        // switch-off took the page's Play away for a game nothing had touched (found
+        // 2026-12-05).
+        crate::deployed::begin(&self.work_dir, &plan.folders);
 
         let mut removed = Vec::new();
         for folder in plan.removed_folders(&sources) {
