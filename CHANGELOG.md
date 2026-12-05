@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- A modpack with one of your mods using `<InsertOrAbort>` (as the game's own Brave New World
+  files do) failed to build, blaming the mod. It is now read as the game reads it.
 - After switching from the 64-bit patch to a modpack of only your own mods, the launcher
   could turn the old patch's settings back on at the next start, though the game no longer
   ran the patch: the game then drew no forests and no fog of war, and the page asked to

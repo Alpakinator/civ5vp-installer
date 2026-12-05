@@ -3,8 +3,9 @@
 //! `.sql` files run as plain SQLite batches against the gameplay database - VP's SQL is
 //! written for the game's own SQLite and nothing else. `.xml` files are the game's GameData
 //! format: a `<GameData>` root whose children either declare a table (`<Table name="…">`)
-//! or carry operations for one (`<Row>`, `<Replace>`, `<InsertOrIgnore>`, `<Update>`,
-//! `<Delete>`), or are a `<DeleteMissingReferences table="…" column="…"/>` cleanup.
+//! or carry operations for one (`<Row>`, `<InsertOrAbort>`, `<Replace>`, `<InsertOrIgnore>`,
+//! `<Update>`, `<Delete>`), or are a `<DeleteMissingReferences table="…" column="…"/>`
+//! cleanup.
 //! `Language_*` tables live in the localization database and every other table
 //! in the gameplay database - routed per top-level element, exactly as the game routes them.
 //!
@@ -436,7 +437,10 @@ fn apply_operations(
 ) -> Result<(), String> {
     for operation in &container.children {
         match operation.name.as_str() {
-            "Row" => insert(
+            // `<InsertOrAbort>` is SQLite's plain insert under another name, and the game's own
+            // data uses it (28 files of Brave New World's); a mod that copied rows from them
+            // failed the whole build as an unknown operation (found 2026-12-05).
+            "Row" | "InsertOrAbort" => insert(
                 conn,
                 table,
                 operation,
@@ -599,7 +603,10 @@ pub(crate) fn withdraw(
             continue;
         }
         for operation in &child.children {
-            if !matches!(operation.name.as_str(), "Row" | "Replace" | "InsertOrIgnore") {
+            if !matches!(
+                operation.name.as_str(),
+                "Row" | "Replace" | "InsertOrIgnore" | "InsertOrAbort"
+            ) {
                 progress.report(format!(
                     "Left a <{}> on {table} of {name} as it is.",
                     operation.name

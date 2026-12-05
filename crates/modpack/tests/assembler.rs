@@ -596,6 +596,27 @@ fn replace_overwrites_and_insert_or_ignore_defers() {
     assert!(!merged.gameplay.contains("<Value>9</Value>"));
 }
 
+/// `<InsertOrAbort>`, which the game's own Brave New World data uses, inserts like `<Row>`:
+/// a mod that copied rows from those files failed the whole build on it (found 2026-12-05).
+#[test]
+fn insert_or_abort_inserts_like_a_row() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[(
+            "abort.xml",
+            "<GameData>\n\
+             \t<Defines>\n\
+             \t\t<InsertOrAbort Name=\"X\" Value=\"4\"/>\n\
+             \t</Defines>\n\
+             </GameData>",
+        )],
+    )
+    .unwrap();
+
+    assert!(merged.gameplay.contains("<Value>4</Value>"));
+}
+
 #[test]
 fn update_changes_only_the_matching_rows() {
     let merged = run_merge(
