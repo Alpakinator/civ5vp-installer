@@ -5104,3 +5104,32 @@ fn nothing_installs_while_a_shared_modpack_is_opened() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// Launch options asking for WoW64 without the shim are said to crash the game at startup,
+/// before it is started: a player had `PROTON_USE_WOW64=1` alone, and the card said only "Not
+/// set up" (found 2026-12-05). Set up Proton mends it.
+#[test]
+fn wow64_alone_is_said_to_crash_the_game_before_it_runs() {
+    let game = TempGame::new();
+    plant_steam_account(&game, "PROTON_USE_WOW64=1 %command%");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Linux: set up Proton");
+    wait_for_label(&mut harness, "As it is, the game crashes at startup");
+    wait_for_label(&mut harness, "but not WINEDLLOVERRIDES");
+
+    harness.get_by_label("Set up Proton").click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, "Set up, but not yet seen working");
+    assert!(harness.query_all_by_label_contains("As it is, the game crashes").next().is_none());
+
+    // The DLL gone again - a game folder reinstalled, say: said again.
+    fs::remove_file(game.game_folder().join("msimg32.dll")).unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "but msimg32.dll is not beside the game");
+}

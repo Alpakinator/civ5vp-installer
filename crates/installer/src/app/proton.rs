@@ -187,6 +187,24 @@ impl InstallerApp {
             }
         } else if run.is_some() && tried {
             ("Set up, but it did not work on the game's last run.", theme::EMBER)
+        } else if let Some(crash) = setup.crash_at_startup() {
+            // Said before the game is started, not only after it crashed: its launch options
+            // ask for WoW64 without what keeps it alive there (a player's, 2026-12-05).
+            (
+                match crash {
+                    civ5vp_core::StartupCrash::NoOverride => {
+                        "As it is, the game crashes at startup: its launch options have \
+                         PROTON_USE_WOW64=1 but not WINEDLLOVERRIDES=\"msimg32=n,b\". \
+                         Press Set up Proton to add it, or take PROTON_USE_WOW64=1 out."
+                    }
+                    civ5vp_core::StartupCrash::NoShim => {
+                        "As it is, the game crashes at startup: its launch options have \
+                         PROTON_USE_WOW64=1, but msimg32.dll is not beside the game. Press \
+                         Set up Proton to put it back."
+                    }
+                },
+                theme::EMBER,
+            )
         } else if setup.is_set_up() && setup.proton_too_old() {
             ("Set up, but the game's Proton is too old to use it.", theme::GOLD_BRIGHT)
         } else if setup.is_set_up() {

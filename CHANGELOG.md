@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Fixed
 
+- On Linux, launch options that turn on `PROTON_USE_WOW64=1` without the `msimg32.dll` fix
+  beside the game, or without its `WINEDLLOVERRIDES`, crash the game at startup. The Proton
+  section now says so before the game is started, not only "Not set up", and Set up Proton
+  mends it.
 - Opening a shared modpack when you already have one of its mods under another folder name
   built a different pack from your copy. The launcher now says which folder to move out.
 - The 64-bit patch could be downloaded twice at once, by its options and by an install, and

@@ -215,6 +215,43 @@ fn another_msimg32_replaced_by_set_up_comes_back_at_undo() {
     );
 }
 
+/// Launch options asking for WoW64 without what keeps the game alive there are said to crash
+/// it at startup, before it is started: a player had `PROTON_USE_WOW64=1` alone, by hand, and the
+/// page said only "Not set up" (found 2026-12-05). Each half missing, alone or together; what
+/// does not ask for WoW64 never crashes so; another msimg32.dll may be the guide's own.
+#[test]
+fn wow64_without_the_shim_or_its_override_is_said_to_crash_at_startup() {
+    use civ5vp_core::StartupCrash::{NoOverride, NoShim};
+    let both = SETUP;
+    let wow64 = "PROTON_USE_WOW64=1";
+    let only_override = "WINEDLLOVERRIDES=\"msimg32=n,b\"";
+    for (options, shim, expected) in [
+        (format!("{wow64} %command%"), None, Some(NoOverride)),
+        (format!("{wow64} %command%"), Some(&b"MZ other"[..]), Some(NoOverride)),
+        (format!("{wow64} gamemoderun %command%"), None, Some(NoOverride)),
+        (format!("gamemoderun {wow64} %command%"), None, None),
+        (format!("{both} %command%"), None, Some(NoShim)),
+        (format!("{both} %command%"), Some(&b"MZ other"[..]), None),
+        (format!("{only_override} %command%"), None, None),
+        ("%command%".to_owned(), None, None),
+        ("PROTON_USE_WOW64=0 %command%".to_owned(), None, None),
+    ] {
+        let machine = machine(Some(&options.replace('"', "\\\"")));
+        if let Some(bytes) = shim {
+            fs::write(machine.folders.game_root.join(SHIM_FILE_NAME), bytes).unwrap();
+        }
+        let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+        assert_eq!(setup.crash_at_startup(), expected, "{options}, shim {:?}", shim.is_some());
+        // Set up Proton mends each it can edit; a line it cannot is refused, as ever.
+        if setup.launch_options_after.is_err() {
+            continue;
+        }
+        set_up_proton(&setup, &machine.folders, &machine.store, false).unwrap();
+        let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+        assert_eq!(setup.crash_at_startup(), None, "{options}, after Set up");
+    }
+}
+
 /// What the setup keeps for Undo outlives "Clear stored data": kept at the store's top, it was
 /// cleared with the caches, and Undo then removed the shim with nothing to put back - the
 /// player's own msimg32.dll gone (found 2026-12-05). One kept there by an older installer is

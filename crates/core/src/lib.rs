@@ -128,7 +128,7 @@ pub use patch64::{
 };
 pub use plan::Plan;
 pub use proton::{
-    GameProcess, ProtonRun, ProtonSetup, ProtonSetupError, SHIM_FILE_NAME, ShimState,
+    GameProcess, ProtonRun, ProtonSetup, ProtonSetupError, SHIM_FILE_NAME, ShimState, StartupCrash,
     WOW64_SINCE_PROTON, last_proton_run, note_proton_run, proton_run, proton_setup, set_up_proton,
     undo_proton_setup,
 };

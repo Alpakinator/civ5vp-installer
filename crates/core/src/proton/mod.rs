@@ -66,6 +66,15 @@ pub struct ProtonSetup {
     pub proton_version: Option<String>,
 }
 
+/// Why a game started under WoW64 crashes at startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupCrash {
+    /// `WINEDLLOVERRIDES="msimg32=n,b"` is not in the launch options.
+    NoOverride,
+    /// No `msimg32.dll` is beside the game's EXE.
+    NoShim,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShimState {
     Missing,
@@ -84,6 +93,28 @@ impl ProtonSetup {
     /// Something of the setup is in place.
     pub fn is_partly_set_up(&self) -> bool {
         self.launch_options_set || self.shim == ShimState::Ours
+    }
+
+    /// What the game, as its launch options start it now, lacks to get past its first second:
+    /// WoW64 is asked for, and Wine does not load a `msimg32.dll` beside the game - the
+    /// override is not there, or no DLL is. Under WoW64 without it the game page-faults half a
+    /// second in, under Proton 11.0-3 and Experimental alike. A player's own launch options
+    /// were left like that, by hand, and the page said only "Not set up" (found 2026-12-05).
+    /// Another DLL in the shim's place counts as one: it may be the guide's own.
+    pub fn crash_at_startup(&self) -> Option<StartupCrash> {
+        let has = |variables, overrides| {
+            options::has(&self.launch_options, &options::Additions { variables, overrides })
+        };
+        if !has(ADDITIONS.variables, &[]) {
+            return None;
+        }
+        if !has(&[], ADDITIONS.overrides) {
+            Some(StartupCrash::NoOverride)
+        } else if self.shim == ShimState::Missing {
+            Some(StartupCrash::NoShim)
+        } else {
+            None
+        }
     }
 
     /// The Proton the game last ran under is known and older than [`WOW64_SINCE_PROTON`]: the
