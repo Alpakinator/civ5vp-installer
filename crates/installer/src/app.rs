@@ -5673,7 +5673,13 @@ impl InstallerApp {
             self.deployment = None;
             // The pack may be another now: its code is worked out again.
             self.pack_code_due = true;
-            if let Some((_, built)) = &mut self.shared_expected {
+            // Only an install that finished is the shared pack built: a cancelled or failed
+            // one, a Check, an Uninstall or a mod download is not, and the button went back to
+            // Play over a pack that is not the shared one (found 2026-12-05).
+            if run.timed.is_some()
+                && matches!(self.status, Status::Installed { .. })
+                && let Some((_, built)) = &mut self.shared_expected
+            {
                 *built = true;
             }
             // The worker reports its result last, but events it sent just before that may

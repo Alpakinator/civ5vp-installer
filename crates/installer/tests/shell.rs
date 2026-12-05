@@ -4731,6 +4731,24 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
         !visible_labels(&mut harness).iter().any(|label| label == "Play"),
         "the recipe taken for the pack in the game"
     );
+    // A build that stops before it writes the game is not the shared pack built: the button
+    // still builds it, where it went back to Play over the pack that is not the shared one
+    // (found 2026-12-05). A mod file it cannot read stops it while the pack is put together.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let unreadable = friend.mods_folder().join("Common Mod/tweak.lua");
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Copy details");
+        assert!(harness.query_by_label_contains("Done: the modpack is built.").is_none());
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+        wait_for_exact_label(&mut harness, "Build the modpack");
+        assert!(
+            !visible_labels(&mut harness).iter().any(|label| label == "Play"),
+            "a failed build is not the shared pack built"
+        );
+    }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
     wait_for_label(&mut harness, "Matches the shared modpack.");
