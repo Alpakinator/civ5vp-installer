@@ -50,6 +50,8 @@ test copies of the game:
 A new mod gets the next row when a start first finds it, and keeps it; a cleared cache loses
 the table, and the next start numbers every mod again by folder name. So the same mods can load
 in a different order on two machines - one with a history of adding them one by one, one with a
-fresh cache - and a Mods-menu game between them can differ in whose value is used. Not acted on
-yet: the installer writes these rows for Play's ticks (`crates/modpack/src/ticks.rs`), so it
+fresh cache - and differ in whose value is used. Only in single player: the game offers no
+multiplayer through its Mods menu (`Assets/UI/FrontEnd/Modding/ModsMenu.lua` ends by hiding
+its Multiplayer button, and no DLC or mod here shows it again), so a multiplayer game with mods
+is a modpack, whose order the installer sets. Not acted on yet: the installer writes these rows for Play's ticks (`crates/modpack/src/ticks.rs`), so it
 could read the order to name the winner here too, or set it.
