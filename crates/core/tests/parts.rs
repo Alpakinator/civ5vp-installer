@@ -97,9 +97,9 @@ fn parts_that_use_nothing_of_each_other_go_out_one_by_one() {
 #[test]
 #[cfg(windows)]
 fn a_part_spelled_in_another_case_is_still_its_file() {
-    let (_dir, root) = a_mod(&[("SQL/Costs.sql", COSTS), ("SQL/Combat.sql", COMBAT)]);
+    let (_dir, root) = a_mod(&[("SQL/Units.sql", UNITS), ("SQL/Combat.sql", COMBAT)]);
     let modinfo = fs::read_to_string(root.join("A Mod.modinfo")).unwrap();
-    fs::write(root.join("A Mod.modinfo"), modinfo.replace("SQL/Costs.sql", "sql/COSTS.SQL"))
+    fs::write(root.join("A Mod.modinfo"), modinfo.replace("SQL/Units.sql", "sql/UNITS.SQL"))
         .unwrap();
     let parts = mod_parts(&root);
     assert!(parts.offers_a_choice());
