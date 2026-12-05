@@ -268,9 +268,10 @@ plain at both ends. What is installed and what the last run said come under it.
 **While the game starts and runs, the rules carry a caption** (owner, 2026-12-05: a broad line
 under the button blocked a lot of the rays): set into the rules in the gap between the two level
 rays, 14 px, its halves either side by the button and the rule going on beyond each, 8 px
-from it - "Starting the game" in Laurel or "The game is running" in Parchment dim on the left,
-what it started with on the right ("12 mods ticked in Mods", "with the Modpack", "without
-mods"). It hides no ray. A screen reader hears it as one sentence; in a window too narrow for a
+from it. While the game starts, in Laurel, what it starts with on the left and what to do in the
+game on the right - "Starting with 12 mods ticked" / "In the game: Mods, then Next", "Starting
+with the modpack" / "In the game: Single Player" - the moment it is needed; while it runs, in
+Parchment dim, "The game is running" / "12 mods ticked in Mods" or "with the modpack". It hides no ray. A screen reader hears it as one sentence; in a window too narrow for a
 half it goes under the button, whole. Failures and anything long stay under the button.
 
 **The rays are not there while the game is off** (owner, 2026-11-30: so that the drawing of them

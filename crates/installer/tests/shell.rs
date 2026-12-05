@@ -5152,6 +5152,23 @@ fn the_own_mods_list_says_a_tick_puts_a_mod_in_the_modpack() {
     assert!(harness.query_by_label("In the modpack").is_none());
 }
 
+/// What to do in the game is said under the two modes without a hover (owner, 2026-12-05: a
+/// player with a modpack missed Vox Populi in the Mods menu, ticked it there too, and every new
+/// game ended on its first turn).
+#[test]
+fn either_mode_says_what_to_do_in_the_game() {
+    use civ5vp_installer::app::{IN_THE_GAME_MODPACK, IN_THE_GAME_MODS, MODPACK_CHOICE};
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
+    settle(&mut harness);
+    wait_for_label(&mut harness, IN_THE_GAME_MODS);
+    assert!(harness.query_all_by_label_contains(IN_THE_GAME_MODPACK).next().is_none());
+    harness.get_by_label(MODPACK_CHOICE).click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, IN_THE_GAME_MODPACK);
+    assert!(harness.query_all_by_label_contains(IN_THE_GAME_MODS).next().is_none());
+}
+
 /// The running game can be force-closed from the card, never by one click (owner,
 /// 2026-12-05): the small button opens a warning that progress is lost, "Keep playing" closes
 /// the warning, and only its "Force-close" ends the game - the player's own game, found by the

@@ -85,9 +85,13 @@ publishes binaries for.
 ### Changed
 
 - After a click on Play, the button says "Starting…", then "Playing" while the game runs.
-- While the game starts and runs, what it started with is written into the lines either side
-  of the Play button ("Starting the game · 12 mods ticked in Mods"), not in a line under it
-  that hid many of the rays.
+- While the game starts, the lines either side of the Play button say what it starts with
+  and what to do in the game: "Starting with the modpack · In the game: Single Player", or
+  "Starting with 12 mods ticked · In the game: Mods, then Next". While it runs, what it runs
+  with. This replaces a line under the button that hid many of the rays.
+- Under "Through the Mods menu" and "As a modpack", a line always says what to do in the game.
+  With a modpack: choose Single Player, not Mods, since mods ticked in Mods as well load twice
+  and break new games (a player's new games ended on the first turn this way).
 - The rays grow out from the very centre of the Play button, across its two rings and on over
   the card, and run back into it; they are drawn over the rings' gold pieces. The rings'
   sections the rays run through are lighter, even at rest.

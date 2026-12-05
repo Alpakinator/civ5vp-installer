@@ -1694,12 +1694,14 @@ impl InstallerApp {
                 }
             });
         });
-        // What either means is said by its tooltip; the card says only why a modpack is the one
-        // way, when it is.
-        let says = (forced && self.install_mode == InstallMode::Modpack).then_some(
-            "Other mods alone, built into one package the game loads by itself - only a \
-             modpack can hold them without Vox Populi.",
-        );
+        // What to do in the game, said without a hover (owner, 2026-12-05: a player built a
+        // modpack, missed Vox Populi in the Mods menu, ticked it there as well, and every new
+        // game ended on its first turn). What either choice is stays in its tooltip.
+        let says = Some(match self.install_mode {
+            InstallMode::Modpack if forced => format!("{ONLY_A_MODPACK} {IN_THE_GAME_MODPACK}"),
+            InstallMode::Modpack => IN_THE_GAME_MODPACK.to_owned(),
+            InstallMode::Mods => IN_THE_GAME_MODS.to_owned(),
+        });
         crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
             if let Some(says) = says {
                 deco::centered_note(
@@ -2014,29 +2016,45 @@ impl InstallerApp {
     fn button_caption(&self) -> Option<(String, String, String, egui::Color32)> {
         // Its right half, and the same said whole after "Starting the game" or "The game is
         // running.".
-        let (right, starting, running) = match self.launched_with {
-            Some((0, true)) => (
-                "with the Modpack".to_owned(),
-                " with the Modpack.".to_owned(),
-                " It runs with the Modpack.".to_owned(),
-            ),
-            Some((0, false)) => (
-                "without mods".to_owned(),
-                " without mods.".to_owned(),
-                " It runs without mods.".to_owned(),
-            ),
-            Some((1, _)) => (
-                "1 mod ticked in Mods".to_owned(),
-                ": 1 mod is ticked in Mods.".to_owned(),
-                " 1 mod is ticked in Mods.".to_owned(),
-            ),
-            Some((n, _)) => (
-                format!("{n} mods ticked in Mods"),
-                format!(": {n} mods are ticked in Mods."),
-                format!(" {n} mods are ticked in Mods."),
-            ),
-            None => (String::new(), ".".to_owned(), String::new()),
-        };
+        // While it starts: what with on the left, and on the right what to do in the game -
+        // the moment it is needed. While it runs, what it runs with.
+        let (starting_left, starting_right, running_right, starting, running) =
+            match self.launched_with {
+                Some((0, true)) => (
+                    "Starting with the modpack".to_owned(),
+                    "In the game: Single Player".to_owned(),
+                    "with the modpack".to_owned(),
+                    " with the modpack. In the game, choose Single Player, not Mods.".to_owned(),
+                    " It runs with the modpack.".to_owned(),
+                ),
+                Some((0, false)) => (
+                    "Starting the game".to_owned(),
+                    "without mods".to_owned(),
+                    "without mods".to_owned(),
+                    " without mods.".to_owned(),
+                    " It runs without mods.".to_owned(),
+                ),
+                Some((n, _)) => {
+                    let mods = if n == 1 { "1 mod".to_owned() } else { format!("{n} mods") };
+                    let are = if n == 1 { "is" } else { "are" };
+                    (
+                        format!("Starting with {mods} ticked"),
+                        "In the game: Mods, then Next".to_owned(),
+                        format!("{mods} ticked in Mods"),
+                        format!(
+                            ": {mods} {are} ticked in Mods. In the game, open Mods and press Next."
+                        ),
+                        format!(" {mods} {are} ticked in Mods."),
+                    )
+                }
+                None => (
+                    "Starting the game".to_owned(),
+                    String::new(),
+                    String::new(),
+                    ".".to_owned(),
+                    String::new(),
+                ),
+            };
         if self.game_running && self.force_closing.is_some() {
             Some((
                 "Closing the game".to_owned(),
@@ -2047,14 +2065,14 @@ impl InstallerApp {
         } else if self.game_running {
             Some((
                 "The game is running".to_owned(),
-                right,
+                running_right,
                 format!("The game is running.{running}"),
                 theme::PARCHMENT_DIM,
             ))
         } else if self.game_starting() {
             Some((
-                "Starting the game".to_owned(),
-                right,
+                starting_left,
+                starting_right,
                 format!("Starting the game{starting}"),
                 theme::LAUREL,
             ))
@@ -6344,6 +6362,13 @@ pub const OWN_MODS_IN_A_MODPACK: &str = "From your MODS folder: the ticked ones 
 pub const OWN_MODS_IN_THE_MODS_MENU: &str = "From your MODS folder: the ticked ones are switched \
                                              on in the game's Mods menu when you press Play.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
+/// Under the two, always: what to do in the game, so nothing is ticked twice.
+pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mods: the modpack \
+                                       loads by itself. The same mods ticked in Mods as well \
+                                       load twice, and new games break.";
+pub const IN_THE_GAME_MODS: &str = "In the game, open Mods and press Next: Play ticks the mods \
+                                    there.";
+const ONLY_A_MODPACK: &str = "Only a modpack can hold other mods without Vox Populi.";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";
