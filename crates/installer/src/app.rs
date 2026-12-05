@@ -1772,6 +1772,8 @@ impl InstallerApp {
             (false, "Choose the game's folders first.".to_owned())
         } else if self.busy() {
             (false, "Wait for this to finish.".to_owned())
+        } else if self.writing() {
+            (false, STILL_WORKING.to_owned())
         } else if play && self.game_running {
             (false, "The game is already running.".to_owned())
         } else if play && self.game_starting() {
@@ -2619,7 +2621,7 @@ impl InstallerApp {
     fn why_no_mod_download(&self) -> Option<&'static str> {
         if self.game_running || self.game_starting() {
             Some("Close the game first: it has its mods open.")
-        } else if self.busy() {
+        } else if self.busy() || self.writing() {
             Some("Wait for what is running to finish.")
         } else if self.resolved.is_err() {
             Some("The game's folders are not found yet.")
@@ -3458,7 +3460,11 @@ impl InstallerApp {
                 }
                 // Uninstall, from a checkout too: there is nothing to hot-reload in it.
                 let game_up = self.game_running || self.game_starting();
-                if deco::button(ui, !busy && !game_up, egui::Button::new("Uninstall"))
+                if deco::button(
+                    ui,
+                    !busy && !self.writing() && !game_up,
+                    egui::Button::new("Uninstall"),
+                )
                     .tip(if game_up {
                         GAME_IN_THE_WAY
                     } else {
@@ -4192,6 +4198,9 @@ impl InstallerApp {
         let Ok(folders) = self.resolved.clone() else {
             return;
         };
+        if self.writing() {
+            return;
+        }
         // Looked at again now, not two seconds ago: ticks written under a running game are
         // lost when it writes its database back.
         self.look_for_the_game();
@@ -5096,7 +5105,9 @@ impl InstallerApp {
 
     /// Whether the Install button means what the screen says it means.
     fn can_install(&self) -> bool {
-        if self.busy() {
+        // Nor while a Multiplayer job writes the MODS folder or reads the pack: a build then
+        // read half-copied mods, and a Share zipped a pack being replaced (found 2026-12-05).
+        if self.busy() || self.writing() {
             return false;
         }
         // "Latest release" must not quietly install something else while the lookup is
@@ -5313,6 +5324,9 @@ impl InstallerApp {
     }
 
     fn start_install(&mut self) {
+        if self.writing() {
+            return;
+        }
         self.look_for_the_game();
         if self.game_in_the_way() {
             return;
@@ -5501,6 +5515,9 @@ impl InstallerApp {
     /// Back to an unmodded game in one click. Same worker shape as an
     /// install; what gets removed is the Core's ruling.
     fn start_uninstall(&mut self) {
+        if self.writing() {
+            return;
+        }
         self.look_for_the_game();
         if self.game_running || self.game_starting() {
             return;
@@ -6230,6 +6247,9 @@ pub const CANCELLED_NOTE: &str = "Cancelled. Your game is unchanged.";
 const CANCEL_TIP: &str = "Stops the install. Nothing of the game has been changed yet, and what \
                           is already downloaded is kept for the next time.";
 const CANCELLING_TIP: &str = "Stopping at the next safe point. Your game is unchanged.";
+/// Why the main button waits while a Multiplayer job runs.
+const STILL_WORKING: &str = "Wait a moment: the launcher is still working on the modpack.";
+
 /// Under the running line once the window was asked to close.
 pub const CLOSING_WHEN_DONE: &str = "The launcher closes as soon as this is done: it is never \
                                      stopped halfway.";

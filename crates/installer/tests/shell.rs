@@ -5069,3 +5069,38 @@ fn closing_the_window_mid_install_cancels_it_then_closes() {
         harness.step();
     }
 }
+
+/// Nothing installs while a shared modpack is being opened: its mods are going into MODS, and
+/// a build then read them half copied (found 2026-12-05). The pack is a pipe here, so the
+/// opening waits until the test lets it go.
+#[test]
+#[cfg(unix)]
+#[allow(clippy::disallowed_methods, reason = "mkfifo makes the pipe that holds the opening")]
+fn nothing_installs_while_a_shared_modpack_is_opened() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    settle(&mut harness);
+    let install = "Install from the checkout";
+    assert!(!harness.get_by_label(install).accesskit_node().is_disabled());
+
+    let pipe = game.temp_path().join("held.zip");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(pipe.clone())));
+    settle(&mut harness);
+    assert!(harness.get_by_label(install).accesskit_node().is_disabled());
+
+    // Let it go: an empty pipe is no zip, and the opening ends.
+    drop(fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while harness.get_by_label(install).accesskit_node().is_disabled() {
+        assert!(std::time::Instant::now() < deadline, "Install comes back once it is done");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

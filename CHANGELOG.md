@@ -16,6 +16,8 @@ publishes binaries for.
 
 ### Fixed
 
+- Install, Uninstall and Play wait while a shared modpack is being opened or shared: a build
+  started meanwhile could read its mods half copied.
 - Closing the launcher's window while it installed, uninstalled or updated itself stopped
   the work wherever it was, which could leave the game half written. Now the window waits:
   a run that can still be cancelled is cancelled, one that cannot is finished, and then the
