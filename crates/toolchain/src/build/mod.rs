@@ -582,6 +582,16 @@ impl<'a> DllBuild<'a> {
             return Ok(dll);
         }
 
+        // The DLL a link replaces goes first. The objects say nothing of whether they were
+        // linked, so a link cancelled or failed after a compile left the old DLL beside new
+        // objects, and the next build - nothing left to compile, a DLL there - took it for the
+        // new sources' (found 2026-12-05). Without it, that build links again.
+        match fs::remove_file(&dll) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(io_error("remove the DLL a link replaces", &dll, &error));
+            }
+            _ => {}
+        }
         progress.report(
             Stage::Build,
             "Linking the DLL. This reports nothing until it is done, which can take minutes.",
@@ -1362,6 +1372,30 @@ mod tests {
         assert_eq!(inputs.len(), 2, "one compile and one link: {inputs:?}");
         assert_eq!(slashed(&inputs[0]), "CvGameCoreDLL_Expansion2/CvCity.cpp");
         assert!(inputs[1].starts_with('@'));
+    }
+
+    /// A link that fails after a compile leaves no DLL behind to be taken for the new
+    /// sources': the next build, with nothing left to compile, links again. It took the
+    /// DLL of the link before for the new sources' (found 2026-12-05).
+    #[test]
+    fn a_build_after_a_failed_link_links_again() {
+        let fixture = fixture();
+        run(&fixture, &FakeInvoker::new(), &request(&fixture));
+        touch(
+            &fixture
+                .source_root
+                .join("CvGameCoreDLL_Expansion2/CvCity.cpp"),
+        );
+        let failing = FakeInvoker::failing_on("link.rsp");
+        DllBuild::new(&fixture.toolchain, &failing)
+            .run(&request(&fixture), &ProgressReporter::silent())
+            .unwrap_err();
+
+        let second = FakeInvoker::new();
+        run(&fixture, &second, &request(&fixture));
+        let inputs = second.call_inputs();
+        assert_eq!(inputs.len(), 1, "the link alone: {inputs:?}");
+        assert!(inputs[0].starts_with('@'));
     }
 
     /// The version string changes with every commit of a Local Repo, and only the sources
