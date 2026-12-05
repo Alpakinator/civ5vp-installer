@@ -83,6 +83,18 @@ are now (the App Data Store's `proton-run.txt` keeps the last). Until then a set
 "not yet seen working". A run that went without a half says which, and why: the variable never
 reached the game, its Proton ignored it, or Wine did not load the shim.
 
+**A game that crashes at startup is read too (2026-12-05).** The process was first looked for
+every 2 s and read once it had run 10 s. Under WoW64 without the shim the game is gone half a
+second after Wine loads it: a player's Proton log (Proton Experimental 11.0-20261123b, NVIDIA,
+CachyOS, `PROTON_USE_WOW64=1` alone) ends in a page fault reading `0xfdfffffe` at `0x7bf7ea01`,
+in `ntdll` under `msvcr90`, with Wine's own `MSIMG32.dll` loaded - and the same Proton on the
+owner's machine does the same, to the address. That run, the one the card is there for, was
+never seen. Now the game is looked for every 100 ms and its memory map read every 100 ms until
+it has run 10 s or has closed; one that closed first is judged by its last map, and the card
+says it crashed at startup and how soon. Wine names the process and rewrites its arguments as
+it starts, so the arguments are read afresh each time, only of the processes named like the
+game. Seen catching that crash on the owner's machine (2026-12-05).
+
 ## Evidence (2026-11-30, Proton 11.0, RTX 3050 laptop, 0.1b5h2 on Release-5.5)
 
 A turn-100 Standard map, 8 players, held paused on the largest city at 1600x900, VSync off; frame

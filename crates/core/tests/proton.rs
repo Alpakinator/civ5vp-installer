@@ -298,6 +298,7 @@ fn game_process(wow64: bool, shim: bool, variables: &str) -> GameProcess {
         program_header: vec![0x7f, b'E', b'L', b'F', if wow64 { 2 } else { 1 }, 1, 1, 0],
         maps,
         environment,
+        closed_after: None,
     }
 }
 
@@ -338,6 +339,7 @@ fn the_running_game_says_whether_the_setup_took_effect() {
     );
     assert!(run.wine_outside && !run.top_kept_free && !run.works());
     assert!(!run.shim_loaded && !run.override_asked);
+    assert_eq!(run.closed_after, None);
 
     // An override list naming msimg32 among others, or as built-in, read as Wine reads it.
     for (overrides, native) in [
@@ -360,4 +362,16 @@ fn the_running_game_says_whether_the_setup_took_effect() {
     // Set up since: that run was made under other launch options and another shim.
     set_up_proton(&read(), &machine.folders, &machine.store, false).unwrap();
     assert!(!run.applies_to(&read()));
+
+    // WoW64 without the shim, gone half a second in (a player's Proton Experimental 11,
+    // 2026-12-05): its last reading, and how long it ran, kept and read back.
+    let process = GameProcess {
+        closed_after: Some(0),
+        ..game_process(true, false, "PROTON_USE_WOW64=1")
+    };
+    let run = proton_run(&process, &read(), &machine.folders.game_root);
+    assert!(run.wine_outside && !run.top_kept_free && !run.works());
+    assert_eq!(run.closed_after, Some(0));
+    note_proton_run(&run, &machine.store).unwrap();
+    assert_eq!(last_proton_run(&machine.store), Some(run));
 }

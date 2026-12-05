@@ -37,6 +37,9 @@ pub struct GameProcess {
     pub maps: String,
     /// `/proc/<pid>/environ`: `NAME=value` entries, each ended by a NUL.
     pub environment: Vec<u8>,
+    /// The game closed before it had settled, this many seconds after it started: the maps are
+    /// its last before it closed. Under WoW64 without the shim that is under a second.
+    pub closed_after: Option<u64>,
 }
 
 /// What one run of the game showed, and under which setup.
@@ -54,6 +57,8 @@ pub struct ProtonRun {
     pub wow64_asked: bool,
     /// `WINEDLLOVERRIDES` asked for a native `msimg32`.
     pub override_asked: bool,
+    /// The game closed this many seconds after it started, before it had settled.
+    pub closed_after: Option<u64>,
     /// The launch options and the shim at the time: a run under other ones says nothing about
     /// the setup as it is now.
     pub launch_options: String,
@@ -92,6 +97,7 @@ pub fn proton_run(process: &GameProcess, setup: &ProtonSetup, game_root: &Path) 
         shim_loaded: shim_loaded(&process.maps, game_root),
         wow64_asked: value("PROTON_USE_WOW64") == Some("1"),
         override_asked: value("WINEDLLOVERRIDES").is_some_and(asks_for_native_msimg32),
+        closed_after: process.closed_after,
         launch_options: setup.launch_options.clone(),
         shim: setup.shim,
     }
@@ -150,9 +156,12 @@ pub fn note_proton_run(run: &ProtonRun, store: &AppDataStore) -> Result<(), Prot
         ShimState::Ours => "ours",
         ShimState::Other => "other",
     };
+    let closed = run
+        .closed_after
+        .map_or_else(String::new, |seconds| format!("closed_after {seconds}\n"));
     let text = format!(
         "seen_at {}\nwine_outside {}\ntop_kept_free {}\nshim_loaded {}\nwow64_asked {}\n\
-         override_asked {}\nshim {shim}\nlaunch_options {}\n",
+         override_asked {}\n{closed}shim {shim}\nlaunch_options {}\n",
         run.seen_at,
         flag(run.wine_outside),
         flag(run.top_kept_free),
@@ -179,6 +188,8 @@ pub fn last_proton_run(store: &AppDataStore) -> Option<ProtonRun> {
         shim_loaded: flag("shim_loaded")?,
         wow64_asked: flag("wow64_asked")?,
         override_asked: flag("override_asked")?,
+        // Not there in a record from before it was kept, nor for a game that settled.
+        closed_after: field("closed_after").and_then(|seconds| seconds.parse().ok()),
         shim: match field("shim")? {
             "missing" => ShimState::Missing,
             "ours" => ShimState::Ours,

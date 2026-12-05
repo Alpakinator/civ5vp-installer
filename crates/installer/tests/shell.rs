@@ -3676,6 +3676,7 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
             program_header: vec![0x7f, b'E', b'L', b'F', if wow64 { 2 } else { 1 }],
             maps,
             environment,
+            closed_after: None,
         }
     };
     let mut harness = Harness::builder()
@@ -3707,6 +3708,19 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
     wait_for_label(&mut harness, "Set up, but it did not work on the game's last run.");
     wait_for_label(&mut harness, "PROTON_USE_WOW64=1 reached the game, but its Proton ignored it.");
     wait_for_label(&mut harness, "It ran under Proton 11.0-100.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+
+    // WoW64 without the shim, and the game gone half a second in: the crash, said as seen.
+    *process.lock().unwrap() = Some(civ5vp_core::GameProcess {
+        closed_after: Some(0),
+        ..seen(true, false, "PROTON_USE_WOW64=1")
+    });
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "WINEDLLOVERRIDES=\"msimg32=n,b\" did not reach the game");
+    wait_for_label(&mut harness, "it closed less than a second after it started.");
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     settle(&mut harness);

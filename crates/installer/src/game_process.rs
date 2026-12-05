@@ -67,46 +67,101 @@ const SETTLED_AFTER_SECONDS: u64 = 10;
 /// game's own take well under a minute on the owner's machine.
 const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(240);
 
-/// What Linux shows of the game's process, once it has run [`SETTLED_AFTER_SECONDS`]: for the
-/// Proton check (ADR-0024). Waits for that, up to [`LOOK_FOR`]; `None` when no game came up or
-/// it could not be read. Never on Windows, where there is no Proton.
+/// How often the game is looked for, and read while it starts. Under WoW64 without the shim
+/// the game is gone half a second after Wine loads it (a player's Proton log, Proton
+/// Experimental 11, 2026-12-05): looked at every 2 s and only once it had run 10, that run was
+/// never seen, and the card had nothing to say about the very crash it is there for.
+const READ_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What Linux shows of the game's process, for the Proton check (ADR-0024): read from when it
+/// comes up until it has run [`SETTLED_AFTER_SECONDS`], or until it closes, whichever is first,
+/// and the last reading kept - with how long the game had run when it closed before that.
+/// Waits for the game up to [`LOOK_FOR`]; `None` when none came up or it could not be read.
+/// Never on Windows, where there is no Proton.
 pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
     if !cfg!(target_os = "linux") {
         return None;
     }
     let deadline = std::time::Instant::now() + LOOK_FOR;
     let mut system = System::new();
-    while std::time::Instant::now() < deadline {
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
-        );
-        // The game's EXE, not the 64-bit patch's server beside it, which is 64-bit whatever
-        // Proton does.
-        let game = system.processes().iter().find(|(_, process)| {
-            is_the_game(&process.name().to_string_lossy())
-                && process.cmd().first().is_some_and(|program| runs_a_game_exe(program))
-        });
-        if let Some((pid, process)) = game
-            && process.run_time() >= SETTLED_AFTER_SECONDS
-        {
-            let proc = std::path::Path::new("/proc").join(pid.to_string());
-            let mut program_header = vec![0; 8];
-            std::io::Read::read_exact(
-                &mut std::fs::File::open(proc.join("exe")).ok()?,
-                &mut program_header,
-            )
-            .ok()?;
+    let (pid, age) = loop {
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        if let Some(found) = find_the_game(&mut system) {
+            break found;
+        }
+        std::thread::sleep(READ_EVERY);
+    };
+    let seen = std::time::Instant::now();
+    let proc = std::path::Path::new("/proc").join(pid.to_string());
+    let mut program_header = vec![0; 8];
+    std::io::Read::read_exact(
+        &mut std::fs::File::open(proc.join("exe")).ok()?,
+        &mut program_header,
+    )
+    .ok()?;
+    let environment = std::fs::read(proc.join("environ")).ok()?;
+    let mut last_maps = None;
+    loop {
+        let ran = age + seen.elapsed().as_secs();
+        // A process that has ended shows no maps (empty while it is a zombie, none after).
+        let maps = std::fs::read_to_string(proc.join("maps"))
+            .ok()
+            .filter(|maps| !maps.is_empty());
+        let Some(maps) = maps else {
+            return last_maps.map(|maps| civ5vp_core::GameProcess {
+                program_header,
+                maps,
+                environment,
+                closed_after: Some(ran),
+            });
+        };
+        if ran >= SETTLED_AFTER_SECONDS {
             return Some(civ5vp_core::GameProcess {
                 program_header,
-                maps: std::fs::read_to_string(proc.join("maps")).ok()?,
-                environment: std::fs::read(proc.join("environ")).ok()?,
+                maps,
+                environment,
+                closed_after: None,
             });
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        last_maps = Some(maps);
+        std::thread::sleep(READ_EVERY);
     }
-    None
+}
+
+/// The game's process, if it runs, and how many seconds it has run. Its EXE, not the 64-bit
+/// patch's server beside it, which is 64-bit whatever Proton does. The arguments are read
+/// afresh, and only of the processes named like the game: Wine names the process and rewrites
+/// its arguments as it starts, and arguments read a moment before would be kept for good.
+fn find_the_game(system: &mut System) -> Option<(sysinfo::Pid, u64)> {
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let named: Vec<_> = system
+        .processes()
+        .iter()
+        .filter(|(_, process)| is_the_game(&process.name().to_string_lossy()))
+        .map(|(pid, _)| *pid)
+        .collect();
+    if named.is_empty() {
+        return None;
+    }
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&named),
+        false,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    named.iter().find_map(|pid| {
+        let process = system.process(*pid)?;
+        process
+            .cmd()
+            .first()
+            .is_some_and(|program| runs_a_game_exe(program))
+            .then(|| (*pid, process.run_time()))
+    })
 }
 
 /// Whether a process's program, as Wine names it (`C:\...\CivilizationV_DX11.exe`), is one
@@ -204,7 +259,7 @@ mod tests {
     fn the_running_game_is_read() {
         let process = super::read_game_process().expect("the game's process");
         let header = &process.program_header;
-        println!("ELF class {:?}", header.get(4));
+        println!("ELF class {:?}, closed after {:?} s", header.get(4), process.closed_after);
         for line in process.maps.lines().filter(|line| {
             line.to_ascii_lowercase().contains("msimg32") || line.starts_with("ffff0000")
         }) {

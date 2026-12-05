@@ -404,8 +404,21 @@ fn options_line(ui: &mut egui::Ui, label: &str, options: &str) {
 /// Which half of the setup the game's last run went without, and what reached it: the reason,
 /// and what the player can do about it.
 fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
-    const CRASH: &str = "nothing kept the top of the 4 GB free, and the game can crash at startup \
-                         like this.";
+    // A game gone in its first seconds under WoW64 without the shim is that crash, seen: Proton
+    // Experimental 11 on a player's machine ended it half a second in (2026-12-05).
+    let crash = match run.closed_after {
+        Some(0) => "nothing kept the top of the 4 GB free, and the game crashed at startup: it \
+                    closed less than a second after it started."
+            .to_owned(),
+        Some(seconds) => format!(
+            "nothing kept the top of the 4 GB free, and the game crashed at startup: it closed \
+             {seconds} {} after it started.",
+            if seconds == 1 { "second" } else { "seconds" }
+        ),
+        None => "nothing kept the top of the 4 GB free, and the game can crash at startup like \
+                 this."
+            .to_owned(),
+    };
     if !run.wine_outside && !run.wow64_asked {
         return "Wine was inside the game's 4 GB: PROTON_USE_WOW64=1 did not reach the game. \
                 Steam adds the launch options only to a game it starts itself, for the account \
@@ -427,14 +440,14 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
     if !run.override_asked {
         return format!(
             "Wine was outside the game's 4 GB, but WINEDLLOVERRIDES=\"msimg32=n,b\" did not \
-             reach the game, so msimg32.dll was not loaded: {CRASH}"
+             reach the game, so msimg32.dll was not loaded: {crash}"
         );
     }
     if !run.shim_loaded {
         return format!(
             "Wine was outside the game's 4 GB, but it did not load the msimg32.dll beside \
-             CivilizationV_DX11.exe: {CRASH}"
+             CivilizationV_DX11.exe: {crash}"
         );
     }
-    format!("Wine was outside the game's 4 GB and loaded msimg32.dll beside the game, but {CRASH}")
+    format!("Wine was outside the game's 4 GB and loaded msimg32.dll beside the game, but {crash}")
 }
