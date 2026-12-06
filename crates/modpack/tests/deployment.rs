@@ -340,5 +340,5 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
     let refused = core_on(&third)
         .take_shared_modpack(by_hand.path(), &third.folders())
         .unwrap_err();
-    assert!(refused.contains("\"Share this modpack\""), "{refused}");
+    assert!(refused.contains("'Share this modpack'"), "{refused}");
 }
