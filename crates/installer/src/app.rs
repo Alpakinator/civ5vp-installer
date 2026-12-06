@@ -1884,6 +1884,12 @@ impl InstallerApp {
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
         };
+        // Whether the reason the button is off is said somewhere in sight already: the line
+        // under it asks for the folders, the progress says what runs, the rules say the game
+        // is running or starting.
+        let said_elsewhere = self.resolved.is_err()
+            || self.busy()
+            || (play && (self.game_running || self.game_starting()));
         let (enabled, why) = if self.resolved.is_err() {
             (false, "Choose the game folders first.".to_owned())
         } else if self.busy() {
@@ -1936,13 +1942,24 @@ impl InstallerApp {
                         colour: *colour,
                     }).as_ref(),
                 );
-                let clicked = button.tip_when_disabled(why).clicked();
+                let clicked = button.tip_when_disabled(why.clone()).clicked();
                 // Too long for the rules, in a narrow window: under the button.
                 if let Some((_, _, spoken, colour)) = caption.filter(|_| !captioned) {
                     let _ = ui
                         .label(egui::RichText::new(spoken).color(colour))
                         .blocks_rays(ui);
                 }
+                // Why it is off and what to do, in sight, not only under the pointer (owner,
+                // 2026-12-05: "if the player reads, they will never make a mistake").
+                let shown_why = (!enabled && !said_elsewhere && !why.is_empty()).then_some(&why);
+                crate::motion::morph(ui, "button-why", |ui| {
+                    if let Some(why) = shown_why {
+                        ui.add_space(2.0);
+                        let _ = ui
+                            .label(egui::RichText::new(why).small().color(theme::PARCHMENT_DIM))
+                            .blocks_rays(ui);
+                    }
+                });
                 if removes_the_pack {
                     ui.add_space(2.0);
                     let _ = ui
@@ -2006,6 +2023,14 @@ impl InstallerApp {
                 if button.clicked() {
                     self.start_install();
                 }
+                // What it costs, in sight before the click.
+                let _ = ui
+                    .label(
+                        egui::RichText::new(AFTER_AN_UPDATE)
+                            .small()
+                            .color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
             } else if something_installed && !stands_in && self.resolved.is_ok() && !self.busy() {
                 ui.add_space(2.0);
                 let quiet = deco::button(
@@ -3877,6 +3902,14 @@ impl InstallerApp {
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
+            );
+        });
+        // What ticking it can cost, in sight while it is ticked.
+        crate::motion::reveal(ui, "luajit-mods", self.luajit, |ui| {
+            ui.label(
+                egui::RichText::new(LUAJIT_OLD_MODS)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
             );
         });
         // The second file the game owns. Same promise as the engine above - saved, and put
@@ -6427,7 +6460,6 @@ pub const OWN_MODS_IN_A_MODPACK: &str = "These are in the MODS folder. The ticke
 pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Play switches the \
                                              ticked ones on in the Mods menu.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
-/// Under the two, always: what to do in the game, so nothing is ticked twice.
 /// The warning for `name` ticked in the Mods menu beside a modpack that has it.
 pub fn ticked_beside_pack_says(name: &str) -> String {
     format!(
@@ -6437,12 +6469,17 @@ pub fn ticked_beside_pack_says(name: &str) -> String {
     )
 }
 
+/// Under the two, always: what to do in the game, so nothing is ticked twice.
 pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mods: the modpack \
                                        loads by itself. The same mods ticked in Mods as well \
                                        load twice, and new games break.";
 pub const IN_THE_GAME_MODS: &str = "In the game, open Mods and press Next: Play ticks the mods \
                                     there. This is for single player only; multiplayer needs a \
                                     modpack.";
+/// Under the quieter Update button.
+pub const AFTER_AN_UPDATE: &str = "A game in progress may not load after the update.";
+/// Under the LuaJIT box, while it is ticked.
+const LUAJIT_OLD_MODS: &str = "Some older Lua mods do not work with LuaJIT.";
 const ONLY_A_MODPACK: &str = "Only a modpack can hold other mods without Vox Populi.";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";

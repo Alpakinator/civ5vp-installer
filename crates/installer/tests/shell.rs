@@ -5353,3 +5353,21 @@ fn vox_populi_ticked_beside_the_modpack_is_said() {
     let mut beside = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut beside, &warning);
 }
+
+/// Why the main button is off, and what to do, is in sight, not only under the pointer
+/// (owner, 2026-12-05: "if the player reads, they will never make a mistake"): an install
+/// offered while the game runs says to close the game, under the button.
+#[test]
+fn why_the_main_button_is_off_is_said_under_it() {
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    let (launcher, _, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    wait_for_label(&mut harness, "Install Vox Populi");
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(
+        &mut harness,
+        "Close the game first: it is using the files this changes.",
+    );
+}

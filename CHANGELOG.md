@@ -90,6 +90,10 @@ publishes binaries for.
 
 ### Changed
 
+- What used to be said only on hover is now in sight where it matters: why the main
+  button is greyed out and what to do (close the game, wait for the lookup, try again under
+  More options), that a game in progress may not load after an update, and, while LuaJIT is
+  ticked, that some older Lua mods do not work with it.
 - With "Community Patch only", 64-bit is locked, and the line under it says why: the 64-bit
   patch is made and tested only for Vox Populi.
 - Installed from a checkout, the page notices when a file of it the install reads changes
