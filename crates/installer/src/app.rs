@@ -4545,10 +4545,12 @@ impl InstallerApp {
     /// Whether an install must wait for the game to close. The running game holds what an
     /// install replaces: on Windows its loaded DLL cannot be removed, and the Sync stops with
     /// the mods half taken out; anywhere, the install clears the databases it has open. Not
-    /// from a developer's own checkout: redeploying Lua and SQL into a running game is what
-    /// that is for (spec, story 32).
+    /// from a developer's own checkout through the Mods menu: redeploying Lua and SQL into a
+    /// running game is what that is for (spec, story 32). A modpack waits even then (owner,
+    /// 2026-12-06): the running game holds the pack's DLL - on Windows the rebuild stops with
+    /// the pack half written, elsewhere the game goes on with the old pack anyway.
     fn game_in_the_way(&self) -> bool {
-        self.game_up() && !self.dev_mode()
+        self.game_up() && (!self.dev_mode() || self.install_mode == InstallMode::Modpack)
     }
 
     /// The game is running, or starting: whatever Dev mode allows. Its settings files and Mods

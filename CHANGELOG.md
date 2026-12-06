@@ -25,6 +25,9 @@ publishes binaries for.
 
 ### Fixed
 
+- A modpack is never rebuilt under a running game, from a checkout either: the game holds
+  the pack's DLL, so on Windows the rebuild stopped halfway, and elsewhere the game went on
+  with the old pack. The button says to close the game first.
 - Changing a choice no longer makes the page tremble: what it changes glides one way, in
   whole pixels, and everything below moves together. Before, a box's edge jumped by a few
   pixels as a line in it came or went, against the glide, and boxes and their words moved a

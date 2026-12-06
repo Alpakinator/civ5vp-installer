@@ -51,7 +51,7 @@ A single-file executable - **Vox Populi Launcher** (named Civ 5 VP Installer unt
 29. As a mod developer, I want to point the installer at my Local Repo and have it build and deploy my working tree exactly as-is - uncommitted changes included, nothing in the checkout changed by the installer - so that my edit-to-game loop is fast. (git is only read, to name the DLL - ADR-0007.)
 30. As a mod developer, I want the same Flavor/EUI/43-Civs options for my Local Repo as for GitHub versions, so that I can test any configuration of my changes.
 31. As a mod developer, I want a Debug/Release choice in Dev mode, so that I can produce a debuggable DLL when I need one.
-32. As a mod developer, I want to redeploy changed Lua/SQL while the game is running, so that I can hot-reload what the game permits; the installer must not block on a running game.
+32. As a mod developer, I want to redeploy changed Lua/SQL while the game is running, so that I can hot-reload what the game permits; the installer must not block on a running game - through the Mods menu. A Modpack waits for the game to close even from a checkout: the game holds the pack's DLL (owner, 2026-12-06).
 33. As a mod developer, I want the source file list read from the project file at the selected Version, so that builds don't break when upstream adds a source file.
 34. As a Windows user on a locked-down machine, I want the installer to run as a lone exe without installation or admin rights, so that it works anywhere.
 35. As a player who wants a faster script engine, I want to opt into LuaJIT, so that map generation and the interface are quicker - and I want my original game file put back when I uninstall.

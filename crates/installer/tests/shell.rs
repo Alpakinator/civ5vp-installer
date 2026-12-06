@@ -2346,7 +2346,8 @@ fn install_comes_on_without_more_options_ever_opened() {
 /// Nothing is installed or taken out under a running game: it holds the files an install
 /// replaces (on Windows a loaded DLL cannot be removed, and the install stops halfway), and
 /// the databases the install clears. A developer's own checkout is the exception the spec
-/// keeps (story 32): redeploying Lua and SQL into a running game is what it is for.
+/// keeps (story 32): redeploying Lua and SQL into a running game is what it is for - through
+/// the Mods menu, not as a modpack.
 #[test]
 fn a_running_game_holds_install_and_uninstall_back_except_from_a_checkout() {
     use egui_kittest::kittest::NodeT as _;
@@ -2377,6 +2378,22 @@ fn a_running_game_holds_install_and_uninstall_back_except_from_a_checkout() {
             .accesskit_node()
             .is_disabled(),
         "a checkout may be redeployed into a running game"
+    );
+
+    // But not as a modpack (owner, 2026-12-06): the running game holds the pack's DLL.
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(
+        harness
+            .get_by_label("Build the modpack")
+            .accesskit_node()
+            .is_disabled(),
+        "a modpack waits for the game to close, from a checkout too"
+    );
+    wait_for_label(
+        &mut harness,
+        "Close the game first: it is using the files this changes.",
     );
 }
 
