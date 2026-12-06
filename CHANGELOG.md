@@ -90,6 +90,9 @@ publishes binaries for.
 
 ### Changed
 
+- While the game runs, a ray that the page makes room for - a line that goes as the game
+  starts - grows into the new room from where it ended, with its pattern, instead of
+  appearing there at once.
 - Every text that names a button, section or option quotes it and says what to do with it:
   "press 'Play'", "open 'More options'", "untick 'Compile the DLL myself'", and the game's
   own: "press 'Mods', then 'Next'", "press 'Single Player'". "Play" the button no longer

@@ -281,7 +281,11 @@ frames, in and out) behind the lines along its edges, at their speed, across the
 frames and on over the card, so rays and tracery arrive as one drawing; when the game closes
 they run back into the centre with those lines and are gone. They are always in the quiet tone - the same while the game is on and
 while they run back under a button that is lit again - never gold, and no brighter under the
-pointer. What follows is the rays as they are once grown.
+pointer. When the page changes under them while they are out - a line that goes as the game
+starts - a ray given more room grows into it from where it ended, at the same speed, its
+tracery with it, rather than appearing there; one that something now stands in front of stops
+at it at once, as light does (owner, 2026-12-06). Each thin slice of a ray keeps how far it
+reached the frame before. What follows is the rays as they are once grown.
 
 **The rays.** The button is the sun of its card, after the sunburst over the door of the Eastern
 Columbia Building (owner, 2026-11-30). Twenty gold rays on lines from the very centre of the

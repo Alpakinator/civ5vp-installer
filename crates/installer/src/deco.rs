@@ -2701,6 +2701,11 @@ impl RayField {
         let grown = tracery_now(ui.ctx()).map_or(0.0, |(since_on, _, _)| {
             ((since_on - MEDAL_TURN_TIME) * TRACERY_EDGE_SPEED).max(0.0)
         });
+        let mut reach = ui
+            .ctx()
+            .data(|data| data.get_temp::<RayReach>(ray_reach_id()))
+            .unwrap_or_default();
+        reach.begin(ui.ctx().cumulative_frame_nr(), ui.ctx().input(|input| input.time));
         let (mesh, rays) = ray_mesh(
             origin,
             &RayBlock::disc(origin, MEDAL_RADIUS),
@@ -2709,7 +2714,13 @@ impl RayField {
             colour.gamma_multiply(strength),
             1.0 / ppp,
             grown,
+            &mut reach,
         );
+        if reach.growing {
+            ui.ctx().request_repaint();
+        }
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(ray_reach_id(), reach));
         let painter = ui.painter().with_clip_rect(bounds.intersect(ui.clip_rect()));
         painter.set(self.0, Shape::mesh(mesh));
         // The panel puts its fans over them, once it knows where it ends.
@@ -3117,6 +3128,73 @@ impl<'a> Shadow<'a> {
     }
 }
 
+/// How far each slice of each ray reached, frame to frame, so that a ray the page opens room
+/// for grows into it rather than appearing there: the reach of every slice at the end of the
+/// frame before, and of this frame's pass so far. A frame laid out in several passes grows
+/// once, from the frame before, whatever its passes did in between.
+#[derive(Clone, Default)]
+struct RayReach {
+    frame: u64,
+    /// Per ray, each slice edge's angle and how far it reached, at the end of the frame before.
+    before: Vec<Vec<(f32, f32)>>,
+    before_at: f64,
+    /// The same, for this pass.
+    now: Vec<Vec<(f32, f32)>>,
+    now_at: f64,
+    /// Whether a slice is still growing toward room it has: then the frame after is drawn too.
+    growing: bool,
+}
+
+fn ray_reach_id() -> egui::Id {
+    egui::Id::new("civ5vp-ray-reach")
+}
+
+impl RayReach {
+    /// Start a pass of `frame`, at `time`.
+    fn begin(&mut self, frame: u64, time: f64) {
+        if frame != self.frame {
+            self.before = std::mem::take(&mut self.now);
+            self.before_at = self.now_at;
+            self.frame = frame;
+        }
+        self.now.clear();
+        self.now_at = time;
+        self.growing = false;
+    }
+
+    /// How far the slice of ray `ray` at `angle` reaches, with room out to `room`: all of it,
+    /// if that is no further than it reached before - light stops at once at what comes in
+    /// its way - or else as far as it has grown since, at the rays' speed. A ray never seen
+    /// has all its room.
+    fn limit(&mut self, ray: usize, angle: f32, room: f32) -> f32 {
+        let Some(before) = self.before.get(ray).filter(|before| !before.is_empty()) else {
+            return room;
+        };
+        let nearest = before.partition_point(|(at, _)| *at < angle);
+        let was = [nearest.saturating_sub(1), nearest.min(before.len() - 1)]
+            .into_iter()
+            .map(|index| before[index])
+            .min_by(|a, b| (a.0 - angle).abs().total_cmp(&(b.0 - angle).abs()))
+            .map_or(room, |(_, reached)| reached);
+        if room <= was {
+            return room;
+        }
+        let grown = was + TRACERY_EDGE_SPEED * (self.now_at - self.before_at).max(0.0) as f32;
+        if grown < room {
+            self.growing = true;
+        }
+        grown.min(room)
+    }
+
+    /// Note how far the slice of ray `ray` at `angle` reached in this pass.
+    fn note(&mut self, ray: usize, angle: f32, reached: f32) {
+        if self.now.len() <= ray {
+            self.now.resize_with(ray + 1, Vec::new);
+        }
+        self.now[ray].push((angle, reached));
+    }
+}
+
 /// `colour` as a ray shows it `distance` from the button.
 fn ray_tone(colour: Color32, distance: f32) -> Color32 {
     colour.linear_multiply(1.0 - (1.0 - RAY_FAR) * (distance / RAY_REACH).min(1.0))
@@ -3193,6 +3271,10 @@ fn ray_feather(
 ///
 /// Worked out anew every frame - a few thousand slices - so the rays follow the layout in the
 /// frame it changes, at any scale.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the rays' geometry, their look, and how far they have grown, each its own"
+)]
 fn ray_mesh(
     origin: Pos2,
     sun: &RayBlock,
@@ -3201,6 +3283,7 @@ fn ray_mesh(
     colour: Color32,
     pixel: f32,
     grown: f32,
+    reach: &mut RayReach,
 ) -> (egui::Mesh, Vec<RayDrawn>) {
     let pitch = RAY_PITCH_ANGLE.to_radians();
     let half = pitch / 4.0;
@@ -3254,10 +3337,18 @@ fn ray_mesh(
                 .collect();
             // What the tracery is drawn on is the whole ray; what is filled is as much of it
             // as has grown out from the button's centre - none while the game is off.
+            // And no further than it had reached the frame before and grown since: a ray
+            // that the page opens room for grows into it, from where it ended (owner,
+            // 2026-12-06), as it grew out of the button.
+            let ray = rays.len();
             let whole = edges;
             let edges: Vec<(f32, f32, f32)> = whole
                 .iter()
-                .map(|(at, leaves, clear)| (*at, *leaves, clear.min(grown).max(*leaves)))
+                .map(|(at, leaves, clear)| {
+                    let shown = reach.limit(ray, *at, clear.min(grown)).max(*leaves);
+                    reach.note(ray, *at, shown);
+                    (*at, *leaves, shown)
+                })
                 .collect();
             let base = mesh.vertices.len() as u32;
             for (k, (at, leaves, clear)) in edges.iter().enumerate().filter(|_| grown > 0.0) {
@@ -3294,13 +3385,19 @@ fn ray_mesh(
                 };
                 ray_feather(&mut mesh, origin, direction(at), span, aside, colour, pixel);
             }
+            // The tracery is drawn on the whole ray, but only as far as the ray has reached:
+            // grown into new room, its lines follow it there.
             rays.push(RayDrawn {
                 from,
                 to,
                 leaves: whole.iter().map(|(_, leaves, _)| *leaves).collect(),
                 edges: whole
-                    .into_iter()
-                    .map(|(_, leaves, clear)| (leaves, clear))
+                    .iter()
+                    .zip(&edges)
+                    .map(|((_, leaves, clear), (_, _, shown))| {
+                        let reached = if *shown < clear.min(grown) { *shown } else { *clear };
+                        (*leaves, reached)
+                    })
                     .collect(),
             });
         }
@@ -5394,5 +5491,39 @@ fn ink_of(galley: &egui::Galley) -> Rect {
         ink
     } else {
         Rect::from_min_size(Pos2::ZERO, galley.size())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RayReach, TRACERY_EDGE_SPEED};
+
+    /// A slice the page opens room for grows into it at the rays' speed, one frame after
+    /// another; one that something comes in front of stops at it at once; and a frame laid out
+    /// twice grows once (owner, 2026-12-06: the rays "grow from the previous tip to the new
+    /// location", not appear there).
+    #[test]
+    fn a_ray_grows_into_new_room_and_stops_at_once_at_what_comes_in_its_way() {
+        let mut reach = RayReach::default();
+        let frame = |reach: &mut RayReach, number: u64, time: f64, room: f32| {
+            reach.begin(number, time);
+            let shown = reach.limit(0, 0.1, room);
+            reach.note(0, 0.1, shown);
+            shown
+        };
+        assert_eq!(frame(&mut reach, 1, 0.0, 100.0), 100.0, "a ray never seen has its room");
+        // Text above it goes: 200 more of room. A tenth of a second later, a tenth of the way.
+        let step = TRACERY_EDGE_SPEED * 0.1;
+        let shown = frame(&mut reach, 2, 0.1, 300.0);
+        assert!((shown - (100.0 + step)).abs() < 0.01, "{shown}");
+        // The same frame laid out again: no further.
+        let again = frame(&mut reach, 2, 0.1, 300.0);
+        assert!((again - shown).abs() < 0.01, "{again}");
+        assert!(reach.growing);
+        // Grown all the way in time, then no further than its room.
+        assert_eq!(frame(&mut reach, 3, 2.0, 300.0), 300.0);
+        assert!(!reach.growing);
+        // Something comes in its way: it stops there in the same frame.
+        assert_eq!(frame(&mut reach, 4, 2.01, 50.0), 50.0);
     }
 }
