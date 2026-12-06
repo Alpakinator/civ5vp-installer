@@ -17,6 +17,9 @@ publishes binaries for.
   being written at that moment. Tested on a copy of the game: the cache survives it.
   It ends only your own game (and the 64-bit patch's server), never other copies.
 - "Clear the game's cache" in More options, while the game is closed.
+- Under "Play what is installed", what is in the game now: the version, 32 or 64-bit, modpack
+  or Mods menu, your mods in the modpack, LuaJIT, the 64-bit options you changed - and what
+  your choices above would change, so you can decide whether to build the modpack again.
 - **Mods to download**: "Elephant Sound When Circus Built" by Vern - an elephant trumpets
   when you build a Circus. With Nuclear Gandhi it sits under a new heading, Fun, for the
   silly ones.

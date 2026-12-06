@@ -459,6 +459,13 @@ impl Core {
         )
     }
 
+    /// What is installed in `folders` now - the Version, the choices, the player's mods in a
+    /// pack, the 64-bit patch as it is on the disk - for the page to list. `None` when nothing
+    /// is, or when the install predates the record of it.
+    pub fn installed_configuration(&self, folders: &GameFolders) -> Option<InstallConfiguration> {
+        crate::deployed::installed(&self.work_dir, folders)
+    }
+
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one
     /// already deployed, the Shipped one, or a fresh build.
     fn fetch_and_settle_dll(

@@ -1,0 +1,343 @@
+//! What is in the game now, listed under "Play what is installed" (owner, 2026-12-06: so a
+//! player sees what they have before deciding to rebuild the modpack): the Version, 32 or 64
+//! bits, modpack or Mods menu, the player's mods in the pack, the replaced files, the 64-bit
+//! options changed - and what the choices above would change.
+
+use std::time::Instant;
+
+use civ5vp_core::{
+    Eui, Flavor, FortyThreeCivs, InstallConfiguration, InstallMode, InstallationSource,
+    LuaJitEngine, MenuTheme, Patch64Choice,
+};
+
+use super::patch64::Patch64Options;
+use super::{GAME_POLL, InstallerApp};
+use crate::deco::BlocksRays as _;
+use crate::theme;
+
+/// The Version, as the page names it.
+fn version_words(source: &InstallationSource) -> String {
+    match source {
+        InstallationSource::LocalRepo { .. } => "your checkout".to_owned(),
+        source => source.version_label(),
+    }
+}
+
+/// What a Flavor puts in the game, in a few words.
+fn flavor_words(flavor: &Flavor) -> &'static str {
+    match flavor {
+        Flavor::VoxPopuli { eui: Eui::Enabled } => "Vox Populi with EUI",
+        Flavor::VoxPopuli { eui: Eui::Disabled } => "Vox Populi",
+        Flavor::CommunityPatch => "the Community Patch",
+        Flavor::OwnModsOnly => "only your own mods",
+    }
+}
+
+fn bits_words(patch64: &Patch64Choice) -> String {
+    match patch64 {
+        Patch64Choice::ThirtyTwoBit => "32-bit".to_owned(),
+        Patch64Choice::SixtyFourBit { release } if release.is_empty() => "64-bit".to_owned(),
+        Patch64Choice::SixtyFourBit { release } => format!("64-bit, patch {release}"),
+    }
+}
+
+fn mode_words(mode: InstallMode) -> &'static str {
+    match mode {
+        InstallMode::Modpack => "as a modpack",
+        InstallMode::Mods => "through the Mods menu",
+    }
+}
+
+/// The lines that say what is installed, top to bottom.
+fn installed_lines(
+    installed: &InstallConfiguration,
+    changed_options: Option<&[String]>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let what = match &installed.flavor {
+        Flavor::OwnModsOnly => "Only your own mods".to_owned(),
+        flavor => {
+            let from = match &installed.source {
+                InstallationSource::LocalRepo { .. } => "from your checkout".to_owned(),
+                source => source.version_label(),
+            };
+            let mut what = format!("{} {from}", capitalised(flavor_words(flavor)));
+            if installed.forty_three_civs == FortyThreeCivs::Enabled {
+                what.push_str(", with 43 civilizations");
+            }
+            what
+        }
+    };
+    lines.push(format!(
+        "{what}, {}, {}.",
+        bits_words(&installed.patch64),
+        mode_words(installed.install_mode)
+    ));
+    if installed.install_mode == InstallMode::Modpack && installed.flavor != Flavor::OwnModsOnly {
+        lines.push(if installed.extra_mods.is_empty() {
+            "No mods of your own in the modpack.".to_owned()
+        } else {
+            format!("Your mods in the modpack: {}.", installed.extra_mods.join(", "))
+        });
+    } else if installed.install_mode == InstallMode::Modpack {
+        lines.push(format!("In the modpack: {}.", installed.extra_mods.join(", ")));
+    }
+    let mut also = Vec::new();
+    if installed.luajit == LuaJitEngine::LuaJit {
+        also.push("LuaJIT");
+    }
+    if installed.menu_theme == MenuTheme::Silent {
+        also.push("a silent main menu");
+    }
+    if !also.is_empty() {
+        lines.push(format!("Also: {}.", also.join(", ")));
+    }
+    if let Some(changed) = changed_options {
+        lines.push(if changed.is_empty() {
+            "64-bit options: as the patch sets them.".to_owned()
+        } else {
+            format!("64-bit options changed: {}.", changed.join(", "))
+        });
+    }
+    lines
+}
+
+/// What the choices on the page would change in what is installed, in a few words each.
+fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> Vec<String> {
+    let mut changes = Vec::new();
+    let version_unknown = matches!(
+        &chosen.source,
+        InstallationSource::UpstreamCache {
+            version: civ5vp_core::Version::Release(tag),
+        } if tag.is_empty()
+    );
+    if !version_unknown
+        && chosen.flavor.includes_community_patch()
+        && version_words(&installed.source) != version_words(&chosen.source)
+    {
+        changes.push(format!(
+            "the version ({} to {})",
+            version_words(&installed.source),
+            version_words(&chosen.source)
+        ));
+    }
+    if installed.flavor != chosen.flavor {
+        changes.push(format!(
+            "{} to {}",
+            flavor_words(&installed.flavor),
+            flavor_words(&chosen.flavor)
+        ));
+    }
+    if installed.forty_three_civs != chosen.forty_three_civs {
+        changes.push(match chosen.forty_three_civs {
+            FortyThreeCivs::Enabled => "43 civilizations on".to_owned(),
+            FortyThreeCivs::Disabled => "43 civilizations off".to_owned(),
+        });
+    }
+    match (&installed.patch64, &chosen.patch64) {
+        (Patch64Choice::ThirtyTwoBit, Patch64Choice::SixtyFourBit { .. }) => {
+            changes.push("32-bit to 64-bit".to_owned());
+        }
+        (Patch64Choice::SixtyFourBit { .. }, Patch64Choice::ThirtyTwoBit) => {
+            changes.push("64-bit to 32-bit".to_owned());
+        }
+        (Patch64Choice::SixtyFourBit { release: a }, Patch64Choice::SixtyFourBit { release: b })
+            if !b.is_empty() && a != b =>
+        {
+            changes.push(format!("the 64-bit patch ({a} to {b})"));
+        }
+        _ => {}
+    }
+    if installed.install_mode != chosen.install_mode {
+        changes.push(format!(
+            "{} instead of {}",
+            mode_words(chosen.install_mode),
+            mode_words(installed.install_mode)
+        ));
+    } else if chosen.install_mode == InstallMode::Modpack {
+        // A Mods install ticks the player's mods at Play: only a pack has them built in.
+        let added: Vec<&str> = chosen
+            .extra_mods
+            .iter()
+            .filter(|folder| !installed.extra_mods.contains(folder))
+            .map(String::as_str)
+            .collect();
+        let removed: Vec<&str> = installed
+            .extra_mods
+            .iter()
+            .filter(|folder| !chosen.extra_mods.contains(folder))
+            .map(String::as_str)
+            .collect();
+        if !added.is_empty() {
+            changes.push(format!("adds {}", added.join(", ")));
+        }
+        if !removed.is_empty() {
+            changes.push(format!("leaves out {}", removed.join(", ")));
+        }
+        if added.is_empty() && removed.is_empty() && installed.extra_mods != chosen.extra_mods {
+            changes.push("the order of your mods".to_owned());
+        }
+    }
+    if installed.luajit != chosen.luajit {
+        changes.push(match chosen.luajit {
+            LuaJitEngine::LuaJit => "LuaJIT on".to_owned(),
+            LuaJitEngine::Stock => "LuaJIT off".to_owned(),
+        });
+    }
+    if installed.menu_theme != chosen.menu_theme {
+        changes.push(match chosen.menu_theme {
+            MenuTheme::Silent => "a silent main menu".to_owned(),
+            MenuTheme::Stock => "the main menu music back".to_owned(),
+        });
+    }
+    changes
+}
+
+fn capitalised(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+impl InstallerApp {
+    /// What is installed now, asked of the Core every few seconds: files can change by hand.
+    fn installed_now(&mut self) -> Option<InstallConfiguration> {
+        if self.deployment_stated.is_some() {
+            return None;
+        }
+        if let Some((installed, when)) = &self.installed_now
+            && when.elapsed() < GAME_POLL
+        {
+            return installed.clone();
+        }
+        let installed = match &self.resolved {
+            Ok(folders) => self.core.installed_configuration(folders),
+            Err(_) => None,
+        };
+        self.installed_now = Some((installed.clone(), Instant::now()));
+        installed
+    }
+
+    /// The titles of the 64-bit options set otherwise than the installed patch sets them;
+    /// `None` while they are not read, or are read for another release than the one in the game.
+    fn changed_patch64_options(
+        &mut self,
+        ctx: &egui::Context,
+        release: &str,
+    ) -> Option<Vec<String>> {
+        if matches!(self.patch64_options, Patch64Options::NotAsked)
+            && let Some(installed) = self.installed_patch64()
+        {
+            self.load_patch64_options(ctx, &installed);
+        }
+        match &self.patch64_options {
+            Patch64Options::Ready { label, values, .. }
+                if label == release && !values.is_empty() =>
+            {
+                Some(
+                    values
+                        .iter()
+                        .flat_map(|section| &section.options)
+                        .filter(|state| !state.is_as_shipped())
+                        .map(|state| {
+                            let value = match state.value {
+                                0 => "off".to_owned(),
+                                1 => "on".to_owned(),
+                                value => value.to_string(),
+                            };
+                            format!("{} {value}", state.option.title)
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// Under "Play what is installed": what that plays, and what the choices above would change.
+    pub(super) fn installed_list(&mut self, ui: &mut egui::Ui) {
+        let Some(installed) = self.installed_now() else {
+            return;
+        };
+        let changed_options = match &installed.patch64 {
+            Patch64Choice::SixtyFourBit { release } if !release.is_empty() => {
+                self.changed_patch64_options(ui.ctx(), release)
+            }
+            _ => None,
+        };
+        let changes = changes(&installed, &self.configuration());
+        ui.add_space(4.0);
+        let _ = ui
+            .label(egui::RichText::new("Installed now:").small().color(theme::PARCHMENT))
+            .blocks_rays(ui);
+        for line in installed_lines(&installed, changed_options.as_deref()) {
+            let _ = ui
+                .label(egui::RichText::new(line).small().color(theme::PARCHMENT_DIM))
+                .blocks_rays(ui);
+        }
+        if !changes.is_empty() {
+            let _ = ui
+                .label(
+                    egui::RichText::new(format!(
+                        "The choices above change: {}.",
+                        changes.join("; ")
+                    ))
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+                )
+                .blocks_rays(ui);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack(mods: &[&str]) -> InstallConfiguration {
+        InstallConfiguration {
+            source: InstallationSource::UpstreamCache {
+                version: civ5vp_core::Version::Release("Release-5.5".to_owned()),
+            },
+            flavor: Flavor::VoxPopuli { eui: Eui::Enabled },
+            forty_three_civs: FortyThreeCivs::Disabled,
+            build_configuration: civ5vp_core::BuildConfiguration::Release,
+            install_mode: InstallMode::Modpack,
+            extra_mods: mods.iter().map(|folder| (*folder).to_owned()).collect(),
+            luajit: LuaJitEngine::LuaJit,
+            menu_theme: MenuTheme::Stock,
+            dll_source: civ5vp_core::DllSource::ShippedWhenCurrent,
+            patch64: Patch64Choice::SixtyFourBit {
+                release: "0.1b7".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn what_is_installed_is_said_line_by_line() {
+        let options = ["Visual additions on".to_owned()];
+        assert_eq!(
+            installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options)),
+            [
+                "Vox Populi with EUI Release-5.5, 64-bit, patch 0.1b7, as a modpack.",
+                "Your mods in the modpack: Quest Log (v 2.9), IGE.",
+                "Also: LuaJIT.",
+                "64-bit options changed: Visual additions on.",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_choices_change_is_said() {
+        let installed = pack(&["Quest Log (v 2.9)", "IGE"]);
+        let mut chosen = pack(&["IGE", "Elephant"]);
+        chosen.patch64 = Patch64Choice::ThirtyTwoBit;
+        assert_eq!(
+            changes(&installed, &chosen),
+            ["64-bit to 32-bit", "adds Elephant", "leaves out Quest Log (v 2.9)"]
+        );
+        assert!(changes(&installed, &installed).is_empty());
+    }
+}

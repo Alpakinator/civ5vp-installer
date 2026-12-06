@@ -26,6 +26,7 @@ use crate::deco::{BlocksRays as _, Tip as _};
 use crate::{deco, placeholder, theme};
 
 mod about;
+mod installed;
 pub use about::INSTALLER_GITHUB_LABEL;
 pub mod links;
 pub mod menu;
@@ -656,6 +657,9 @@ pub struct InstallerApp {
     deployment: Option<(InstallConfiguration, civ5vp_core::DeploymentState, Instant)>,
     /// A preview's stated answer instead: its paths are illustrative.
     deployment_stated: Option<civ5vp_core::DeploymentState>,
+    /// What is installed now, as the Core last said, and when: listed under "Play what is
+    /// installed".
+    installed_now: Option<(Option<InstallConfiguration>, Instant)>,
 }
 
 /// The game's pictures for the skin (`game_art`): which game they were last read from, and
@@ -1023,6 +1027,7 @@ impl InstallerApp {
             patch64_installed: None,
             patch64_installed_stated: None,
             deployment: None,
+            installed_now: None,
             deployment_stated: None,
         };
         app.developer_open = app.dev_mode();
@@ -1196,6 +1201,7 @@ impl InstallerApp {
             patch64_installed: None,
             patch64_installed_stated: None,
             deployment: None,
+            installed_now: None,
             deployment_stated: Some(civ5vp_core::DeploymentState::NotInstalled),
         };
         match screen {
@@ -2051,6 +2057,7 @@ impl InstallerApp {
                 if quiet.clicked() {
                     self.start_launch();
                 }
+                self.installed_list(ui);
             }
             if !self.game_running {
                 // Closed: nothing left to ask.
@@ -3215,6 +3222,7 @@ impl InstallerApp {
         self.extra_mods_picked = configuration.extra_mods.clone();
         self.refresh_extra_mods();
         self.deployment = None;
+        self.installed_now = None;
         self.remember();
     }
 
@@ -6151,6 +6159,8 @@ impl InstallerApp {
             // to `GAME_POLL` - would show the button as it was before the run for a moment
             // (owner, 2026-12-01). Asked again on the next draw.
             self.deployment = None;
+            self.installed_now = None;
+        self.installed_now = None;
             // The pack may be another now: its code is worked out again.
             self.pack_code_due = true;
             // Only an install that finished is the shared pack built: a cancelled or failed

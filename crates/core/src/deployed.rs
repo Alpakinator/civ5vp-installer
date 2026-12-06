@@ -192,6 +192,17 @@ fn same_patch64(installed: &crate::Patch64Choice, chosen: &crate::Patch64Choice)
     }
 }
 
+/// What is installed, as the last install recorded it, with the 64-bit patch as it is on the
+/// disk: `None` when nothing is, an install stopped halfway, or one from before the record.
+pub(crate) fn installed(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
+    if unfinished(work_dir, folders) {
+        return None;
+    }
+    let mut installed = recorded(work_dir, folders)?;
+    installed.patch64 = patch64_on_disk(folders);
+    present(&installed, folders).then_some(installed)
+}
+
 /// Whether what `configuration` puts in the game is there: its mods in MODS, or its pack.
 fn present(configuration: &InstallConfiguration, folders: &GameFolders) -> bool {
     match configuration.install_mode {

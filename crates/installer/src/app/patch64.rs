@@ -425,7 +425,7 @@ impl InstallerApp {
 
     /// The release of the patch that is in the game, re-read every few seconds: the options'
     /// section asks at every frame, and the answer is on the disk.
-    fn installed_patch64(&mut self) -> Option<Patch64Release> {
+    pub(super) fn installed_patch64(&mut self) -> Option<Patch64Release> {
         if let Some((found, when)) = &self.patch64_installed
             && when.elapsed() < GAME_POLL
         {
@@ -479,17 +479,13 @@ impl InstallerApp {
         true
     }
 
-    /// `pending`: `installed` is not in the game yet - it goes in with the next install.
-    fn patch64_options_body(
-        &mut self,
-        ui: &mut egui::Ui,
-        installed: &Patch64Release,
-        pending: bool,
-    ) {
+    /// The options of `release`, its tree read once on a thread and the values of
+    /// `VP64Options.ini` read again every few seconds, into [`Self::patch64_options`].
+    pub(super) fn load_patch64_options(&mut self, ctx: &egui::Context, release: &Patch64Release) {
         // The tree once per release, on a thread: after an install the patch's installer is in
         // the App Data Store, so this is a read; before one it is the download the install would
         // make, made early and kept for it.
-        let wanted = &installed.label;
+        let wanted = &release.label;
         let current = match &self.patch64_options {
             Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
                 Some(label.clone())
@@ -501,7 +497,7 @@ impl InstallerApp {
         {
             let (sender, receiver) = channel();
             let core = Arc::clone(&self.core);
-            let release = installed.clone();
+            let release = release.clone();
             std::thread::spawn(move || {
                 let tree = core
                     .patch64_option_tree(&release, &ProgressReporter::silent())
@@ -532,8 +528,7 @@ impl InstallerApp {
                 }
                 Ok(Err(message)) => self.patch64_options = Patch64Options::Failed(message),
                 Err(TryRecvError::Empty) => {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.patch64_options =
@@ -554,6 +549,16 @@ impl InstallerApp {
             *values = self.core.patch64_option_values(folders, tree);
             *read = Instant::now();
         }
+    }
+
+    /// `pending`: `installed` is not in the game yet - it goes in with the next install.
+    fn patch64_options_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        installed: &Patch64Release,
+        pending: bool,
+    ) {
+        self.load_patch64_options(ui.ctx(), installed);
         let sections = match &self.patch64_options {
             Patch64Options::NotAsked | Patch64Options::Loading { .. } => {
                 ui.label(

@@ -3023,6 +3023,35 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     assert!(harness.query_by_label("Play").is_none());
 }
 
+/// Under "Play what is installed", what that plays and what the choices above would change
+/// (owner, 2026-12-06: to decide whether to build the modpack again).
+#[test]
+fn what_is_installed_is_listed_under_play_what_is_installed() {
+    let game = TempGame::new();
+    let (launcher, _, _) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .get_by_label("Install from a Vox Populi checkout on this computer")
+        .click_accesskit();
+    harness.step();
+    wait_for_label(&mut harness, "Play what is installed");
+    wait_for_exact_label(&mut harness, "Installed now:");
+    wait_for_label(
+        &mut harness,
+        "The Community Patch from your checkout, 32-bit, through the Mods menu.",
+    );
+    wait_for_label(&mut harness, "The choices above change: the version (your checkout to");
+    harness.get_by_label("Play what is installed").scroll_to_me();
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("what_is_installed_listed", &options);
+}
+
 /// While the game runs, Play is greyed out and nothing is written: the running game holds
 /// the database and writes it back.
 #[test]
