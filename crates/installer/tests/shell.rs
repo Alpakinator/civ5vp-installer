@@ -5371,3 +5371,55 @@ fn why_the_main_button_is_off_is_said_under_it() {
         "Close the game first: it is using the files this changes.",
     );
 }
+
+/// What a choice changes on the page glides one way, in whole pixels, everything below it
+/// moving together (owner, 2026-12-06: "a cascade of tiny little movements" - a box's edge
+/// jumped by the gap above a block that came or went at the end of its glide, against it, and
+/// glides moved by fractions of a pixel, which words, put on whole pixels, and boxes, which are
+/// not, took at different frames).
+#[test]
+fn a_choice_moves_the_page_one_way_in_whole_pixels() {
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    for _ in 0..60 {
+        harness.step();
+    }
+    let below = "Mods to download";
+    for click in [
+        "Community Patch only",
+        "Community Patch + Vox Populi + Enhanced User Interface",
+        "Neither - only other mods, as a modpack",
+        "Community Patch + Vox Populi + Enhanced User Interface",
+        "64-bit",
+        "32-bit",
+    ] {
+        let top = |harness: &Harness<'_, InstallerApp>| harness.get_by_label(below).rect().top();
+        let mut before = top(&harness);
+        harness.get_by_label(click).click();
+        let mut way = 0.0_f32;
+        for frame in 0..30 {
+            harness.step();
+            let now = top(&harness);
+            let step = now - before;
+            assert!(
+                (step - step.round()).abs() < 0.01,
+                "{click}, frame {frame}: moved by {step}, not whole pixels"
+            );
+            if step.abs() > 0.01 {
+                assert!(
+                    way == 0.0 || way == step.signum(),
+                    "{click}, frame {frame}: turned back by {step}"
+                );
+                way = step.signum();
+            }
+            before = now;
+        }
+    }
+}

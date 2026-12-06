@@ -8,7 +8,7 @@
 //! pixel while everything around it moves: the page is laid out, the control's new place read,
 //! the scroll corrected, and laid out again before the frame is shown.
 
-use egui::{Color32, Id, Pos2, Rect, Stroke, vec2};
+use egui::{Color32, Id, Pos2, Rect, Stroke, pos2, vec2};
 
 use crate::theme;
 
@@ -18,6 +18,10 @@ pub const GLIDE: f32 = 0.18;
 /// The first frames lay the page out until it settles - text measured, lookups answered from
 /// memory - and nothing in them glides: the page is simply there when the window opens.
 const SETTLING_FRAMES: u64 = 8;
+
+/// The most of the gap before a block that glides with it: the spacing between widgets, not
+/// a gap made on purpose above it.
+const LEAD_MOST: f32 = 12.0;
 
 /// How long after a click its control is held in place: the glide, and a little after.
 const HOLD: f64 = GLIDE as f64 + 0.15;
@@ -120,6 +124,19 @@ fn block<R>(
     }
     let top_left = ui.cursor().min;
     let width = ui.available_width();
+    // The gap between what is above and the block: the spacing after the widget before it.
+    // A box whose last thing the block is ends at the block's bottom while it is there, and at
+    // the widget before it once it is gone - so that gap glides with the block, or the box's
+    // edge would jump by it as the block comes or goes (owner, 2026-12-06: "a cascade of tiny
+    // little movements").
+    let above = ui.min_rect().bottom();
+    let lead = if above.is_finite() {
+        (top_left.y - above).clamp(0.0, LEAD_MOST)
+    } else {
+        0.0
+    };
+    let ppp = ctx.pixels_per_point();
+    let whole_pixels = |points: f32| (points * ppp).round() / ppp;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(id)
@@ -144,7 +161,17 @@ fn block<R>(
     let natural = (child.cursor().top() - top_left.y).max(0.0);
     // Of which the spacing after the last widget: what holds the block ends at its last
     // widget's bottom, as it would without the block.
-    let trailing = (natural - (child.min_rect().bottom() - top_left.y)).clamp(0.0, natural);
+    // While it shuts with nothing left in it, the spacing it had: the block shrinks from the
+    // height it was, its spacing included, not from that height plus the spacing again.
+    let trailing_id = id.with("trailing");
+    let trailing = if natural > 0.0 {
+        let trailing =
+            (natural - (child.min_rect().bottom() - top_left.y)).clamp(0.0, natural);
+        ctx.data_mut(|data| data.insert_temp(trailing_id, trailing));
+        trailing
+    } else {
+        ctx.data(|data| data.get_temp::<f32>(trailing_id)).unwrap_or(0.0)
+    };
     let target = if open { natural } else { 0.0 };
     let glide = match known {
         None => Glide {
@@ -153,7 +180,17 @@ fn block<R>(
             start: now,
             open,
         },
-        Some(glide) if (glide.to - target).abs() <= 0.5 => Glide { open, ..glide },
+        // The same height, give or take a fraction: on its way, it goes on; at rest, it takes
+        // the height exactly, or it would stay a fraction of a pixel off for good.
+        Some(glide) if (glide.to - target).abs() <= 0.5 && glide.moving(now) => {
+            Glide { open, ..glide }
+        }
+        Some(glide) if (glide.to - target).abs() <= 0.5 => Glide {
+            from: target,
+            to: target,
+            start: now,
+            open,
+        },
         Some(_) if ctx.cumulative_frame_nr() < SETTLING_FRAMES => Glide {
             from: target,
             to: target,
@@ -183,14 +220,24 @@ fn block<R>(
         },
     };
     ctx.data_mut(|data| data.insert_temp(id, glide));
-    let height = glide.at(now);
+    // In whole pixels: all that is below moves by the same pixel at the same frame - a box's
+    // edges and the words in it, which are put on whole pixels, alike.
+    let height = whole_pixels(glide.at(now));
     if height > 0.0 {
         // The gap after the block glides with it: a line that comes and goes takes its spacing
-        // with it rather than leaving it to snap.
-        let drawn = (height - trailing).max(0.0);
+        // with it rather than leaving it to snap. And so does the gap before it, where a box
+        // ends at the block: what the block adds to the box's height runs from the widget
+        // before it, in proportion to how far the block is in.
+        let full = if open { natural } else { natural.max(glide.from) };
+        let drawn_full = (full - trailing).max(0.0);
+        let share = if full > 0.0 { (height / full).min(1.0) } else { 1.0 };
+        let bottom = whole_pixels(top_left.y - lead + (lead + drawn_full) * share);
         let spacing = ui.spacing().item_spacing.y;
-        ui.spacing_mut().item_spacing.y = height - drawn;
-        ui.advance_cursor_after_rect(Rect::from_min_size(top_left, vec2(width, drawn)));
+        ui.spacing_mut().item_spacing.y = (top_left.y + height - bottom).max(0.0);
+        ui.advance_cursor_after_rect(Rect::from_min_max(
+            pos2(top_left.x, top_left.y - lead),
+            pos2(top_left.x + width, bottom.max(top_left.y - lead)),
+        ));
         ui.spacing_mut().item_spacing.y = spacing;
     }
     if glide.moving(now) {

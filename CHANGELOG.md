@@ -25,6 +25,10 @@ publishes binaries for.
 
 ### Fixed
 
+- Changing a choice no longer makes the page tremble: what it changes glides one way, in
+  whole pixels, and everything below moves together. Before, a box's edge jumped by a few
+  pixels as a line in it came or went, against the glide, and boxes and their words moved a
+  pixel apart.
 - Picking a choice that brings a button in above it, or takes one away - another edition
   bringing "Play what is installed" - no longer shakes the page for a moment: what you
   clicked stays where it was from the first frame.

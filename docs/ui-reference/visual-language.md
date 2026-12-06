@@ -535,7 +535,10 @@ What a click changes glides into place; what was clicked does not move (`motion.
   choice, the mod list - glides from its old height to its new one in 0.18 s, fast out of the
   start and settling home (cubic ease-out). Opening, its contents are revealed from the top and
   fade in with it; closing, a fold's contents stay drawn while they are covered; a line that is
-  gone leaves its room to close.
+  gone leaves its room to close. In whole pixels, so a box and its words move at the same frame;
+  and the gap before the block glides with it, so a box that ends at the block grows and shrinks
+  with it rather than jumping by that gap as the block comes or goes (owner, 2026-12-06: "a
+  cascade of tiny little movements").
 - **The edge.** While it glides, the block's moving edge carries the headings' Art Deco rule: a
   1 px Gold hairline opening from the centre to the block's width, a 6 px lozenge at its middle,
   brightest halfway and gone once it has settled.

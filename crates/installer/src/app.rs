@@ -1671,9 +1671,9 @@ impl InstallerApp {
                     )
                     .tip(
                         "Everything ticked here is built into one package the game loads by \
-                         itself. There is no Mods menu to wait in, and it works in \
-                         multiplayer. After you tick or untick a mod, press 'Rebuild the \
-                         modpack'.",
+                         itself. With it, you go to 'Single Player' or 'Multiplayer' in the \
+                         main menu, NOT through 'Mods'! After you tick or untick a mod, press \
+                         'Rebuild the modpack'.",
                     );
                     ui.add_space(6.0);
                     deco::choice_value(
