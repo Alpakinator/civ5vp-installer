@@ -1829,9 +1829,11 @@ fn plaque_button(
             egui::WidgetInfo::labeled(egui::WidgetType::Label, true, caption.spoken)
         });
         if ui.is_rect_visible(row) {
+            // Not muted with a button that is off: it says what to do while the game starts.
+            let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(ui.clip_rect());
             for (at, galley) in [(at_left, on_left), (at_right, on_right)] {
                 if !galley.is_empty() {
-                    ui.painter().galley(at, Arc::clone(galley), caption.colour);
+                    painter.galley(at, Arc::clone(galley), caption.colour);
                 }
             }
         }
@@ -1849,7 +1851,10 @@ fn plaque_button(
         return (response, captioned);
     }
     let pressed = response.is_pointer_button_down_on() && over;
-    let tones = if over { tones_for(&response) } else if enabled { Tones::PANEL } else { Tones::QUIET };
+    // Off, it is drawn as at rest and the disabled ui mutes all of it by one share (egui's
+    // disabled_alpha): face, painting, frames, channels, pieces and label alike (owner,
+    // 2026-12-06: each part dimmed by its own amount, and the whole looked inconsistent).
+    let tones = if over && enabled { tones_for(&response) } else { Tones::PANEL };
     let mut shapes = Vec::new();
 
     // A rule either side, at the middle of its height, touching neither it nor the panel's
@@ -1860,9 +1865,7 @@ fn plaque_button(
         }
     }
     // The face: the buttons' shaded fill, lighter under the pointer, sunk while pressed.
-    let fill = if !enabled {
-        theme::PANEL_NAVY
-    } else {
+    let fill = {
         let base = lerp(theme::RAISED_NAVY, theme::RAISED_HOVER, lit);
         if pressed { lerp(base, theme::PANEL_NAVY, 0.5) } else { base }
     };
@@ -1875,29 +1878,22 @@ fn plaque_button(
         ppp,
     ));
     // On it, with the game's art to hand, this release's wonder: a circle of its painting,
-    // darkened for the label to stand on - less under the pointer, more while pressed or
-    // off.
+    // darkened for the label to stand on - less under the pointer, more while pressed.
     let wonder = art(ui.ctx()).and_then(|art| art.wonder);
     if let Some(wonder) = &wonder {
-        let light = if !enabled {
+        let light = if pressed {
             WONDER_LIGHT[0]
-        } else if pressed {
-            WONDER_LIGHT[1]
         } else {
-            WONDER_LIGHT[2] + (WONDER_LIGHT[3] - WONDER_LIGHT[2]) * lit
+            WONDER_LIGHT[1] + (WONDER_LIGHT[2] - WONDER_LIGHT[1]) * lit
         };
         shapes.push(painted_disc(wonder.id(), centre, face + 0.5, light, pixel));
     }
     // The two frames, each turned its own way by as much as they are out of line.
     let turn = (MEDAL_REST_TURN * (1.0 - medal_aligned(ui.ctx()))).to_radians();
-    medal_frames_drawn(&mut shapes, centre, turn, tones, lit, enabled, ppp);
+    medal_frames_drawn(&mut shapes, centre, turn, tones, lit, ppp);
 
     // The label, in spaced capitals over a dark drop, a pixel lower while pressed.
-    let colour = if enabled {
-        lerp(theme::PARCHMENT_BRIGHT, theme::HEADING, lit)
-    } else {
-        theme::PARCHMENT_DIM
-    };
+    let colour = lerp(theme::PARCHMENT_BRIGHT, theme::HEADING, lit);
     let galley = plaque_label(ui, &caps, colour, size);
     let drop = plaque_label(ui, &caps, Color32::from_black_alpha(200), size);
     // Centred lines: the galley hangs from the middle of its top edge.
@@ -1940,9 +1936,9 @@ fn plaque_button(
     (response, captioned)
 }
 
-/// How much of a wonder's painting's light the face shows, of 1: off, pressed, at rest, and
-/// under the pointer.
-const WONDER_LIGHT: [f32; 4] = [0.3, 0.6, 0.82, 1.0];
+/// How much of a wonder's painting's light the face shows, of 1: pressed, at rest, and under
+/// the pointer. Off, as at rest, muted with the rest of the medallion.
+const WONDER_LIGHT: [f32; 3] = [0.6, 0.82, 1.0];
 
 /// A disc of `texture`, the circle that fits its square, `radius` round `centre`, at `light`
 /// of its brightness, feathered a pixel at its edge.
@@ -2053,17 +2049,16 @@ fn medal_frames_drawn(
     turn: f32,
     tones: Tones,
     lit: f32,
-    enabled: bool,
     ppp: f32,
 ) {
     let pixel = 1.0 / ppp;
     let square = |radius: f32| Rect::from_center_size(centre, egui::Vec2::splat(2.0 * radius));
-    let quiet = if enabled { Tones::PANEL } else { Tones::QUIET };
+    let quiet = Tones::PANEL;
     // The channels the rays run through, lighter than the band between them, turning with
     // their frame (owner, 2026-12-05: they say what the rays will do).
     let channel = theme::QUIET_TOP
         .lerp_to_gamma(theme::GOLD, 0.5)
-        .gamma_multiply(if enabled { MEDAL_CHANNEL + 0.04 * lit } else { MEDAL_CHANNEL / 2.0 });
+        .gamma_multiply(MEDAL_CHANNEL + 0.04 * lit);
     for (outer, turned) in medal_frames(turn) {
         shapes.push(ring(
             centre,
@@ -2075,7 +2070,7 @@ fn medal_frames_drawn(
         shapes.push(medal_channels(centre, outer - RIM / 2.0, outer - MEDAL_BAND, turned, channel));
         shapes.push(rim(&rounded(square(outer), outer, ppp), tones, pixel));
     }
-    let line = quiet.side.gamma_multiply(if enabled { 0.55 + 0.3 * lit } else { 0.4 });
+    let line = quiet.side.gamma_multiply(0.55 + 0.3 * lit);
     shapes.push(Shape::circle_stroke(
         centre,
         medal_face() + 0.5,
@@ -2085,7 +2080,7 @@ fn medal_frames_drawn(
     // other frame's begins.
     let mark = Stroke::new(
         TRACERY_EDGE_LINE,
-        quiet.side.gamma_multiply(if enabled { 0.6 + 0.25 * lit } else { 0.35 }),
+        quiet.side.gamma_multiply(0.6 + 0.25 * lit),
     );
     for (outer, turn) in medal_frames(turn) {
         for angle in medal_marks(turn) {
@@ -2095,7 +2090,7 @@ fn medal_frames_drawn(
     let (top, bottom) = (centre.y - MEDAL_RADIUS, centre.y + MEDAL_RADIUS);
     let gold = |at: Pos2| {
         let tone = tones.at(at.y, top, bottom);
-        if enabled { lerp(tone, theme::GOLD_BRIGHT, 0.35 * lit) } else { tone }
+        lerp(tone, theme::GOLD_BRIGHT, 0.35 * lit)
     };
     medal_strips(shapes, centre, turn, &gold, Color32::from_black_alpha(215));
 }

@@ -94,6 +94,8 @@ publishes binaries for.
   needs a modpack, and the line says so.
   With a modpack: choose Single Player, not Mods, since mods ticked in Mods as well load twice
   and break new games (a player's new games ended on the first turn this way).
+- While the game runs, the Play button fades evenly: every part at the same half strength,
+  instead of each part going its own darker shade.
 - The rays grow out from the very centre of the Play button, across its two rings and on over
   the card, and run back into it; they are drawn over the rings' gold pieces. The rings'
   sections the rays run through are lighter, even at rest.

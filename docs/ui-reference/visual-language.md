@@ -340,8 +340,10 @@ to their middle lines, and those into the button; after the 0.12 s, the lines al
 edges run back into the centre; and last the two frames turn back out of line, to a rest,
 their gold going out as they part. It runs back from where the drawing stood, so a game closed
 before the tracery was whole undoes only what was drawn; a game started again meanwhile draws on
-from there. The button itself is dimmed while the game is on, as it cannot be pressed; its
-tracery is not.
+from there. The button itself is dimmed while the game is on, as it cannot be pressed: drawn as
+at rest, then all of it - face, painting, frames, channels, pieces, label - at half its opacity,
+one share for every part (owner, 2026-12-06: each part had its own dimmer tone, and the whole
+looked inconsistent). Its tracery is not dimmed, nor the caption on its rules.
 
 **A mod's tooltip.** Over one of the player's mods, what its `.modinfo` says of it, as the
 game's Mods menu shows beside its list (owner, 2026-11-30): its name in Gold bright with its
