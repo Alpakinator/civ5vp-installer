@@ -78,7 +78,7 @@ pub use bug_report::{
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
     DllPostProcessing, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler,
-    ModpackDatabaseJob, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
+    ModpackDatabaseJob, AudioOverrides, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
     RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };
 pub use cache_check::{

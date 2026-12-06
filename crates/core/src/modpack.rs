@@ -1446,6 +1446,10 @@ pub(crate) fn assemble(
         withdrawn: blocked.withdrawn,
         post_processing,
         stage: Stage::Modpack,
+        audio: Some(crate::AudioOverrides {
+            game_files: plan.folders.dlc.join("Expansion").join("Sounds").join("XML"),
+            out_dir: stage.join("Override"),
+        }),
     };
     let merged = assembler
         .merge_and_dump(&job, progress)
@@ -1684,6 +1688,7 @@ fn run_data_check(
         withdrawn: blocked.withdrawn,
         post_processing: None,
         stage: Stage::Check,
+        audio: None,
     };
     tree::create_dir_all(scratch)?;
     let merged = assembler

@@ -56,6 +56,7 @@ fn the_real_vox_populi_merge_runs_dry() {
             .unwrap_or_default(),
         post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
+        audio: None,
     };
     let (sender, receiver) = std::sync::mpsc::channel();
     let started = std::time::Instant::now();

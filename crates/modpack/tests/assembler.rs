@@ -71,6 +71,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         withdrawn: Vec::new(),
         post_processing: None,
         stage: civ5vp_core::Stage::Modpack,
+        audio: None,
     }
 }
 

@@ -25,6 +25,12 @@ publishes binaries for.
 
 ### Fixed
 
+- Sounds that mods add now play in a modpack - Vox Populi's own too: the Great Writers'
+  quotes, the wonder speeches, the event-choice sound. A modpack holds them in the game's
+  audio files now, where the game looks for them; before, they were silent. Build your
+  modpack again to get them.
+- A part of a mod that cannot be left out says what needs it, by name ("Lua/New.lua uses
+  UNIT_NEW, which this part adds"), instead of "uses what it adds".
 - A modpack is never rebuilt under a running game, from a checkout either: the game holds
   the pack's DLL, so on Windows the rebuild stopped halfway, and elsewhere the game went on
   with the old pack. The button says to close the game first.

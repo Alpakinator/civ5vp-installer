@@ -35,6 +35,7 @@
 /// The steps that take a new copy of the game's data, said with a failing file of an installed mod.
 pub use apply::FRESH_BASE_STEPS;
 mod apply;
+mod audio;
 mod cache;
 mod digest;
 mod dump;
@@ -150,6 +151,9 @@ impl ModpackAssembler for SqliteModpackAssembler {
 
         let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
         dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
+        if let Some(audio) = &job.audio {
+            audio::write(&gameplay, audio)?;
+        }
         dump::dump_text(&text, &job.text_dump)?;
         Ok(MergeReport {
             added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,

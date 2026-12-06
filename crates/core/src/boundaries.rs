@@ -472,6 +472,20 @@ pub struct ModpackDatabaseJob {
     /// The stage the merge's progress lines belong to: [`crate::Stage::Modpack`] for a pack,
     /// [`crate::Stage::Check`] when a Mods Deployment only checks its data.
     pub stage: crate::Stage,
+    /// Where the pack's sounds go, in the game's own audio files (ADR-0041): `None` for a
+    /// check, which writes nothing the game loads.
+    pub audio: Option<AudioOverrides>,
+}
+
+/// The pack's copies of the game's audio files, which carry its sounds (ADR-0041): the game
+/// reads a mod's sound rows only when a mod is activated, and a pack activates none.
+#[derive(Debug, Clone)]
+pub struct AudioOverrides {
+    /// The game's own files the copies start from: Gods and Kings' `Sounds/XML`, in the DLC
+    /// Folder's `Expansion`.
+    pub game_files: PathBuf,
+    /// Where the copies are written: the stage's `Override`, read by file name.
+    pub out_dir: PathBuf,
 }
 
 /// What a game DLL does to the gameplay database each time the game loads it - its

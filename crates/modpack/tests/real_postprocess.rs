@@ -72,6 +72,7 @@ fn a_43_civ_pack_holds_what_vox_populis_dll_leaves() {
         scratch_dir: dir.path().join("scratch"),
         text_tags: Vec::new(),
         stage: civ5vp_core::Stage::Modpack,
+        audio: None,
     };
     SqliteModpackAssembler::new()
         .merge_and_dump(&job, &ProgressReporter::silent())
