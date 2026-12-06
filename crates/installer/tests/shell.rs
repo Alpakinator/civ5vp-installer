@@ -39,6 +39,11 @@ fn harness_over(app: InstallerApp) -> Harness<'static, InstallerApp> {
     // Most of what these tests drive - the folders, the Version, the options, Uninstall - is
     // under More options, folded until a player unfolds it. Unfolded here the way they do.
     harness.step();
+    // A text cursor that blinks is in a picture or not by how long the test took to get there
+    // (49 pixels of mods_to_download_searched, now and then): steady, it always is.
+    harness
+        .ctx
+        .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
     // As a screen reader opens it: with a notice on the page, or the mods to download above,
     // the fold can lie below the window, where a pointer click lands on nothing.
     harness.get_by_label("More options").click_accesskit();

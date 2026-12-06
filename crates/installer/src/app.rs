@@ -1655,8 +1655,9 @@ impl InstallerApp {
     fn how_it_reaches_the_game(&mut self, ui: &mut egui::Ui) -> bool {
         let before = self.install_mode;
         let forced = !self.flavor.is_legal_with(InstallMode::Mods);
-        // The section's heading, with how all of it reaches the game at its right end: the
-        // choice is the whole section's, Vox Populi's and your mods' alike.
+        // The section's heading, with how all of it reaches the game right after it, and the
+        // rule running on to the right edge (owner, 2026-12-06): the choice is the whole
+        // section's, Vox Populi's and your mods' alike.
         ui.horizontal(|ui| {
             let _ = ui
                 .label(
@@ -1665,49 +1666,47 @@ impl InstallerApp {
                         .color(theme::HEADING),
                 )
                 .blocks_rays(ui);
-            ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(!forced, |ui| {
-                    // Right to left: the default, the Mods menu, still ends up on the left.
-                    deco::choice_value(
-                        ui,
-                        &mut self.install_mode,
-                        InstallMode::Modpack,
-                        MODPACK_CHOICE,
-                    )
-                    .tip(
-                        "Everything ticked here is built into one package the game loads by \
-                         itself. With it, you go to 'Single Player' or 'Multiplayer' in the \
-                         main menu, NOT through 'Mods'! After you tick or untick a mod, press \
-                         'Rebuild the modpack'.",
-                    );
-                    ui.add_space(6.0);
-                    deco::choice_value(
-                        ui,
-                        &mut self.install_mode,
-                        InstallMode::Mods,
-                        MODS_MENU_CHOICE,
-                    )
-                    .tip(if forced {
-                        "Other mods without Vox Populi can only go in as a modpack."
-                    } else {
-                        "The mods go into the MODS folder. Press 'Play', and it ticks them in \
-                         the Mods menu: there, press 'Next', or tick and untick mods first. The \
-                         game has no multiplayer through the Mods menu: for that, choose 'As a \
-                         modpack'."
-                    });
+            ui.add_space(14.0);
+            ui.add_enabled_ui(!forced, |ui| {
+                // The default, the Mods menu, on the left.
+                deco::choice_value(
+                    ui,
+                    &mut self.install_mode,
+                    InstallMode::Mods,
+                    MODS_MENU_CHOICE,
+                )
+                .tip(if forced {
+                    "Other mods without Vox Populi can only go in as a modpack."
+                } else {
+                    "The mods go into the MODS folder. Press 'Play', and it ticks them in \
+                     the Mods menu: there, press 'Next', or tick and untick mods first. The \
+                     game has no multiplayer through the Mods menu: for that, choose 'As a \
+                     modpack'."
                 });
-                // The rule between the heading and the choices.
-                let room = ui.available_rect_before_wrap();
-                if room.width() > 20.0 {
-                    let y = room.center().y;
-                    ui.painter().hline(
-                        (room.left() + 4.0)..=(room.right() - 10.0),
-                        y,
-                        egui::Stroke::new(1.0, theme::GOLD_DARK),
-                    );
-                }
+                ui.add_space(6.0);
+                deco::choice_value(
+                    ui,
+                    &mut self.install_mode,
+                    InstallMode::Modpack,
+                    MODPACK_CHOICE,
+                )
+                .tip(
+                    "Everything ticked here is built into one package the game loads by \
+                     itself. With it, you go to 'Single Player' or 'Multiplayer' in the \
+                     main menu, NOT through 'Mods'! After you tick or untick a mod, press \
+                     'Rebuild the modpack'.",
+                );
             });
+            // The rule from the choices to the right edge.
+            let room = ui.available_rect_before_wrap();
+            if room.width() > 20.0 {
+                let y = room.center().y;
+                ui.painter().hline(
+                    (room.left() + 10.0)..=room.right(),
+                    y,
+                    egui::Stroke::new(1.0, theme::GOLD_DARK),
+                );
+            }
         });
         // What to do in the game, said without a hover (owner, 2026-12-05: a player built a
         // modpack, missed Vox Populi in the Mods menu, ticked it there as well, and every new
