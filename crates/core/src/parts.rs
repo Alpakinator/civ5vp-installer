@@ -438,7 +438,7 @@ fn sql_adds(sql: &str) -> Adds {
                 // ALTER TABLE t ADD [COLUMN] c
                 let mut at = 3;
                 if !is_word(statement.get(at), "add") {
-                    return Err("it changes a table in a way the installer does not read".to_owned());
+                    return Err("it changes a table in a way the launcher does not read".to_owned());
                 }
                 at += 1;
                 if is_word(statement.get(at), "column") {
@@ -570,7 +570,7 @@ fn insert_adds(rest: &[Token]) -> Adds {
 fn xml_adds(xml: &str) -> Adds {
     let masked = xml_scan::mask_comments(xml);
     let Some(data) = xml_scan::first(&masked, 0..masked.len(), "GameData") else {
-        return Err("it is not database XML the installer reads".to_owned());
+        return Err("it is not database XML the launcher reads".to_owned());
     };
     let mut names = BTreeSet::new();
     for (table, element) in xml_scan::children(&masked, data.inner.clone()) {
@@ -689,15 +689,23 @@ pub fn mod_parts(mod_root: &Path) -> ModParts {
         let added = match added {
             Ok(added) => added,
             Err(why) => {
-                fixed[part] = Some(format!("It stays: {why}."));
+                fixed[part] = Some(format!(
+                    "This part cannot be left out: {why}, so the launcher cannot tell whether \
+                     the rest of the mod needs it."
+                ));
                 continue;
             }
         };
-        if let Some((name, _)) = other_words
-            .iter()
-            .find(|(_, held)| added.iter().any(|name| held.contains(name)))
-        {
-            fixed[part] = Some(format!("It stays: {name} uses what it adds."));
+        // Named with the thing it uses, as a player could look it up: "uses UNIT_NEW", where
+        // "uses what it adds" left a player asking what that meant (a forum post, 2026-12-05).
+        // Compared in lower case; the game's names are written in capitals.
+        if let Some((name, thing)) = other_words.iter().find_map(|(name, held)| {
+            let thing = added.iter().find(|thing| held.contains(*thing))?;
+            Some((name, thing.to_uppercase()))
+        }) {
+            fixed[part] = Some(format!(
+                "This part cannot be left out: {name} uses {thing}, which this part adds."
+            ));
         }
         for (other, held) in part_words.iter().enumerate() {
             if other != part && added.iter().any(|name| held.contains(name)) {
@@ -717,10 +725,24 @@ pub fn mod_parts(mod_root: &Path) -> ModParts {
                 .get(&part)
                 .and_then(|users| users.iter().find(|user| fixed[**user].is_some()));
             if let Some(keeper) = keeper {
-                fixed[part] = Some(format!(
-                    "It stays, because {} uses what it adds and must stay too.",
-                    files[*keeper]
-                ));
+                let thing = match &adds[part] {
+                    Ok(added) => added
+                        .iter()
+                        .find(|thing| part_words[*keeper].contains(*thing))
+                        .map(|thing| thing.to_uppercase()),
+                    Err(_) => None,
+                };
+                let keeper = &files[*keeper];
+                fixed[part] = Some(match thing {
+                    Some(thing) => format!(
+                        "This part cannot be left out: {keeper} uses {thing}, which this part \
+                         adds, and {keeper} cannot be left out either."
+                    ),
+                    None => format!(
+                        "This part cannot be left out: {keeper} uses what this part adds, and \
+                         {keeper} cannot be left out either."
+                    ),
+                });
                 changed = true;
             }
         }

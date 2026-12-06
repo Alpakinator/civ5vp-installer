@@ -155,14 +155,14 @@ fn a_part_something_else_needs_stays() {
     ]);
     let parts = mod_parts(&root);
     let fixed = |file: &str| part(&parts, file).fixed.clone().unwrap_or_default();
-    assert!(fixed("Units.sql").contains("Lua/New.lua uses what it adds"), "{}", fixed("Units.sql"));
-    assert!(fixed("Text.xml").contains("It stays, because Units.sql uses what it adds"), "{}", fixed("Text.xml"));
+    assert!(fixed("Units.sql").contains("Lua/New.lua uses UNIT_NEW, which this part adds"), "{}", fixed("Units.sql"));
+    assert!(fixed("Text.xml").contains("Units.sql uses TXT_KEY_NEW, which this part adds, and Units.sql cannot be left out either"), "{}", fixed("Text.xml"));
     assert!(fixed("Copies.sql").contains("works out the names"), "{}", fixed("Copies.sql"));
     assert_eq!(fixed("Costs.sql"), "");
     assert!(parts.offers_a_choice());
 
     let error = set_mod_part(&root, "Units.sql", false).unwrap_err();
-    assert!(error.user_message().contains("It stays"), "{}", error.user_message());
+    assert!(error.user_message().contains("cannot be left out"), "{}", error.user_message());
     assert_eq!(on(&mod_parts(&root)).len(), 4);
 }
 

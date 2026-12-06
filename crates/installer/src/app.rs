@@ -6498,7 +6498,8 @@ const MOD_PARTS_TIP: &str = "These are the database files of this mod. A file th
                              in the mod uses can be left out.";
 const MOD_PARTS_NOTE: &str = "Untick the parts you do not want. A part can be left out when \
                               nothing else in the mod uses what it adds; no file is deleted. \
-                              Choose before you start a game: a saved game needs the parts it \
+                              A greyed part is needed by the rest of the mod: point at it to \
+                              see by what. Choose before you start a game: a saved game needs the parts it \
                               was made with, and in multiplayer everyone needs the same ones.";
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
