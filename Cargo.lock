@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "proptest",
  "sha2 0.10.9",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-installer"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "civ5vp-core",
  "civ5vp-modpack",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-modpack"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "civ5vp-core",
  "quick-xml 0.38.4",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-sources"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "civ5vp-core",
  "encoding_rs",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-standards"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "civ5vp-core",
  "serde_json",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "civ5vp-toolchain"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "cab",
  "civ5vp-core",

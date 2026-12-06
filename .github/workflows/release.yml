@@ -32,6 +32,20 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # A tag must be the version the build calls itself. A build that says it is older than
+      # its tag finds its own release newer than itself, and offers itself as an update for
+      # ever (the self-update compares the tag with CARGO_PKG_VERSION, update.rs). First, so
+      # a wrong tag fails in seconds, not after the suite.
+      - name: The tag is the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::The tag is ${GITHUB_REF_NAME}, but Cargo.toml says ${version}."
+            exit 1
+          fi
       - name: Rust toolchain (pinned by rust-toolchain.toml)
         run: rustup show
       # Compiled dependencies survive between runs - the difference between ~15 minutes
