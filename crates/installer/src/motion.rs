@@ -362,7 +362,9 @@ pub fn hold_clicked(ctx: &egui::Context) -> (Option<f32>, Slack) {
 /// held, have the frame laid out again - so the next pass reads where the control landed and
 /// puts it back - until it no longer moves.
 pub fn after_page(ctx: &egui::Context, scroll: Id, content: f32, view: f32) {
-    ctx.data_mut(|data| {
+    // The page's height in the pass before, to tell whether this pass changed it.
+    let before = ctx.data_mut(|data| {
+        let before = data.get_temp::<PageSize>(page_key());
         data.insert_temp(
             page_key(),
             PageSize {
@@ -371,6 +373,7 @@ pub fn after_page(ctx: &egui::Context, scroll: Id, content: f32, view: f32) {
                 view,
             },
         );
+        before
     });
     // A dropdown opened this pass: another pass would shut it (see `hold_clicked`).
     if egui::Popup::is_any_open(ctx) {
@@ -394,7 +397,12 @@ pub fn after_page(ctx: &egui::Context, scroll: Id, content: f32, view: f32) {
     let clicked_now = ctx
         .interaction_snapshot(|snapshot| snapshot.clicked)
         .is_some();
-    if (ctx.current_pass_index() == 0 && (gliding || clicked_now)) || moved {
+    // A later pass can change the page too: the click's change laid out a pass after the click
+    // was read - a button that comes above the control (owner, 2026-12-06: picking another
+    // edition brought "Play what is installed", and the page jumped by its height and back).
+    // Then the control moved, and the frame must not be shown before it is put back.
+    let grew = before.is_some_and(|before| (before.content - content).abs() > 0.01);
+    if (ctx.current_pass_index() == 0 && (gliding || clicked_now)) || moved || grew {
         ctx.request_discard("the clicked control is held in place");
     }
     ctx.request_repaint();

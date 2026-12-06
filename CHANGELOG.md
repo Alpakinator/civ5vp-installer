@@ -22,6 +22,9 @@ publishes binaries for.
 
 ### Fixed
 
+- Picking a choice that brings a button in above it, or takes one away - another edition
+  bringing "Play what is installed" - no longer shakes the page for a moment: what you
+  clicked stays where it was from the first frame.
 - The frames of the main button turn smoothly forward while an install runs. They jumped
   ahead, turned back and jumped again, because they followed the install's steps, which do
   not come in order; and an install with choices never timed before had no measure. They now

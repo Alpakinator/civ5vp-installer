@@ -5279,3 +5279,53 @@ fn the_games_cache_can_be_cleared_by_hand_with_the_game_closed() {
     wait_for_label(&mut harness, "The game cache is cleared.");
 }
 
+
+/// A click that brings a button above the clicked card does not shake the page: the card stays
+/// on its pixel from the click's own frame on (owner, 2026-12-06: picking another edition
+/// brought "Play what is installed" in above, or took it away, and the page jumped by its
+/// height and back for a moment). The button comes in the click's second layout pass, after
+/// the pass that held the card: the page is laid out once more before the frame is shown.
+#[test]
+fn a_button_coming_above_the_clicked_card_does_not_shake_the_page() {
+    let game = TempGame::new();
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::from(WINDOW))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    harness.step();
+    harness.get_by_label("More options").click_accesskit();
+    settle(&mut harness);
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    harness.get_by_label("More options").click_accesskit();
+    harness.get_by_label("Play").scroll_to_me();
+    for _ in 0..60 {
+        harness.step();
+    }
+    for (label, coming) in [
+        ("Community Patch + Vox Populi", true),
+        ("Community Patch only", false),
+    ] {
+        let start = harness.get_by_label(label).rect().top();
+        harness.get_by_label(label).click();
+        for frame in 0..30 {
+            harness.step();
+            let top = harness.get_by_label(label).rect().top();
+            assert!(
+                (top - start).abs() < 0.5,
+                "{label}, frame {frame}: the card moved from {start} to {top}"
+            );
+        }
+        assert_eq!(
+            harness.query_by_label("Play what is installed").is_some(),
+            coming,
+            "{label}: the quieter Play came or went"
+        );
+    }
+}
