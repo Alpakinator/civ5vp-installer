@@ -84,6 +84,12 @@ publishes binaries for.
 
 ### Changed
 
+- Installed from a checkout, the page notices when a file of it the install reads changes
+  afterwards - a mod folder's file edited, added or deleted, or the DLL's sources: "Your
+  checkout has changed since it was installed.", and the button offers to install the
+  changes. Before, it said the checkout was installed as long as the folder was the same.
+- "Local is installed; Your checkout is chosen." and its like now say what is in the game:
+  "Another checkout is installed.", "Release-5.4 is installed, not your checkout."
 - The chosen one of every row of choices - the Mods menu or a modpack, the editions, 32 or
   64 bits - stands out the same way: a gold rim and short plain rays out from its whole edge,
   fading within half its height, growing out as you choose it. The little gold diamonds the

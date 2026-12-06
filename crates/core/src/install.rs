@@ -280,6 +280,9 @@ impl Core {
         plan: &Plan,
         progress: &ProgressReporter,
     ) -> Result<InstallOutcome, InstallError> {
+        // Before anything of the source is read: a checkout file changed from here on may not
+        // be in what is installed.
+        let read_at = std::time::SystemTime::now();
         // A Modpack of only the player's own mods takes nothing from the Installation Source:
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
@@ -404,6 +407,7 @@ impl Core {
             &self.work_dir,
             &crate::patch64::install::as_installed(&plan.configuration, patch64.as_ref()),
             &plan.folders,
+            read_at,
         );
         Ok(outcome)
     }

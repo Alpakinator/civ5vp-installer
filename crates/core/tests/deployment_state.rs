@@ -156,3 +156,58 @@ fn an_install_that_fails_partway_is_not_current() {
         DeploymentState::Current
     );
 }
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap().path();
+        let target = to.join(entry.file_name().unwrap());
+        if entry.is_dir() {
+            copy_tree(&entry, &target);
+        } else {
+            std::fs::copy(&entry, &target).unwrap();
+        }
+    }
+}
+
+/// A checkout edited after it was installed is not what is installed (owner, 2026-12-06: "if
+/// i change the checkout just after installing it, will the text still wrongly say i
+/// installed this checkout?"): a file of a mod folder changed, or one deleted, says so until
+/// the next install - and a file the install never reads changes nothing.
+#[test]
+fn a_checkout_changed_after_its_install_is_said() {
+    let game = GameFixture::new();
+    let checkout = game.work_dir().join("checkout");
+    copy_tree(&miniature_repo(), &checkout);
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(checkout.clone())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    );
+    let mut chosen = community_patch();
+    chosen.source = InstallationSource::LocalRepo {
+        path: checkout.clone(),
+    };
+    let state = || core.deployment_state(&chosen, &game.folders());
+    install(&core, &game, &chosen);
+    assert_eq!(state(), DeploymentState::Current);
+
+    std::fs::write(checkout.join("README.md"), "notes").unwrap();
+    assert_eq!(state(), DeploymentState::Current, "the install never reads the README");
+
+    let mod_file = std::fs::read_dir(checkout.join("(1) Community Patch"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_file())
+        .expect("the Community Patch has a file in it");
+    std::fs::write(&mod_file, "edited").unwrap();
+    assert_eq!(state(), DeploymentState::CheckoutChanged);
+
+    install(&core, &game, &chosen);
+    assert_eq!(state(), DeploymentState::Current, "installed again, it is current");
+
+    std::fs::remove_file(&mod_file).unwrap();
+    assert_eq!(state(), DeploymentState::CheckoutChanged, "a deletion is a change too");
+}

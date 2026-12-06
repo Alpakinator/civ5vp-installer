@@ -1740,13 +1740,31 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { installed, newest } => {
                 format!("{chosen} with the 64-bit patch {installed} is installed; {newest} is out.")
             }
+            // A Local Repo is "Local" to the Core: to the player, a checkout. Said as what is
+            // in the game, not as two labels side by side (owner, 2026-12-06: "Local is
+            // installed; Your checkout is chosen." was clumsy).
             DeploymentState::OtherVersion { installed } => {
-                format!("{installed} is installed; {chosen} is chosen.")
+                let local = self.chosen_is_checkout();
+                let chosen = chosen.replacen("The newest", "the newest", 1);
+                match (installed.as_str() == "Local", local) {
+                    (true, true) => "Another checkout is installed.".to_owned(),
+                    (true, false) => format!("A checkout is installed, not {chosen}."),
+                    (false, true) => format!("{installed} is installed, not your checkout."),
+                    (false, false) => format!("{installed} is installed, not {chosen}."),
+                }
+            }
+            DeploymentState::CheckoutChanged => {
+                "Your checkout has changed since it was installed.".to_owned()
             }
             DeploymentState::OtherChoices => {
                 "What is installed differs from these choices.".to_owned()
             }
         }
+    }
+
+    /// Whether a checkout on this computer is chosen.
+    fn chosen_is_checkout(&self) -> bool {
+        matches!(self.configuration().source, InstallationSource::LocalRepo { .. })
     }
 
     /// What is chosen, named: the Release, or "your checkout".
@@ -1775,6 +1793,7 @@ impl InstallerApp {
             DeploymentState::OtherVersion { .. }
                 | DeploymentState::OtherChoices
                 | DeploymentState::NewerPatch64 { .. }
+                | DeploymentState::CheckoutChanged
         );
         // The game started with what is installed - from the quieter button below, or from
         // Steam - is this button's too while it is on (owner, 2026-11-30): it reads Play, and
@@ -1849,7 +1868,10 @@ impl InstallerApp {
                     format!("Install {}", self.chosen_label())
                 }
             }
-            DeploymentState::OtherChoices if modpack => "Rebuild the modpack".to_owned(),
+            DeploymentState::OtherChoices | DeploymentState::CheckoutChanged if modpack => {
+                "Rebuild the modpack".to_owned()
+            }
+            DeploymentState::CheckoutChanged => "Install the changes".to_owned(),
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
         };

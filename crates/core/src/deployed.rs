@@ -6,6 +6,7 @@
 //! is recognised by the Build Fingerprint sidecar the DLL carries, which says the Version.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::claimed::{ClaimedFolder, GameFolders};
 use crate::configuration::{InstallConfiguration, InstallMode, InstallationSource, Version};
@@ -27,6 +28,10 @@ pub enum DeploymentState {
     /// Everything as chosen, but a newer release of the 64-bit patch is out for this Version
     /// (ADR-0022): `installed` and `newest` are the patch's own versions (`0.1b5h1`).
     NewerPatch64 { installed: String, newest: String },
+    /// Everything as chosen from a Local Repo, but a file of it the install reads has
+    /// changed since the install read it (owner, 2026-12-06): what is installed may not be
+    /// what the checkout now holds.
+    CheckoutChanged,
 }
 
 pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
@@ -35,10 +40,21 @@ pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
 
 /// Note what a finished Deployment installed, and where. A failure to write it costs only the
 /// main button's certainty, never the install, so it is not an error.
-pub(crate) fn record(work_dir: &Path, configuration: &InstallConfiguration, folders: &GameFolders) {
+/// `read_at` is when the install began reading its source, which a Local Repo is held to.
+pub(crate) fn record(
+    work_dir: &Path,
+    configuration: &InstallConfiguration,
+    folders: &GameFolders,
+    read_at: SystemTime,
+) {
     let mut text = crate::settings::configuration_text(configuration);
     if let Some(mods) = folders.mods.to_str() {
         text.push_str(&format!("mods-folder = {mods}\n"));
+    }
+    if matches!(configuration.source, InstallationSource::LocalRepo { .. })
+        && let Ok(since) = read_at.duration_since(SystemTime::UNIX_EPOCH)
+    {
+        text.push_str(&format!("{CHECKOUT_READ_KEY}{}\n", since.as_nanos()));
     }
     let _ = std::fs::create_dir_all(work_dir);
     let _ = std::fs::write(record_path(work_dir), text);
@@ -89,6 +105,68 @@ pub(crate) fn recorded(work_dir: &Path, folders: &GameFolders) -> Option<Install
         return None;
     }
     crate::settings::configuration_from_text(&text)
+}
+
+/// The line of the record that says when the install began reading a Local Repo, in
+/// nanoseconds since 1970.
+const CHECKOUT_READ_KEY: &str = "checkout-read = ";
+
+/// When the recorded install began reading its Local Repo.
+fn checkout_read(work_dir: &Path) -> Option<SystemTime> {
+    let text = std::fs::read_to_string(record_path(work_dir)).ok()?;
+    let nanos: u64 = text
+        .lines()
+        .find_map(|line| line.strip_prefix(CHECKOUT_READ_KEY))?
+        .trim()
+        .parse()
+        .ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(nanos))
+}
+
+/// What of a checkout an install reads, besides its numbered mod folders - `(1) Community
+/// Patch` and on - and the DLL's sources ([`crate::DLL_SOURCE_INPUT_ROOTS`]): the UI it
+/// carries, in either layout. Edits elsewhere - its docs, its scripts, a build of its own -
+/// change nothing installed.
+const CHECKOUT_ALSO_READ: [&str; 4] = ["UI_bc1", "VPUI", "VPUI Text", "Vox Populi Installer Files"];
+
+/// Whether anything of the checkout at `root` that an install reads has changed since
+/// `since`: a file written, or a folder that gained, lost or renamed something - which
+/// changes the folder's own time, so a deletion is seen too. Only times are read, and the walk
+/// stops at the first change: a few thousand entries, a few milliseconds.
+pub(crate) fn checkout_changed_since(root: &Path, since: SystemTime) -> bool {
+    let numbered = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with('('))
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let named = crate::DLL_SOURCE_INPUT_ROOTS
+        .iter()
+        .chain(&CHECKOUT_ALSO_READ)
+        .map(|name| root.join(name));
+    numbered
+        .into_iter()
+        .chain(named)
+        .any(|path| changed_within(&path, since))
+}
+
+/// Whether `path`, or anything under it, was changed after `since`. Links are not followed.
+fn changed_within(path: &Path, since: SystemTime) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.modified().is_ok_and(|modified| modified > since) {
+        return true;
+    }
+    metadata.is_dir()
+        && std::fs::read_dir(path).is_ok_and(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| changed_within(&entry.path(), since))
+        })
 }
 
 /// The 64-bit patch as it is in the game, whatever any record says: the patch's own
@@ -231,7 +309,14 @@ fn state_without_newer_patch(
             };
         }
         return if same_choices(&installed, chosen) {
-            DeploymentState::Current
+            match (&installed.source, checkout_read(work_dir)) {
+                (InstallationSource::LocalRepo { path }, Some(read_at))
+                    if checkout_changed_since(path, read_at) =>
+                {
+                    DeploymentState::CheckoutChanged
+                }
+                _ => DeploymentState::Current,
+            }
         } else {
             DeploymentState::OtherChoices
         };
