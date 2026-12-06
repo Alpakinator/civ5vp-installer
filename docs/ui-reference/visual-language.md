@@ -276,10 +276,11 @@ half it goes under the button, whole. Failures and anything long stay under the 
 
 **The rays are not there while the game is off** (owner, 2026-11-30: so that the drawing of them
 is a surprise). At rest the card holds the medallion and its rule, nothing else. When Play starts
-the game, each ray grows out from the button's very centre (owner, 2026-12-05: not out of the
-frames, in and out) behind the lines along its edges, at their speed, across the face and both
-frames and on over the card, so rays and tracery arrive as one drawing; when the game closes
-they run back into the centre with those lines and are gone. They are always in the quiet tone - the same while the game is on and
+the game, once the two frames have turned into line, each ray grows out from the inner frame's
+inner edge (owner, 2026-12-06: not from the middle, over the picture and the label; 2026-12-05:
+not out of the frames, in and out) behind the lines along its edges, at their speed, across
+both frames and on over the card, so rays and tracery arrive as one drawing; when the game
+closes they run back to that edge with those lines and are gone. They are always in the quiet tone - the same while the game is on and
 while they run back under a button that is lit again - never gold, and no brighter under the
 pointer. When the page changes under them while they are out - a line that goes as the game
 starts - a ray given more room grows into it from where it ended, at the same speed, its
@@ -330,12 +331,11 @@ within it, a frame round finer leading.
    ray's edges, then run back along that halfway line to the arms before; from each arm's turn a
    quarter arch springs, leaving along the halfway line and meeting the ray's edge square on,
    80% of the way to the next ring. Nearer, the arms run straight to the ray's edges.
-3. **The same pattern fills the button**: everything above is measured from the button's centre
-   and drawn out from it (owner, 2026-12-05), so the same lines on the same rays and rings start
-   at its middle, **over its words** (owner, 2026-11-30: at first it stopped at the label), and
-   run across both frames (2026-12-05: they stopped inside the frames) onto the card unbroken.
-   The lines meet in the centre and cover the label, which says the button is not one to press
-   while the game is on. The rays, their fill and their lines lie over the frames' lit pieces.
+3. **The same pattern runs through the frames**: everything above is measured from the button's
+   centre (owner, 2026-12-05), so the same lines on the same rays and rings start at the inner
+   frame's inner edge and run across both frames onto the card unbroken. The face - its picture
+   and its label - is clear of rays and lines (owner, 2026-12-06; they covered it from
+   2026-11-30). The rays, their fill and their lines lie over the frames' lit pieces.
 
 The tracery stays while the game is on - also when the installer is opened beside a running
 game. When the game is closed, all of it is played in reverse at the speed it was drawn (owner,

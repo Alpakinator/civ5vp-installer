@@ -2698,8 +2698,16 @@ impl RayField {
         // No rays while the game is off (owner, 2026-11-30): they grow out of the button
         // with the lines along their edges when Play starts the game, so the whole show is a
         // surprise, and run back into it with them when the game closes.
+        // From the inner frame's inner edge, once the frames are in line (owner, 2026-12-06:
+        // not from the middle, over the picture and the label): how far out from the centre
+        // they have come.
         let grown = tracery_now(ui.ctx()).map_or(0.0, |(since_on, _, _)| {
-            ((since_on - MEDAL_TURN_TIME) * TRACERY_EDGE_SPEED).max(0.0)
+            let since = since_on - MEDAL_TURN_TIME;
+            if since > 0.0 {
+                medal_face() + since * TRACERY_EDGE_SPEED
+            } else {
+                0.0
+            }
         });
         let mut reach = ui
             .ctx()
@@ -2743,7 +2751,9 @@ impl RayField {
             .flatten()
             .map(|(_, clear)| *clear)
             .fold(0.0, f32::max);
-        let inside_from = longest / TRACERY_EDGE_SPEED + TRACERY_PAUSE;
+        // On the tracery's clock, which runs from the inner frame's inner edge: the edges are
+        // there as soon as the frames are in line.
+        let inside_from = (longest - medal_face()).max(0.0) / TRACERY_EDGE_SPEED + TRACERY_PAUSE;
         // No later than this is all of it drawn: the frames' turn, the edges, and the longest
         // way out with room for its last chevron. Only for a tracery never seen whole.
         let whole_by = MEDAL_TURN_TIME
@@ -2755,14 +2765,16 @@ impl RayField {
             tracery.whole_by = whole_by;
         });
         if let Some((since_on, shown, _)) = tracery_now(ui.ctx()) {
-            // Once the medallion's frames have turned into line and their pieces have met.
-            let elapsed = since_on - MEDAL_TURN_TIME;
+            // Once the medallion's frames have turned into line and their pieces have met - on
+            // a clock that has the lines start at the inner frame's inner edge, where the rays
+            // start.
+            let elapsed = since_on - MEDAL_TURN_TIME + medal_face() / TRACERY_EDGE_SPEED;
             let (lines, drawn) = ray_tracery(origin, &rays, elapsed, shown, inside_from);
             painter.set(self.1, Shape::Vec(lines));
             // Inside the medallion the same lines on the same rays, and under them the rays'
-            // fill: from its very middle, over its label, out across both frames, where they
-            // go on as the rays outside - one gradient, one pattern, grown out from the centre
-            // (owner, 2026-12-05).
+            // fill: from the inner frame's inner edge out across both frames, where they go on
+            // as the rays outside - one gradient, one pattern. The face, its picture and its
+            // label, stay clear of them (owner, 2026-12-06; from the very middle before).
             let mut drawn_within = true;
             if let Some(slot) = within {
                 let inward: Vec<RayDrawn> = rays
@@ -2770,8 +2782,8 @@ impl RayField {
                     .map(|ray| RayDrawn {
                         from: ray.from,
                         to: ray.to,
-                        leaves: vec![0.0; ray.leaves.len()],
-                        edges: vec![(0.0, MEDAL_RADIUS); ray.leaves.len()],
+                        leaves: vec![medal_face(); ray.leaves.len()],
+                        edges: vec![(medal_face(), MEDAL_RADIUS); ray.leaves.len()],
                     })
                     .collect();
                 let (lines, all) = ray_tracery(origin, &inward, elapsed, shown, inside_from);
@@ -3200,9 +3212,10 @@ fn ray_tone(colour: Color32, distance: f32) -> Color32 {
     colour.linear_multiply(1.0 - (1.0 - RAY_FAR) * (distance / RAY_REACH).min(1.0))
 }
 
-/// The rays' fill inside the button: each of `rays` a fan from `origin` out to the button's
-/// outer rim, toned by distance as the rays outside are, so the two are one gradient, soft
-/// along its sides. `colour` is a ray at the centre.
+/// The rays' fill inside the button: each of `rays` a band of the ring from the inner frame's
+/// inner edge out to `reach`, no further than the button's outer rim - the face, its picture
+/// and its label, clear of them - toned by distance from `origin` as the rays outside are, so
+/// the two are one gradient, soft along its sides. `colour` is a ray at the centre.
 fn ray_fill_within(
     origin: Pos2,
     rays: &[RayDrawn],
@@ -3215,21 +3228,25 @@ fn ray_fill_within(
     let clockwise = |angle: f32| vec2(angle.cos(), angle.sin());
     let mut mesh = egui::Mesh::default();
     let reach = reach.min(MEDAL_RADIUS);
-    if colour.a() == 0 || reach <= 0.0 {
+    let face = medal_face();
+    if colour.a() == 0 || reach <= face {
         return mesh;
     }
-    let rim = ray_tone(colour, reach);
+    let (inner, rim) = (ray_tone(colour, face), ray_tone(colour, reach));
     for ray in rays {
-        let centre = mesh.vertices.len() as u32;
-        mesh.colored_vertex(origin, ray_tone(colour, 0.0));
+        // A band of the ring between the face's edge and how far they have come.
+        let base = mesh.vertices.len() as u32;
         for k in 0..=SLICES {
             let at = ray.from + (ray.to - ray.from) * k as f32 / SLICES as f32;
+            mesh.colored_vertex(origin + direction(at) * face, inner);
             mesh.colored_vertex(origin + direction(at) * reach, rim);
             if k > 0 {
-                mesh.add_triangle(centre, centre + k as u32, centre + k as u32 + 1);
+                let (a, b) = (base + 2 * k as u32 - 2, base + 2 * k as u32);
+                mesh.add_triangle(a, a + 1, b + 1);
+                mesh.add_triangle(a, b + 1, b);
             }
         }
-        let span = (0.0, reach);
+        let span = (face, reach);
         for (at, aside) in [(ray.from, -clockwise(ray.from)), (ray.to, clockwise(ray.to))] {
             ray_feather(&mut mesh, origin, direction(at), span, aside, colour, pixel);
         }

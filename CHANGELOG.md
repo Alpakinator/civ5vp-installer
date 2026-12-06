@@ -97,6 +97,8 @@ publishes binaries for.
 
 ### Changed
 
+- The rays of the big button start at the inner edge of its inner circle once the two circles
+  have turned into line, not in its middle: the picture and the words stay clear.
 - While the game runs, a ray that the page makes room for - a line that goes as the game
   starts - grows into the new room from where it ended, with its pattern, instead of
   appearing there at once.
