@@ -3414,6 +3414,11 @@ fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
         harness.step();
     }
     let box_label = "Compile the DLL myself";
+    // In view, wherever the page above leaves it.
+    harness.get_by_label(box_label).scroll_to_me();
+    for _ in 0..40 {
+        harness.step();
+    }
     let before = harness.get_by_label(box_label).rect();
     let button_before = harness.get_by_label("Install Vox Populi").rect();
     assert!(
@@ -3434,19 +3439,24 @@ fn the_clicked_control_stays_on_its_pixel_while_the_page_changes_around_it() {
             now.top()
         );
     }
-    assert!(
-        harness
-            .query_all_by_label_contains("The first install downloads about")
-            .next()
-            .is_some(),
-        "the click changed the card above the box"
-    );
     let button_after = harness.get_by_label("Install Vox Populi").rect();
     assert!(
         button_after.top() < button_before.top() - 5.0,
         "the page scrolled to hold the box: the card's button went up from {} to {}",
         button_before.top(),
         button_after.top()
+    );
+    // What changed may now be above the window: back up to the card, it is there.
+    harness.get_by_label("Install Vox Populi").scroll_to_me();
+    for _ in 0..40 {
+        harness.step();
+    }
+    assert!(
+        harness
+            .query_all_by_label_contains("The first install downloads about")
+            .next()
+            .is_some(),
+        "the click changed the card above the box"
     );
 }
 
@@ -5162,6 +5172,8 @@ fn either_mode_says_what_to_do_in_the_game() {
     let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
     settle(&mut harness);
     wait_for_label(&mut harness, IN_THE_GAME_MODS);
+    // The game hides its own Multiplayer button in the Mods menu: said where the choice is.
+    wait_for_label(&mut harness, "single player only; multiplayer needs a modpack");
     assert!(harness.query_all_by_label_contains(IN_THE_GAME_MODPACK).next().is_none());
     harness.get_by_label(MODPACK_CHOICE).click_accesskit();
     settle(&mut harness);

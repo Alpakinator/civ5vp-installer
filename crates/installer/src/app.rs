@@ -1676,7 +1676,8 @@ impl InstallerApp {
                         "Other mods without Vox Populi can only go in as a modpack."
                     } else {
                         "The mods go into the MODS folder, and Play ticks them in the Mods \
-                         menu. There you press Next, or change the ticks."
+                         menu. There you press Next, or change the ticks. The game has no \
+                         multiplayer through the Mods menu: for that, choose a modpack."
                     });
                 });
                 // The rule between the heading and the choices.
@@ -6364,7 +6365,8 @@ pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mo
                                        loads by itself. The same mods ticked in Mods as well \
                                        load twice, and new games break.";
 pub const IN_THE_GAME_MODS: &str = "In the game, open Mods and press Next: Play ticks the mods \
-                                    there.";
+                                    there. This is for single player only; multiplayer needs a \
+                                    modpack.";
 const ONLY_A_MODPACK: &str = "Only a modpack can hold other mods without Vox Populi.";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
