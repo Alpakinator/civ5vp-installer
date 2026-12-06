@@ -6573,8 +6573,10 @@ const CHECK_MOD_TIP: &str = "The site of this mod does not show whether a newer 
 const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// The kinds of mod as the Vox Populi mods forum tags them, in the order the list shows them
-/// (owner, 2026-12-02). A tag not among them comes after them; a mod with none, last.
-const MOD_KINDS: [&str; 5] = ["UI", "Visual", "Custom Civ", "Extension", "New Feature"];
+/// (owner, 2026-12-02), and then Fun, the launcher's own, for the silly ones (owner,
+/// 2026-12-06: Nuclear Gandhi, the elephant of the Circus). A tag not among them comes after
+/// them; a mod with none, last.
+const MOD_KINDS: [&str; 6] = ["UI", "Visual", "Custom Civ", "Extension", "New Feature", "Fun"];
 
 /// The mods under the heading of their first tag: the known kinds in their order, then any
 /// other tag as it first comes, then "Other". Within a heading, as the list has them.

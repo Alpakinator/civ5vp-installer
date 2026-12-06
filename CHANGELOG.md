@@ -17,6 +17,9 @@ publishes binaries for.
   being written at that moment. Tested on a copy of the game: the cache survives it.
   It ends only your own game (and the 64-bit patch's server), never other copies.
 - "Clear the game's cache" in More options, while the game is closed.
+- **Mods to download**: "Elephant Sound When Circus Built" by Vern - an elephant trumpets
+  when you build a Circus. With Nuclear Gandhi it sits under a new heading, Fun, for the
+  silly ones.
 - **Mods to download** can be searched, and each kind of mod folds away. The search is
   forgiving: a plural finds the singular ("promotions" finds the Promotion Tree), initials
   find the words they stand for ("TSL", "IGE"), a mod is found by what it is about ("India"

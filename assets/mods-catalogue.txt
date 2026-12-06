@@ -5,8 +5,8 @@
 # `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
 # link that comes to hold something else is refused; `download` is where its author keeps
 # the newest version; `tags`, optional, is what kind of mod it is - UI, Visual, Custom Civ,
-# Extension or New Feature, as the Vox Populi mods forum tags them, several with commas - and
-# the first one is the heading the mod is listed under; `keywords`, optional, more words a
+# Extension or New Feature, as the Vox Populi mods forum tags them, or Fun for the silly ones,
+# several with commas - and the first one is the heading the mod is listed under; `keywords`, optional, more words a
 # player might search for it by that its name does not say - what it is about (India for
 # Nuclear Gandhi), what it is called for short (IGE) - several with commas.
 #
@@ -35,7 +35,7 @@
 # only when older installers could misread the file; they then keep the list they have.
 
 format = 1
-revision = 3
+revision = 4
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -87,8 +87,16 @@ download = https://github.com/Alpakinator/UI-Promotion_Tree_for_VP
 
 [nuclear-gandhi]
 name = Nuclear Gandhi icons
-tags = Visual
+tags = Fun, Visual
 keywords = India, Gandhi, leader, nukes, meme
 by = Alpakinator
 id = 2c0b8e3b-64c4-4964-ac18-d7e479ed2eab
 download = https://github.com/Alpakinator/Nuclear-Gandhi-icons
+
+[elephant-circus]
+name = Elephant Sound When Circus Built
+tags = Fun, New Feature
+keywords = elephant, circus, sound, audio, meme
+by = Vern
+id = 9c03c26b-fbfa-4acd-8588-159efdb858c6
+download = https://github.com/Alpakinator/Elephant-Sound-When-Circus-Built

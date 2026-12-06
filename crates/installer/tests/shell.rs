@@ -3987,10 +3987,10 @@ fn the_mods_to_download_are_searched_and_their_kinds_folded() {
     wait_for_label(&mut harness, "No mod to download matches \"zulu\".");
     harness.get_by_label(civ5vp_installer::CLEAR_SEARCH).click_accesskit();
 
-    // Visual folded away: its mods go, the others stay.
-    wait_for_exact_label(&mut harness, "Visual");
-    harness.get_by_label("Visual").click_accesskit();
-    wait_until(&mut harness, "Visual folded", |harness| {
+    // Fun folded away: its mods go, the others stay.
+    wait_for_exact_label(&mut harness, "Fun");
+    harness.get_by_label("Fun").click_accesskit();
+    wait_until(&mut harness, "Fun folded", |harness| {
         !shows(harness, &gandhi) && shows(harness, &tweaks)
     });
     drop(harness);
