@@ -5329,3 +5329,27 @@ fn a_button_coming_above_the_clicked_card_does_not_shake_the_page() {
         );
     }
 }
+
+/// Vox Populi ticked in the Mods menu beside a modpack that has it is said, with what to do
+/// (a player's report, 2026-12-05: every new game ended in defeat at once) - and only beside
+/// a pack: through the Mods menu alone it is how Vox Populi is played.
+#[test]
+fn vox_populi_ticked_beside_the_modpack_is_said() {
+    const VOX_POPULI: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
+    let warning = civ5vp_installer::app::ticked_beside_pack_says("Vox Populi");
+    let game = TempGame::new();
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, format!("{VOX_POPULI} 1 1\n")).unwrap();
+
+    let mut alone = harness_over(game.launch(&game.locations()));
+    alone.step();
+    assert!(
+        alone.query_all_by_label_contains(&warning).next().is_none(),
+        "without a pack, nothing is loaded twice"
+    );
+
+    fs::create_dir_all(game.game_folder().join("Assets/DLC/VP_MODPACK")).unwrap();
+    let mut beside = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut beside, &warning);
+}

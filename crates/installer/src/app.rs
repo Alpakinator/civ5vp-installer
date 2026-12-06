@@ -432,6 +432,10 @@ pub struct InstallerApp {
     /// Packs in the game's DLC folder that are not the installer's and bring a game DLL: the
     /// game loads them under whatever is installed here, and the card says so.
     other_packs: Vec<String>,
+    /// The Community Patch and Vox Populi, where the Mods menu has them ticked while a modpack
+    /// is in the game: through Mods they load twice. Looked at when the page opens and when the
+    /// game closes; Play unticks them.
+    ticked_beside_pack: Vec<civ5vp_core::ClaimedFolder>,
     /// The ones a Modpack could bake in and the ones it cannot, as the Core rules for the
     /// current selection, and which of the first are ticked. Asked again whenever the list is
     /// drawn: which mods can be baked in depends on the Flavor and on the other ticks, and
@@ -919,6 +923,7 @@ impl InstallerApp {
             patch64,
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             other_packs: Vec::new(),
+            ticked_beside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked,
             extra_mods_stated: false,
@@ -1074,6 +1079,7 @@ impl InstallerApp {
             patch64: Patch64Choice::default(),
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             other_packs: Vec::new(),
+            ticked_beside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
@@ -1551,6 +1557,9 @@ impl InstallerApp {
                 self.patch64_status_line(ui);
             });
             crate::motion::morph(ui, "other-packs", |ui| self.other_packs_notice(ui));
+            crate::motion::morph(ui, "ticked-beside-pack", |ui| {
+                self.ticked_beside_pack_notice(ui);
+            });
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
             ui.add_space(10.0);
             // Then everything that goes into the game, one section (owner, 2026-12-05): how it
@@ -2204,6 +2213,37 @@ impl InstallerApp {
                 {
                     crate::reveal::folder(&dlc);
                 }
+            });
+        });
+    }
+
+    /// Read the Mods menu's ticks for what a modpack in the game holds already.
+    fn look_for_ticks_beside_the_pack(&mut self) {
+        self.ticked_beside_pack = match &self.resolved {
+            Ok(folders) if !self.game_running => self.core.ticked_beside_the_modpack(folders),
+            _ => Vec::new(),
+        };
+    }
+
+    /// The Community Patch or Vox Populi ticked in the Mods menu beside a modpack that holds
+    /// it: said in the page, with what to do, before the next game breaks (a player's report,
+    /// 2026-12-05: the modpack installed, Vox Populi ticked in Mods as well, and every new game
+    /// ended in defeat at once).
+    fn ticked_beside_pack_notice(&mut self, ui: &mut egui::Ui) {
+        use civ5vp_core::ClaimedFolder;
+        let name = if self.ticked_beside_pack.contains(&ClaimedFolder::VoxPopuli) {
+            "Vox Populi"
+        } else if self.ticked_beside_pack.contains(&ClaimedFolder::CommunityPatch) {
+            "The Community Patch"
+        } else {
+            return;
+        };
+        ui.add_space(4.0);
+        deco::blocking_rays(ui, |ui| {
+            deco::notice(ui, theme::EMBER, |ui| {
+                ui.label(
+                    egui::RichText::new(ticked_beside_pack_says(name)).color(theme::EMBER),
+                );
             });
         });
     }
@@ -4379,6 +4419,7 @@ impl InstallerApp {
             // And what its last start left in its cache, if that was while the installer
             // was closed.
             self.note_game_cache();
+            self.look_for_ticks_beside_the_pack();
         }
         if self.game_running {
             // It is up: from here on the process list says whether it runs.
@@ -4400,6 +4441,8 @@ impl InstallerApp {
             // What this start left in its cache is noted, for holding the next against.
             self.cache_comparison = None;
             self.note_game_cache();
+            // What the player ticked in the Mods menu during it.
+            self.look_for_ticks_beside_the_pack();
         }
     }
 
@@ -4542,6 +4585,8 @@ impl InstallerApp {
         {
             Ok(outcome) => {
                 log_launch(&outcome);
+                // Play unticked everything the pack has.
+                self.ticked_beside_pack.clear();
                 if (self.launcher.start)() {
                     self.launch_started = Some(Instant::now());
                     // What it started with is said on the main button's rules; under it, only
@@ -6383,6 +6428,15 @@ pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Play 
                                              ticked ones on in the Mods menu.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 /// Under the two, always: what to do in the game, so nothing is ticked twice.
+/// The warning for `name` ticked in the Mods menu beside a modpack that has it.
+pub fn ticked_beside_pack_says(name: &str) -> String {
+    format!(
+        "{name} is ticked in the Mods menu, and the modpack has it already. Through Mods, it \
+         loads twice and new games end at once. Start the game with Play here, which unticks \
+         it, and choose Single Player."
+    )
+}
+
 pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mods: the modpack \
                                        loads by itself. The same mods ticked in Mods as well \
                                        load twice, and new games break.";

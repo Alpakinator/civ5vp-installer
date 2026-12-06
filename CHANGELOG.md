@@ -8,6 +8,9 @@ publishes binaries for.
 
 ### Added
 
+- A warning when Vox Populi or the Community Patch is ticked in the Mods menu while a modpack
+  that has it is in the game: started through Mods, it loads twice and new games end at once.
+  It says to start with Play here, which unticks it, and to choose Single Player.
 - A small "Force-close the game" button under the main button while the game runs, for a
   game that hangs. It only asks: a warning opens, and only its own "Force-close" ends the game.
   The warning says what a forced close can cost: everything since the last save, and a save

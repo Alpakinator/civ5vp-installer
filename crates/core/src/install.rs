@@ -154,6 +154,25 @@ impl Core {
         crate::launch::game_ticks(folders, self.modpack_assembler.as_ref())
     }
 
+    /// Of the Community Patch and Vox Populi, the ones the Mods menu has ticked while a
+    /// modpack of the installer's is in the game - which holds them already, so a game
+    /// started through Mods loads them twice, and new games end at once (a player's report,
+    /// 2026-12-05). Play unticks them; a game started from Steam does not.
+    pub fn ticked_beside_the_modpack(&self, folders: &GameFolders) -> Vec<ClaimedFolder> {
+        if !ClaimedFolder::Modpack.path_in(folders).is_dir() {
+            return Vec::new();
+        }
+        let ticked = self.game_ticks(folders).unwrap_or_default();
+        [ClaimedFolder::CommunityPatch, ClaimedFolder::VoxPopuli]
+            .into_iter()
+            .filter(|folder| {
+                folder
+                    .mod_id()
+                    .is_some_and(|id| ticked.iter().any(|tick| tick.eq_ignore_ascii_case(id)))
+            })
+            .collect()
+    }
+
     /// Tick what a Launch ticks for `picks` in the game's Mods menu, and untick the rest
     /// (ticket 25). The caller starts the game afterwards, and never calls this while the
     /// game runs: the running game holds the database and writes it back.
