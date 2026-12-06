@@ -729,7 +729,7 @@ impl Core {
         }
         InstallError::UnsupportedConfiguration {
             message: format!(
-                "{} {} comes with a DLL: untick \"Compile the DLL myself\" to use it.",
+                "{} {} comes with a DLL: untick 'Compile the DLL myself' to use it.",
                 failure.message(),
                 plan.configuration.source.version_label()
             ),
@@ -1295,7 +1295,9 @@ impl Core {
     ) -> Result<crate::RepoCheck, InstallError> {
         let crate::InstallationSource::LocalRepo { .. } = &plan.configuration.source else {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "Only a local checkout can be checked. Pick it in Dev mode.".to_owned(),
+                message: "Only a local checkout can be checked. Choose it under 'For mod \
+                          developers'."
+                    .to_owned(),
                 detail: "check_local_repo: not a Local Repo".to_owned(),
             });
         };

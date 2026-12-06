@@ -562,8 +562,8 @@ fn read_at<R: Read + Seek>(
 
 fn unreadable(detail: &str) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download is not a readable disc image. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download is not a readable disc image. Press 'Clear stored data' under \
+         'More options', 'Storage', then try again.",
         detail.to_string(),
     )
 }

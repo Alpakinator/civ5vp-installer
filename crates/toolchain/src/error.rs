@@ -94,8 +94,8 @@ pub fn io_error(action: &str, path: &Path, error: &std::io::Error) -> ToolchainE
 /// Wrap an IO error that has no single path - a stream, a decoder, an in-memory reader.
 pub fn stream_error(action: &str, error: &std::io::Error) -> ToolchainError {
     ToolchainError::new(
-        "Could not read the downloaded build tools, which may be damaged. Press Clear stored data \
-         under More options, Storage, then try again.",
+        "Could not read the downloaded build tools, which may be damaged. Press 'Clear stored \
+         data' under 'More options', 'Storage', then try again.",
         format!("failed to {action}: {error}"),
     )
 }
@@ -106,8 +106,8 @@ pub fn stream_error(action: &str, error: &std::io::Error) -> ToolchainError {
 /// `docs/pinned-artifacts.md` describes", which is a different problem from a bad disk.
 pub fn missing_member(what: &str, where_: &str) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download is not the expected file. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download is not the expected file. Press 'Clear stored data' under 'More \
+         options', 'Storage', then try again.",
         format!("{what} is missing from {where_}"),
     )
 }

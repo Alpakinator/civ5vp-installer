@@ -531,8 +531,8 @@ fn check_complete(toolchain: &X64Toolchain) -> Result<(), ToolchainError> {
         return Ok(());
     }
     Err(ToolchainError::new(
-        "The 64-bit build tools did not unpack completely. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The 64-bit build tools did not unpack completely. Press 'Clear stored data' under 'More \
+         options', 'Storage', then try again.",
         format!("missing after unpacking: {}", missing.join(", ")),
     ))
 }

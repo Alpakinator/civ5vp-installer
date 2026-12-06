@@ -101,8 +101,8 @@ pub fn extract_llvm_keeping(
         .map_err(|error| io_error("open the compiler archive", archive, &error))?;
     let damaged = |error: &dyn std::fmt::Display| {
         ToolchainError::new(
-            "The compiler download arrived damaged. Press Clear stored data under More options, \
-             Storage, then try again.",
+            "The compiler download arrived damaged. Press 'Clear stored data' under 'More \
+             options', 'Storage', then try again.",
             format!("xz decompression of {} failed: {error}", archive.display()),
         )
     };

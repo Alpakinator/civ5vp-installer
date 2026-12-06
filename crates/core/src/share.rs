@@ -144,13 +144,14 @@ impl Core {
     pub fn share_modpack(&self, folders: &GameFolders) -> Result<Vec<ReportPart>, String> {
         let installed = crate::deployed::recorded(&self.work_dir, folders)
             .filter(|installed| installed.install_mode == InstallMode::Modpack)
-            .ok_or("Build the modpack first: there is none to share.")?;
+            .ok_or("Press 'Build the modpack' first: there is none to share.")?;
         if matches!(installed.source, crate::InstallationSource::LocalRepo { .. }) {
             return Err("A modpack built from a local checkout cannot be shared, because friends \
                         cannot get that checkout. Build it from a version on GitHub."
                 .to_owned());
         }
-        let code = modpack_code(folders).ok_or("Build the modpack first: there is none to share.")?;
+        let code = modpack_code(folders)
+            .ok_or("Press 'Build the modpack' first: there is none to share.")?;
         let mut recipe = format!(
             "# This is a Vox Populi modpack, shared from Vox Populi Launcher for multiplayer.\n\
              # Open it in the launcher, or drop it on the window, to set up the same modpack.\n\
@@ -206,8 +207,8 @@ impl Core {
         folders: &GameFolders,
     ) -> Result<SharedModpack, String> {
         let not_one = "This is not a modpack shared from Vox Populi Launcher: it has no \
-                       modpack.txt. Ask the sender to use \"Share this modpack\" under \
-                       Multiplayer and send that file.";
+                       modpack.txt. Ask the sender to press 'Share this modpack' under \
+                       'Multiplayer' and send that file.";
         // Packed again by hand, the shared files may sit in one folder: that folder is it.
         let unpacked = &shared_root(unpacked);
         let recipe = std::fs::read_to_string(unpacked.join(SHARED_RECIPE)).map_err(|_| not_one)?;
@@ -215,8 +216,8 @@ impl Core {
             .and_then(|format| format.parse::<u64>().ok())
             .ok_or(not_one)?;
         if format > SHARE_FORMAT {
-            return Err("This modpack comes from a newer launcher. Update this launcher first: \
-                        the page shows an update button when a newer version is out."
+            return Err("This modpack comes from a newer launcher. Press 'Update the \
+                        installer' at the top of the page first."
                 .to_owned());
         }
         let configuration = crate::settings::configuration_from_text(&recipe)

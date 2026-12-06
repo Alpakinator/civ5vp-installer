@@ -194,12 +194,12 @@ impl InstallerApp {
                     civ5vp_core::StartupCrash::NoOverride => {
                         "The game will crash at startup: its launch options have \
                          PROTON_USE_WOW64=1 but not WINEDLLOVERRIDES=\"msimg32=n,b\". \
-                         Press Set up Proton to add it, or remove PROTON_USE_WOW64=1."
+                         Press 'Set up Proton' to add it, or remove PROTON_USE_WOW64=1."
                     }
                     civ5vp_core::StartupCrash::NoShim => {
                         "The game will crash at startup: its launch options have \
                          PROTON_USE_WOW64=1, but msimg32.dll is missing from the game folder. \
-                         Press Set up Proton to put it back."
+                         Press 'Set up Proton' to put it back."
                     }
                 },
                 theme::EMBER,
@@ -211,7 +211,7 @@ impl InstallerApp {
             ("Proton is set up, but not checked yet. Start the game with the installer open, \
               and it will check.", theme::GOLD_BRIGHT)
         } else if setup.is_partly_set_up() {
-            ("Proton is only half set up. Press Set up Proton to finish, or Undo.",
+            ("Proton is only half set up. Press 'Set up Proton' to finish, or 'Undo'.",
              theme::GOLD_BRIGHT)
         } else {
             (
@@ -235,8 +235,8 @@ impl InstallerApp {
                 egui::RichText::new(format!(
                     "The game last ran under Proton {version}, which ignores this setup. It \
                      needs Proton {} or newer: in Steam, right-click the game, choose \
-                     Properties, then Compatibility, pick a newer Proton, and start the game \
-                     once.",
+                     'Properties', then 'Compatibility', pick a newer Proton, and start the \
+                     game once.",
                     civ5vp_core::WOW64_SINCE_PROTON
                 ))
                 .color(theme::EMBER),
@@ -443,7 +443,7 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
     if !run.wine_outside && !run.wow64_asked {
         return "PROTON_USE_WOW64=1 did not reach the game. Steam adds launch options only \
                 when it starts the game itself, on the account they are set for. Start the game \
-                from Steam, or with Play here."
+                from Steam, or press 'Play' here."
             .into();
     }
     if !run.wine_outside {
@@ -454,7 +454,8 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
         return format!(
             "PROTON_USE_WOW64=1 reached the game, but that Proton version ignored it, so Wine \
              stayed inside the 4 GB.{ran_under} In Steam, right-click the game, choose \
-             Properties, then Compatibility, pick Proton {} or newer, and start the game once.",
+             'Properties', then 'Compatibility', pick Proton {} or newer, and start the game \
+             once.",
             civ5vp_core::WOW64_SINCE_PROTON
         );
     }

@@ -770,8 +770,8 @@ impl<'a> Patch64Build<'a> {
         ToolchainError::if_cancelled(progress)?;
         ran.map_err(|detail| {
             ToolchainError::new(
-                "The 64-bit build tools would not start, and may be damaged. Press Clear stored \
-                 data under More options, Storage, then try again.",
+                "The 64-bit build tools would not start, and may be damaged. Press 'Clear stored \
+                 data' under 'More options', 'Storage', then try again.",
                 detail,
             )
         })

@@ -210,8 +210,8 @@ impl ToolchainBootstrap {
         let roots = sdk_layout::find(&sdk_root)?;
         if roots.is_empty() {
             return Err(ToolchainError::new(
-                "The Windows SDK did not unpack completely. Press Clear stored data under More \
-                 options, Storage, then try again.",
+                "The Windows SDK did not unpack completely. Press 'Clear stored data' under 'More \
+                 options', 'Storage', then try again.",
                 format!(
                     "{} contains no Include or Lib folder after unpacking {} files",
                     sdk_root.display(),

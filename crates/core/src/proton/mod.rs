@@ -163,17 +163,18 @@ impl ProtonSetupError {
                                account, so it cannot change the launch options of the game."
                 .into(),
             Self::SteamRunning => {
-                "Close Steam first. Otherwise, when it closes, it writes its old copy of the \
-                 launch options back over the new ones."
+                "Press 'Close Steam' first. Otherwise, when it closes, it writes its old copy \
+                 of the launch options back over the new ones."
                     .into()
             }
             Self::LaunchOptions(why) => format!(
                 "The installer cannot safely edit the launch options: {why}. Put \
                  PROTON_USE_WOW64=1 WINEDLLOVERRIDES=\"msimg32=n,b\" in front of the game \
-                 command yourself, in Steam: Properties, then Launch Options."
+                 command yourself, in Steam: right-click the game, choose 'Properties', then \
+                 'Launch Options'."
             ),
             Self::Changed => "The launch options in Steam changed a moment ago. Check them \
-                              again below, then press the button once more."
+                              again below, then press 'Set up Proton' or 'Undo' once more."
                 .into(),
             Self::Io(detail) => format!("Could not write the setup: {detail}"),
         }

@@ -127,10 +127,10 @@ fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String)
 pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of the game data that the \
     launcher took from the game once. If that copy already holds part of Vox Populi or another \
     mod, Vox Populi fails on it. To take a new copy:\n\
-    1. Under More options, Storage, press Clear stored data. The game is not touched.\n\
+    1. Press 'Clear stored data' under 'More options', 'Storage'. The game is not touched.\n\
     2. Start Civilization V once without mods or modpacks, wait for the main menu, and quit. \
-    To take out a modpack the launcher built, press Uninstall.\n\
-    3. Build the modpack again.";
+    To take out a modpack the launcher built, press 'Uninstall' under 'More options'.\n\
+    3. Press 'Build the modpack' again.";
 
 /// What SQLite's complaint means, in a player's words, after a colon; nothing for the rest.
 fn plain_reason(detail: &str) -> &'static str {

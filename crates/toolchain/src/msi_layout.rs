@@ -266,8 +266,8 @@ fn named_int(row: &msi::Row, column: &str) -> Option<i32> {
 
 fn unreadable(label: &str, error: &std::io::Error) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download could not be unpacked. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download could not be unpacked. Press 'Clear stored data' under 'More \
+         options', 'Storage', then try again.",
         format!("reading the {label} installer database failed: {error}"),
     )
 }

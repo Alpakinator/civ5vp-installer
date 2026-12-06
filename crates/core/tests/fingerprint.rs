@@ -300,7 +300,7 @@ fn a_debug_build_outside_dev_mode_is_refused() {
     let refused = core.plan(&config, &game.folders()).unwrap_err();
 
     assert!(
-        refused.user_message().contains("Dev mode"),
+        refused.user_message().contains("checkout on this computer"),
         "unexpected message: {}",
         refused.user_message()
     );

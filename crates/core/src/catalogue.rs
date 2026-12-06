@@ -779,7 +779,11 @@ impl Core {
         };
         if !list.own_mods().any(|own| own.id == id) {
             return Err(refusal(
-                format!("The installer manages {}. Uninstall removes it.", found.name),
+                format!(
+                    "The installer manages {}. To remove it, press 'Uninstall' under 'More \
+                     options'.",
+                    found.name
+                ),
                 format!("remove: {id} is managed"),
             ));
         }
@@ -804,7 +808,10 @@ impl Core {
             .any(|claimed| claimed.folder_names().contains(&top))
         {
             return Err(refusal(
-                format!("The installer manages \"{top}\". Uninstall removes it."),
+                format!(
+                    "The installer manages \"{top}\". To remove it, press 'Uninstall' under \
+                     'More options'."
+                ),
                 format!("remove: {top} is a Claimed Folder"),
             ));
         }

@@ -218,8 +218,8 @@ impl Cabinet {
             .map_err(|error| io_error("read a cabinet header", path, &error))?;
         if header[0..4] != SIGNATURE {
             return Err(ToolchainError::new(
-                "The Windows SDK download could not be unpacked. Press Clear stored data under \
-                 More options, Storage, then try again.",
+                "The Windows SDK download could not be unpacked. Press 'Clear stored data' under \
+                 'More options', 'Storage', then try again.",
                 format!("{label} is not a readable cabinet: no MSCF signature"),
             ));
         }
@@ -288,8 +288,8 @@ impl Cabinet {
             // neighbour's contents would be worse than saying so.
             if folder >= folders.len() {
                 return Err(ToolchainError::new(
-                    "The Windows SDK download could not be unpacked. Press Clear stored data under \
-                     More options, Storage, then try again.",
+                    "The Windows SDK download could not be unpacked. Press 'Clear stored data' \
+                     under 'More options', 'Storage', then try again.",
                     format!("{name} in {label} continues into another cabinet ({folder:#06x})"),
                 ));
             }
@@ -469,8 +469,8 @@ impl Cabinet {
         // A block declaring no uncompressed bytes continues in the next cabinet of the set.
         if uncompressed == 0 {
             return Err(ToolchainError::new(
-                "The Windows SDK download could not be unpacked. Press Clear stored data under \
-                 More options, Storage, then try again.",
+                "The Windows SDK download could not be unpacked. Press 'Clear stored data' under \
+                 'More options', 'Storage', then try again.",
                 format!("a folder in {} continues into another cabinet", self.label),
             ));
         }
@@ -524,16 +524,16 @@ fn le_u32(bytes: &[u8], offset: usize) -> Result<u32, ToolchainError> {
 
 fn unreadable(detail: &str) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download could not be unpacked. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download could not be unpacked. Press 'Clear stored data' under 'More \
+         options', 'Storage', then try again.",
         detail.to_string(),
     )
 }
 
 fn stream(label: &str, action: &str, error: &std::io::Error) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download could not be unpacked. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download could not be unpacked. Press 'Clear stored data' under 'More \
+         options', 'Storage', then try again.",
         format!("failed to {action} in {label}: {error}"),
     )
 }

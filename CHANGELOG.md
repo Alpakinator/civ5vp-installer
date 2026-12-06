@@ -90,6 +90,10 @@ publishes binaries for.
 
 ### Changed
 
+- Every text that names a button, section or option quotes it and says what to do with it:
+  "press 'Play'", "open 'More options'", "untick 'Compile the DLL myself'", and the game's
+  own: "press 'Mods', then 'Next'", "press 'Single Player'". "Play" the button no longer
+  reads as playing.
 - What used to be said only on hover is now in sight where it matters: why the main
   button is greyed out and what to do (close the game, wait for the lookup, try again under
   More options), that a game in progress may not load after an update, and, while LuaJIT is

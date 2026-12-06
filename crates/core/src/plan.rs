@@ -149,8 +149,9 @@ impl Plan {
             )
         {
             return Err(InstallError::UnsupportedConfiguration {
-                message: "Debug builds need Dev mode and a local checkout. Pick Release, or \
-                          point the installer at a local Vox Populi repository folder."
+                message: "Debug builds need a checkout on this computer. Untick 'Debug \
+                          build - for stepping through the DLL', or choose a checkout under \
+                          'For mod developers'."
                     .to_owned(),
                 detail: "build_configuration = Debug with a non-LocalRepo source".to_owned(),
             });
@@ -413,8 +414,8 @@ pub(crate) fn refused_for(
         && configuration.forty_three_civs == FortyThreeCivs::Enabled
         && configuration.flavor.includes_community_patch();
     refused.then(|| InstallError::UnsupportedConfiguration {
-        message: "43 Civs needs version 2.0 or later. Turn 43 Civs off, or pick a later \
-                  version."
+        message: "43 Civs needs version 2.0 or later. Untick '43 Civs - room for 43 \
+                  civilizations on a map', or pick a later version."
             .to_owned(),
         detail: "43 Civs with a ModBuddy-projects (1.x) source".to_owned(),
     })

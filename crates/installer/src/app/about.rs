@@ -34,10 +34,11 @@ const NOTICE: [&str; 3] = [
     "This installer is a fan project. It is not made or endorsed by Firaxis Games or 2K. Vox \
      Populi and the 64-bit patch belong to their authors.",
     "It changes files in the Civilization V game folder and Documents folder. On Linux, \
-     setting up Proton also changes the launch options in Steam. Uninstall removes what it \
-     installed, and Undo removes the Proton setup.",
+     setting up Proton also changes the launch options in Steam. Press 'Uninstall' under \
+     'More options' to remove what it installed, and 'Undo' under 'Linux: set up Proton' to \
+     remove the Proton setup.",
     "It is free software under the Apache-2.0 licence and comes without warranty. What it \
-     installs comes under other licences: see About and licences at the bottom of the page.",
+     installs comes under other licences: open 'About and licences' at the bottom of the page.",
 ];
 
 /// The offer of a Menu Entry under the notice, where there is a menu to add to.

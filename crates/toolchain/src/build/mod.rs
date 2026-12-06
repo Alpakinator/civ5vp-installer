@@ -715,8 +715,8 @@ impl<'a> DllBuild<'a> {
         ToolchainError::if_cancelled(progress)?;
         ran.map_err(|detail| {
             ToolchainError::new(
-                "The build tools would not start, and may be damaged. Press Clear stored data \
-                 under More options, Storage, then try again.",
+                "The build tools would not start, and may be damaged. Press 'Clear stored data' \
+                 under 'More options', 'Storage', then try again.",
                 detail,
             )
         })

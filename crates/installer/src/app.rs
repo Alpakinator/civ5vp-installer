@@ -1672,7 +1672,8 @@ impl InstallerApp {
                     .tip(
                         "Everything ticked here is built into one package the game loads by \
                          itself. There is no Mods menu to wait in, and it works in \
-                         multiplayer. Tick or untick a mod, then rebuild.",
+                         multiplayer. After you tick or untick a mod, press 'Rebuild the \
+                         modpack'.",
                     );
                     ui.add_space(6.0);
                     deco::choice_value(
@@ -1684,9 +1685,10 @@ impl InstallerApp {
                     .tip(if forced {
                         "Other mods without Vox Populi can only go in as a modpack."
                     } else {
-                        "The mods go into the MODS folder, and Play ticks them in the Mods \
-                         menu. There you press Next, or tick and untick mods first. The game \
-                         has no multiplayer through the Mods menu: for that, choose a modpack."
+                        "The mods go into the MODS folder. Press 'Play', and it ticks them in \
+                         the Mods menu: there, press 'Next', or tick and untick mods first. The \
+                         game has no multiplayer through the Mods menu: for that, choose 'As a \
+                         modpack'."
                     });
                 });
                 // The rule between the heading and the choices.
@@ -1907,7 +1909,7 @@ impl InstallerApp {
             match &self.versions {
                 VersionsState::Failed(message) => (
                     false,
-                    format!("{message} The Try again button is under More options."),
+                    format!("{message} To try again, open 'More options' and press 'Try again'."),
                 ),
                 _ => (
                     false,
@@ -2017,7 +2019,8 @@ impl InstallerApp {
                 )
                 .tip(why_not.unwrap_or_else(|| {
                     "Replaces what is installed now. A game in progress may not load with the \
-                     new version: finish it first, or keep playing with Play."
+                     new version: finish it first, or press 'Play' to go on with what is \
+                     installed."
                         .to_owned()
                 }));
                 if button.clicked() {
@@ -2076,9 +2079,10 @@ impl InstallerApp {
             match self.launched_with {
                 Some((0, true)) => (
                     "Starting with the modpack".to_owned(),
-                    "In the game: Single Player".to_owned(),
+                    "In the game: press 'Single Player'".to_owned(),
                     "with the modpack".to_owned(),
-                    " with the modpack. In the game, choose Single Player, not Mods.".to_owned(),
+                    " with the modpack. In the game, press 'Single Player', not 'Mods'."
+                        .to_owned(),
                     " It runs with the modpack.".to_owned(),
                 ),
                 Some((0, false)) => (
@@ -2093,12 +2097,13 @@ impl InstallerApp {
                     let are = if n == 1 { "is" } else { "are" };
                     (
                         format!("Starting with {mods} ticked"),
-                        "In the game: Mods, then Next".to_owned(),
-                        format!("{mods} ticked in Mods"),
+                        "In the game: press 'Mods', then 'Next'".to_owned(),
+                        format!("{mods} ticked in the Mods menu"),
                         format!(
-                            ": {mods} {are} ticked in Mods. In the game, open Mods and press Next."
+                            ": {mods} {are} ticked in the Mods menu. In the game, press 'Mods', \
+                             then 'Next'."
                         ),
-                        format!(" {mods} {are} ticked in Mods."),
+                        format!(" {mods} {are} ticked in the Mods menu."),
                     )
                 }
                 None => (
@@ -2365,7 +2370,7 @@ impl InstallerApp {
                 help,
                 ..
             } => {
-                // The message says "Click Uninstall": the button is here, not three panels
+                // The message says to press 'Uninstall': the button is here, not three panels
                 // down under More options (owner, 2026-12-01).
                 let offer = uninstall_first.then(|| self.game_running || self.game_starting());
                 let mut uninstall = false;
@@ -3249,7 +3254,7 @@ impl InstallerApp {
                     };
                     let next = match &shared.dlc_difference {
                         None => format!(
-                            "Now press \"Build the modpack\" at the top. Your code should \
+                            "Now press 'Build the modpack' at the top. Your code should \
                              then be {}.",
                             shared.expected.code
                         ),
@@ -3291,11 +3296,11 @@ impl InstallerApp {
         deco::fold(ui, MULTIPLAYER, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "To play together, everyone needs the same modpack. \"Share this \
-                     modpack\" saves it as one file, mods included. Friends open it with \
-                     \"Open a shared modpack\" (or drop it on this window), then press \
-                     \"Build the modpack\". When everyone sees the same code below, everyone \
-                     has the same modpack.",
+                    "To play together, everyone needs the same modpack. Press 'Share this \
+                     modpack' to save it as one file, mods included. Friends press 'Open a \
+                     shared modpack' (or drop the file on this window), then 'Build the \
+                     modpack'. When everyone sees the same code below, everyone has the same \
+                     modpack.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3366,7 +3371,7 @@ impl InstallerApp {
                 .tip_when_disabled(if busy {
                     "Wait for this to finish."
                 } else {
-                    "Build the modpack first."
+                    "Press 'Build the modpack' first."
                 })
                 .clicked();
                 pick = deco::button(ui, !busy, egui::Button::new(OPEN_SHARED_MODPACK))
@@ -4501,7 +4506,7 @@ impl InstallerApp {
         ));
         self.launch_picks = Some(adopted);
         self.launch_note = Some((
-            "The same mods are now ticked under Other mods and in the Mods menu.".to_owned(),
+            "The same mods are now ticked under 'Other mods' and in the Mods menu.".to_owned(),
             false,
         ));
         self.remember();
@@ -6452,30 +6457,30 @@ const CLEAR_CACHE_TIP: &str = "Empties the cache folder of the game, which the g
                                at the next start. That start takes a little longer. It often \
                                helps when the game acts strangely after a crash or a change of \
                                mods. Saves and settings are not touched. The ticks in the Mods \
-                               menu are cleared, and Play ticks them again.";
+                               menu are cleared: press 'Play' to tick them again.";
 
 /// Under "Other mods": where the list comes from and what a tick does, in either mode.
 pub const OWN_MODS_IN_A_MODPACK: &str = "These are in the MODS folder. The ticked ones are built \
                                          into the modpack, and the rest are left out.";
-pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Play switches the \
-                                             ticked ones on in the Mods menu.";
+pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Press 'Play' to \
+                                             tick the ones ticked here in the Mods menu too.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
 /// The warning for `name` ticked in the Mods menu beside a modpack that has it.
 pub fn ticked_beside_pack_says(name: &str) -> String {
     format!(
-        "{name} is ticked in the Mods menu, and the modpack has it already. Through Mods, it \
-         loads twice and new games end at once. Start the game with Play here, which unticks \
-         it, and choose Single Player."
+        "{name} is ticked in the Mods menu, and the modpack has it already. Through 'Mods', it \
+         loads twice and new games end at once. Press 'Play' here to start the game, which \
+         unticks it, then press 'Single Player' in the game."
     )
 }
 
 /// Under the two, always: what to do in the game, so nothing is ticked twice.
-pub const IN_THE_GAME_MODPACK: &str = "In the game, choose Single Player, not Mods: the modpack \
-                                       loads by itself. The same mods ticked in Mods as well \
-                                       load twice, and new games break.";
-pub const IN_THE_GAME_MODS: &str = "In the game, open Mods and press Next: Play ticks the mods \
-                                    there. This is for single player only; multiplayer needs a \
-                                    modpack.";
+pub const IN_THE_GAME_MODPACK: &str = "In the game, press 'Single Player', not 'Mods': the \
+                                       modpack loads by itself. The same mods ticked in the Mods \
+                                       menu as well load twice, and new games break.";
+pub const IN_THE_GAME_MODS: &str = "In the game, press 'Mods', then 'Next': pressing 'Play' here \
+                                    ticks the mods there. This is for single player only; \
+                                    multiplayer needs a modpack.";
 /// Under the quieter Update button.
 pub const AFTER_AN_UPDATE: &str = "A game in progress may not load after the update.";
 /// Under the LuaJIT box, while it is ticked.

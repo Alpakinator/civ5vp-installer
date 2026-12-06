@@ -388,8 +388,8 @@ fn read_exact_at<R: Read + Seek>(
 
 fn not_an_iso(sector: u64, found: &[u8]) -> ToolchainError {
     ToolchainError::new(
-        "The Windows SDK download is not a readable disc image. Press Clear stored data under More \
-         options, Storage, then try again.",
+        "The Windows SDK download is not a readable disc image. Press 'Clear stored data' under \
+         'More options', 'Storage', then try again.",
         format!("sector {sector} should start with the CD001 signature, found {found:02x?}"),
     )
 }

@@ -168,8 +168,8 @@ impl InstallError {
                     .to_owned()
             }
             Self::ModpackInTheWay { .. } => "A modpack needs a fresh copy of the game data, and \
-                 the game cannot make one while a modpack is installed. Click Uninstall, start \
-                 Civilization V, wait for the main menu, quit, and try again. Your game is \
+                 the game cannot make one while a modpack is installed. Press 'Uninstall', start \
+                 Civilization V, wait for the main menu, quit, and try again. The game is \
                  unchanged."
                 .to_owned(),
             Self::Modpack(err) => err.message().to_owned(),

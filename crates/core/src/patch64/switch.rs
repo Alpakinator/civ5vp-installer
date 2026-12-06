@@ -762,7 +762,8 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
         write_atomic(&side, &config_side_text(&recorded)).map_err(|why| {
             error(
                 "The 64-bit patch could not save a copy of your game settings beside config.ini. \
-                 Check that the folder is not read-only, then install again.",
+                 Check that the folder is not read-only, then press 'Install again' under \
+                 'More options'.",
                 format!("cannot write the side file: {why}; nothing changed"),
             )
         })?;
@@ -1473,7 +1474,7 @@ pub(crate) fn switch_on(
     if !proxy_ini.is_file() || read_only(proxy_ini) {
         return Err(error(
             "The vpproxy.ini file of the 64-bit patch is missing or read-only, so the patch \
-             cannot be switched on. Install again.",
+             cannot be switched on. Press 'Install again' under 'More options'.",
             format!(
                 "no writable options file at {} (the patch is not installed there); config.ini \
                  not changed",
