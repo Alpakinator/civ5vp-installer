@@ -143,10 +143,13 @@ impl InstallerApp {
                 THIRTY_TWO_BIT_CHOICE,
                 deco::ChoiceIcon::CommunityPatchInstaller,
             )
-            .tip(
+            .tip(if self.flavor == civ5vp_core::Flavor::CommunityPatch {
+                "This is the Community Patch as it ships: the game runs as a 32-bit program, \
+                 with 4 GB of memory."
+            } else {
                 "This is Vox Populi as it ships: the game runs as a 32-bit program, with 4 GB \
-                 of memory. Saves load either way.",
-            );
+                 of memory. Saves load either way."
+            });
             ui.add_space(6.0);
             ui.add_enabled_ui(!not_offered, |ui| {
                 deco::emblem_choice(

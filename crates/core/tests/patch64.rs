@@ -30,7 +30,10 @@ fn release_2_0(patch64: Patch64Choice) -> InstallConfiguration {
         source: InstallationSource::UpstreamCache {
             version: Version::Release("Release-2.0".to_owned()),
         },
-        flavor: Flavor::CommunityPatch,
+        // Vox Populi: the patch is made and tested for it only.
+        flavor: Flavor::VoxPopuli {
+            eui: civ5vp_core::Eui::Disabled,
+        },
         forty_three_civs: FortyThreeCivs::Disabled,
         build_configuration: BuildConfiguration::Release,
         install_mode: InstallMode::Mods,
@@ -393,6 +396,11 @@ fn where_there_is_no_patch_the_install_is_32_bit_and_says_why() {
     own.flavor = Flavor::OwnModsOnly;
     own.install_mode = InstallMode::Modpack;
     cases.push(("only your own mods", own));
+    // Made and tested for Vox Populi only: locked with the Community Patch alone (owner,
+    // 2026-12-06).
+    let mut community_patch = release_2_0(Patch64Choice::newest());
+    community_patch.flavor = Flavor::CommunityPatch;
+    cases.push(("the Community Patch alone", community_patch));
 
     for (case, configuration) in cases {
         assert!(

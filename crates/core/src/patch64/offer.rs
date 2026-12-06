@@ -87,7 +87,7 @@ fn made_for(catalog: &Patch64Catalog) -> String {
 /// The patch's proxy hands the game to the one DLL it was built against - a Release's own -
 /// and to no other, so the configuration has to install exactly that DLL: a Vox Populi or
 /// Community Patch Release, its Shipped DLL, the 43-civ one only where the patch has a
-/// 43-civ pack.
+/// 43-civ pack - and Vox Populi in it, which the patch is made and tested for.
 pub(crate) fn offer(
     configuration: &InstallConfiguration,
     catalog: Option<&Patch64Catalog>,
@@ -97,6 +97,14 @@ pub(crate) fn offer(
             "The 64-bit patch needs the DLL of the Community Patch, and a modpack of only other \
              mods has none."
                 .to_owned(),
+        );
+    }
+    // The patch is made and tested for Vox Populi only: with the Community Patch alone it is
+    // locked, not hidden, so the choice and why it is not there stay in sight (owner,
+    // 2026-12-06).
+    if matches!(configuration.flavor, Flavor::CommunityPatch) {
+        return Patch64Offer::NotOffered(
+            "The 64-bit patch is made and tested only for Vox Populi.".to_owned(),
         );
     }
     let tag = match &configuration.source {

@@ -90,6 +90,8 @@ publishes binaries for.
 
 ### Changed
 
+- With "Community Patch only", 64-bit is locked, and the line under it says why: the 64-bit
+  patch is made and tested only for Vox Populi.
 - Installed from a checkout, the page notices when a file of it the install reads changes
   afterwards - a mod folder's file edited, added or deleted, or the DLL's sources: "Your
   checkout has changed since it was installed.", and the button offers to install the
