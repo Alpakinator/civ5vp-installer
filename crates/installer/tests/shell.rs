@@ -2892,7 +2892,7 @@ fn the_games_mods_menu_changes_come_back_when_it_closes() {
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(
         &mut harness,
-        "The ticks under Other mods now match those in the Mods menu.",
+        "The same mods are now ticked under Other mods and in the Mods menu.",
     );
     assert!(!is_ticked(&mut harness, "Base Mod"));
     assert!(is_ticked(&mut harness, "Solo Mod"));
@@ -2953,7 +2953,7 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     let mut next = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
     wait_for_label(
         &mut next,
-        "The ticks under Other mods now match those in the Mods menu.",
+        "The same mods are now ticked under Other mods and in the Mods menu.",
     );
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(is_ticked(&mut next, "Solo Mod"));

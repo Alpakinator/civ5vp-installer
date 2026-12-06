@@ -1663,7 +1663,7 @@ impl InstallerApp {
                     .tip(
                         "Everything ticked here is built into one package the game loads by \
                          itself. There is no Mods menu to wait in, and it works in \
-                         multiplayer. Change a tick, then rebuild.",
+                         multiplayer. Tick or untick a mod, then rebuild.",
                     );
                     ui.add_space(6.0);
                     deco::choice_value(
@@ -1676,8 +1676,8 @@ impl InstallerApp {
                         "Other mods without Vox Populi can only go in as a modpack."
                     } else {
                         "The mods go into the MODS folder, and Play ticks them in the Mods \
-                         menu. There you press Next, or change the ticks. The game has no \
-                         multiplayer through the Mods menu: for that, choose a modpack."
+                         menu. There you press Next, or tick and untick mods first. The game \
+                         has no multiplayer through the Mods menu: for that, choose a modpack."
                     });
                 });
                 // The rule between the heading and the choices.
@@ -4403,7 +4403,7 @@ impl InstallerApp {
         ));
         self.launch_picks = Some(adopted);
         self.launch_note = Some((
-            "The ticks under Other mods now match those in the Mods menu.".to_owned(),
+            "The same mods are now ticked under Other mods and in the Mods menu.".to_owned(),
             false,
         ));
         self.remember();

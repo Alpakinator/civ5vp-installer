@@ -461,7 +461,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
         }
         fs::write(mods_database, text).map_err(|err| {
             BoundaryError::new(
-                "Could not change the ticks in the Mods menu.",
+                "Could not tick the mods in the Mods menu.",
                 format!("fake assembler: {err}"),
             )
         })?;

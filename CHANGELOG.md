@@ -84,6 +84,10 @@ publishes binaries for.
 
 ### Changed
 
+- The chosen one of every row of choices - the Mods menu or a modpack, the editions, 32 or
+  64 bits - stands out the same way: a gold rim and short plain rays out from its whole edge,
+  fading within half its height, growing out as you choose it. The little gold diamonds the
+  plain buttons wore are gone.
 - After a click on Play, the button says "Starting…", then "Playing" while the game runs.
 - While the game starts, the lines either side of the Play button say what it starts with
   and what to do in the game: "Starting with the modpack · In the game: Single Player", or

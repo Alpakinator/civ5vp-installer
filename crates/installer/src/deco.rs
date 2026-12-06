@@ -2597,6 +2597,8 @@ pub struct RayField(
     egui::layers::ShapeIdx,
     /// Over the rays and their tracery, under the card's contents: the panel's corner fans.
     egui::layers::ShapeIdx,
+    /// Over those, still under the card's contents: the chosen choices' rays.
+    egui::layers::ShapeIdx,
 );
 
 /// Reserve the rays' place under what `ui` holds next, and start noting what they stop at.
@@ -2614,7 +2616,17 @@ pub fn ray_field(ui: &egui::Ui) -> RayField {
             },
         );
     });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            chosen_rays_id(),
+            ChosenRays {
+                layer: Some(ui.layer_id()),
+                rays: Vec::new(),
+            },
+        );
+    });
     RayField(
+        ui.painter().add(Shape::Noop),
         ui.painter().add(Shape::Noop),
         ui.painter().add(Shape::Noop),
         ui.painter().add(Shape::Noop),
@@ -2625,6 +2637,12 @@ impl RayField {
     /// Paint the rays, from the medallion laid out this frame to what was noted since
     /// [`ray_field`]. `ui` is the panel's, with all its contents laid out.
     pub fn paint(self, ui: &egui::Ui) {
+        let chosen = ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<ChosenRays>(chosen_rays_id()))
+            .unwrap_or_default()
+            .rays;
+        ui.painter().set(self.3, chosen_ray_mesh(&chosen, pixel_of(ui)));
         let blocks = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<RayBlocks>(blocks_id()))
@@ -3290,19 +3308,230 @@ fn ray_mesh(
     (mesh, rays)
 }
 
-/// A gold diamond, `size` from its centre to each point, set off by a navy edge: the jewel Art
-/// Deco sets where its lines cross.
-fn jewel(centre: Pos2, size: f32, colour: Color32) -> Shape {
-    Shape::convex_polygon(
-        vec![
-            centre + vec2(0.0, -size),
-            centre + vec2(size, 0.0),
-            centre + vec2(0.0, size),
-            centre + vec2(-size, 0.0),
-        ],
-        colour,
-        Stroke::new(1.0, theme::PANEL_NAVY),
-    )
+// ── The chosen one ───────────────────────────────────────────────────────────
+
+/// The chosen one's rim: gold, lit from above as every rim is.
+const CHOSEN_TONES: Tones = Tones {
+    top: Color32::from_rgb(0xF4, 0xDC, 0x92),
+    side: Color32::from_rgb(0xCF, 0xA4, 0x4A),
+    bottom: Color32::from_rgb(0x86, 0x66, 0x28),
+};
+
+/// The chosen one's rays (owner, 2026-12-06): out from every point of its edge, square to it -
+/// straight off its sides, fanning round its corners - plain, without the main button's
+/// tracery, fading to nothing half its height out. How far apart they are along the edge, the
+/// share of that each is wide, how strongly they show at the edge, and how long they take to
+/// grow out when a choice is made.
+const CHOSEN_RAY_PITCH: f32 = 7.0;
+const CHOSEN_RAY_SHARE: f32 = 0.5;
+const CHOSEN_RAY_ALPHA: f32 = 0.35;
+const CHOSEN_RAY_GROW: f32 = 0.35;
+
+/// The chosen one's rim, unless the keyboard's focus is on it, which shows first.
+fn chosen_tones(tones: Tones, selected: bool, enabled: bool) -> Tones {
+    if selected && enabled && tones != Tones::FOCUS {
+        CHOSEN_TONES
+    } else {
+        tones
+    }
+}
+
+/// A chosen one's rays to draw: its box and the box's corners, how far out they have grown, and
+/// what they may be seen in.
+#[derive(Clone, Copy)]
+struct ChosenRay {
+    rect: Rect,
+    radii: [f32; 4],
+    grown: f32,
+}
+
+/// The chosen ones noted on the card being laid out, painted under all of it by
+/// [`RayField::paint`], so no choice beside one covers its rays on one side and lies under them
+/// on the other.
+#[derive(Clone, Default)]
+struct ChosenRays {
+    layer: Option<egui::LayerId>,
+    rays: Vec<ChosenRay>,
+}
+
+fn chosen_rays_id() -> egui::Id {
+    egui::Id::new("civ5vp-chosen-rays")
+}
+
+/// The rays round the choice `response` is, its box `rect` with corners `radii`, when it is the
+/// chosen one: grown out as it is chosen, gone as it is not.
+fn chosen_rays(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: Rect,
+    radii: [f32; 4],
+    selected: bool,
+) {
+    let on = selected && response.enabled();
+    let grown = ui.ctx().animate_bool_with_time_and_easing(
+        response.id.with("chosen-rays"),
+        on,
+        CHOSEN_RAY_GROW,
+        egui::emath::easing::cubic_out,
+    );
+    if grown <= 0.0 {
+        return;
+    }
+    let ray = ChosenRay { rect, radii, grown };
+    let layer = ui.layer_id();
+    let noted = ui.ctx().data_mut(|data| {
+        let noted = data.get_temp_mut_or_default::<ChosenRays>(chosen_rays_id());
+        let ours = noted.layer == Some(layer);
+        if ours {
+            noted.rays.push(ray);
+        }
+        ours
+    });
+    // Off a card with rays: under what comes after it, at least.
+    if !noted {
+        ui.painter().add(chosen_ray_mesh(&[ray], pixel_of(ui)));
+    }
+}
+
+/// A point on the edge of `rect` with corners `radii` (top left, then clockwise), `along` the
+/// edge clockwise from the middle of its top, and the way out of the box there.
+fn edge_at(rect: Rect, radii: [f32; 4], along: f32) -> (Pos2, egui::Vec2) {
+    let [nw, ne, se, sw] = radii;
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let (w, h) = (rect.width(), rect.height());
+    // Each run of the edge: its length, and the point and way out along it.
+    let line = |from: Pos2, way: egui::Vec2, out: egui::Vec2| {
+        move |t: f32| (from + way * t, out)
+    };
+    let round = |centre: Pos2, radius: f32, start: f32| {
+        move |t: f32| {
+            let angle = start + t / radius.max(f32::EPSILON);
+            let out = vec2(angle.cos(), angle.sin());
+            (centre + out * radius, out)
+        }
+    };
+    type Run = (f32, Box<dyn Fn(f32) -> (Pos2, egui::Vec2)>);
+    let runs: [Run; 9] = [
+        (
+            w / 2.0 - ne,
+            Box::new(line(rect.center_top(), vec2(1.0, 0.0), vec2(0.0, -1.0))),
+        ),
+        (
+            ne * quarter,
+            Box::new(round(rect.right_top() + vec2(-ne, ne), ne, -quarter)),
+        ),
+        (
+            h - ne - se,
+            Box::new(line(rect.right_top() + vec2(0.0, ne), vec2(0.0, 1.0), vec2(1.0, 0.0))),
+        ),
+        (
+            se * quarter,
+            Box::new(round(rect.right_bottom() + vec2(-se, -se), se, 0.0)),
+        ),
+        (
+            w - se - sw,
+            Box::new(line(rect.right_bottom() - vec2(se, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0))),
+        ),
+        (
+            sw * quarter,
+            Box::new(round(rect.left_bottom() + vec2(sw, -sw), sw, quarter)),
+        ),
+        (
+            h - sw - nw,
+            Box::new(line(rect.left_bottom() - vec2(0.0, sw), vec2(0.0, -1.0), vec2(-1.0, 0.0))),
+        ),
+        (
+            nw * quarter,
+            Box::new(round(rect.left_top() + vec2(nw, nw), nw, 2.0 * quarter)),
+        ),
+        (
+            w / 2.0 - nw,
+            Box::new(line(rect.left_top() + vec2(nw, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0))),
+        ),
+    ];
+    let whole: f32 = runs.iter().map(|(length, _)| length.max(0.0)).sum();
+    let mut left = along.rem_euclid(whole.max(f32::EPSILON));
+    for (length, at) in &runs {
+        let length = length.max(0.0);
+        if left <= length {
+            return at(left);
+        }
+        left -= length;
+    }
+    (runs[0].1)(0.0)
+}
+
+/// The length of the edge of `rect` with corners `radii`.
+fn edge_length(rect: Rect, radii: [f32; 4]) -> f32 {
+    let straight = 2.0 * (rect.width() + rect.height()) - 2.0 * radii.iter().sum::<f32>();
+    straight + std::f32::consts::FRAC_PI_2 * radii.iter().sum::<f32>()
+}
+
+/// The chosen ones' rays, as one mesh: from the middle of each box's top, evenly round its edge,
+/// each square to the edge it leaves, fading fast - its strength falling with the square of the
+/// way out - to nothing half the box's height out. Soft along their sides, a `pixel` wide.
+fn chosen_ray_mesh(rays: &[ChosenRay], pixel: f32) -> Shape {
+    const STOPS: usize = 5;
+    let colour = theme::QUIET_TOP
+        .lerp_to_gamma(theme::GOLD, 0.5)
+        .gamma_multiply(CHOSEN_RAY_ALPHA);
+    let mut mesh = egui::Mesh::default();
+    for ray in rays {
+        let ChosenRay { rect, radii, grown } = *ray;
+        let reach = rect.height() / 2.0;
+        let out = reach * grown;
+        let length = edge_length(rect, radii);
+        // An even count, so the rays either side of the middle mirror each other.
+        let count = ((length / CHOSEN_RAY_PITCH / 2.0).round() as usize).max(2) * 2;
+        let pitch = length / count as f32;
+        let width = pitch * CHOSEN_RAY_SHARE;
+        let slices = (width / pixel).ceil().max(1.0) as usize;
+        let tone =
+            |distance: f32| colour.gamma_multiply((1.0 - distance / reach).max(0.0).powi(2));
+        let distances: Vec<f32> = (0..STOPS)
+            .map(|k| out * k as f32 / (STOPS - 1) as f32)
+            .collect();
+        for k in 0..count {
+            let middle = k as f32 * pitch;
+            let edges: Vec<(Pos2, egui::Vec2)> = (0..=slices)
+                .map(|j| {
+                    let along = middle - width / 2.0 + width * j as f32 / slices as f32;
+                    edge_at(rect, radii, along)
+                })
+                .collect();
+            let base = mesh.vertices.len() as u32;
+            for (point, way) in &edges {
+                for distance in &distances {
+                    mesh.colored_vertex(*point + *way * *distance, tone(*distance));
+                }
+            }
+            let stops = STOPS as u32;
+            for j in 0..slices as u32 {
+                let (a, b) = (base + j * stops, base + (j + 1) * stops);
+                for step in 0..stops - 1 {
+                    mesh.add_triangle(a + step, b + step, b + step + 1);
+                    mesh.add_triangle(a + step, b + step + 1, a + step + 1);
+                }
+            }
+            // Soft along both sides: the side's tones fading to nothing a pixel aside.
+            let sides = [(edges[0], -1.0_f32), (edges[slices], 1.0)];
+            for ((point, way), aside) in sides {
+                let along = vec2(-way.y, way.x) * aside * pixel;
+                let base = mesh.vertices.len() as u32;
+                for distance in &distances {
+                    let at = point + way * *distance;
+                    mesh.colored_vertex(at, tone(*distance));
+                    mesh.colored_vertex(at + along, Color32::TRANSPARENT);
+                }
+                for step in 0..stops - 1 {
+                    let a = base + 2 * step;
+                    mesh.add_triangle(a, a + 1, a + 3);
+                    mesh.add_triangle(a, a + 3, a + 2);
+                }
+            }
+        }
+    }
+    Shape::mesh(mesh)
 }
 
 /// The medallion's label in spaced capitals `size` high, its lines centred.
@@ -3486,17 +3715,12 @@ pub fn choice_value<T: PartialEq>(
     } else {
         theme::RAISED_NAVY
     };
-    ray_block(ui, RayBlock::rounded(response.rect, [RADIUS; 4]));
+    let rect = response.rect;
+    ray_block(ui, RayBlock::rounded(rect, [RADIUS; 4]));
+    chosen_rays(ui, &response, rect, [RADIUS; 4], selected);
+    let tones = chosen_tones(tones, selected, enabled);
     ui.painter()
-        .set(ground.0, shaded_box(ui, response.rect, RADIUS, fill, tones));
-    if selected {
-        // The chosen one wears a jewel, where its rim crosses its middle.
-        let rect = response.rect;
-        let colour = if enabled { theme::GOLD_BRIGHT } else { theme::GOLD };
-        for y in [rect.top() + RIM / 2.0, rect.bottom() - RIM / 2.0] {
-            ui.painter().add(jewel(pos2(rect.center().x, y), 3.0, colour));
-        }
-    }
+        .set(ground.0, shaded_box(ui, rect, RADIUS, fill, tones));
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, label)
     });
@@ -3549,7 +3773,9 @@ pub fn emblem_choice<T: PartialEq>(
         (true, false) if tones != Tones::PANEL => RING_ACTIVE,
         (true, false) => RING_QUIET,
     };
-    let ring = card(ui, rect, fill, tones, true);
+    let end = rect.height() / 2.0;
+    chosen_rays(ui, &response, rect, [end, CARD_RADIUS, CARD_RADIUS, end], selected);
+    let ring = card(ui, rect, fill, chosen_tones(tones, selected, enabled), true);
     if let Some(texture) = icon.texture(ui.ctx()) {
         picture_emblem(ui, ring, brightness, texture.id(), icon.placement());
     } else {
@@ -3611,7 +3837,9 @@ pub fn lettered_choice<T: PartialEq>(
         (true, false) if tones != Tones::PANEL => RING_ACTIVE,
         (true, false) => RING_QUIET,
     };
-    let ring = card(ui, rect, fill, tones, true);
+    let end = rect.height() / 2.0;
+    chosen_rays(ui, &response, rect, [end, CARD_RADIUS, CARD_RADIUS, end], selected);
+    let ring = card(ui, rect, fill, chosen_tones(tones, selected, enabled), true);
     emblem(ui, ring, brightness, letters);
     card_words(ui, ring, &words, None, ink);
     if tip_shown(&response) && ui.rect_contains_pointer(ring) {

@@ -387,8 +387,17 @@ its name in Gold bright, as a dropdown's chosen line; while the choice cannot be
 one sinks as a disabled button does and the one made keeps its name in Gold. To a screen reader
 each is a radio button, checked or not.
 
-The chosen one of a row of choice buttons wears a gold diamond, 3 px, where its rim
-crosses its middle top and bottom.
+The chosen one of any row of choices - choice buttons, emblem choices and the editions' cards
+alike, one look for all (owner, 2026-12-06) - wears a gold rim (top `#F4DC92`, sides `#CFA44A`,
+bottom `#866628`; keyboard focus still shows over it) and plain rays: out from every point of
+its edge, square to it - straight off the sides, fanning round the corners and a card's round
+end - one every 7 px along the edge, half that wide, from the middle of the top, so the two
+halves mirror. They are the main button's ray colour at 35% at the edge, falling with the square
+of the way out to nothing half the button's height out: no tracery, no brighter corners. They
+grow out over 0.35 s as a choice is made and run back as it is unmade. On the card they are
+painted under all its contents, with the main button's rays, so a neighbour neither covers them
+nor lies under them. A choice that cannot be changed has neither rim nor rays. (The gold
+diamonds where the rim crossed the middle are gone: only the plain buttons had them.)
 
 **Emblem choice.** A choice button with a picture - 32-bit with the Community Patch badge of
 Vox Populi's own release installers, then 64-bit with the patch's logo: the pre-selected one on
