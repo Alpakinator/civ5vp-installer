@@ -4589,10 +4589,10 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "The modpack is saved as ");
+    wait_for_label(&mut harness, "The recipe is saved as ");
     let shared = sharer
         .temp_path()
-        .join(format!("app-data/shared-modpacks/Vox Populi modpack {code}.zip"));
+        .join(format!("app-data/shared-modpacks/Vox Populi modpack recipe {code}.zip"));
     assert!(shared.is_file(), "{}", shared.display());
 
     let friend = TempGame::new();
@@ -4603,7 +4603,7 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     assert_eq!(
         fs::read_to_string(friend.mods_folder().join("My Modmod/tweak.lua")).unwrap(),
         "-- mine"
@@ -4616,10 +4616,10 @@ fn a_shared_modpack_is_built_the_same_on_a_friends_machine() {
     }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "It matches the shared modpack.");
+    wait_for_label(&mut harness, "It matches the recipe's code.");
     wait_for_label(&mut harness, &format!("Modpack code: {code}"));
     // Its "Press Build the modpack" note is done with once the codes match (seen in the
-    // Windows VM, 2026-12-03: it stayed under "It matches the shared modpack.").
+    // Windows VM, 2026-12-03: it stayed under "It matches the recipe's code.").
     assert!(
         harness.query_by_label_contains("Opened. Its settings").is_none(),
         "the note about opening stays after the codes match"
@@ -4691,7 +4691,7 @@ fn a_shared_modpack_opened_over_an_older_release_is_built_from_the_big_button() 
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     wait_for_exact_label(&mut harness, "Build the modpack");
     let labels = visible_labels(&mut harness);
     assert!(
@@ -4750,7 +4750,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "The modpack is saved as ");
+    wait_for_label(&mut harness, "The recipe is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4769,7 +4769,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     for _ in 0..20 {
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
@@ -4781,7 +4781,7 @@ fn a_shared_modpack_opened_over_a_friends_own_modpack_is_built_from_the_big_butt
     );
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "It matches the shared modpack.");
+    wait_for_label(&mut harness, "It matches the recipe's code.");
 }
 
 /// A shared modpack opened over a pack of the same choices but other contents (a player's
@@ -4823,7 +4823,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "The modpack is saved as ");
+    wait_for_label(&mut harness, "The recipe is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4850,7 +4850,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     wait_for_exact_label(&mut harness, "Build the modpack");
     assert!(
         !visible_labels(&mut harness).iter().any(|label| label == "Play"),
@@ -4876,7 +4876,7 @@ fn a_shared_modpack_opened_over_the_same_choices_with_other_contents_is_built() 
     }
     click_install(&mut harness);
     wait_for_label(&mut harness, "Done: the modpack is built.");
-    wait_for_label(&mut harness, "It matches the shared modpack.");
+    wait_for_label(&mut harness, "It matches the recipe's code.");
     wait_for_exact_label(&mut harness, "Play");
 }
 
@@ -4918,7 +4918,7 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
     harness
         .get_by_label(civ5vp_installer::SHARE_MODPACK)
         .click_accesskit();
-    wait_for_label(&mut harness, "The modpack is saved as ");
+    wait_for_label(&mut harness, "The recipe is saved as ");
     let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
         .unwrap()
         .flatten()
@@ -4947,7 +4947,7 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         .input_mut()
         .dropped_files
         .push(std::sync::Arc::new(Dropped(shared)));
-    wait_for_label(&mut harness, "Opened: its settings are now selected");
+    wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     wait_for_label(&mut harness, "It was built with other DLC.");
     wait_for_label(&mut harness, "Yours also has a map pack (DLC_SP_Maps).");
     wait_for_label(&mut harness, "the DLC differ");
@@ -4959,8 +4959,57 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
     );
 }
 
-/// A file that is not a shared modpack, dropped on the window: refused, in words that say what
-/// to ask for - not a silence (ADR-0038).
+/// A built modpack dropped where a recipe goes: called what it is, with what to ask for
+/// instead, and refused before it is unpacked - a built pack is hundreds of megabytes (owner,
+/// 2026-12-07). A zip with something else in it says a recipe has a modpack.txt.
+#[test]
+fn a_built_modpack_is_refused_as_one_before_it_is_unpacked() {
+    let game = TempGame::new();
+    let built = game.temp_path().join("VP modpack.zip");
+    civ5vp_installer::report_zip::write(
+        &[
+            civ5vp_core::ReportPart::Text {
+                name: "VP_MODPACK/MPModsPack.Civ5Pkg".to_owned(),
+                text: "<Civ5Package/>".to_owned(),
+            },
+            civ5vp_core::ReportPart::Text {
+                name: "VP_MODPACK/Mods/(1) Community Patch/CvGameCore_Expansion2.dll".to_owned(),
+                text: "a DLL".to_owned(),
+            },
+        ],
+        &built,
+    )
+    .unwrap();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(built)));
+    wait_for_label(&mut harness, "This is a built modpack, not a recipe.");
+    assert!(
+        !game.temp_path().join("app-data/shared-modpack-opened").exists(),
+        "nothing was unpacked"
+    );
+
+    let other = game.temp_path().join("photos.zip");
+    civ5vp_installer::report_zip::write(
+        &[civ5vp_core::ReportPart::Text {
+            name: "holiday.txt".to_owned(),
+            text: "sun".to_owned(),
+        }],
+        &other,
+    )
+    .unwrap();
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(other)));
+    wait_for_label(&mut harness, "This is not a modpack recipe from Vox Populi Launcher");
+}
+
+/// A file that is not a recipe, dropped on the window: refused, in words that say what to ask
+/// for - not a silence (ADR-0038).
 #[test]
 fn a_file_that_is_not_a_shared_modpack_is_refused_with_what_to_do() {
     let game = TempGame::new();

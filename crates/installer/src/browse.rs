@@ -192,16 +192,16 @@ fn browser_style(outer: &egui::Style) -> egui::Style {
     style
 }
 
-/// The browser's title bar - which folder this pick is for, in the same words as the field.
-/// What the shared-modpack browser shows first, and the choice of everything.
-const SHARED_MODPACK_FILTER: &str = "Shared modpacks (.zip, .7z)";
+/// What the recipe browser shows first, and the choice of everything.
+const SHARED_MODPACK_FILTER: &str = "Modpack recipes (.zip, .7z)";
 const ALL_FILES_FILTER: &str = "All files";
 
+/// The browser's title bar - which folder this pick is for, in the same words as the field.
 fn title(field: BrowseField) -> &'static str {
     match field {
         BrowseField::GameInstallation => "Find the Civilization V game folder",
         BrowseField::Documents => "Find the Civilization 5 Documents folder",
         BrowseField::DevCheckout => "Find the Vox Populi repository folder",
-        BrowseField::SharedModpack => "Open a shared modpack",
+        BrowseField::SharedModpack => "Open a modpack recipe",
     }
 }

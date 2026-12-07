@@ -15,6 +15,14 @@ pub const SHARED_RECIPE: &str = "modpack.txt";
 const SHARED_FILES: &str = "files.txt";
 /// The player's own mods in a shared modpack, each as its folder in MODS.
 const SHARED_MODS: &str = "MODS";
+/// Said of a file that is no recipe, or a modpack built already, with what to ask for instead.
+const NOT_A_RECIPE: &str = "This is not a modpack recipe from Vox Populi Launcher: it has no \
+                            modpack.txt. Ask the sender to press 'Share this modpack's recipe' \
+                            under 'Multiplayer' and send that file.";
+const A_BUILT_MODPACK: &str = "This is a built modpack, not a recipe. The launcher builds the \
+                               modpack itself, from a recipe, so that everyone's is the same. \
+                               Ask the sender to press 'Share this modpack's recipe' under \
+                               'Multiplayer' and send that file instead.";
 /// A later format is refused: this installer might misread it.
 const SHARE_FORMAT: u64 = 1;
 /// The recipe's line naming the DLC of the game the pack was built in, `|`-separated folders.
@@ -149,6 +157,31 @@ pub fn differing_files(expected: &ModpackCode, found: &ModpackCode) -> Vec<Strin
         .collect()
 }
 
+/// Whether an archive, by the names in it (`/`-separated), is a modpack recipe: read before
+/// anything is unpacked, so a built modpack - hundreds of megabytes - is refused at once and
+/// called what it is (owner, 2026-12-07). The recipe sits at the top, or in the one folder
+/// that holds everything, as [`shared_root`] finds it.
+pub fn archive_is_a_recipe(names: &[String]) -> Result<(), String> {
+    let names: Vec<&str> = names.iter().map(|name| name.trim_start_matches('/')).collect();
+    let tops: BTreeSet<&str> = names
+        .iter()
+        .filter_map(|name| name.split('/').next())
+        .filter(|top| !top.is_empty())
+        .collect();
+    let at_the_top = names.contains(&SHARED_RECIPE);
+    let in_the_one_folder = match tops.iter().collect::<Vec<_>>().as_slice() {
+        [top] => names.contains(&format!("{top}/{SHARED_RECIPE}").as_str()),
+        _ => false,
+    };
+    if at_the_top || in_the_one_folder {
+        return Ok(());
+    }
+    let built = names
+        .iter()
+        .any(|name| name.to_ascii_lowercase().ends_with(".civ5pkg"));
+    Err(if built { A_BUILT_MODPACK } else { NOT_A_RECIPE }.to_owned())
+}
+
 impl Core {
     /// What a shared modpack of the installed pack holds: the recipe first, then every file of
     /// the player's own mods in it. Refused for anything a friend could not build the same.
@@ -164,8 +197,9 @@ impl Core {
         let code = modpack_code(folders)
             .ok_or("Press 'Build the modpack' first: there is none to share.")?;
         let mut recipe = format!(
-            "# This is a Vox Populi modpack, shared from Vox Populi Launcher for multiplayer.\n\
-             # Open it in the launcher, or drop it on the window, to set up the same modpack.\n\
+            "# The recipe of a Vox Populi modpack, shared from Vox Populi Launcher for \
+             multiplayer.\n\
+             # Open it in the launcher, or drop it on the window, to build the same modpack.\n\
              format = {SHARE_FORMAT}\ncode = {}\n",
             code.code
         );
@@ -223,9 +257,7 @@ impl Core {
         unpacked: &Path,
         folders: &GameFolders,
     ) -> Result<SharedModpack, String> {
-        let not_one = "This is not a modpack shared from Vox Populi Launcher: it has no \
-                       modpack.txt. Ask the sender to press 'Share this modpack' under \
-                       'Multiplayer' and send that file.";
+        let not_one = NOT_A_RECIPE;
         // Packed again by hand, the shared files may sit in one folder: that folder is it.
         let unpacked = &shared_root(unpacked);
         let recipe = std::fs::read_to_string(unpacked.join(SHARED_RECIPE)).map_err(|_| not_one)?;
@@ -264,7 +296,7 @@ impl Core {
         for folder in &configuration.extra_mods {
             let from = shared_mods.join(folder);
             if !from.is_dir() || Path::new(folder).components().count() != 1 {
-                return Err(format!("The shared modpack is missing the mod \"{folder}\"."));
+                return Err(format!("The recipe is missing the mod \"{folder}\"."));
             }
             let to = folders.mods.join(folder);
             if !to.exists() {
@@ -276,7 +308,7 @@ impl Core {
         if !in_the_way.is_empty() {
             return Err(format!(
                 "The MODS folder has another version of {}. Move {} out of it, then open the \
-                 shared modpack again.",
+                 recipe again.",
                 quoted(&in_the_way),
                 if in_the_way.len() == 1 { "it" } else { "them" }
             ));
@@ -288,7 +320,7 @@ impl Core {
         if !elsewhere.is_empty() {
             return Err(format!(
                 "The MODS folder has the same {} in {}. Move {} out of it, then open the \
-                 shared modpack again.",
+                 recipe again.",
                 if elsewhere.len() == 1 { "mod" } else { "mods" },
                 quoted(&elsewhere),
                 if elsewhere.len() == 1 { "that folder" } else { "those folders" }
@@ -423,4 +455,30 @@ fn files_under(folder: &Path) -> Vec<PathBuf> {
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// A recipe at the top or in the one folder holding everything; a built pack called one;
+    /// anything else told what a recipe has.
+    #[test]
+    fn an_archive_is_judged_by_its_names() {
+        let loose = names(&["modpack.txt", "files.txt", "MODS/A/a.lua"]);
+        assert_eq!(archive_is_a_recipe(&loose), Ok(()));
+        assert_eq!(
+            archive_is_a_recipe(&names(&["Recipe/", "Recipe/modpack.txt", "Recipe/files.txt"])),
+            Ok(())
+        );
+        let built = names(&["VP_MODPACK/MPModsPack.Civ5Pkg", "VP_MODPACK/Mods/"]);
+        assert_eq!(archive_is_a_recipe(&built), Err(A_BUILT_MODPACK.to_owned()));
+        // A recipe beside other things, in a folder of its own, is not the archive's recipe.
+        let beside = archive_is_a_recipe(&names(&["Recipe/modpack.txt", "notes.txt"]));
+        assert_eq!(beside, Err(NOT_A_RECIPE.to_owned()));
+    }
 }

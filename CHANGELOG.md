@@ -111,6 +111,17 @@ publishes binaries for.
 
 ### Changed
 
+- What **Multiplayer** shares is called what it is, a recipe: **Share this modpack's recipe**
+  and **Open a modpack recipe**. It holds how the modpack is built and your own mods; each
+  friend's launcher builds the same modpack from it. Recipes saved before open as they did.
+- A built modpack opened where a recipe goes is refused at once, and called what it is: "This
+  is a built modpack, not a recipe." Before, all of it was unpacked first - hundreds of
+  megabytes - to say it had no modpack.txt.
+- The modpack code says whether the game runs in 32 or 64-bit ("Modpack code: 7F3A-9C21 ·
+  64-bit"): players on each desync, and their codes differ. A friend whose recipe differs in
+  that is told so in words, not by the 64-bit patch's file names. A 64-bit patch that switched
+  itself off at a start counts as 32-bit, and the code is worked out again when the game
+  closes.
 - The rays of the big button start at the inner edge of its inner circle once the two circles
   have turned into line, not in its middle: the picture and the words stay clear.
 - While the game runs, a ray that the page makes room for - a line that goes as the game

@@ -497,7 +497,35 @@ impl Written {
     }
 }
 
-/// A .zip or .7z the player was given - a shared modpack (ADR-0038) - unpacked into `to`,
+/// The names in a .zip or .7z the player was given, `/`-separated, read without unpacking it:
+/// a modpack recipe is told from anything else at once, not after hundreds of megabytes of a
+/// built modpack were unpacked to find out (owner, 2026-12-07).
+pub fn archive_names(archive: &Path) -> Result<Vec<String>, String> {
+    match kind_of(archive) {
+        Some(Kind::Zip) => {
+            let mut file = fs::File::open(archive)
+                .map_err(|error| format!("open {}: {error}", archive.display()))?;
+            Ok(zip::members(&mut file)?
+                .into_iter()
+                .map(|member| member.name)
+                .collect())
+        }
+        Some(Kind::SevenZ) => {
+            let reader =
+                sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::empty())
+                    .map_err(|error| format!("the .7z: {error}"))?;
+            Ok(reader
+                .archive()
+                .files
+                .iter()
+                .map(|entry| entry.name().replace('\\', "/"))
+                .collect())
+        }
+        None => Err("This is not a .zip or .7z file.".to_owned()),
+    }
+}
+
+/// A .zip or .7z the player was given - a modpack recipe (ADR-0038) - unpacked into `to`,
 /// which must not exist yet, with a mod download's guards: no name outside `to`, no more than
 /// mods hold. What it is is told by how it begins, not by its name.
 pub fn unpack_archive(archive: &Path, to: &Path) -> Result<(), String> {

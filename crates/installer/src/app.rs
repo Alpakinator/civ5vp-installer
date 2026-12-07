@@ -3192,7 +3192,10 @@ impl InstallerApp {
         let scratch = self.store.root().join("shared-modpack-opened");
         self.opening_shared.start(ctx, move || {
             let _ = std::fs::remove_dir_all(&scratch);
-            let taken = civ5vp_sources::unpack_archive(&zip, &scratch)
+            // Its names first: anything but a recipe is refused before it is unpacked.
+            let taken = civ5vp_sources::archive_names(&zip)
+                .and_then(|names| civ5vp_core::archive_is_a_recipe(&names))
+                .and_then(|()| civ5vp_sources::unpack_archive(&zip, &scratch))
                 .and_then(|()| core.take_shared_modpack(&scratch, &folders));
             let _ = std::fs::remove_dir_all(&scratch);
             taken
@@ -3300,7 +3303,7 @@ impl InstallerApp {
                         ),
                     };
                     self.shared_note = Some((
-                        format!("Opened: its settings are now selected.{added} {next}"),
+                        format!("Opened: the recipe's settings are now selected.{added} {next}"),
                         false,
                     ));
                     self.shared_expected = Some((shared.expected, false));
@@ -3331,10 +3334,10 @@ impl InstallerApp {
             ui.label(
                 egui::RichText::new(
                     "To play together, everyone needs the same modpack. Press 'Share this \
-                     modpack' to save it as one file, mods included. Friends press 'Open a \
-                     shared modpack' (or drop the file on this window), then 'Build the \
-                     modpack'. When everyone sees the same code below, everyone has the same \
-                     modpack.",
+                     modpack's recipe' to save how it is built as one file, your mods \
+                     included. Friends press 'Open a modpack recipe' (or drop the file on \
+                     this window), then 'Build the modpack'. When everyone sees the same code \
+                     below, everyone has the same modpack.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3359,7 +3362,7 @@ impl InstallerApp {
                 if expected.code == code.code {
                     let _ = ui
                         .label(
-                            egui::RichText::new("It matches the shared modpack.")
+                            egui::RichText::new("It matches the recipe's code.")
                                 .color(theme::LAUREL),
                         )
                         .blocks_rays(ui);
@@ -3367,7 +3370,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "It does not match the shared modpack ({}): the DLC differ. {}",
+                                "It does not match the recipe's code ({}): the DLC differ. {}",
                                 expected.code,
                                 dlc_difference_words(dlc)
                             ))
@@ -3385,8 +3388,8 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "It does not match the shared modpack ({}): that one runs the \
-                                 game in {}, yours in {}. Players in 32-bit and 64-bit desync, \
+                                "It does not match the recipe's code ({}): its modpack runs \
+                                 the game in {}, yours in {}. Players in 32-bit and 64-bit desync, \
                                  so everyone needs the same: select {} under 'Vox Populi' \
                                  and press 'Build the modpack' again.",
                                 expected.code,
@@ -3403,7 +3406,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "It does not match the shared modpack ({}). These files \
+                                "It does not match the recipe's code ({}). These files \
                                  differ: {}{}",
                                 expected.code,
                                 shown.join(", "),
@@ -3438,13 +3441,13 @@ impl InstallerApp {
             if !self.sharing.due(Duration::ZERO) {
                 let _ = ui
                     .label(
-                        egui::RichText::new("Packing the modpack…").color(theme::PARCHMENT_DIM),
+                        egui::RichText::new("Packing the recipe…").color(theme::PARCHMENT_DIM),
                     )
                     .blocks_rays(ui);
             } else if !self.opening_shared.due(Duration::ZERO) {
                 let _ = ui
                     .label(
-                        egui::RichText::new("Opening the shared modpack…")
+                        egui::RichText::new("Opening the recipe…")
                             .color(theme::PARCHMENT_DIM),
                     )
                     .blocks_rays(ui);
@@ -3455,7 +3458,7 @@ impl InstallerApp {
                     let _ = ui
                         .label(
                             egui::RichText::new(format!(
-                                "The modpack is saved as {} ({}). Send this file to your friends.",
+                                "The recipe is saved as {} ({}). Send this file to your friends.",
                                 path.display(),
                                 human_size(size)
                             ))
@@ -3474,7 +3477,7 @@ impl InstallerApp {
                 None => {}
             }
             // The note after opening a recipe says what to do next; once the built code
-            // matches the recipe's, that is done and "Matches the shared modpack." says so.
+            // matches the recipe's, that is done and "It matches the recipe's code." says so.
             let matched = matches!(
                 (&self.shared_expected, &self.pack_code),
                 (Some((expected, _)), Some(code)) if expected.code == code.code
@@ -3514,7 +3517,7 @@ impl InstallerApp {
         self.sharing.start(ctx, move || {
             let parts = core.share_modpack(&folders)?;
             std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-            let path = folder.join(format!("Vox Populi modpack {code}.zip"));
+            let path = folder.join(format!("Vox Populi modpack recipe {code}.zip"));
             crate::report_zip::write(&parts, &path).map_err(|error| error.to_string())?;
             Ok(path)
         });
@@ -6599,8 +6602,10 @@ fn dlc_difference_words(dlc: &civ5vp_core::DlcDifference) -> String {
 
 /// The fold that shares modpacks for multiplayer (ADR-0038).
 pub const MULTIPLAYER: &str = "Multiplayer";
-pub const SHARE_MODPACK: &str = "Share this modpack";
-pub const OPEN_SHARED_MODPACK: &str = "Open a shared modpack";
+/// Not the modpack: how it is built, and the player's own mods - a friend's launcher builds the
+/// same from it (owner, 2026-12-07: "this is not truly a modpack ... it's a recipe").
+pub const SHARE_MODPACK: &str = "Share this modpack's recipe";
+pub const OPEN_SHARED_MODPACK: &str = "Open a modpack recipe";
 pub const MAKE_BUG_REPORT: &str = "Make a bug report";
 pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";

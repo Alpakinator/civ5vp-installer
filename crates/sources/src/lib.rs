@@ -56,7 +56,7 @@ mod zip;
 pub use civ5vp_core::VersionCatalog;
 pub use error::{LocalRepoProblem, SourceError};
 pub use luajit::{LUAJIT_COMMIT, LUAJIT_URL, LuaJitCache};
-pub use mods::{ModsCache, unpack_archive};
+pub use mods::{ModsCache, archive_names, unpack_archive};
 pub use patch64::Patch64Cache;
 pub use provider::InstallationSources;
 pub use upstream::{UPSTREAM_URL, UpstreamCache};

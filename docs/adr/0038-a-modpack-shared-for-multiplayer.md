@@ -54,6 +54,21 @@ choices took the pack in the game for the shared one - though the two codes diff
 - The format stays 1: a launcher before the `dlc` line ignores it, as it ignores every line it
   does not understand; a recipe without one is held to the code alone.
 
+## Amended 2026-12-07: a recipe, said so; bits in the code; a built pack refused unopened
+
+- **The shared file is a recipe**, and the page says so (owner: "this is not truly a modpack
+  ... it's a recipe"): **"Share this modpack's recipe"**, **"Open a modpack recipe"**, the file
+  `Vox Populi modpack recipe <code>.zip`, and "It matches the recipe's code." The format and
+  the internal names stay; a file saved before opens the same.
+- **The archive's names are read before it is unpacked.** One without `modpack.txt` at its top
+  or in its one folder is refused at once; with a `.Civ5Pkg` in it, as "a built modpack, not a
+  recipe" - a player had sent the pack itself, and all of it was unpacked only to be refused.
+- **32 or 64 bits** (owner: players on each desync, and the code is to tell a desync): the
+  64-bit patch's files and switch are in the pack, so the codes already differed; the code now
+  also says which DLL runs the game - 64-bit only with the patch in and its switch on - the
+  recipe has a `bits` line, and a friend whose bits differ is told that first. The patch's
+  options are not in the code: they live in Documents, and none changes a network game.
+
 ## Consequences
 
 - Two builds of the same choices give the same pack on two machines (a test builds one twice,

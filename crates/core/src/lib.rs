@@ -69,8 +69,8 @@ mod versions;
 mod xml_scan;
 
 pub use share::{
-    DlcDifference, ModpackCode, SHARED_RECIPE, SharedModpack, differing_files, dlc_name, game_dlc,
-    modpack_code,
+    DlcDifference, ModpackCode, SHARED_RECIPE, SharedModpack, archive_is_a_recipe,
+    differing_files, dlc_name, game_dlc, modpack_code,
 };
 pub use bug_report::{
     Crash, ReportPart, VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
