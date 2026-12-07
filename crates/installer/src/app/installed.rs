@@ -38,7 +38,7 @@ fn bits_words(patch64: &Patch64Choice) -> String {
     match patch64 {
         Patch64Choice::ThirtyTwoBit => "32-bit".to_owned(),
         Patch64Choice::SixtyFourBit { release } if release.is_empty() => "64-bit".to_owned(),
-        Patch64Choice::SixtyFourBit { release } => format!("64-bit, patch {release}"),
+        Patch64Choice::SixtyFourBit { release } => format!("64-bit patch {release}"),
     }
 }
 
@@ -49,39 +49,34 @@ fn mode_words(mode: InstallMode) -> &'static str {
     }
 }
 
-/// The lines that say what is installed, top to bottom.
+/// What is installed: a heading saying how it reaches the game, then one line a thing - Vox
+/// Populi alone on the first, as the first of the mods it is, then each of the player's mods
+/// in a pack (owner, 2026-12-07: "Vox Populi ..., as a modpack" with "your mods in the
+/// modpack" under it read as a Vox Populi modpack holding mods) - then what else is replaced.
 fn installed_lines(
     installed: &InstallConfiguration,
     changed_options: Option<&[String]>,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    let what = match &installed.flavor {
-        Flavor::OwnModsOnly => "Only your own mods".to_owned(),
-        flavor => {
-            let from = match &installed.source {
-                InstallationSource::LocalRepo { .. } => "from your checkout".to_owned(),
-                source => source.version_label(),
-            };
-            let mut what = format!("{} {from}", capitalised(flavor_words(flavor)));
-            if installed.forty_three_civs == FortyThreeCivs::Enabled {
-                what.push_str(", with 43 civilizations");
-            }
-            what
-        }
+) -> (String, Vec<String>) {
+    let heading = match installed.install_mode {
+        InstallMode::Modpack => "Installed now, as a modpack:",
+        InstallMode::Mods => "Installed now, through the Mods menu:",
     };
-    lines.push(format!(
-        "{what}, {}, {}.",
-        bits_words(&installed.patch64),
-        mode_words(installed.install_mode)
-    ));
-    if installed.install_mode == InstallMode::Modpack && installed.flavor != Flavor::OwnModsOnly {
-        lines.push(if installed.extra_mods.is_empty() {
-            "No mods of your own in the modpack.".to_owned()
-        } else {
-            format!("Your mods in the modpack: {}.", installed.extra_mods.join(", "))
-        });
-    } else if installed.install_mode == InstallMode::Modpack {
-        lines.push(format!("In the modpack: {}.", installed.extra_mods.join(", ")));
+    let mut lines = Vec::new();
+    if installed.flavor != Flavor::OwnModsOnly {
+        let from = match &installed.source {
+            InstallationSource::LocalRepo { .. } => "from your checkout".to_owned(),
+            source => source.version_label(),
+        };
+        let mut what = format!("{} {from}", capitalised(flavor_words(&installed.flavor)));
+        if installed.forty_three_civs == FortyThreeCivs::Enabled {
+            what.push_str(", with 43 civilizations");
+        }
+        what.push_str(&format!(", {}", bits_words(&installed.patch64)));
+        lines.push(format!("• {what}"));
+    }
+    // Through the Mods menu the player's mods are ticked at Play, not installed.
+    if installed.install_mode == InstallMode::Modpack {
+        lines.extend(installed.extra_mods.iter().map(|folder| format!("• {folder}")));
     }
     let mut also = Vec::new();
     if installed.luajit == LuaJitEngine::LuaJit {
@@ -91,7 +86,7 @@ fn installed_lines(
         also.push("a silent main menu");
     }
     if !also.is_empty() {
-        lines.push(format!("Also: {}.", also.join(", ")));
+        lines.push(format!("Also in the game: {}.", also.join(", ")));
     }
     if let Some(changed) = changed_options {
         lines.push(if changed.is_empty() {
@@ -100,7 +95,7 @@ fn installed_lines(
             format!("64-bit options changed: {}.", changed.join(", "))
         });
     }
-    lines
+    (heading.to_owned(), lines)
 }
 
 /// What installing what is selected on the page would change in what is installed, in a few
@@ -273,10 +268,11 @@ impl InstallerApp {
         };
         let changes = changes(&installed, &self.configuration());
         ui.add_space(4.0);
+        let (heading, lines) = installed_lines(&installed, changed_options.as_deref());
         let _ = ui
-            .label(egui::RichText::new("Installed now:").small().color(theme::PARCHMENT))
+            .label(egui::RichText::new(heading).small().color(theme::PARCHMENT))
             .blocks_rays(ui);
-        for line in installed_lines(&installed, changed_options.as_deref()) {
+        for line in lines {
             let _ = ui
                 .label(egui::RichText::new(line).small().color(theme::PARCHMENT_DIM))
                 .blocks_rays(ui);
@@ -323,12 +319,16 @@ mod tests {
     #[test]
     fn what_is_installed_is_said_line_by_line() {
         let options = ["Visual additions on".to_owned()];
+        let (heading, lines) =
+            installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options));
+        assert_eq!(heading, "Installed now, as a modpack:");
         assert_eq!(
-            installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options)),
+            lines,
             [
-                "Vox Populi with EUI Release-5.5, 64-bit, patch 0.1b7, as a modpack.",
-                "Your mods in the modpack: Quest Log (v 2.9), IGE.",
-                "Also: LuaJIT.",
+                "• Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7",
+                "• Quest Log (v 2.9)",
+                "• IGE",
+                "Also in the game: LuaJIT.",
                 "64-bit options changed: Visual additions on.",
             ]
         );
