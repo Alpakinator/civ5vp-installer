@@ -2048,16 +2048,21 @@ fn browsing_from_a_path_that_is_gone_fills_in_what_detection_found() {
 /// crossing wgpu backends) does not absorb it, because an edge pixel that lands on the other
 /// side of a stroke differs by a lot rather than a little.
 ///
-/// The three sizes measured on this project on 2026-08-25:
+/// The sizes measured on this project:
 ///
-///     renderer disagreement      1-2 px      GPU here against CI's lavapipe
+///     renderer disagreement      1-2 px      GPU here against CI's lavapipe (2026-08-25;
+///                                            2026-12-07: nothing over 8/255 in colour
+///                                            beyond the digit below, in six pictures)
+///     one digit changed          ~34 px      "Mods to download 8" to "9" (2026-12-07)
 ///     a one-word label change    266 px      `Browse` to `Choose`
 ///     a layout change         21,000+ px     one checkbox added to a panel
 ///
-/// 32 is sixteen times the noise and an eighth of the smallest real change ever seen here, so
-/// a genuine edit still fails loudly. Colour sensitivity is left alone: everywhere except
-/// those few edge pixels, the comparison is as strict as it was.
-const SNAPSHOT_PIXEL_SLACK: usize = 32;
+/// It was 32, and a mod added to the list changed a count in six pictures by a digit: under
+/// 32 here, over it on CI, which drew a few more edge pixels - the release stopped on a
+/// difference no one had seen. 8 is four times the noise and a quarter of a digit, so a
+/// changed number or word fails here as it does there. Colour sensitivity is left alone:
+/// everywhere except those few edge pixels, the comparison is as strict as it was.
+const SNAPSHOT_PIXEL_SLACK: usize = 8;
 
 /// Every screen has a baseline. Reviewed before committing - an updated baseline nobody
 /// looked at proves nothing.
