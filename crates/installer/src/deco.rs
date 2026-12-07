@@ -623,7 +623,7 @@ pub fn centered_row<R>(
 }
 
 /// A short explanation on the centre line: its lines centred, wrapping at a comfortable width.
-pub fn centered_note(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+pub fn centered_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     let width = ui.available_width().min(NOTE_WIDTH);
     let side = ((ui.available_width() - width) / 2.0).max(0.0);
     ui.horizontal(|ui| {

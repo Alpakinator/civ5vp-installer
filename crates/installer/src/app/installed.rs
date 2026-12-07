@@ -59,11 +59,12 @@ fn mode_words(mode: InstallMode) -> &'static str {
 fn installed_lines(
     installed: &InstallConfiguration,
     changed_options: Option<&[String]>,
-) -> (String, Vec<String>) {
+) -> (String, Option<String>, Vec<String>) {
     let heading = match installed.install_mode {
         InstallMode::Modpack => "Installed now, as a modpack:",
         InstallMode::Mods => "Installed now, through the Mods menu:",
     };
+    let mut main = None;
     let mut lines = Vec::new();
     if installed.flavor != Flavor::OwnModsOnly {
         let from = match &installed.source {
@@ -75,7 +76,7 @@ fn installed_lines(
             what.push_str(", with 43 civilizations");
         }
         what.push_str(&format!(", {}", bits_words(&installed.patch64)));
-        lines.push(format!("• {what}"));
+        main = Some(what);
     }
     // Through the Mods menu the player's mods are ticked at Play, not installed.
     if installed.install_mode == InstallMode::Modpack {
@@ -102,7 +103,7 @@ fn installed_lines(
             format!("64-bit options changed: {}.", changed.join(", "))
         });
     }
-    (heading.to_owned(), lines)
+    (heading.to_owned(), main, lines)
 }
 
 /// What installing what is selected on the page would change in what is installed, in a few
@@ -275,16 +276,41 @@ impl InstallerApp {
         };
         let changes = changes(&installed, &self.configuration());
         ui.add_space(4.0);
-        let (heading, lines) = installed_lines(&installed, changed_options.as_deref());
+        let (heading, main, lines) = installed_lines(&installed, changed_options.as_deref());
         let _ = ui
             .label(egui::RichText::new(heading).small().color(theme::PARCHMENT))
             .blocks_rays(ui);
         // One block, each row centred and spaced as the rows of one text: the mods' paragraph
-        // runs to several.
-        deco::centered_note(
-            ui,
-            egui::RichText::new(lines.join("\n")).small().color(theme::PARCHMENT_DIM),
-        );
+        // runs to several. Vox Populi first, as the main thing in the game (owner,
+        // 2026-12-07: "more distinct ... to signify that this is the main mode"): in the
+        // spaced capitals of the main button and the wordmark, in the headings' gold, a size
+        // up from the rest.
+        let small = egui::TextFormat {
+            font_id: egui::TextStyle::Small.resolve(ui.style()),
+            color: theme::PARCHMENT_DIM,
+            ..Default::default()
+        };
+        let mut job = egui::text::LayoutJob {
+            halign: egui::Align::Center,
+            ..Default::default()
+        };
+        if let Some(main) = main {
+            job.append(
+                &main.to_uppercase(),
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::TextStyle::Body.resolve(ui.style()),
+                    color: theme::HEADING,
+                    extra_letter_spacing: 1.2,
+                    ..Default::default()
+                },
+            );
+            if !lines.is_empty() {
+                job.append("\n", 0.0, small.clone());
+            }
+        }
+        job.append(&lines.join("\n"), 0.0, small);
+        deco::centered_note(ui, job);
         if !changes.is_empty() {
             let _ = ui
                 .label(
@@ -327,13 +353,13 @@ mod tests {
     #[test]
     fn what_is_installed_is_said_line_by_line() {
         let options = ["Visual additions on".to_owned()];
-        let (heading, lines) =
+        let (heading, main, lines) =
             installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options));
         assert_eq!(heading, "Installed now, as a modpack:");
+        assert_eq!(main.as_deref(), Some("Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7"));
         assert_eq!(
             lines,
             [
-                "• Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7",
                 "Quest\u{a0}Log\u{a0}(v\u{a0}2.9) · IGE",
                 "Also in the game: LuaJIT.",
                 "64-bit options changed: Visual additions on.",

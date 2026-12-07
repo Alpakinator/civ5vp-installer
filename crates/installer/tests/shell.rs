@@ -3053,7 +3053,7 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
     harness.step();
     wait_for_label(&mut harness, "Play what is installed");
     wait_for_exact_label(&mut harness, "Installed now, through the Mods menu:");
-    wait_for_label(&mut harness, "• The Community Patch from your checkout, 32-bit");
+    wait_for_label(&mut harness, "THE COMMUNITY PATCH FROM YOUR CHECKOUT, 32-BIT");
     wait_for_label(
         &mut harness,
         "'Update to Release-5.2' would change: the version, from your checkout to Release-5.2.",
