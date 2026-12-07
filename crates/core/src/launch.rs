@@ -755,10 +755,7 @@ fn registration(listed: &LaunchMod, mods_root: &str) -> Option<ModRegistration> 
     let xml = masked.as_str();
     let root = xml_scan::first(xml, 0..xml.len(), "Mod")?;
     let id = modinfo::unescape_xml(xml_scan::raw_attribute(xml, &root, "id")?);
-    let version = xml_scan::raw_attribute(xml, &root, "version")?
-        .trim()
-        .parse()
-        .ok()?;
+    let version = modinfo::version_number(xml_scan::raw_attribute(xml, &root, "version")?);
     let inner = root.inner.clone();
     let value = |element: &xml_scan::Element| modinfo::unescape_xml(xml_scan::text(xml, element));
     let attribute = |element: &xml_scan::Element, name: &str| {

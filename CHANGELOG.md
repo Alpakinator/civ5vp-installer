@@ -49,6 +49,9 @@ publishes binaries for.
 
 ### Fixed
 
+- A mod whose version is not a whole number - "(7a) VP Events Overhaul" at version 4.1 - was
+  missing from the list of your mods, though the game's Mods menu had it. It is listed now, at
+  the version the game itself files it under (4).
 - Without internet, nothing could be installed, not even one more mod built into your
   modpack: the launcher waited for GitHub to say which release is newest. Now it uses the
   releases downloaded before - they install without GitHub - and the 64-bit patch's releases

@@ -191,6 +191,26 @@ fn the_list_is_the_mods_menus() {
 
 /// Ticking a mod ticks what it needs; unticking one unticks what needs it. The installer's
 /// own mods are never picks: they are ticked while installed.
+/// A mod whose version is no whole number is listed, at the version the game files it under:
+/// the whole number it starts with (a player's report, 2026-12-07: "(7a) VP Events Overhaul",
+/// `version="4.1"`, was in the Mods menu and not on the page; a test game registered it as 4).
+#[test]
+fn a_mod_versioned_4_1_is_listed_as_the_game_files_it() {
+    let game = game_with_mods();
+    game.plant(
+        "MODS/7aEventsOverhaul/(7a) VP Events Overhaul (v 4.1).modinfo",
+        &modinfo("f3556ed1-01ec-41b2-99a1-967a52783cc3", 4, "(7a) VP Events Overhaul", &[], &[])
+            .replacen("version=\"4\"", "version=\"4.1\"", 1),
+    );
+    let list = LaunchList::of(&game.folders());
+    let listed = list
+        .mods()
+        .iter()
+        .find(|listed| listed.id == "f3556ed1-01ec-41b2-99a1-967a52783cc3")
+        .expect("the mod is listed");
+    assert_eq!(listed.version, 4);
+}
+
 #[test]
 fn a_tick_brings_its_dependencies_and_an_untick_takes_its_dependents() {
     let game = game_with_mods();

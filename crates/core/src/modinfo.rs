@@ -70,10 +70,21 @@ pub(crate) fn mod_version(modinfo: &str) -> Option<u32> {
     let start = modinfo.find("<Mod")?;
     let rest = &modinfo[start + "<Mod".len()..];
     let end = rest.find('>')?;
-    attribute_value(&rest[..end], "version")?
-        .trim()
-        .parse()
-        .ok()
+    Some(version_number(&attribute_value(&rest[..end], "version")?))
+}
+
+/// A mod's version as the game files it: the whole number it starts with, the rest dropped -
+/// `4.1` is version 4, in its mods database as in its Mods menu (seen in a test game,
+/// 2026-12-07: "(7a) VP Events Overhaul" at `version="4.1"` was registered as 4). Read as a
+/// whole number only, such a mod was left off the page altogether (a player's report).
+pub(crate) fn version_number(written: &str) -> u32 {
+    let digits: String = written
+        .trim_start()
+        .trim_start_matches('+')
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().unwrap_or(0)
 }
 
 /// The mod's name as the Mods menu shows it: `<Properties><Name>`, without the game's
