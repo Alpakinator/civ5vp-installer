@@ -6,6 +6,13 @@
 # them on failure are gitignored.
 output_path = "tests/snapshots"
 
-# Defaults from egui_kittest, stated explicitly so a later loosening is a visible diff.
-threshold = 0.6
+# How far a pixel's colour may move before it counts as differing: dify's squared YIQ
+# distance, used as is (not scaled - 0.6 is about one step in 255 of one colour). Measured
+# on 2026-12-07 against 24 pictures CI drew through lavapipe: the renderers differ by at
+# most 2.0 there, on ~15-25 pixels a picture, and a digit changed from 8 to 9 by up to
+# 11,768, on 48 pixels above 6. 0.6 counted that noise as differences, so every picture
+# needed a pixel allowance for it; 6, three times the noise, counts none, and a changed
+# letter or digit still counts dozens - over the allowance of 8 in crates/installer's
+# tests/shell.rs.
+threshold = 6.0
 failed_pixel_count_threshold = 0

@@ -2044,9 +2044,9 @@ fn browsing_from_a_path_that_is_gone_fills_in_what_detection_found() {
 ///
 /// Not a fudge factor - a measured gap. The baselines are rendered on whatever GPU the
 /// machine has; CI renders on Mesa's software Vulkan. The two rasterise glyph edges slightly
-/// differently, and `egui_kittest`'s colour threshold (0.6 by default, and already tuned for
-/// crossing wgpu backends) does not absorb it, because an edge pixel that lands on the other
-/// side of a stroke differs by a lot rather than a little.
+/// differently: mostly by a step or two of colour, which the colour threshold in kittest.toml
+/// absorbs, and now and then by an edge pixel landing on the other side of a stroke, which
+/// differs by a lot rather than a little.
 ///
 /// The sizes measured on this project:
 ///
@@ -2058,10 +2058,10 @@ fn browsing_from_a_path_that_is_gone_fills_in_what_detection_found() {
 ///     a layout change         21,000+ px     one checkbox added to a panel
 ///
 /// It was 32, and a mod added to the list changed a count in six pictures by a digit: under
-/// 32 here, over it on CI, which drew a few more edge pixels - the release stopped on a
-/// difference no one had seen. 8 is four times the noise and a quarter of a digit, so a
-/// changed number or word fails here as it does there. Colour sensitivity is left alone:
-/// everywhere except those few edge pixels, the comparison is as strict as it was.
+/// 32 here, over it on CI - the release stopped on a difference no one had seen. Now the
+/// colour threshold in kittest.toml (6) is above the renderers' noise, which then counts no
+/// pixel at all, and 8 is a sixth of the 48 pixels one changed digit counts: a changed
+/// number or word fails here as it does there.
 const SNAPSHOT_PIXEL_SLACK: usize = 8;
 
 /// Every screen has a baseline. Reviewed before committing - an updated baseline nobody
