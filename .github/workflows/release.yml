@@ -274,9 +274,6 @@ jobs:
           # repository". Naming it directly is cheaper than checking out the source purely
           # to satisfy that inference.
           GH_REPO: ${{ github.repository }}
-          START_NOTES: |
-            > [!IMPORTANT]
-            > **Linux:** download `civ5vp-installer-linux-x86_64.tar.gz`, extract it, and open the file inside. The plain file won't start on a click, because a browser saves it without permission to run. To use it anyway, run `chmod +x` on it once, then start it from a terminal.
         run: |
           set -euo pipefail
           mv artifacts/civ5vp-installer-linux-x86_64/civ5vp-installer \
@@ -303,27 +300,14 @@ jobs:
           # build from the commit before the one it was tagged on. Falling back to `edit`
           # makes re-tagging work, and leaves the notes alone rather than regenerating them
           # over anything that was edited by hand.
-          # The notes open with how to start the Linux file, in one box; then this version's
-          # section of CHANGELOG.md, which is what a player reads - the launcher's "What is
-          # new" opens this page, and with every change on main GitHub's generated notes are
-          # only a link to the commits (owner, 2026-12-07); that link follows, at the end.
-          # CHANGELOG.md is wrapped at 100 columns and GitHub shows every line break in
-          # release notes, so each entry's lines are joined into one.
-          gh api -H "Accept: application/vnd.github.raw" \
-            "repos/${GH_REPO}/contents/CHANGELOG.md?ref=${GITHUB_REF_NAME}" > CHANGELOG.md
-          awk -v version="${GITHUB_REF_NAME#v}" '
-            /^## / { if (item != "") print item; item = ""; inside = ($2 == version); next }
-            !inside { next }
-            /^  [^ ]/ && item != "" { line = $0; sub(/^ +/, "", line); item = item " " line; next }
-            { if (item != "") print item; item = "" }
-            /^- / { item = $0; next }
-            { print }
-            END { if (item != "") print item }
-          ' CHANGELOG.md > section.md
-          if ! grep -q '[^[:space:]]' section.md; then
-            echo "::warning::CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"
-          fi
-          { printf '%s\n' "${START_NOTES}"; cat section.md; } > notes.md
+          # The notes are written by scripts/release-notes.sh (the downloads first, then the
+          # Highlights, every other change folded), fetched with CHANGELOG.md from the tag
+          # since this job has no checkout; GitHub's generated link to the commits follows.
+          for file in CHANGELOG.md scripts/release-notes.sh; do
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/${GH_REPO}/contents/${file}?ref=${GITHUB_REF_NAME}" > "$(basename "${file}")"
+          done
+          bash release-notes.sh "${GITHUB_REF_NAME}" "${GH_REPO}" < CHANGELOG.md > notes.md
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
             --title "${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes \
             || gh release edit "${GITHUB_REF_NAME}" --draft=false
