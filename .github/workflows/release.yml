@@ -77,13 +77,15 @@ jobs:
             # Both binaries must still be there (artifacts expire after 90 days).
             names=$(gh api "repos/${GH_REPO}/actions/runs/${run}/artifacts" \
               --jq '[.artifacts[] | select(.expired | not) | .name] | join(" ")')
-            case " ${names} " in
-              *" civ5vp-installer-linux-x86_64 "*" civ5vp-installer-windows-x86_64 "*|\
-              *" civ5vp-installer-windows-x86_64 "*" civ5vp-installer-linux-x86_64 "*)
-                echo "Publishing the binaries of main's run ${run}, of this same commit."
-                echo "run=${run}" >> "${GITHUB_OUTPUT}" ;;
-              *) echo "Main's run ${run} has no binaries left (${names}); building them here." ;;
-            esac
+            # Each name on its own: one space separates them, so a pattern naming both in a
+            # row would need two (it did, and 1.2.0 was built again for nothing).
+            if [[ " ${names} " == *" civ5vp-installer-linux-x86_64 "* &&
+                  " ${names} " == *" civ5vp-installer-windows-x86_64 "* ]]; then
+              echo "Publishing the binaries of main's run ${run}, of this same commit."
+              echo "run=${run}" >> "${GITHUB_OUTPUT}"
+            else
+              echo "Main's run ${run} has no binaries left (${names}); building them here."
+            fi
           else
             echo "No green main run of ${GITHUB_SHA}; testing and building it here."
           fi
