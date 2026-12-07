@@ -1857,22 +1857,12 @@ impl InstallerApp {
         let play = (matches!(state, DeploymentState::Current) && !shared_unbuilt)
             || stands_in
             || news.is_some();
-        let label = match state {
-            _ if self.busy() => match self.status {
-                Status::Checking => "Checking…".to_owned(),
-                Status::Downloading => "Downloading…".to_owned(),
-                _ => "Installing…".to_owned(),
-            },
-            // What the click did, on the button itself (owner, 2026-12-05): the line under it
-            // comes only once the game is seen, every two seconds.
-            _ if play && self.game_running && self.force_closing.is_some() => {
-                "Closing…".to_owned()
-            }
-            _ if play && self.game_running => "Playing".to_owned(),
-            _ if play && self.game_starting() => "Starting…".to_owned(),
-            _ if shared_unbuilt && !play => "Build the modpack".to_owned(),
+        // What the big button installs, named as it names it: what it reads whenever it does
+        // not read Play, and what the list under it names while it does - a game running, or
+        // a new release taken by the smaller button.
+        let install_label = match state {
+            _ if shared_unbuilt => "Build the modpack".to_owned(),
             DeploymentState::Current => "Play".to_owned(),
-            _ if play => "Play".to_owned(),
             DeploymentState::NotInstalled if modpack => "Build the modpack".to_owned(),
             DeploymentState::NotInstalled => format!("Install {product}"),
             DeploymentState::OtherVersion { .. } => {
@@ -1890,6 +1880,22 @@ impl InstallerApp {
             DeploymentState::CheckoutChanged => "Install the changes".to_owned(),
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
+        };
+        let label = match state {
+            _ if self.busy() => match self.status {
+                Status::Checking => "Checking…".to_owned(),
+                Status::Downloading => "Downloading…".to_owned(),
+                _ => "Installing…".to_owned(),
+            },
+            // What the click did, on the button itself (owner, 2026-12-05): the line under it
+            // comes only once the game is seen, every two seconds.
+            _ if play && self.game_running && self.force_closing.is_some() => {
+                "Closing…".to_owned()
+            }
+            _ if play && self.game_running => "Playing".to_owned(),
+            _ if play && self.game_starting() => "Starting…".to_owned(),
+            _ if play => "Play".to_owned(),
+            _ => install_label.clone(),
         };
         // Whether the reason the button is off is said somewhere in sight already: the line
         // under it asks for the folders, the progress says what runs, the rules say the game
@@ -2056,7 +2062,6 @@ impl InstallerApp {
                 if quiet.clicked() {
                     self.start_launch();
                 }
-                self.installed_list(ui, &label);
             }
             if !self.game_running {
                 // Closed: nothing left to ask.
@@ -2069,6 +2074,15 @@ impl InstallerApp {
                 let _ = ui
                     .label(egui::RichText::new(note.as_str()).color(colour))
                     .blocks_rays(ui);
+            }
+            // What is in the game, whenever something is (owner, 2026-12-07: while the game ran,
+            // "differs from what is selected below" said nothing of what was installed). What
+            // an install would change is named by the button that would make it: the smaller
+            // one for a new release, else the big one.
+            if self.resolved.is_ok() && !self.busy() {
+                let installs = news.clone().unwrap_or_else(|| install_label.clone());
+                let running = self.game_running || self.game_starting();
+                self.installed_list(ui, &installs, running);
             }
         });
     }

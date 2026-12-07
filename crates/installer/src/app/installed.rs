@@ -1,5 +1,6 @@
-//! What is in the game now, listed under "Play what is installed" (owner, 2026-12-06: so a
-//! player sees what they have before deciding to rebuild the modpack): the Version, 32 or 64
+//! What is in the game now, listed under the main button whenever something is (owner,
+//! 2026-12-06: so a player sees what they have before deciding to rebuild the modpack; and
+//! 2026-12-07, while the game runs too): the Version, 32 or 64
 //! bits, modpack or Mods menu, the player's mods in the pack, the replaced files, the 64-bit
 //! options changed - and what the big button would change.
 
@@ -257,9 +258,10 @@ impl InstallerApp {
         }
     }
 
-    /// Under "Play what is installed": what that plays, and what the big button, labelled
+    /// Under the main button: what is in the game, and what the button labelled
     /// `button`, would change (owner, 2026-12-07: the button a player would press, by name).
-    pub(super) fn installed_list(&mut self, ui: &mut egui::Ui, button: &str) {
+    /// `running`: the game is running or starting, so nothing is installed until it is closed.
+    pub(super) fn installed_list(&mut self, ui: &mut egui::Ui, button: &str, running: bool) {
         let Some(installed) = self.installed_now() else {
             return;
         };
@@ -283,7 +285,8 @@ impl InstallerApp {
             let _ = ui
                 .label(
                     egui::RichText::new(format!(
-                        "'{button}' would change: {}.",
+                        "{}'{button}' would change: {}.",
+                        if running { "When the game is closed, " } else { "" },
                         changes.join("; ")
                     ))
                     .small()

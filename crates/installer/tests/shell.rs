@@ -3022,6 +3022,13 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     running.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "The game is running.");
+    // What is installed is still listed while it runs, and what an install would change once
+    // it is closed (owner, 2026-12-07).
+    wait_for_exact_label(&mut harness, "Installed now:");
+    wait_for_label(
+        &mut harness,
+        "When the game is closed, 'Update to Release-5.2' would change: the version",
+    );
     running.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(2100));
     wait_for_label(&mut harness, "Play what is installed");
