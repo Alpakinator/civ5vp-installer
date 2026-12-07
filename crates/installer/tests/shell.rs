@@ -3024,7 +3024,10 @@ fn a_game_started_with_what_is_installed_is_the_main_buttons_too() {
     wait_for_label(&mut harness, "The game is running.");
     // What is installed is still listed while it runs, and what an install would change once
     // it is closed (owner, 2026-12-07).
-    wait_for_label(&mut harness, "Your other mods (the ticked ones below) are switched on when you press Play:");
+    wait_for_label(
+        &mut harness,
+        "Your other mods (the ticked ones below) are switched on when you press Play.",
+    );
     wait_for_label(
         &mut harness,
         "When the game is closed, 'Update to Release-5.2' would change: the version",
@@ -3052,7 +3055,10 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
         .click_accesskit();
     harness.step();
     wait_for_label(&mut harness, "Play what is installed");
-    wait_for_label(&mut harness, "Your other mods (the ticked ones below) are switched on when you press Play:");
+    wait_for_label(
+        &mut harness,
+        "Your other mods (the ticked ones below) are switched on when you press Play.",
+    );
     wait_for_label(&mut harness, "THE COMMUNITY PATCH FROM YOUR CHECKOUT, 32-BIT");
     wait_for_label(
         &mut harness,

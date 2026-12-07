@@ -171,10 +171,29 @@ jobs:
           # build from the commit before the one it was tagged on. Falling back to `edit`
           # makes re-tagging work, and leaves the notes alone rather than regenerating them
           # over anything that was edited by hand.
-          # The notes open with how to start the Linux file, in one box; GitHub's generated
-          # list of changes follows.
+          # The notes open with how to start the Linux file, in one box; then this version's
+          # section of CHANGELOG.md, which is what a player reads - the launcher's "What is
+          # new" opens this page, and with every change on main GitHub's generated notes are
+          # only a link to the commits (owner, 2026-12-07); that link follows, at the end.
+          # CHANGELOG.md is wrapped at 100 columns and GitHub shows every line break in
+          # release notes, so each entry's lines are joined into one.
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GH_REPO}/contents/CHANGELOG.md?ref=${GITHUB_REF_NAME}" > CHANGELOG.md
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## / { if (item != "") print item; item = ""; inside = ($2 == version); next }
+            !inside { next }
+            /^  [^ ]/ && item != "" { line = $0; sub(/^ +/, "", line); item = item " " line; next }
+            { if (item != "") print item; item = "" }
+            /^- / { item = $0; next }
+            { print }
+            END { if (item != "") print item }
+          ' CHANGELOG.md > section.md
+          if ! grep -q '[^[:space:]]' section.md; then
+            echo "::warning::CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"
+          fi
+          { printf '%s\n' "${START_NOTES}"; cat section.md; } > notes.md
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
-            --title "${GITHUB_REF_NAME}" --notes "${START_NOTES}" --generate-notes \
+            --title "${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes \
             || gh release edit "${GITHUB_REF_NAME}" --draft=false
           # `--clobber`: the binaries of a superseded build are not kept alongside the new
           # ones, they are replaced by them.

@@ -109,13 +109,14 @@ fn installed_lines(
             format!("64-bit options changed: {}.", changed.join(", "))
         });
     }
-    // Last, pointing down at the page's ticks (owner's words, 2026-12-07).
+    // Last, pointing down at the page's ticks (owner's words, 2026-12-07; no colon: the
+    // ticks are a screen further down, not on the next line).
     if installed.install_mode == InstallMode::Mods {
         lines.push(
             if installed.flavor == Flavor::OwnModsOnly {
-                "Your mods (the ticked ones below) are switched on when you press Play:"
+                "Your mods (the ticked ones below) are switched on when you press Play."
             } else {
-                "Your other mods (the ticked ones below) are switched on when you press Play:"
+                "Your other mods (the ticked ones below) are switched on when you press Play."
             }
             .to_owned(),
         );

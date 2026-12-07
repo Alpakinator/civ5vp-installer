@@ -4,7 +4,20 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## 1.2.0 - 2026-12-06
+## 1.2.0 - 2026-12-07
+
+### Highlights
+
+- **See what is in the game** under the main button: the Vox Populi version, 32 or 64-bit,
+  the mods in your modpack - and what the button would change, so you know whether to rebuild.
+- **Sounds that mods add now play in a modpack**, Vox Populi's own too: the Great Writers'
+  quotes, the wonder speeches. Build your modpack again to get them.
+- **Multiplayer**: the modpack code says whether the game runs in 32 or 64-bit, since players
+  on each desync, and what you send friends is now called what it is, a recipe.
+- **Works without internet**: a release downloaded before installs, so you can still add a mod
+  to your modpack offline.
+- **Mods to download** can be searched, each mod's "What is new" is a click away, and there is
+  a new heading, Fun, with Vern's elephant that trumpets when you build a Circus.
 
 ### Added
 
@@ -119,6 +132,10 @@ publishes binaries for.
 
 ### Changed
 
+- The list of **Mods to download** now comes from a repository of its own,
+  [civ5vp-mods-catalogue](https://github.com/Alpakinator/civ5vp-mods-catalogue), so it can be
+  kept by more people than the launcher's author. Older launchers get the same list.
+- A new heading in **Mods to download**, Map, with Accurate Earth for VP.
 - What **Multiplayer** shares is called what it is, a recipe: **Share this modpack's recipe**
   and **Open a modpack recipe**. It holds how the modpack is built and your own mods; each
   friend's launcher builds the same modpack from it. Recipes saved before open as they did.
@@ -200,11 +217,11 @@ publishes binaries for.
   reach it, its Proton ignored them, or Wine did not load the file. A game that crashes at
   startup, gone within a second, is caught too, and the card says it did. Until the game has
   run with the launcher open, the setup is "not yet seen working".
-- A shared modpack names the DLC of the game it was built in. Opened in a game with other DLC,
+- A modpack recipe names the DLC of the game it was built in. Opened in a game with other DLC,
   the launcher says which, and that the codes cannot match however often one builds: the pack
   carries the game's database, and every DLC adds to it.
-- **Multiplayer** says it plainly: "Your modpack: 7F3A-9C21", "Matches the shared modpack",
-  and after opening one, what was set up and what to press next.
+- **Multiplayer** says it plainly: "Modpack code: 7F3A-9C21", "It matches the recipe's code.",
+  and after opening a recipe, what was set up and what to press next.
 
 - The main button's two frames rest much further out of line - 79 degrees each, where they
   were 20 - and an install turns them into line as it goes: by the share of the time the same
