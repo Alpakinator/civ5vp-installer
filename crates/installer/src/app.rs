@@ -3329,7 +3329,7 @@ impl InstallerApp {
             ui.add_space(4.0);
             let (line, colour) = match &self.pack_code {
                 Some(code) => (
-                    format!("Modpack code: {}", code.code),
+                    format!("Modpack code: {}{}", code.code, bits_words(code.sixty_four)),
                     theme::GOLD_BRIGHT,
                 ),
                 None if !self.pack_coding.due(Duration::ZERO) => {
@@ -3357,6 +3357,29 @@ impl InstallerApp {
                                 "It does not match the shared modpack ({}): the DLC differ. {}",
                                 expected.code,
                                 dlc_difference_words(dlc)
+                            ))
+                            .color(theme::EMBER),
+                        )
+                        .blocks_rays(ui);
+                } else if let (Some(theirs), Some(ours)) = (expected.sixty_four, code.sixty_four)
+                    && theirs != ours
+                    && *built
+                {
+                    // The difference that matters most, said first: 32-bit and 64-bit players
+                    // desync (owner, 2026-12-07), and the files that differ would only name
+                    // the patch's.
+                    let bits = |on: bool| if on { "64-bit" } else { "32-bit" };
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(format!(
+                                "It does not match the shared modpack ({}): that one runs the \
+                                 game in {}, yours in {}. Players in 32-bit and 64-bit desync, \
+                                 so everyone needs the same: select {} under 'Vox Populi' \
+                                 and press 'Build the modpack' again.",
+                                expected.code,
+                                bits(theirs),
+                                bits(ours),
+                                bits(theirs)
                             ))
                             .color(theme::EMBER),
                         )
@@ -4493,6 +4516,9 @@ impl InstallerApp {
                 .map(|_| ("The game was force-closed.".to_owned(), false));
             self.launched_with = None;
             self.game_changes_due = true;
+            // The 64-bit patch may have failed at this start and switched itself off: the
+            // pack's code says which DLL runs the game, so it is worked out again.
+            self.pack_code_due = true;
             self.refresh_launch_list();
             // The game may have made its first config.ini, or the patch switched itself
             // off: the switch is settled again, and the line under the card re-read.
@@ -6173,7 +6199,6 @@ impl InstallerApp {
             // (owner, 2026-12-01). Asked again on the next draw.
             self.deployment = None;
             self.installed_now = None;
-        self.installed_now = None;
             // The pack may be another now: its code is worked out again.
             self.pack_code_due = true;
             // Only an install that finished is the shared pack built: a cancelled or failed
@@ -6522,13 +6547,23 @@ const MOD_PARTS_TIP: &str = "These are the database files of this mod. A file th
 const MOD_PARTS_NOTE: &str = "Untick the parts you do not want. A part can be left out when \
                               nothing else in the mod uses what it adds; no file is deleted. \
                               A greyed part is needed by the rest of the mod: point at it to \
-                              see by what. Choose before you start a game: a saved game needs the parts it \
-                              was made with, and in multiplayer everyone needs the same ones.";
+                              see by what. Choose before you start a game: a saved game needs \
+                              the parts it was made with, and in multiplayer everyone needs \
+                              the same ones.";
 /// The fold under the card: the mods of the catalogue not downloaded yet (ADR-0028).
 pub const MODS_TO_DOWNLOAD: &str = "Mods to download";
 /// The fold that makes bug reports (ADR-0037).
 pub const REPORT_A_BUG: &str = "Report a bug";
-/// The fold that shares modpacks for multiplayer (ADR-0038).
+
+/// Which DLL runs the game in a pack, after its code: " · 64-bit" or " · 32-bit".
+fn bits_words(sixty_four: Option<bool>) -> &'static str {
+    match sixty_four {
+        Some(true) => " · 64-bit",
+        Some(false) => " · 32-bit",
+        None => "",
+    }
+}
+
 /// Which DLC two games do not share, in player words: "Yours lacks Korea. Yours also has a map
 /// pack (DLC_SP_Maps)."
 fn dlc_difference_words(dlc: &civ5vp_core::DlcDifference) -> String {
@@ -6549,6 +6584,7 @@ fn dlc_difference_words(dlc: &civ5vp_core::DlcDifference) -> String {
     words.join(" ")
 }
 
+/// The fold that shares modpacks for multiplayer (ADR-0038).
 pub const MULTIPLAYER: &str = "Multiplayer";
 pub const SHARE_MODPACK: &str = "Share this modpack";
 pub const OPEN_SHARED_MODPACK: &str = "Open a shared modpack";

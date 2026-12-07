@@ -19,6 +19,8 @@ const SHARED_MODS: &str = "MODS";
 const SHARE_FORMAT: u64 = 1;
 /// The recipe's line naming the DLC of the game the pack was built in, `|`-separated folders.
 const DLC_LINE: &str = "dlc";
+/// The recipe's line saying whether the 64-bit patch ran the game in the pack: `64` or `32`.
+const BITS_LINE: &str = "bits";
 
 /// A built modpack's fingerprint: every file's SHA-256, and from them a short code to compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,11 @@ pub struct ModpackCode {
     pub code: String,
     /// Each file as a `/`-separated path in the pack, with its SHA-256, in path order.
     pub files: Vec<(String, String)>,
+    /// Whether the 64-bit patch runs the game in the pack, rather than the 32-bit DLL: a
+    /// player on each desyncs (owner, 2026-12-07), so the code tells them apart - the
+    /// patch's files are in the pack, its switch too - and this says it in words. `None` for
+    /// a shared modpack from a launcher before it was recorded.
+    pub sixty_four: Option<bool>,
 }
 
 /// A shared modpack, taken in: what to choose to build the same pack, and what it will be.
@@ -101,7 +108,10 @@ pub fn modpack_code(folders: &GameFolders) -> Option<ModpackCode> {
         return None;
     }
     files.sort();
-    Some(code_of(files))
+    Some(ModpackCode {
+        sixty_four: Some(crate::patch64::install::runs_in_the_pack(folders)),
+        ..code_of(files)
+    })
 }
 
 fn code_of(files: Vec<(String, String)>) -> ModpackCode {
@@ -113,6 +123,7 @@ fn code_of(files: Vec<(String, String)>) -> ModpackCode {
     ModpackCode {
         code: format!("{}-{}", &digest[..4], &digest[4..8]),
         files,
+        sixty_four: None,
     }
 }
 
@@ -163,6 +174,12 @@ impl Core {
         // pack carries the game's database and every DLC adds to it. A launcher before this
         // line ignores it, as it ignores every line it does not understand.
         recipe.push_str(&format!("{DLC_LINE} = {}\n", game_dlc(folders).join("|")));
+        // Which DLL runs the game: the choice says what was asked for, this what runs - a
+        // patch that failed at a start has switched itself off.
+        recipe.push_str(&format!(
+            "{BITS_LINE} = {}\n",
+            if code.sixty_four == Some(true) { 64 } else { 32 }
+        ));
         let mut listing = String::new();
         for (path, hash) in &code.files {
             listing.push_str(&format!("{hash}  {path}\n"));
@@ -234,6 +251,11 @@ impl Core {
         let expected = ModpackCode {
             code: value_of(&recipe, "code").unwrap_or_default(),
             files,
+            sixty_four: match value_of(&recipe, BITS_LINE).as_deref() {
+                Some("64") => Some(true),
+                Some("32") => Some(false),
+                _ => None,
+            },
         };
 
         let shared_mods = unpacked.join(SHARED_MODS);

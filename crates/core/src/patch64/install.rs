@@ -73,6 +73,14 @@ pub(crate) fn installed_home(folders: &GameFolders) -> Option<(InstallMode, Path
     layer::is_in(&home).then_some((mode, home))
 }
 
+/// Whether the 64-bit patch runs the game in the installed Modpack: in its Community Patch,
+/// and neither switched off nor failed - else the game runs Vox Populi's 32-bit DLL.
+pub(crate) fn runs_in_the_pack(folders: &GameFolders) -> bool {
+    let home = crate::install::deployed_dll_home(folders, InstallMode::Modpack);
+    layer::is_in(&home)
+        && switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) == Some(ProxyMode::On)
+}
+
 fn refusal(message: String, detail: impl Into<String>) -> InstallError {
     InstallError::UnsupportedConfiguration {
         message,

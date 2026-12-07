@@ -271,6 +271,49 @@ fn the_same_choices_build_the_same_pack_on_two_machines() {
     assert_eq!(first.code, second.code);
 }
 
+/// A 32-bit and a 64-bit player desync (owner, 2026-12-07), so their codes differ: the 64-bit
+/// patch sits in the pack's Community Patch, its switch too, and the code says which DLL runs
+/// the game - also in the shared file, for the friend's page to say in words. A patch that
+/// failed at a start and switched itself off runs the 32-bit DLL, and says so.
+#[test]
+fn a_pack_run_in_64_bit_has_another_code_and_says_so() {
+    let game = a_machine();
+    plant_own_mod(&game, 2);
+    let core = core_on(&game);
+    build(&core, &game, &shared_choices());
+    let thirty_two = civ5vp_core::modpack_code(&game.folders()).unwrap();
+    assert_eq!(thirty_two.sixty_four, Some(false));
+
+    // The patch, as its layer lies beside the DLL: the proxy's settings and the kept DLL.
+    let home = "DLC/VP_MODPACK/Mods/(1) Community Patch";
+    game.plant(&format!("{home}/{}", civ5vp_core::PROXY_INI_FILE_NAME), "mode=on\n");
+    game.plant(&format!("{home}/{}", civ5vp_core::KEPT_DLL_FILE_NAME), "the 32-bit DLL");
+    let sixty_four = civ5vp_core::modpack_code(&game.folders()).unwrap();
+    assert_eq!(sixty_four.sixty_four, Some(true));
+    assert_ne!(sixty_four.code, thirty_two.code);
+
+    let recipe = core
+        .share_modpack(&game.folders())
+        .unwrap()
+        .into_iter()
+        .find_map(|part| match part {
+            civ5vp_core::ReportPart::Text { name, text } if name == civ5vp_core::SHARED_RECIPE => {
+                Some(text)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(recipe.contains("\nbits = 64\n"), "{recipe}");
+
+    game.plant(
+        &format!("{home}/{}", civ5vp_core::PROXY_INI_FILE_NAME),
+        "mode=on\nfailed=1\n",
+    );
+    let failed = civ5vp_core::modpack_code(&game.folders()).unwrap();
+    assert_eq!(failed.sixty_four, Some(false));
+    assert_ne!(failed.code, sixty_four.code);
+}
+
 /// A modpack shared from one machine and opened on another: the friend's MODS folder gets the
 /// mod, the choices are the sharer's, and the pack built from them has the sharer's code. A mod
 /// of the same name but other contents already there is refused, not overwritten.
@@ -312,6 +355,7 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
     assert_eq!(taken.mods_added, ["Own Mod (v 2)"]);
     assert_eq!(taken.configuration, shared_choices());
     assert_eq!(taken.expected.code, code.code);
+    assert_eq!(taken.expected.sixty_four, Some(false), "the shared file says 32-bit");
     build(&friends_core, &friend, &taken.configuration);
     let friends = civ5vp_core::modpack_code(&friend.folders()).unwrap();
     assert_eq!(civ5vp_core::differing_files(&taken.expected, &friends), Vec::<String>::new());
@@ -332,6 +376,7 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
         .take_shared_modpack(repacked.path(), &third.folders())
         .unwrap();
     assert_eq!(taken.expected.code, code.code);
+    assert_eq!(taken.expected.sixty_four, Some(false), "the shared file says 32-bit");
 
     // Anything else - a modpack made by hand, without the recipe - is refused, saying what
     // to ask for instead.
