@@ -312,6 +312,55 @@ fn a_failed_fetch_leaves_the_cache_consistent_and_a_retry_succeeds() {
     );
 }
 
+/// Offline, a Release downloaded before is listed and installs, as it was downloaded: a tag
+/// does not move (owner, 2026-12-07: offline, not even a mod could be added to a pack). What
+/// was never downloaded, and what moves - the development version - still fails.
+#[test]
+fn offline_a_release_downloaded_before_is_listed_and_installs() {
+    let fixture = UpstreamFixture::new();
+    let old = Version::Release("Release-1.0".to_owned());
+    UpstreamCache::new(fixture.cache_root(), fixture.url())
+        .materialize(&old, &ProgressReporter::silent())
+        .unwrap();
+
+    let offline = UpstreamCache::new(fixture.cache_root(), fixture.unreachable_url());
+    let catalog = offline.list_versions(&ProgressReporter::silent()).unwrap();
+    assert!(catalog.offline());
+    assert_eq!(catalog.releases(), ["Release-1.0"]);
+    assert_eq!(catalog.newest_release(), Some(old.clone()));
+
+    let root = offline
+        .materialize(&old, &ProgressReporter::silent())
+        .unwrap()
+        .root;
+    assert_eq!(
+        read(&root, "(1) Community Patch/(1) Community Patch.modinfo"),
+        "1.0"
+    );
+    // Its own DLL is used: a Release's commit is a Release commit by its tag.
+    assert!(
+        offline
+            .shipped_dll_is_current(
+                &old,
+                "(1) Community Patch/CvGameCore_Expansion2.dll",
+                &ProgressReporter::silent()
+            )
+            .unwrap()
+    );
+
+    for never in [
+        Version::Release("Release-2.0".to_owned()),
+        Version::LatestDevelopmentVersion,
+    ] {
+        assert!(
+            offline
+                .materialize(&never, &ProgressReporter::silent())
+                .is_err(),
+            "{never:?} installed offline"
+        );
+    }
+}
+
 #[test]
 fn a_checkout_that_did_not_finish_is_redone_rather_than_trusted() {
     let fixture = UpstreamFixture::new();

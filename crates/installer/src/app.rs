@@ -5377,6 +5377,9 @@ impl InstallerApp {
                 let newest = catalog.newest_release();
                 let selected_label = match &self.picked_version {
                     PickedVersion::NewestRelease => match &newest {
+                        Some(Version::Release(tag)) if catalog.offline() => {
+                            format!("Latest downloaded, {tag}")
+                        }
                         Some(Version::Release(tag)) => format!("Latest {tag}"),
                         _ => "Latest release".to_owned(),
                     },
@@ -5546,6 +5549,18 @@ impl InstallerApp {
                         self.unofficial = UnofficialState::NotAsked;
                     }
                 }
+            }
+        }
+        // Offline: what was downloaded before, which installs without GitHub - said, with a
+        // way to look again once it is back.
+        if matches!(&self.versions, VersionsState::Ready(catalog) if catalog.offline()) {
+            ui.label(
+                egui::RichText::new(OFFLINE_VERSIONS)
+                    .small()
+                    .color(theme::PARCHMENT_DIM),
+            );
+            if deco::button(ui, true, egui::Button::new("Try again")).clicked() {
+                self.versions = VersionsState::NotAsked;
             }
         }
         changed
@@ -6650,6 +6665,9 @@ const INSTALLER_ASKED_EVERY: Duration = Duration::from_secs(30 * 60);
 const INSTALLER_ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2 * 60);
 /// Beside a mod the installer downloaded, when its author has another version.
 pub const UPDATE_MOD: &str = "Update";
+/// Under the version picker while GitHub cannot be reached.
+pub const OFFLINE_VERSIONS: &str = "GitHub cannot be reached, so only the releases downloaded \
+                                    before are offered. They install without it.";
 /// Beside "Update" and "Check for update": the page where the mod's authors say what each
 /// version changed.
 pub const MOD_CHANGES: &str = "What is new";

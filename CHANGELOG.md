@@ -36,6 +36,11 @@ publishes binaries for.
 
 ### Fixed
 
+- Without internet, nothing could be installed, not even one more mod built into your
+  modpack: the launcher waited for GitHub to say which release is newest. Now it uses the
+  releases downloaded before - they install without GitHub - and the 64-bit patch's releases
+  it saw last time. The version list says so ("GitHub cannot be reached, so only the releases
+  downloaded before are offered."), with **Try again** for when it is back.
 - Sounds that mods add now play in a modpack - Vox Populi's own too: the Great Writers'
   quotes, the wonder speeches, the event-choice sound. A modpack holds them in the game's
   audio files now, where the game looks for them; before, they were silent. Build your

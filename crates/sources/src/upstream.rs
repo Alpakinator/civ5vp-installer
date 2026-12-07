@@ -171,7 +171,12 @@ impl UpstreamCache {
                 // so ask the weaker question instead: is this commit tagged as a Release?
                 // If even that cannot be asked, the original failure is the honest one to
                 // report.
-                let released = self.is_a_release_commit(&commit).map_err(|_| api_error)?;
+                let released = match self.is_a_release_commit(&commit) {
+                    Ok(released) => released,
+                    // Offline: a Release's commit is a Release commit by its own tag.
+                    Err(_) if matches!(version, Version::Release(_)) => true,
+                    Err(_) => return Err(api_error),
+                };
                 progress.report(
                     Stage::Fetch,
                     if released {
@@ -432,15 +437,33 @@ impl UpstreamCache {
         progress: &ProgressReporter,
     ) -> Result<VersionCatalog, SourceError> {
         progress.report(Stage::Fetch, "Looking up the available versions.");
-        let advertised = self.advertised_refs()?;
-        let catalog = VersionCatalog::from_remote_refs(
-            advertised
-                .iter()
-                .map(|(name, id)| (name.as_str(), id.clone())),
-        );
+        let catalog = match self.advertised_refs() {
+            Ok(advertised) => VersionCatalog::from_remote_refs(
+                advertised
+                    .iter()
+                    .map(|(name, id)| (name.as_str(), id.clone())),
+            ),
+            // Offline: the Releases downloaded before, which install without GitHub (owner,
+            // 2026-12-07: offline, not even a mod could be added to a pack). None: the
+            // failure, as before.
+            Err(error) => {
+                let downloaded = self.downloaded_releases();
+                if downloaded.is_empty() {
+                    return Err(error);
+                }
+                progress.report(
+                    Stage::Fetch,
+                    "GitHub cannot be reached: only the releases downloaded before are listed.",
+                );
+                VersionCatalog::downloaded(downloaded)
+            }
+        };
         progress.report(
             Stage::Fetch,
-            format!("Found {} releases.", catalog.releases().len()),
+            match catalog.releases().len() {
+                1 => "Found 1 release.".to_owned(),
+                count => format!("Found {count} releases."),
+            },
         );
         Ok(catalog)
     }
@@ -466,7 +489,23 @@ impl UpstreamCache {
             Stage::Fetch,
             format!("Downloading what is new in {}.", target.label),
         );
-        self.fetch(&repo, &self.url, &target, progress.interrupt_flag())?;
+        if let Err(error) = self.fetch(&repo, &self.url, &target, progress.interrupt_flag()) {
+            // A Release is a tag, and a tag does not move: the one downloaded before is the
+            // same, and installs without GitHub. Anything else may have moved, and fails.
+            let downloaded = matches!(version, Version::Release(_))
+                && !progress.is_cancelled()
+                && local_commit(&repo, &target).is_ok();
+            if !downloaded {
+                return Err(error);
+            }
+            progress.report(
+                Stage::Fetch,
+                format!(
+                    "GitHub cannot be reached: {} is installed as it was downloaded before.",
+                    target.label
+                ),
+            );
+        }
         if progress.is_cancelled() {
             return Err(SourceError::CheckoutFailed {
                 version: target.label.clone(),
@@ -537,6 +576,25 @@ impl UpstreamCache {
     /// cannot be made, because the two have never disagreed - upstream's Release commit is
     /// the commit that refreshes both DLLs - and because the alternative is telling a player
     /// who picked a Release that they now owe a gigabyte of build tools.
+    /// The Releases downloaded before, by tag: what installs without GitHub.
+    fn downloaded_releases(&self) -> Vec<String> {
+        let Ok(repo) = self.open_or_init() else {
+            return Vec::new();
+        };
+        let Ok(references) = repo.references() else {
+            return Vec::new();
+        };
+        let Ok(all) = references.all() else {
+            return Vec::new();
+        };
+        all.flatten()
+            .filter_map(|reference| {
+                let name = reference.name().as_bstr().to_string();
+                name.strip_prefix("refs/civ5vp/tags/").map(str::to_owned)
+            })
+            .collect()
+    }
+
     fn is_a_release_commit(&self, commit: &str) -> Result<bool, SourceError> {
         Ok(self.release_at(commit)?.is_some())
     }

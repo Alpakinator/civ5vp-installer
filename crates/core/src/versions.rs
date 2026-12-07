@@ -32,6 +32,8 @@ const DEVELOPMENT_BRANCH: &str = "master";
 pub struct VersionCatalog {
     releases: Vec<String>,
     latest_development_version: String,
+    /// Read from the Releases downloaded before, GitHub out of reach: those install offline.
+    offline: bool,
 }
 
 impl VersionCatalog {
@@ -61,7 +63,23 @@ impl VersionCatalog {
         Self {
             releases,
             latest_development_version,
+            offline: false,
         }
+    }
+
+    /// The Releases downloaded before, by tag, when GitHub cannot be reached: what an offline
+    /// install can use. No development version: it moves, and cannot be told offline.
+    pub fn downloaded(tags: impl IntoIterator<Item = String>) -> Self {
+        let names: Vec<String> = tags.into_iter().map(|tag| format!("refs/tags/{tag}")).collect();
+        Self {
+            offline: true,
+            ..Self::from_remote_refs(names.iter().map(|name| (name.as_str(), String::new())))
+        }
+    }
+
+    /// Whether this is only what was downloaded before, GitHub being out of reach.
+    pub fn offline(&self) -> bool {
+        self.offline
     }
 
     /// Every Release upstream offers, newest first.

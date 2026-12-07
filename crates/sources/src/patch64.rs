@@ -83,8 +83,37 @@ impl Patch64Cache {
     }
 
     /// Every installer of the patch, newest first.
+    ///
+    /// GitHub's answers are kept, and read again when GitHub cannot be reached: offline, the
+    /// releases last seen - so the patch downloaded already installs without it (owner,
+    /// 2026-12-07: offline, not even a mod could be added to a pack).
     pub fn releases(&self, progress: &ProgressReporter) -> Result<Patch64Catalog, BoundaryError> {
-        list_releases(&self.api_base, progress)
+        let kept = self.root.join(LOOKUPS_FOLDER);
+        let online = |url: &str| {
+            let text = get_text(url)?;
+            let _ = fs::create_dir_all(&kept);
+            let _ = fs::write(kept.join(lookup_file_name(url)), &text);
+            Ok(text)
+        };
+        let error = match list_releases_with(&self.api_base, progress, &online) {
+            Ok(catalog) => return Ok(catalog),
+            Err(error) => error,
+        };
+        let remembered = |url: &str| {
+            fs::read_to_string(kept.join(lookup_file_name(url)))
+                .map_err(|_| "not looked up before".to_owned())
+        };
+        match list_releases_with(&self.api_base, &ProgressReporter::silent(), &remembered) {
+            Ok(catalog) if !catalog.releases().is_empty() => {
+                progress.report(
+                    Stage::Fetch,
+                    "GitHub cannot be reached: the 64-bit patch's releases are the ones seen \
+                     last time.",
+                );
+                Ok(catalog)
+            }
+            _ => Err(error),
+        }
     }
 
     /// `release`'s optimisation profile for the source at `fork_commit`, downloaded (once) and
@@ -359,8 +388,29 @@ pub(crate) fn list_releases(
     api_base: &str,
     progress: &ProgressReporter,
 ) -> Result<Patch64Catalog, BoundaryError> {
+    list_releases_with(api_base, progress, &get_text)
+}
+
+/// Where GitHub's answers about the patch's releases are kept, in the cache.
+const LOOKUPS_FOLDER: &str = "lookups";
+
+/// The file an answer from `url` is kept in: the address's own letters, and a hash for the rest.
+fn lookup_file_name(url: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in url.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}.txt")
+}
+
+/// The releases, each GitHub answer got through `get`: the network, or what was kept of it.
+fn list_releases_with(
+    api_base: &str,
+    progress: &ProgressReporter,
+    get: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Patch64Catalog, BoundaryError> {
     let url = format!("{api_base}/repos/{PATCH64_REPOSITORY}/releases?per_page=100");
-    let body = get_text(&url).map_err(|detail| {
+    let body = get(&url).map_err(|detail| {
         BoundaryError::new(
             "Could not look up the releases of the 64-bit patch. Check the internet connection.",
             format!("{url}: {detail}"),
@@ -379,7 +429,7 @@ pub(crate) fn list_releases(
             continue;
         };
         if !sums.iter().any(|(url, _)| url == sums_url) {
-            let parsed = get_text(sums_url)
+            let parsed = get(sums_url)
                 .map(|text| parse_sha256_sums(&text))
                 .unwrap_or_else(|error| {
                     progress.report(
@@ -1423,6 +1473,43 @@ mod tests {
         );
         assert_eq!(parse_asset_name("SHA256SUMS.txt"), None);
         assert_eq!(parse_asset_name("VP64-Patch-0.1-for-VP.exe"), None);
+    }
+
+    /// Offline, the releases are GitHub's answers seen last time, the checksums too - so the
+    /// patch downloaded already installs without GitHub (owner, 2026-12-07). Never looked up:
+    /// the failure, as before.
+    #[test]
+    fn offline_the_releases_are_the_ones_seen_last_time() {
+        let root = tempfile::tempdir().unwrap();
+        let offline = Patch64Cache::with_url_bases(
+            root.path().to_path_buf(),
+            "http://127.0.0.1:9",
+            "http://127.0.0.1:9",
+        );
+        assert!(offline.releases(&ProgressReporter::silent()).is_err());
+
+        // As an earlier lookup left them.
+        let kept = root.path().join(LOOKUPS_FOLDER);
+        fs::create_dir_all(&kept).unwrap();
+        let url = format!("http://127.0.0.1:9/repos/{PATCH64_REPOSITORY}/releases?per_page=100");
+        let body = r#"[{"tag_name":"0.1b7","draft":false,"prerelease":false,
+            "published_at":"2026-12-01T00:00:00Z","assets":[
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://x/sums","size":99},
+             {"name":"VP64-Patch-0.1b7-for-VP5.5.exe","browser_download_url":"https://x/a.exe",
+              "size":5}]}]"#;
+        fs::write(kept.join(lookup_file_name(&url)), body).unwrap();
+        let sha = "a".repeat(64);
+        fs::write(
+            kept.join(lookup_file_name("https://x/sums")),
+            format!("{sha}  VP64-Patch-0.1b7-for-VP5.5.exe\n"),
+        )
+        .unwrap();
+
+        let catalog = offline.releases(&ProgressReporter::silent()).unwrap();
+        let releases = catalog.releases();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].label, "0.1b7");
+        assert_eq!(releases[0].sha256.as_deref(), Some(sha.as_str()));
     }
 
     #[test]
