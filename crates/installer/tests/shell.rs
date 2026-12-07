@@ -3050,7 +3050,10 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
         &mut harness,
         "The Community Patch from your checkout, 32-bit, through the Mods menu.",
     );
-    wait_for_label(&mut harness, "The choices above change: the version (your checkout to");
+    wait_for_label(
+        &mut harness,
+        "Installing what is selected below changes: the version (your checkout to",
+    );
     harness.get_by_label("Play what is installed").scroll_to_me();
     harness.run();
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);

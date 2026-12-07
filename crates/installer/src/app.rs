@@ -1773,7 +1773,7 @@ impl InstallerApp {
                 "Your checkout has changed since it was installed.".to_owned()
             }
             DeploymentState::OtherChoices => {
-                "What is installed differs from these choices.".to_owned()
+                "What is installed differs from what is selected here.".to_owned()
             }
         }
     }
@@ -2051,7 +2051,7 @@ impl InstallerApp {
                 } else if self.game_starting() {
                     "The game is starting."
                 } else {
-                    "Starts the game as it is now, without installing the choices above."
+                    "Starts the game with what is in it now. It installs nothing."
                 });
                 if quiet.clicked() {
                     self.start_launch();
@@ -3805,7 +3805,7 @@ impl InstallerApp {
                 .tip(if in_the_way {
                     GAME_IN_THE_WAY
                 } else {
-                    "Installs the choices above again, as they are."
+                    "Installs what is selected above again, as it is."
                 })
                 .clicked()
                 {

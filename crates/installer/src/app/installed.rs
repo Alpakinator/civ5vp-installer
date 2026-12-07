@@ -281,7 +281,7 @@ impl InstallerApp {
             let _ = ui
                 .label(
                     egui::RichText::new(format!(
-                        "The choices above change: {}.",
+                        "Installing what is selected below changes: {}.",
                         changes.join("; ")
                     ))
                     .small()
