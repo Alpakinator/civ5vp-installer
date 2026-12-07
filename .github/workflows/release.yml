@@ -22,20 +22,36 @@ on:
   workflow_dispatch:
 
 # The default workflow token is read-only; creating the Release and attaching the
-# binaries needs write access to the repository contents.
+# binaries needs write access to the repository contents. Reading other runs of this
+# workflow (to reuse main's build at a tag) needs `actions: read`.
 permissions:
   contents: write
+  actions: read
+
+# A newer push to the same branch makes the older run pointless: it is cancelled, not left
+# to use up runner time. Tags are never cancelled - each one publishes.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  linux:
+  # At a tag, the commit has usually been tested and built already, on main, minutes before.
+  # Testing and building it a second time took twelve minutes and gave the network a second
+  # chance to fail (2026-12-07: 1.2.0 waited on Ubuntu's mirror). So a tag whose commit has a
+  # green main run publishes that run's binaries - built from the very same commit - and only
+  # a commit with none is tested and built here.
+  reuse:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
     steps:
       - uses: actions/checkout@v4
+        if: startsWith(github.ref, 'refs/tags/v')
       # A tag must be the version the build calls itself. A build that says it is older than
       # its tag finds its own release newer than itself, and offers itself as an update for
       # ever (the self-update compares the tag with CARGO_PKG_VERSION, update.rs). First, so
-      # a wrong tag fails in seconds, not after the suite.
+      # a wrong tag fails in seconds.
       - name: The tag is the version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -46,25 +62,89 @@ jobs:
             echo "::error::The tag is ${GITHUB_REF_NAME}, but Cargo.toml says ${version}."
             exit 1
           fi
+      - name: A green main run of this commit
+        id: find
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${GITHUB_SHA}&status=success&event=push&per_page=50" \
+            --jq '[.workflow_runs[] | select(.name == "build" and .head_branch == "main")][0].id // empty')
+          if [ -n "${run}" ]; then
+            # Both binaries must still be there (artifacts expire after 90 days).
+            names=$(gh api "repos/${GH_REPO}/actions/runs/${run}/artifacts" \
+              --jq '[.artifacts[] | select(.expired | not) | .name] | join(" ")')
+            case " ${names} " in
+              *" civ5vp-installer-linux-x86_64 "*" civ5vp-installer-windows-x86_64 "*|\
+              *" civ5vp-installer-windows-x86_64 "*" civ5vp-installer-linux-x86_64 "*)
+                echo "Publishing the binaries of main's run ${run}, of this same commit."
+                echo "run=${run}" >> "${GITHUB_OUTPUT}" ;;
+              *) echo "Main's run ${run} has no binaries left (${names}); building them here." ;;
+            esac
+          else
+            echo "No green main run of ${GITHUB_SHA}; testing and building it here."
+          fi
+
+  # Tests and the binary are separate jobs, side by side: the suite and the optimised build
+  # each take minutes, and one after the other they took both.
+  linux-tests:
+    needs: reuse
+    if: needs.reuse.outputs.run == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
       - name: Rust toolchain (pinned by rust-toolchain.toml)
         run: rustup show
       # Compiled dependencies survive between runs - the difference between ~15 minutes
-      # cold and a few minutes warm.
+      # cold and a few minutes warm. Each job keeps its own; the test jobs' are named after
+      # the jobs that did everything before 2026-12-07, so they start warm.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
       # The UI snapshot tests render through wgpu, and the runners have no GPU - Mesa's
       # lavapipe provides a software Vulkan adapter ("No adapter found" otherwise).
       #
-      # Hardened because this sits on the critical path for publishing a Release, while being
-      # peripheral to it. The runner's local Ubuntu mirror went unreachable once and apt sat
-      # retrying for forty minutes before anyone noticed - with the job's default six-hour
-      # limit, it would have sat there for hours. So: bounded retries, a short per-request
-      # timeout, a cap on the step, and a refresh that is allowed to fail. The runner image
-      # ships package lists already, so a stale index is no reason not to try the install.
+      # Its packages are kept between runs, so a run needs no Ubuntu mirror at all while the
+      # runner image's package lists still name them. Ubuntu's mirrors have failed twice: the
+      # runner's local one sat retrying for forty minutes once, and on 2026-12-07 it hung past
+      # the step's limit and stopped the 1.2.0 release. So every apt call is cut off by
+      # `timeout` (apt's own timeouts did not fire that day), and each way is tried in turn:
+      # the kept packages, the runner's mirror, then Ubuntu's main archive.
+      - name: The runner image, for the kept packages
+        id: image
+        shell: bash
+        run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: lavapipe-${{ steps.image.outputs.image }}
+          restore-keys: lavapipe-
       - name: Software GPU for the snapshot tests
-        timeout-minutes: 5
+        timeout-minutes: 10
+        shell: bash
         run: |
-          sudo apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=15 || true
-          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          set -u
+          mkdir -p ~/apt-archives/partial
+          apt_options=(-o "Dir::Cache::Archives=${HOME}/apt-archives"
+                       -o Acquire::Retries=2 -o Acquire::http::Timeout=20)
+          install() {
+            sudo timeout 240 apt-get install -y --no-install-recommends "${apt_options[@]}" \
+              libvulkan1 mesa-vulkan-drivers
+          }
+          update() { sudo timeout 150 apt-get update "${apt_options[@]}"; }
+          installed() { echo "Software GPU installed ($1)."; sudo chown -R "$(id -u)" ~/apt-archives; exit 0; }
+          install && installed "from the kept packages or the image's lists"
+          update && install && installed "after a refresh from the runner's mirror"
+          echo "::warning::The runner's Ubuntu mirror failed; trying Ubuntu's main archive."
+          sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#' \
+            /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+          update && install && installed "from Ubuntu's main archive"
+          echo "::error::No way to install lavapipe worked."
+          exit 1
       # `--no-fail-fast`: cargo stops at the first failing test binary, which on a platform
       # nobody can reproduce locally means one failure per round trip. Reporting all of them
       # costs a few extra minutes and saves a whole cycle each time.
@@ -83,6 +163,17 @@ jobs:
             crates/installer/tests/snapshots/*.diff.png
             crates/installer/tests/snapshots/*.new.png
           if-no-files-found: ignore
+
+  linux-build:
+    needs: reuse
+    if: needs.reuse.outputs.run == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
       # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
       - name: Checks
         shell: bash
@@ -95,7 +186,9 @@ jobs:
           name: civ5vp-installer-linux-x86_64
           path: target/dist/civ5vp-installer
 
-  windows:
+  windows-tests:
+    needs: reuse
+    if: needs.reuse.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -103,6 +196,8 @@ jobs:
       - name: Rust toolchain (pinned by rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
       # Windows is a supported platform, and until this ran nothing ever executed the code
       # that only exists there: game-folder detection (`core/src/detect/platform.rs`), the
       # native LuaJIT host runner (`toolchain/src/luajit/host.rs`), and the resource script
@@ -115,6 +210,17 @@ jobs:
         run: cargo test --workspace --locked --exclude civ5vp-installer --no-fail-fast
       - name: Shell tests that do not render
         run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --no-fail-fast
+
+  windows-build:
+    needs: reuse
+    if: needs.reuse.outputs.run == ''
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
       # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
       - name: Checks
         shell: bash
@@ -136,17 +242,28 @@ jobs:
   # since been superseded several times over. `needs` makes a partial Release unrepresentable
   # rather than merely unlikely, and one publisher removes the race that made the old
   # `gh release create ... || true` necessary.
+  #
+  # It publishes either main's binaries of this commit (`reuse`) or the ones built in this
+  # run - never a mix, and never with a job of this run failed.
   release:
-    needs: [linux, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [reuse, linux-tests, linux-build, windows-tests, windows-build]
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') && needs.reuse.result == 'success' &&
+      (needs.reuse.outputs.run != '' || (needs.linux-tests.result == 'success' &&
+      needs.linux-build.result == 'success' && needs.windows-tests.result == 'success' &&
+      needs.windows-build.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: civ5vp-installer-*
+          run-id: ${{ needs.reuse.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish both binaries
         env:
           GH_TOKEN: ${{ github.token }}
