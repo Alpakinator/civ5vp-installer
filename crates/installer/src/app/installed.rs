@@ -59,10 +59,13 @@ fn mode_words(mode: InstallMode) -> &'static str {
 fn installed_lines(
     installed: &InstallConfiguration,
     changed_options: Option<&[String]>,
-) -> (String, Option<String>, Vec<String>) {
+) -> (Option<&'static str>, Option<String>, Vec<String>) {
+    // Through the Mods menu Vox Populi is all that is installed - the other mods are switched
+    // on at Play - so a heading over a list of one read as a list that forgot the mods
+    // (owner, 2026-12-07); the line after it says where they are instead.
     let heading = match installed.install_mode {
-        InstallMode::Modpack => "Installed now, as a modpack:",
-        InstallMode::Mods => "Installed now, through the Mods menu:",
+        InstallMode::Modpack => Some("Installed now, as a modpack:"),
+        InstallMode::Mods => None,
     };
     let mut main = None;
     let mut lines = Vec::new();
@@ -77,6 +80,9 @@ fn installed_lines(
         }
         what.push_str(&format!(", {}", bits_words(&installed.patch64)));
         main = Some(what);
+        if installed.install_mode == InstallMode::Mods {
+            lines.push("Installed through the Mods menu.".to_owned());
+        }
     }
     // Through the Mods menu the player's mods are ticked at Play, not installed.
     if installed.install_mode == InstallMode::Modpack {
@@ -103,7 +109,18 @@ fn installed_lines(
             format!("64-bit options changed: {}.", changed.join(", "))
         });
     }
-    (heading.to_owned(), main, lines)
+    // Last, pointing down at the page's ticks (owner's words, 2026-12-07).
+    if installed.install_mode == InstallMode::Mods {
+        lines.push(
+            if installed.flavor == Flavor::OwnModsOnly {
+                "Your mods (the ticked ones below) are switched on when you press Play:"
+            } else {
+                "Your other mods (the ticked ones below) are switched on when you press Play:"
+            }
+            .to_owned(),
+        );
+    }
+    (heading, main, lines)
 }
 
 /// What installing what is selected on the page would change in what is installed, in a few
@@ -261,6 +278,11 @@ impl InstallerApp {
         }
     }
 
+    /// Whether the list of what is installed is drawn under the main button.
+    pub(super) fn lists_installed(&mut self) -> bool {
+        self.resolved.is_ok() && !self.busy() && self.installed_now().is_some()
+    }
+
     /// Under the main button: what is in the game, and what the button labelled
     /// `button`, would change (owner, 2026-12-07: the button a player would press, by name).
     /// `running`: the game is running or starting, so nothing is installed until it is closed.
@@ -277,9 +299,11 @@ impl InstallerApp {
         let changes = changes(&installed, &self.configuration());
         ui.add_space(4.0);
         let (heading, main, lines) = installed_lines(&installed, changed_options.as_deref());
-        let _ = ui
-            .label(egui::RichText::new(heading).small().color(theme::PARCHMENT))
-            .blocks_rays(ui);
+        if let Some(heading) = heading {
+            let _ = ui
+                .label(egui::RichText::new(heading).small().color(theme::PARCHMENT))
+                .blocks_rays(ui);
+        }
         // One block, each row centred and spaced as the rows of one text: the mods' paragraph
         // runs to several. Vox Populi first, as the main thing in the game (owner,
         // 2026-12-07: "more distinct ... to signify that this is the main mode"): in the
@@ -355,7 +379,7 @@ mod tests {
         let options = ["Visual additions on".to_owned()];
         let (heading, main, lines) =
             installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options));
-        assert_eq!(heading, "Installed now, as a modpack:");
+        assert_eq!(heading, Some("Installed now, as a modpack:"));
         assert_eq!(main.as_deref(), Some("Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7"));
         assert_eq!(
             lines,

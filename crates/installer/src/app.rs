@@ -1554,12 +1554,14 @@ impl InstallerApp {
             ui.add_space(10.0);
             crate::motion::morph(ui, "installed", |ui| {
                 let installed = self.installed_line(&state);
-                deco::centered_note(
-                    ui,
-                    egui::RichText::new(installed)
-                        .small()
-                        .color(theme::PARCHMENT_DIM),
-                );
+                if !installed.is_empty() {
+                    deco::centered_note(
+                        ui,
+                        egui::RichText::new(installed)
+                            .small()
+                            .color(theme::PARCHMENT_DIM),
+                    );
+                }
                 self.patch64_status_line(ui);
             });
             crate::motion::morph(ui, "other-packs", |ui| self.other_packs_notice(ui));
@@ -1752,6 +1754,17 @@ impl InstallerApp {
         match state {
             _ if self.resolved.is_err() => "Choose the game folders first.".to_owned(),
             DeploymentState::NotInstalled => "Nothing is installed yet.".to_owned(),
+            // The list under the button says these: what is in the game, in gold, and what the
+            // button would change (owner, 2026-12-07: "... is installed" said it twice). Empty
+            // for all of them alike, so a click between them never brings a line in or takes
+            // it away above the clicked card.
+            DeploymentState::Current
+            | DeploymentState::OtherVersion { .. }
+            | DeploymentState::OtherChoices
+                if self.lists_installed() =>
+            {
+                String::new()
+            }
             DeploymentState::Current => format!("{chosen}{patch} is installed{how}."),
             DeploymentState::NewerPatch64 { installed, newest } => {
                 format!("{chosen} with the 64-bit patch {installed} is installed; {newest} is out.")
@@ -2079,7 +2092,7 @@ impl InstallerApp {
             // "differs from what is selected below" said nothing of what was installed). What
             // an install would change is named by the button that would make it: the smaller
             // one for a new release, else the big one.
-            if self.resolved.is_ok() && !self.busy() {
+            if self.lists_installed() {
                 let installs = news.clone().unwrap_or_else(|| install_label.clone());
                 let running = self.game_running || self.game_starting();
                 self.installed_list(ui, &installs, running);
