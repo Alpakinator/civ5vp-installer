@@ -5,7 +5,8 @@
 # `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
 # link that comes to hold something else is refused; `download` is where its author keeps
 # the newest version; `tags`, optional, is what kind of mod it is - UI, Visual, Custom Civ,
-# Extension or New Feature, as the Vox Populi mods forum tags them, or Fun for the silly ones,
+# Extension or New Feature, as the Vox Populi mods forum tags them, Map for map scripts, or Fun
+# for the silly ones,
 # several with commas - and the first one is the heading the mod is listed under; `keywords`, optional, more words a
 # player might search for it by that its name does not say - what it is about (India for
 # Nuclear Gandhi), what it is called for short (IGE) - several with commas.
@@ -35,7 +36,7 @@
 # only when older installers could misread the file; they then keep the list they have.
 
 format = 1
-revision = 4
+revision = 5
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -100,3 +101,11 @@ keywords = elephant, circus, sound, audio, meme
 by = Vern
 id = 9c03c26b-fbfa-4acd-8588-159efdb858c6
 download = https://github.com/Alpakinator/Elephant-Sound-When-Circus-Built
+
+[accurate-earth]
+name = Accurate Earth for VP
+tags = Map
+keywords = map script, world map, real Earth, true start locations, TSL, Miller, 43 civs
+by = Alpakinator
+id = a86bec37-b6af-46da-a50c-25333a8c9bc4
+download = https://github.com/Alpakinator/Accurate-Earth-for-VP
