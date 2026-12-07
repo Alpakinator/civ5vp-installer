@@ -19,8 +19,8 @@ publishes binaries for.
 - "Clear the game's cache" in More options, while the game is closed.
 - Under "Play what is installed", what is in the game now: the version, 32 or 64-bit, modpack
   or Mods menu, your mods in the modpack, LuaJIT, the 64-bit options you changed - and what
-  installing what is selected below would change, so you can decide whether to build the
-  modpack again.
+  the big button would change ("'Update to Release-5.5' would change: the version, from
+  Release-5.4.8 to Release-5.5."), so you can decide whether to build the modpack again.
 - **Mods to download**: "Elephant Sound When Circus Built" by Vern - an elephant trumpets
   when you build a Circus. With Nuclear Gandhi it sits under a new heading, Fun, for the
   silly ones.

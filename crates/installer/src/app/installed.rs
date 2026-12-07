@@ -1,7 +1,7 @@
 //! What is in the game now, listed under "Play what is installed" (owner, 2026-12-06: so a
 //! player sees what they have before deciding to rebuild the modpack): the Version, 32 or 64
 //! bits, modpack or Mods menu, the player's mods in the pack, the replaced files, the 64-bit
-//! options changed - and what the choices above would change.
+//! options changed - and what the big button would change.
 
 use std::time::Instant;
 
@@ -102,7 +102,8 @@ fn installed_lines(
     lines
 }
 
-/// What the choices on the page would change in what is installed, in a few words each.
+/// What installing what is selected on the page would change in what is installed, in a few
+/// words each.
 fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> Vec<String> {
     let mut changes = Vec::new();
     let version_unknown = matches!(
@@ -116,7 +117,7 @@ fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> V
         && version_words(&installed.source) != version_words(&chosen.source)
     {
         changes.push(format!(
-            "the version ({} to {})",
+            "the version, from {} to {}",
             version_words(&installed.source),
             version_words(&chosen.source)
         ));
@@ -144,7 +145,7 @@ fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> V
         (Patch64Choice::SixtyFourBit { release: a }, Patch64Choice::SixtyFourBit { release: b })
             if !b.is_empty() && a != b =>
         {
-            changes.push(format!("the 64-bit patch ({a} to {b})"));
+            changes.push(format!("the 64-bit patch, from {a} to {b}"));
         }
         _ => {}
     }
@@ -256,8 +257,9 @@ impl InstallerApp {
         }
     }
 
-    /// Under "Play what is installed": what that plays, and what the choices above would change.
-    pub(super) fn installed_list(&mut self, ui: &mut egui::Ui) {
+    /// Under "Play what is installed": what that plays, and what the big button, labelled
+    /// `button`, would change (owner, 2026-12-07: the button a player would press, by name).
+    pub(super) fn installed_list(&mut self, ui: &mut egui::Ui, button: &str) {
         let Some(installed) = self.installed_now() else {
             return;
         };
@@ -281,7 +283,7 @@ impl InstallerApp {
             let _ = ui
                 .label(
                     egui::RichText::new(format!(
-                        "Installing what is selected below changes: {}.",
+                        "'{button}' would change: {}.",
                         changes.join("; ")
                     ))
                     .small()

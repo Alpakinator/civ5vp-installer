@@ -1773,7 +1773,7 @@ impl InstallerApp {
                 "Your checkout has changed since it was installed.".to_owned()
             }
             DeploymentState::OtherChoices => {
-                "What is installed differs from what is selected here.".to_owned()
+                "What is installed differs from what is selected below.".to_owned()
             }
         }
     }
@@ -2056,7 +2056,7 @@ impl InstallerApp {
                 if quiet.clicked() {
                     self.start_launch();
                 }
-                self.installed_list(ui);
+                self.installed_list(ui, &label);
             }
             if !self.game_running {
                 // Closed: nothing left to ask.

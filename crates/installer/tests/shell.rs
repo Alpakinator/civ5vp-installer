@@ -3052,7 +3052,7 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
     );
     wait_for_label(
         &mut harness,
-        "Installing what is selected below changes: the version (your checkout to",
+        "'Update to Release-5.2' would change: the version, from your checkout to Release-5.2.",
     );
     harness.get_by_label("Play what is installed").scroll_to_me();
     harness.run();
