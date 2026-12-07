@@ -9,6 +9,7 @@
 //! a mod of the catalogue the player put in MODS by hand is the player's, and is never
 //! replaced.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::claimed::GameFolders;
@@ -83,6 +84,127 @@ pub fn github_repository(url: &str) -> Option<&str> {
         && parts.next().is_some_and(|name| !name.is_empty())
         && parts.next().is_none();
     (whole && !path.contains(['?', '#'])).then_some(repository)
+}
+
+/// The headings of the mods to download, in their order: a mod is listed under its first tag,
+/// which must be one of these. The one place they are named - the page orders by them, and
+/// [`check_catalogue`] holds a list to them (owner, 2026-12-07: the list's rules written once).
+pub const MOD_HEADINGS: [&str; 7] =
+    ["UI", "Visual", "Custom Civ", "Extension", "New Feature", "Map", "Fun"];
+
+/// What is wrong with a catalogue's text, one sentence a problem, empty when nothing is: what
+/// a launcher would leave out or show wrongly. `previous`, the text before a change: then the
+/// revision must be higher, or launchers keep the list they have. The mods list's repository
+/// runs this on every change (`examples/check_catalogue.rs`), the launcher's tests on its own
+/// copy - the same rules, written once.
+pub fn check_catalogue(text: &str, previous: Option<&str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    // The blocks as written - where each starts, its key, its lines - where `parse` keeps
+    // only the whole ones.
+    type Block = (usize, String, Vec<(String, String)>);
+    let mut blocks: Vec<Block> = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(key) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            blocks.push((index + 1, key.trim().to_owned(), Vec::new()));
+            continue;
+        }
+        match (line.split_once('='), blocks.last_mut()) {
+            (Some((name, value)), Some((_, _, fields))) => {
+                fields.push((name.trim().to_owned(), value.trim().to_owned()));
+            }
+            (Some(_), None) => {}
+            (None, _) => problems.push(format!(
+                "Line {}: not \"name = value\", so launchers skip it: {line}",
+                index + 1
+            )),
+        }
+    }
+    let read = read(text);
+    if read.format != FORMAT {
+        problems.push(format!(
+            "\"format\" must stay {FORMAT}: launchers out there read format {FORMAT} only."
+        ));
+    }
+    if read.revision == 0 || read.revision == u64::MAX {
+        problems.push("\"revision = \" at the top must be a whole number above 0.".to_owned());
+    }
+    let mut keys = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for (line, key, fields) in &blocks {
+        let at = format!("[{key}] (line {line})");
+        let value = |name: &str| {
+            fields
+                .iter()
+                .rev()
+                .find(|(field, _)| field == name)
+                .map_or("", |(_, value)| value.as_str())
+        };
+        for needed in ["name", "by", "id", "download"] {
+            if value(needed).is_empty() {
+                problems.push(format!("{at}: it has no \"{needed}\"."));
+            }
+        }
+        if !keys.insert(key.clone()) {
+            problems.push(format!("{at}: another mod has this key."));
+        }
+        let id = value("id").to_ascii_lowercase();
+        if !id.is_empty() && !is_mod_id(&id) {
+            problems.push(format!(
+                "{at}: \"id\" is not a mod ID, which looks like \
+                 9c03c26b-fbfa-4acd-8588-159efdb858c6 - copy it from the mod's .modinfo."
+            ));
+        }
+        if !id.is_empty() && !ids.insert(id) {
+            problems.push(format!("{at}: another mod has the same \"id\"."));
+        }
+        let download = value("download");
+        if !download.is_empty() && !download.starts_with("https://") {
+            problems.push(format!("{at}: \"download\" must start with https://."));
+        }
+        let heading = comma_separated(value("tags")).into_iter().next();
+        if !heading.as_deref().is_some_and(|tag| MOD_HEADINGS.contains(&tag)) {
+            problems.push(format!(
+                "{at}: the first of \"tags\" is its heading, and must be one of: {}.",
+                MOD_HEADINGS.join(", ")
+            ));
+        }
+        let changes = value("changes");
+        if !changes.is_empty() && !changes.starts_with("https://") {
+            problems.push(format!("{at}: \"changes\" must start with https://."));
+        }
+        if changes.is_empty() && github_repository(download).is_none() {
+            problems.push(format!(
+                "{at}: it is not on GitHub, so \"changes\" must name the page where its \
+                 authors say what each version changed - its CivFanatics thread."
+            ));
+        }
+    }
+    if read.mods.is_empty() {
+        problems.push("It lists no mod.".to_owned());
+    }
+    if let Some(previous) = previous.filter(|previous| *previous != text) {
+        let before = self::read(previous).revision;
+        if before != u64::MAX && read.revision <= before {
+            problems.push(format!(
+                "Raise \"revision\" above {before}: launchers keep the list they have until it \
+                 is higher."
+            ));
+        }
+    }
+    problems
+}
+
+/// `9c03c26b-fbfa-4acd-8588-159efdb858c6`: five groups of lowercase hexadecimal digits.
+fn is_mod_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|group| group.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
 }
 
 /// A catalogue's text, read: its format, its revision, and its mods.
@@ -967,42 +1089,33 @@ mod tests {
 
     #[test]
     fn the_catalogue_the_installer_is_built_with_is_whole() {
-        let mods = catalogue();
-        assert!(!mods.is_empty());
-        for listed in &mods {
-            assert!(listed.download.starts_with("https://"), "{}", listed.key);
-            assert_eq!(listed.id.len(), 36, "{}", listed.key);
-            assert_eq!(listed.id, listed.id.to_ascii_lowercase());
-            assert!(!listed.by.is_empty(), "{}", listed.key);
-            // Every mod under a heading of the forum's, Map, or Fun - not "Other".
-            assert!(
-                listed.tags.first().is_some_and(|tag| [
-                    "UI",
-                    "Visual",
-                    "Custom Civ",
-                    "Extension",
-                    "New Feature",
-                    "Map",
-                    "Fun"
-                ]
-                .contains(&tag.as_str())),
-                "{}: {:?}",
-                listed.key,
-                listed.tags
-            );
-            // Every mod says what its versions changed: its releases, or its forum page.
-            assert!(
-                listed
-                    .changes_page()
-                    .is_some_and(|page| page.starts_with("https://")),
-                "{}: no page of its changes",
-                listed.key
-            );
-        }
-        let mut keys: Vec<&str> = mods.iter().map(|listed| listed.key.as_str()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(keys.len(), mods.len(), "every key once");
+        assert!(!catalogue().is_empty());
+        // The rules the mods list's repository holds every change to.
+        assert_eq!(check_catalogue(CATALOGUE, None), Vec::<String>::new());
+    }
+
+    /// What a launcher would get wrong is said, a sentence each, by where it is.
+    #[test]
+    fn a_broken_catalogue_is_told_what_is_wrong() {
+        let good = "format = 1\nrevision = 2\n\n[a]\nname = A\ntags = UI\nby = Someone\n\
+                    id = 9c03c26b-fbfa-4acd-8588-159efdb858c6\n\
+                    download = https://github.com/someone/a\n";
+        assert_eq!(check_catalogue(good, None), Vec::<String>::new());
+        let problems = |text: &str| check_catalogue(text, None).join(" | ");
+        assert!(problems(&good.replace("tags = UI", "tags = Maps")).contains("must be one of"));
+        assert!(problems(&good.replace("name = A\n", "")).contains("no \"name\""));
+        assert!(problems(&good.replace("9c03c26b-", "9c03c26b")).contains("not a mod ID"));
+        let dropbox = good.replace(
+            "https://github.com/someone/a",
+            "https://www.dropbox.com/scl/fo/a?dl=1",
+        );
+        assert!(problems(&dropbox).contains("CivFanatics thread"));
+        assert!(problems(&good.replace("format = 1", "format = 2")).contains("must stay 1"));
+        // Changed, its revision not raised; and raised.
+        let changed = good.replace("name = A", "name = B");
+        assert!(check_catalogue(&changed, Some(good)).join(" ").contains("above 2"));
+        let raised = changed.replace("revision = 2", "revision = 3");
+        assert_eq!(check_catalogue(&raised, Some(good)), Vec::<String>::new());
     }
 
     /// A GitHub mod's changes are its releases; another's, the page its block names; a mod

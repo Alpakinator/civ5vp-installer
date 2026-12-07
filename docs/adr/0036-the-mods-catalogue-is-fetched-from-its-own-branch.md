@@ -45,7 +45,11 @@ installer's code - and GitHub gives access per repository, so whoever may push t
   only one of a higher revision. It runs here, with this repository's token: a token kept in the
   list's repository to push here could be read by anyone able to change that repository's
   workflows. The branch is no longer edited by hand.
-- **Every change there is checked** (`tools/check.py`, run on every push and pull request) the
+- **Every change there is checked** - on every push and pull request, by the launcher's own
+  code: the list repository's workflow fetches this public repository and runs
+  `cargo run -p civ5vp-core --example check_catalogue`, which is `check_catalogue`, the same
+  rules the launcher's tests hold its built-in copy to, and the headings one constant,
+  `MOD_HEADINGS` (owner, 2026-12-07: the rules written once, not again in a script there) - the
   way the launcher reads the file: a block it would drop, a heading it does not know, a page of
   changes missing for a mod not on GitHub, a revision not raised. The check reports; it gates
   only where the repository's settings require it before a merge.

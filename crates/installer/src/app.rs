@@ -6687,8 +6687,7 @@ const MOD_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 /// (owner, 2026-12-02), and then Fun, the launcher's own, for the silly ones (owner,
 /// 2026-12-06: Nuclear Gandhi, the elephant of the Circus). A tag not among them comes after
 /// them; a mod with none, last.
-const MOD_KINDS: [&str; 7] =
-    ["UI", "Visual", "Custom Civ", "Extension", "New Feature", "Map", "Fun"];
+const MOD_KINDS: [&str; 7] = civ5vp_core::MOD_HEADINGS;
 
 /// The search box over the mods to download, the width of the section: the Civilopedia's search
 /// field, a well with its rim. Escape empties it; so does the button beside it once something is

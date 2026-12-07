@@ -3121,7 +3121,8 @@ fn a_pack_of_many_mods_is_listed_in_a_few_rows() {
         "'Rebuild the modpack' would change: leaves out Quest Log (v 2.9).",
     );
     harness.get_by_label("Installed now, as a modpack:").scroll_to_me();
-    harness.run();
+    // Settled as the other pictures are: a strict `run` timed out under a loaded machine.
+    settle(&mut harness);
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
     harness.snapshot_options("a_pack_of_many_mods_listed", &options);
 }
