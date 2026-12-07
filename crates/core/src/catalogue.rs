@@ -974,7 +974,7 @@ mod tests {
             assert_eq!(listed.id.len(), 36, "{}", listed.key);
             assert_eq!(listed.id, listed.id.to_ascii_lowercase());
             assert!(!listed.by.is_empty(), "{}", listed.key);
-            // Every mod under a heading of the forum's, or Fun, not "Other".
+            // Every mod under a heading of the forum's, Map, or Fun - not "Other".
             assert!(
                 listed.tags.first().is_some_and(|tag| [
                     "UI",
@@ -982,6 +982,7 @@ mod tests {
                     "Custom Civ",
                     "Extension",
                     "New Feature",
+                    "Map",
                     "Fun"
                 ]
                 .contains(&tag.as_str())),

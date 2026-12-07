@@ -5,13 +5,13 @@
 # `id` is the mod's ID, as its .modinfo gives it - what a download is held against, so a
 # link that comes to hold something else is refused; `download` is where its author keeps
 # the newest version; `tags`, optional, is what kind of mod it is - UI, Visual, Custom Civ,
-# Extension or New Feature, as the Vox Populi mods forum tags them, or Fun for the silly ones,
-# several with commas - and the first one is the heading the mod is listed under; `keywords`, optional, more words a
-# player might search for it by that its name does not say - what it is about (India for
-# Nuclear Gandhi), what it is called for short (IGE) - several with commas; `changes`, for a
-# mod not on GitHub, the page where its authors say what each version changed - its forum
-# thread - shown beside an update as "What is new" (a GitHub mod's releases are shown without
-# it).
+# Extension or New Feature, as the Vox Populi mods forum tags them, Map for map scripts, or
+# Fun for the silly ones, several with commas - and the first one is the heading the mod is
+# listed under; `keywords`, optional, more words a player might search for it by that its
+# name does not say - what it is about (India for Nuclear Gandhi), what it is called for
+# short (IGE) - several with commas; `changes`, for a mod not on GitHub, the page where its
+# authors say what each version changed - its forum thread - shown beside an update as "What
+# is new" (a GitHub mod's releases are shown without it).
 #
 # What a download must be - the same for every mod, with nothing here that knows one mod
 # from another. A mod that does not fit is its author's to fix, not the installer's:
@@ -29,16 +29,18 @@
 #   - one .modinfo, with the ID given here. The same ID for every version, a higher version
 #     number for each one, and AffectsSavedGames set truthfully: what the installer says
 #     about saved games on an update is read from those.
-
 #
-# Every installer also fetches this file from the repository's `catalogue` branch, at start and
-# every half hour, and offers the mods of that copy (ADR-0036): a mod added there reaches every
-# player without a release. Raise `revision` with every change - a fetched list is used only
-# while its revision is not behind the one an installer was built with - and raise `format`
-# only when older installers could misread the file; they then keep the list they have.
+# Every installer also fetches this file, at start and every half hour, and offers the mods of
+# that copy (ADR-0036): a mod added there reaches every player without a release. Its home is
+# the repository github.com/Alpakinator/civ5vp-mods-catalogue, which launchers from 1.2 read;
+# 1.0 and 1.1 read the installer repository's `catalogue` branch, which copies it every hour.
+# This copy in the installer is the list as it was at the release, for a first start offline.
+# Raise `revision` with every change - a fetched list is used only while its revision is not
+# behind the one an installer was built with - and raise `format` only when older installers
+# could misread the file; they then keep the list they have.
 
 format = 1
-revision = 5
+revision = 6
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -106,3 +108,11 @@ keywords = elephant, circus, sound, audio, meme
 by = Vern
 id = 9c03c26b-fbfa-4acd-8588-159efdb858c6
 download = https://github.com/Alpakinator/Elephant-Sound-When-Circus-Built
+
+[accurate-earth]
+name = Accurate Earth for VP
+tags = Map
+keywords = map script, world map, real Earth, true start locations, TSL, Miller, 43 civs
+by = Alpakinator
+id = a86bec37-b6af-46da-a50c-25333a8c9bc4
+download = https://github.com/Alpakinator/Accurate-Earth-for-VP

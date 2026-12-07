@@ -30,3 +30,27 @@ expects many such changes.
   only the list's contents are fetched.
 - Releasing the installer means copying the branch's list into `assets/mods-catalogue.txt`, so
   a fresh install that cannot reach GitHub offers the same mods.
+
+## Amended 2026-12-07: a repository of its own
+
+The owner means to hand the list to other Vox Populi developers, without access to the
+installer's code - and GitHub gives access per repository, so whoever may push to the
+`catalogue` branch may push to the code too, and push a `v*` tag, which publishes a release.
+
+- **The list moves to `github.com/Alpakinator/civ5vp-mods-catalogue`**, its `main` branch, one
+  file as before. Launchers from 1.2 fetch
+  `https://raw.githubusercontent.com/Alpakinator/civ5vp-mods-catalogue/main/mods-catalogue.txt`.
+- **Launchers 1.0 and 1.1 keep reading the `catalogue` branch here**, and a workflow of this
+  repository (`catalogue-copy.yml`) copies the list into it every hour - only a whole list, and
+  only one of a higher revision. It runs here, with this repository's token: a token kept in the
+  list's repository to push here could be read by anyone able to change that repository's
+  workflows. The branch is no longer edited by hand.
+- **Every change there is checked** (`tools/check.py`, run on every push and pull request) the
+  way the launcher reads the file: a block it would drop, a heading it does not know, a page of
+  changes missing for a mod not on GitHub, a revision not raised. The check reports; it gates
+  only where the repository's settings require it before a merge.
+- **A release still copies the list** - now from that repository - into
+  `assets/mods-catalogue.txt`, for a first start offline.
+- The first revision there is 6: the branch's revision 5 (Accurate Earth, under a new heading,
+  Map) and `main`'s (the forum pages of the Dropbox mods) were two different lists of the same
+  revision, merged.

@@ -1,0 +1,48 @@
+name: Copy the mods list for launchers before 1.2
+
+# The list lives in github.com/Alpakinator/civ5vp-mods-catalogue, which launchers from 1.2 read
+# (ADR-0036). Launchers 1.0 and 1.1 read this repository's `catalogue` branch: this copies the
+# list there. It runs here, with this repository's own token, so that those who keep the list
+# never hold a key to this repository - a token kept in theirs could be read by anyone able to
+# change its workflows.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: catalogue
+      - name: Copy mods-catalogue.txt
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o fetched.txt \
+            https://raw.githubusercontent.com/Alpakinator/civ5vp-mods-catalogue/main/mods-catalogue.txt
+          if cmp -s fetched.txt mods-catalogue.txt; then
+            echo "The same list: nothing to copy."
+            exit 0
+          fi
+          # Only a whole list, and never an older one: those launchers would keep it.
+          revision() { sed -n 's/^revision *= *\([0-9][0-9]*\) *$/\1/p' "$1" | head -n 1; }
+          new=$(revision fetched.txt)
+          old=$(revision mods-catalogue.txt)
+          if [ -z "$new" ] || ! grep -q '^format *= *1 *$' fetched.txt || ! grep -q '^\[' fetched.txt; then
+            echo "::error::The fetched list is not whole: not copied."
+            exit 1
+          fi
+          if [ "$new" -le "${old:-0}" ]; then
+            echo "::warning::The list differs but its revision ($new) is not above $old: not copied."
+            exit 0
+          fi
+          mv fetched.txt mods-catalogue.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "The mods list at revision $new, copied from civ5vp-mods-catalogue"
+          git push origin HEAD:catalogue

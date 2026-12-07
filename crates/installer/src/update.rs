@@ -274,11 +274,12 @@ impl UpdateError {
     }
 }
 
-/// The mods catalogue as the repository has it now (ADR-0036): on a branch of its own, so a
-/// mod added there reaches every installer without a release, and the code's branches never
-/// change for it.
+/// The mods catalogue as it is now (ADR-0036): in a repository of its own, so a mod added
+/// there reaches every installer without a release, and those who keep the list need no access
+/// to the installer's code (owner, 2026-12-07). Launchers before 1.2 read the installer
+/// repository's `catalogue` branch, which copies it.
 pub const CATALOGUE_URL: &str =
-    "https://raw.githubusercontent.com/Alpakinator/civ5vp-installer/catalogue/mods-catalogue.txt";
+    "https://raw.githubusercontent.com/Alpakinator/civ5vp-mods-catalogue/main/mods-catalogue.txt";
 
 /// What the repository's catalogue says now, as text - the Core reads and checks it.
 pub fn fetch_catalogue() -> Result<String, String> {
