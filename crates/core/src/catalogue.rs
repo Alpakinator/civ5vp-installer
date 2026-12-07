@@ -198,13 +198,15 @@ pub fn check_catalogue(text: &str, previous: Option<&str>) -> Vec<String> {
     problems
 }
 
-/// `9c03c26b-fbfa-4acd-8588-159efdb858c6`: five groups of lowercase hexadecimal digits.
+/// `9c03c26b-fbfa-4acd-8588-159efdb858c6`: five groups of 8, 4, 4, 4 and 12 letters or digits.
+///
+/// Not hexadecimal only: the game takes any letters, and mods use them - Semper Fidelis is
+/// `9db218ee-7efa-4b4c-c234-014666n8l33t` (2026-12-08). The groups still catch an ID cut short
+/// or pasted with a character too many.
 fn is_mod_id(id: &str) -> bool {
     let groups: Vec<&str> = id.split('-').collect();
     groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
-        && groups
-            .iter()
-            .all(|group| group.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
+        && groups.iter().all(|group| group.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 /// A catalogue's text, read: its format, its revision, and its mods.
@@ -1105,6 +1107,13 @@ mod tests {
         assert!(problems(&good.replace("tags = UI", "tags = Maps")).contains("must be one of"));
         assert!(problems(&good.replace("name = A\n", "")).contains("no \"name\""));
         assert!(problems(&good.replace("9c03c26b-", "9c03c26b")).contains("not a mod ID"));
+        assert!(problems(&good.replace("8588-", "8588_")).contains("not a mod ID"));
+        // The game takes letters past f, and a mod uses them.
+        let lettered = good.replace(
+            "9c03c26b-fbfa-4acd-8588-159efdb858c6",
+            "9db218ee-7efa-4b4c-c234-014666n8l33t",
+        );
+        assert!(!problems(&lettered).contains("not a mod ID"), "{}", problems(&lettered));
         let dropbox = good.replace(
             "https://github.com/someone/a",
             "https://www.dropbox.com/scl/fo/a?dl=1",
