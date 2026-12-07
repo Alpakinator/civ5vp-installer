@@ -3053,7 +3053,7 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
     harness.step();
     wait_for_label(&mut harness, "Play what is installed");
     wait_for_exact_label(&mut harness, "Installed now, through the Mods menu:");
-    wait_for_exact_label(&mut harness, "• The Community Patch from your checkout, 32-bit");
+    wait_for_label(&mut harness, "• The Community Patch from your checkout, 32-bit");
     wait_for_label(
         &mut harness,
         "'Update to Release-5.2' would change: the version, from your checkout to Release-5.2.",
@@ -3062,6 +3062,62 @@ fn what_is_installed_is_listed_under_play_what_is_installed() {
     harness.run();
     let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
     harness.snapshot_options("what_is_installed_listed", &options);
+}
+
+/// A pack of many mods is listed in a few rows, not a row a mod (owner, 2026-12-07: thirteen
+/// mods made the list as tall as the window): Vox Populi on a line of its own, the mods in one
+/// paragraph after it.
+#[test]
+fn a_pack_of_many_mods_is_listed_in_a_few_rows() {
+    let game = TempGame::new();
+    plant_what_a_modpack_build_needs(&game);
+    let names = [
+        "Alliance Watch (v 13)",
+        "Counterfactualizer_v6.0",
+        "Export Civilopedia (v 1)",
+        "Golden Age Value Estimator (v 4)",
+        "InGame Editor+ (v 48)",
+        "Nuclear Gandhi icons (v 1)",
+        "Quest Log (v 2.9)",
+        "Religious Pressure Tooltip (v 1)",
+        "Trade_Scanner_v25",
+        "UI - Small Resource Icons (v 4)",
+    ];
+    for (index, name) in names.iter().enumerate() {
+        let folder = game.mods_folder().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("mod.modinfo"),
+            format!("<Mod id=\"aaaaaaaa-bbbb-cccc-dddd-{index:012}\" version=\"1\"/>"),
+        )
+        .unwrap();
+        fs::write(folder.join("mod.lua"), "-- mine").unwrap();
+    }
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch + Vox Populi");
+    harness.get_by_label(MODPACK).click_accesskit();
+    settle(&mut harness);
+    for name in names {
+        harness.get_by_label(name).click_accesskit();
+        harness.step();
+    }
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Installed now, as a modpack:");
+    wait_for_label(&mut harness, "Alliance\u{a0}Watch\u{a0}(v\u{a0}13) · Counterfactualizer_v6.0 · ");
+    // One left out: what the big button would change comes under the list.
+    harness.get_by_label("Quest Log (v 2.9)").click_accesskit();
+    settle(&mut harness);
+    wait_for_label(
+        &mut harness,
+        "'Rebuild the modpack' would change: leaves out Quest Log (v 2.9).",
+    );
+    harness.get_by_label("Installed now, as a modpack:").scroll_to_me();
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("a_pack_of_many_mods_listed", &options);
 }
 
 /// While the game runs, Play is greyed out and nothing is written: the running game holds

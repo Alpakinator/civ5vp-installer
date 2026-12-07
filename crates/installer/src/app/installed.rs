@@ -14,6 +14,7 @@ use civ5vp_core::{
 use super::patch64::Patch64Options;
 use super::{GAME_POLL, InstallerApp};
 use crate::deco::BlocksRays as _;
+use crate::deco;
 use crate::theme;
 
 /// The Version, as the page names it.
@@ -49,10 +50,12 @@ fn mode_words(mode: InstallMode) -> &'static str {
     }
 }
 
-/// What is installed: a heading saying how it reaches the game, then one line a thing - Vox
-/// Populi alone on the first, as the first of the mods it is, then each of the player's mods
-/// in a pack (owner, 2026-12-07: "Vox Populi ..., as a modpack" with "your mods in the
-/// modpack" under it read as a Vox Populi modpack holding mods) - then what else is replaced.
+/// What is installed: a heading saying how it reaches the game, then Vox Populi alone on the
+/// first line, as the first of the mods it is (owner, 2026-12-07: "Vox Populi ..., as a
+/// modpack" with "your mods in the modpack" under it read as a Vox Populi modpack holding
+/// mods), then the player's mods in a pack as one paragraph, dot between them, that wraps -
+/// a line each made the list as tall as the window with 13 mods (owner, the same day) - then
+/// what else is replaced.
 fn installed_lines(
     installed: &InstallConfiguration,
     changed_options: Option<&[String]>,
@@ -76,7 +79,11 @@ fn installed_lines(
     }
     // Through the Mods menu the player's mods are ticked at Play, not installed.
     if installed.install_mode == InstallMode::Modpack {
-        lines.extend(installed.extra_mods.iter().map(|folder| format!("• {folder}")));
+        // A name kept whole: its spaces do not break, so a row breaks only between mods.
+        let whole = |name: &String| name.replace(' ', "\u{a0}");
+        if !installed.extra_mods.is_empty() {
+            lines.push(installed.extra_mods.iter().map(whole).collect::<Vec<_>>().join(" · "));
+        }
     }
     let mut also = Vec::new();
     if installed.luajit == LuaJitEngine::LuaJit {
@@ -272,11 +279,12 @@ impl InstallerApp {
         let _ = ui
             .label(egui::RichText::new(heading).small().color(theme::PARCHMENT))
             .blocks_rays(ui);
-        for line in lines {
-            let _ = ui
-                .label(egui::RichText::new(line).small().color(theme::PARCHMENT_DIM))
-                .blocks_rays(ui);
-        }
+        // One block, each row centred and spaced as the rows of one text: the mods' paragraph
+        // runs to several.
+        deco::centered_note(
+            ui,
+            egui::RichText::new(lines.join("\n")).small().color(theme::PARCHMENT_DIM),
+        );
         if !changes.is_empty() {
             let _ = ui
                 .label(
@@ -326,8 +334,7 @@ mod tests {
             lines,
             [
                 "• Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7",
-                "• Quest Log (v 2.9)",
-                "• IGE",
+                "Quest\u{a0}Log\u{a0}(v\u{a0}2.9) · IGE",
                 "Also in the game: LuaJIT.",
                 "64-bit options changed: Visual additions on.",
             ]
