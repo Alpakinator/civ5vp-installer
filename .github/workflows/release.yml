@@ -70,6 +70,19 @@ jobs:
       # costs a few extra minutes and saves a whole cycle each time.
       - name: Fast suite
         run: cargo test --workspace --locked --no-fail-fast
+      # A picture that differs here and not on a developer's machine - this runner draws through
+      # lavapipe, a GPU does not - cannot be looked at anywhere else: its difference and what
+      # was drawn are kept with the run (2026-12-07: five pictures over the slack, seen only by
+      # their pixel counts).
+      - name: Keep the pictures that differ
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-differences
+          path: |
+            crates/installer/tests/snapshots/*.diff.png
+            crates/installer/tests/snapshots/*.new.png
+          if-no-files-found: ignore
       # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
       - name: Checks
         shell: bash
