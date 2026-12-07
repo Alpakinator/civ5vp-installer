@@ -13,7 +13,9 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use civ5vp_core::{BoundaryError, CatalogueMod, FetchedMod, ProgressReporter, Stage};
+use civ5vp_core::{
+    BoundaryError, CatalogueMod, FetchedMod, ProgressReporter, Stage, github_repository,
+};
 
 use crate::zip;
 
@@ -174,18 +176,6 @@ fn headers_of(url: &str) -> Result<(String, Option<String>), String> {
     Ok((response.get_uri().to_string(), etag))
 }
 
-/// `https://github.com/<owner>/<repository>` and nothing after it: a mod kept as a
-/// repository, not one file of one.
-fn github_repository(url: &str) -> Option<&str> {
-    let repository = url.trim_end_matches('/');
-    let repository = repository.strip_suffix(".git").unwrap_or(repository);
-    let path = repository.strip_prefix("https://github.com/")?;
-    let mut parts = path.split('/');
-    let whole = parts.next().is_some_and(|owner| !owner.is_empty())
-        && parts.next().is_some_and(|name| !name.is_empty())
-        && parts.next().is_none();
-    (whole && !path.contains(['?', '#'])).then_some(repository)
-}
 
 /// The tag of a repository's latest release, read off where `releases/latest` led: GitHub
 /// sends that to `releases/tag/<tag>`, and to the list of releases when there is none.
@@ -713,6 +703,7 @@ mod tests {
             download,
             tags: Vec::new(),
             keywords: Vec::new(),
+            changes: String::new(),
         }
     }
 

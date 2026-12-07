@@ -87,7 +87,7 @@ pub use cache_check::{
 pub use catalogue_search::search_catalogue;
 pub use catalogue::{
     CatalogueEntry, CatalogueMod, CatalogueOutcome, CatalogueStanding, CatalogueUpdate,
-    CatalogueTaken, FetchedMod, ModToRemove, SaveVerdict, catalogue,
+    CatalogueTaken, FetchedMod, ModToRemove, SaveVerdict, catalogue, github_repository,
 };
 pub use checkout::{CheckoutRef, current_ref};
 pub use parts::{ModPart, ModParts, mod_parts, set_mod_part};

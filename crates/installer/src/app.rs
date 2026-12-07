@@ -2600,7 +2600,7 @@ impl InstallerApp {
                 civ5vp_core::CatalogueStanding::Downloaded { previous, .. }
                     if entry.listed.id == listed.id =>
                 {
-                    Some((entry.listed.key.clone(), previous))
+                    Some((entry.listed.key.clone(), previous, entry.listed.changes_page()))
                 }
                 _ => None,
             });
@@ -2615,7 +2615,7 @@ impl InstallerApp {
                         .inner
                         // Made only under the pointer: a mod's whole description, marked up.
                         .tip_with(|| mod_tip::job(listed, ui.style()));
-                    if let Some((key, previous)) = &kept {
+                    if let Some((key, previous, changes)) = &kept {
                         let why_not = self.why_no_mod_download();
                         // "Update" only where its author is known to have another version;
                         // nothing where the one here is known to be the newest; and where the
@@ -2642,6 +2642,17 @@ impl InstallerApp {
                             .tip(why_not.unwrap_or(tip));
                             if update.clicked() {
                                 mod_asked = Some((key.clone(), ModAsk::Download));
+                            }
+                            // What the new version changes, where its authors say it: a GitHub
+                            // mod's releases, or its forum thread (owner, 2026-12-07).
+                            if let Some(page) = changes {
+                                let _ = deco::blocking_rays(ui, |ui| {
+                                    ui.hyperlink_to(
+                                        egui::RichText::new(MOD_CHANGES).small(),
+                                        page,
+                                    )
+                                })
+                                .tip(MOD_CHANGES_TIP);
                             }
                         }
                         if let Some(previous) = previous {
@@ -6639,6 +6650,11 @@ const INSTALLER_ASKED_EVERY: Duration = Duration::from_secs(30 * 60);
 const INSTALLER_ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2 * 60);
 /// Beside a mod the installer downloaded, when its author has another version.
 pub const UPDATE_MOD: &str = "Update";
+/// Beside "Update" and "Check for update": the page where the mod's authors say what each
+/// version changed.
+pub const MOD_CHANGES: &str = "What is new";
+const MOD_CHANGES_TIP: &str = "Opens the page where the authors of this mod say what each \
+                               version changed, in your browser.";
 /// Beside one kept where nothing says whether there is another version: it is downloaded to
 /// see.
 pub const CHECK_MOD: &str = "Check for update";
@@ -7340,6 +7356,7 @@ mod tests {
             download: String::new(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             keywords: Vec::new(),
+            changes: String::new(),
         };
         let mods = [
             listed("bare", &[]),

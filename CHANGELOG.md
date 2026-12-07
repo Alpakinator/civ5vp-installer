@@ -25,6 +25,9 @@ publishes binaries for.
 - **Mods to download**: "Elephant Sound When Circus Built" by Vern - an elephant trumpets
   when you build a Circus. With Nuclear Gandhi it sits under a new heading, Fun, for the
   silly ones.
+- **What is new** beside a mod's **Update** and **Check for update**: the page where its
+  authors say what each version changed - a GitHub mod's releases, newest first, or the
+  CivFanatics page of a mod kept on Dropbox.
 - **Mods to download** can be searched, and each kind of mod folds away. The search is
   forgiving: a plural finds the singular ("promotions" finds the Promotion Tree), initials
   find the words they stand for ("TSL", "IGE"), a mod is found by what it is about ("India"

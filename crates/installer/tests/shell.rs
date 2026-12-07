@@ -3990,6 +3990,7 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     let offers_no_update = |harness: &mut Harness<'_, InstallerApp>| {
         harness.query_by_label(civ5vp_installer::UPDATE_MOD).is_none()
             && harness.query_by_label(civ5vp_installer::CHECK_MOD).is_none()
+            && harness.query_by_label(civ5vp_installer::MOD_CHANGES).is_none()
     };
     assert!(offers_no_update(&mut harness));
 
@@ -4014,6 +4015,11 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     version.store(2, Ordering::SeqCst);
     wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
     assert!(folder(1).is_dir(), "seen, not downloaded");
+    // Beside it, what the new version changes: where its authors say it (owner, 2026-12-07).
+    assert!(
+        harness.query_by_label(civ5vp_installer::MOD_CHANGES).is_some(),
+        "\"What is new\" beside the update"
+    );
     harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
     wait_for_label(&mut harness, "will not load with it");
     assert!(folder(2).is_dir());

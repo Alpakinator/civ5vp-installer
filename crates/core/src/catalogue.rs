@@ -55,6 +55,34 @@ pub struct CatalogueMod {
     /// Other words a player might search it by, which its name does not say: what it is about
     /// (`India` for Nuclear Gandhi), what it is called for short (`IGE`).
     pub keywords: Vec<String>,
+    /// Where its authors say what each version changed, when its download does not: the forum
+    /// thread of a mod kept on Dropbox. Empty for one on GitHub, whose releases say it.
+    pub changes: String,
+}
+
+impl CatalogueMod {
+    /// The page that says what each version changed (owner, 2026-12-07: shown beside an
+    /// update): a GitHub mod's releases, each with its notes, newest first - or the page the
+    /// catalogue names. `None` for a mod with neither.
+    pub fn changes_page(&self) -> Option<String> {
+        if !self.changes.is_empty() {
+            return Some(self.changes.clone());
+        }
+        github_repository(&self.download).map(|repository| format!("{repository}/releases"))
+    }
+}
+
+/// `https://github.com/<owner>/<repository>` and nothing after it: a mod kept as a
+/// repository, not one file of one.
+pub fn github_repository(url: &str) -> Option<&str> {
+    let repository = url.trim_end_matches('/');
+    let repository = repository.strip_suffix(".git").unwrap_or(repository);
+    let path = repository.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    let whole = parts.next().is_some_and(|owner| !owner.is_empty())
+        && parts.next().is_some_and(|name| !name.is_empty())
+        && parts.next().is_none();
+    (whole && !path.contains(['?', '#'])).then_some(repository)
 }
 
 /// A catalogue's text, read: its format, its revision, and its mods.
@@ -111,6 +139,7 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
                 download: String::new(),
                 tags: Vec::new(),
                 keywords: Vec::new(),
+                changes: String::new(),
             });
             continue;
         }
@@ -125,6 +154,7 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
             "download" => listed.download = value,
             "tags" => listed.tags = comma_separated(&value),
             "keywords" => listed.keywords = comma_separated(&value),
+            "changes" => listed.changes = value,
             _ => {}
         }
     }
@@ -959,11 +989,46 @@ mod tests {
                 listed.key,
                 listed.tags
             );
+            // Every mod says what its versions changed: its releases, or its forum page.
+            assert!(
+                listed
+                    .changes_page()
+                    .is_some_and(|page| page.starts_with("https://")),
+                "{}: no page of its changes",
+                listed.key
+            );
         }
         let mut keys: Vec<&str> = mods.iter().map(|listed| listed.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), mods.len(), "every key once");
+    }
+
+    /// A GitHub mod's changes are its releases; another's, the page its block names; a mod
+    /// with neither has none.
+    #[test]
+    fn the_page_of_a_mods_changes() {
+        let mut listed = CatalogueMod {
+            key: "a".to_owned(),
+            name: "A".to_owned(),
+            by: "Someone".to_owned(),
+            id: String::new(),
+            download: "https://github.com/someone/A-Mod/".to_owned(),
+            tags: Vec::new(),
+            keywords: Vec::new(),
+            changes: String::new(),
+        };
+        assert_eq!(
+            listed.changes_page().as_deref(),
+            Some("https://github.com/someone/A-Mod/releases")
+        );
+        listed.download = "https://www.dropbox.com/scl/fo/abc?dl=1".to_owned();
+        assert_eq!(listed.changes_page(), None);
+        listed.changes = "https://forums.civfanatics.com/threads/a.1/".to_owned();
+        assert_eq!(
+            listed.changes_page().as_deref(),
+            Some("https://forums.civfanatics.com/threads/a.1/")
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ fn listed(name: &str, by: &str, tags: &[&str], keywords: &[&str]) -> CatalogueMo
         download: String::new(),
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
         keywords: keywords.iter().map(|keyword| (*keyword).to_owned()).collect(),
+        changes: String::new(),
     }
 }
 
