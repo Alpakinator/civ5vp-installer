@@ -24,6 +24,21 @@ OPTIONS:
 /// The default window size, in points.
 pub const DEFAULT_SIZE: [f32; 2] = [900.0, 990.0];
 
+/// The smallest window the player can drag it to, in points. The width is the one the layout
+/// is drawn for; the height is free, as the page scrolls. It was [`DEFAULT_SIZE`] until 1.2.0,
+/// which a Windows player could not shrink at all (2026-12-08): 990 points is taller than a
+/// 1080p screen at 125% (864) or 150% (720), and than any 768-pixel laptop. 560 fits each of
+/// them under the taskbar and the title bar, and still holds the folder picker whole.
+pub const MIN_SIZE: [f32; 2] = [900.0, 560.0];
+
+// The smallest window fits below Windows' taskbar (48 points) and a title bar (32) on a
+// 768-pixel screen at 100% and a 1080-pixel one at 150%, and across a 1366-pixel one at 125%.
+const _: () = {
+    assert!(MIN_SIZE[1] <= 768.0 - 48.0 - 32.0);
+    assert!(MIN_SIZE[1] <= 1080.0 / 1.5 - 48.0 - 32.0);
+    assert!(MIN_SIZE[0] <= 1366.0 / 1.25);
+};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenshotOptions {
     pub directory: PathBuf,

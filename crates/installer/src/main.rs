@@ -110,9 +110,7 @@ fn run_app() -> Result<(), String> {
         viewport
             .with_title("Vox Populi Launcher")
             .with_inner_size(cli::DEFAULT_SIZE)
-            // The layout is designed down to this size and no further; below it the
-            // activity log would have no room left.
-            .with_min_inner_size(cli::DEFAULT_SIZE),
+            .with_min_inner_size(cli::MIN_SIZE),
     );
     eframe::run_native(
         "civ5vp-installer",
