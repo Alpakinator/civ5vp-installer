@@ -40,7 +40,7 @@
 # could misread the file; they then keep the list they have.
 
 format = 1
-revision = 6
+revision = 7
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -59,6 +59,15 @@ by = Hokath, CAYM, Pouakai, JFD, Janboruta, Sukritact, zwei833, Infixo
 id = 87b2deae-83cb-9b88-9017-79e741d3739c
 download = https://www.dropbox.com/scl/fo/37is87u7uuomfdcbzew3t/AMIJNopJm5P110dZW64UfKw/%28overhaul%29%20Enlightenment%20Era%20for%20VP?rlkey=eswwra0cz6th2dto6s9immiix&dl=1
 changes = https://forums.civfanatics.com/threads/enlightenment-era-for-vp-5-3.698499/
+
+[semper-fidelis]
+name = (n) Semper Fidelis
+tags = Extension
+keywords = ideologies, Devotion, Harmony, Prosperity, religion, religious victory, policies, tenets
+by = Hokath
+id = 9db218ee-7efa-4b4c-c234-014666n8l33t
+download = https://www.dropbox.com/scl/fo/aejd7iqeibhqvi5rrc4cb/AGwoCdM0lBjTjLOKvyoCQ-A?rlkey=99kz643bx6eh3dzgiu2ze8ogy&dl=1
+changes = https://forums.civfanatics.com/resources/vp-semper-fidelis-ideologies-expansion-pack.31644/updates
 
 [unit-scaling]
 name = (visual) Unit Scaling and Formation for VP
