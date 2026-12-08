@@ -27,6 +27,13 @@ for this. Vox Populi's own Modpack Maker, and this installer until now, did not.
   `Audio3DScriptsExpansion1.xml`, in `Override`: each is the game's file with every row of
   its table in the merged database added at the end of its list. A file is written only where
   the merged database holds rows for it.
+- **Gods and Kings' files, not Brave New World's.** Either works: the same pack with its sounds
+  in `AudioDefinesExpansion2.xml`, `Audio2DScriptsExpansion2.xml` and
+  `Audio3DScripts_Inherited_Expansion2.xml` instead (Brave New World has no 3D file of its own)
+  played the same sounds, Brave New World's own caravan sound from the replaced file and a
+  Gods and Kings sound from the untouched one too, while a made-up name failed (2026-12-08).
+  Gods and Kings' are taken because Gedemon's maker used them, and because Brave New World
+  declares nearly all of their sounds again: a mistake in them would cost the least.
 - **The game's own entries stay.** Gedemon's files held the mods' sounds alone. Brave New
   World declares Gods and Kings' sounds again (its `_Inherited_Expansion2` files) except four:
   Gods and Kings' menu music, the Dromon's flame and the airship's two (scripts in the
