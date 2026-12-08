@@ -344,7 +344,7 @@ fn write_through(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The value of `name = value` in an ini text, the first line that sets it.
-fn setting_value(text: &str, name: &str) -> Option<String> {
+pub(crate) fn setting_value(text: &str, name: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
         (key.trim() == name).then(|| value.trim().to_owned())

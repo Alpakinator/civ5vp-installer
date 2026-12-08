@@ -29,6 +29,11 @@ const SHARE_FORMAT: u64 = 1;
 const DLC_LINE: &str = "dlc";
 /// The recipe's line saying whether the 64-bit patch ran the game in the pack: `64` or `32`.
 const BITS_LINE: &str = "bits";
+/// The recipe's line naming the language of the game the pack was built in, as the game's
+/// `config.ini` says it: `en_US`.
+const LANGUAGE_LINE: &str = "language";
+/// The SHA-256 of an empty file.
+const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// A built modpack's fingerprint: every file's SHA-256, and from them a short code to compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +47,10 @@ pub struct ModpackCode {
     /// patch's files are in the pack, its switch too - and this says it in words. `None` for
     /// a shared modpack from a launcher before it was recorded.
     pub sixty_four: Option<bool>,
+    /// The game's language, as its `config.ini` names it (`en_US`), said beside the code
+    /// since the code leaves the game's text out. `None` when unknown, or from a launcher
+    /// before it was recorded.
+    pub language: Option<String>,
 }
 
 /// A shared modpack, taken in: what to choose to build the same pack, and what it will be.
@@ -57,6 +66,9 @@ pub struct SharedModpack {
     /// codes cannot match. `None` from a launcher that did not record its DLC yet, and when
     /// the two games have the same.
     pub dlc_difference: Option<DlcDifference>,
+    /// The languages of the two games, the shared pack's first, when they differ. The codes
+    /// can match all the same: the code leaves the game's text out.
+    pub language_difference: Option<(String, String)>,
 }
 
 /// The DLC two games do not share, each by its folder in `Assets/DLC`.
@@ -103,6 +115,48 @@ pub fn dlc_name(folder: &str) -> String {
     named.to_owned()
 }
 
+/// The game's language, as its `config.ini` names it: `en_US`, `pl_PL`. `None` without one.
+pub fn game_language(folders: &GameFolders) -> Option<String> {
+    let text = std::fs::read_to_string(folders.documents_root()?.join("config.ini")).ok()?;
+    crate::bug_report::setting_value(&text, "Language").filter(|language| !language.is_empty())
+}
+
+/// A game language as a player knows it: "English" for `en_US`, the code itself for one this
+/// does not know.
+pub fn language_name(language: &str) -> String {
+    let named = match language.to_ascii_lowercase().as_str() {
+        "en_us" => "English",
+        "de_de" => "German",
+        "es_es" => "Spanish",
+        "fr_fr" => "French",
+        "it_it" => "Italian",
+        "ja_jp" => "Japanese",
+        "ko_kr" => "Korean",
+        "pl_pl" => "Polish",
+        "ru_ru" => "Russian",
+        "zh_hant_hk" => "Chinese",
+        _ => return language.to_owned(),
+    };
+    named.to_owned()
+}
+
+/// Whether a file of the pack counts in its code. Two kinds hold nothing but what the player's
+/// game and its language bring, and are left out (owner, 2026-12-08: players whose games are in
+/// two languages got two codes for one pack, and a game in two languages plays together):
+/// - the text dump: the game's text, in the game's language, with the mods' - text decides
+///   nothing in a game;
+/// - the empty files of `Override`, standing in for the game's own data files so the game does
+///   not load them over the pack. They say which files the game has: its text files, named
+///   after the language (`English.xml`), and its DLC, which the database dump and the recipe's
+///   DLC line say already.
+fn counts_in_code(path: &str, hash: &str) -> bool {
+    let Some(name) = path.strip_prefix("Override/") else {
+        return true;
+    };
+    !name.eq_ignore_ascii_case(crate::modpack::TEXT_DUMP_FILE_NAME)
+        && !(hash == EMPTY_FILE && !name.contains('/'))
+}
+
 /// The installed modpack's code; `None` when there is none.
 pub fn modpack_code(folders: &GameFolders) -> Option<ModpackCode> {
     let pack = ClaimedFolder::Modpack.path_in(folders);
@@ -118,21 +172,29 @@ pub fn modpack_code(folders: &GameFolders) -> Option<ModpackCode> {
     files.sort();
     Some(ModpackCode {
         sixty_four: Some(crate::patch64::install::runs_in_the_pack(folders)),
+        language: game_language(folders),
         ..code_of(files)
     })
 }
 
+/// The code of the files that count in it ([`counts_in_code`]); every file stays in `files`.
 fn code_of(files: Vec<(String, String)>) -> ModpackCode {
+    ModpackCode {
+        code: code_over(files.iter().filter(|(path, hash)| counts_in_code(path, hash))),
+        files,
+        sixty_four: None,
+        language: None,
+    }
+}
+
+/// Eight hexadecimal digits from the SHA-256 of a listing of `files`, one path and hash a line.
+fn code_over<'a>(files: impl Iterator<Item = &'a (String, String)>) -> String {
     let mut listing = String::new();
-    for (path, hash) in &files {
+    for (path, hash) in files {
         listing.push_str(&format!("{path}\0{hash}\n"));
     }
     let digest = crate::sha256::sha256_hex(listing.as_bytes()).to_ascii_uppercase();
-    ModpackCode {
-        code: format!("{}-{}", &digest[..4], &digest[4..8]),
-        files,
-        sixty_four: None,
-    }
+    format!("{}-{}", &digest[..4], &digest[4..8])
 }
 
 /// The files that differ between two packs, by their path: changed, or in one only.
@@ -153,6 +215,13 @@ pub fn differing_files(expected: &ModpackCode, found: &ModpackCode) -> Vec<Strin
     paths
         .into_iter()
         .filter(|path| theirs.get(path) != ours.get(path))
+        // A file the code leaves out is not why two codes differ.
+        .filter(|path| {
+            [theirs.get(path), ours.get(path)]
+                .into_iter()
+                .flatten()
+                .all(|hash| counts_in_code(path, hash))
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -196,12 +265,15 @@ impl Core {
         }
         let code = modpack_code(folders)
             .ok_or("Press 'Build the modpack' first: there is none to share.")?;
+        // The code over every file, the game's text too, as launchers up to 1.2.0 work it out:
+        // one of them compares its own with this line. A later launcher works out the code from
+        // the files' list instead, leaving out what [`counts_in_code`] does.
         let mut recipe = format!(
             "# The recipe of a Vox Populi modpack, shared from Vox Populi Launcher for \
              multiplayer.\n\
              # Open it in the launcher, or drop it on the window, to build the same modpack.\n\
              format = {SHARE_FORMAT}\ncode = {}\n",
-            code.code
+            code_over(code.files.iter())
         );
         recipe.push_str(&crate::settings::configuration_text(&installed));
         // The DLC the pack was built with: a friend's launcher says which differ, since the
@@ -214,6 +286,9 @@ impl Core {
             "{BITS_LINE} = {}\n",
             if code.sixty_four == Some(true) { 64 } else { 32 }
         ));
+        if let Some(language) = &code.language {
+            recipe.push_str(&format!("{LANGUAGE_LINE} = {language}\n"));
+        }
         let mut listing = String::new();
         for (path, hash) in &code.files {
             listing.push_str(&format!("{hash}  {path}\n"));
@@ -280,14 +355,28 @@ impl Core {
                 Some((path.to_owned(), hash.to_owned()))
             })
             .collect();
+        // The code from the files' list, as this launcher works out its own; the recipe's
+        // line holds the code over every file (`share_modpack`).
+        let code = if files.is_empty() {
+            value_of(&recipe, "code").unwrap_or_default()
+        } else {
+            code_of(files.clone()).code
+        };
         let expected = ModpackCode {
-            code: value_of(&recipe, "code").unwrap_or_default(),
+            code,
             files,
             sixty_four: match value_of(&recipe, BITS_LINE).as_deref() {
                 Some("64") => Some(true),
                 Some("32") => Some(false),
                 _ => None,
             },
+            language: value_of(&recipe, LANGUAGE_LINE).filter(|language| !language.is_empty()),
+        };
+        let language_difference = match (&expected.language, game_language(folders)) {
+            (Some(theirs), Some(ours)) if !theirs.eq_ignore_ascii_case(&ours) => {
+                Some((theirs.clone(), ours))
+            }
+            _ => None,
         };
 
         let shared_mods = unpacked.join(SHARED_MODS);
@@ -363,6 +452,7 @@ impl Core {
             expected,
             mods_added,
             dlc_difference,
+            language_difference,
         })
     }
 }

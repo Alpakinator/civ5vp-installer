@@ -69,11 +69,32 @@ choices took the pack in the game for the shared one - though the two codes diff
   recipe has a `bits` line, and a friend whose bits differ is told that first. The patch's
   options are not in the code: they live in Documents, and none changes a network game.
 
+## Amended 2026-12-08: the game's language is left out of the code, and said beside it
+
+A game in Polish and one in English built one recipe into two codes: the pack's text dump holds
+the game's text in the game's language, and the pack's empty stand-ins for the game's own files
+include its text files, one named after the language (`English.xml`). The game is made for
+players of different languages to play together, so the code told a difference that is not one.
+
+- **The code leaves out** the text dump (`Override/CIV5Units_Mongol.xml`) and the empty files
+  directly in `Override`. Text decides nothing in a game; the stand-ins only say which files the
+  player's game has, which the database dump and the recipe's `dlc` line say already. Every
+  file is still listed in the recipe and hashed, and a file left out is never named as one that
+  differs.
+- **The language is said instead**: after the code ("· game in Polish", from the game's
+  `config.ini`), and in a recipe's `language` line; a friend whose game is in another language
+  is told so, as rarely mattering. Only a mod deciding something by translated text could make
+  two languages desync.
+- **A launcher works out the recipe's code from its files' list**, as it works out its own, so a
+  recipe from 1.2.0 matches too. The recipe's `code` line keeps the code over every file, which
+  1.2.0 compares with its own.
+
 ## Consequences
 
 - Two builds of the same choices give the same pack on two machines (a test builds one twice,
   apart, and compares every file). What can still make two packs differ is the game itself:
-  its own data, read from the player's game into the pack, differs with the DLC a player owns
-  and the game's language. The files that differ say so.
+  its own data, read from the player's game into the pack, differs with the DLC a player owns.
+  The files that differ say so. The game's language is left out of the code (amended
+  2026-12-08).
 - A shared modpack holds other authors' mods, as players already pass them around among
   friends; it is a file for the people one plays with, not for publishing.

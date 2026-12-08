@@ -4977,6 +4977,78 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
     );
 }
 
+/// A shared modpack from a game in another language (owner, 2026-12-08): the code leaves the
+/// game's text out, so the two packs match, and the page says the two languages beside it.
+#[test]
+fn a_shared_modpack_from_a_game_in_another_language_matches_and_says_so() {
+    let build = |game: &TempGame, language: &str| {
+        fs::write(
+            game.documents_folder().join("config.ini"),
+            format!("[Game]\nLanguage = {language}\n"),
+        )
+        .unwrap();
+        fs::create_dir_all(game.mods_folder().join("Common Mod")).unwrap();
+        fs::write(
+            game.mods_folder().join("Common Mod/Common Mod.modinfo"),
+            "<Mod id=\"11111111-2222-3333-4444-555555555555\" version=\"1\"/>",
+        )
+        .unwrap();
+        let mut harness = harness_over(game.launch(&game.locations()));
+        harness.step();
+        harness.get_by_label(MODPACK).click_accesskit();
+        harness.step();
+        pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
+        harness.step();
+        harness.get_by_label("Common Mod").click_accesskit();
+        harness.step();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Done: the modpack is built.");
+        harness
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    let mut harness = build(&sharer, "en_US");
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "· game in English");
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "The recipe is saved as ");
+    let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .unwrap();
+
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    drop(build(&friend, "pl_PL"));
+    let folders = civ5vp_core::GameFolders {
+        mods: friend.mods_folder(),
+        dlc: friend.game_folder().join("Assets/DLC"),
+        text: friend.documents_folder().join("Text"),
+        game_root: friend.game_folder(),
+    };
+    let pack = civ5vp_core::ClaimedFolder::Modpack.path_in(&folders);
+    // What the language does to the friend's pack: its text, and its own text file stood in.
+    fs::write(pack.join("Override/CIV5Units_Mongol.xml"), "<GameData>Miasto</GameData>").unwrap();
+    fs::write(pack.join("Override/Polish.xml"), "").unwrap();
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    // Matched at once: the friend built the same choices, so no note says to build.
+    wait_for_label(&mut harness, "· game in Polish");
+    wait_for_label(&mut harness, "It matches the recipe's code.");
+    wait_for_label(&mut harness, "The recipe's game is in English, yours in Polish.");
+    wait_for_exact_label(&mut harness, "Play");
+}
+
 /// A built modpack dropped where a recipe goes: called what it is, with what to ask for
 /// instead, and refused before it is unpacked - a built pack is hundreds of megabytes (owner,
 /// 2026-12-07). A zip with something else in it says a recipe has a modpack.txt.

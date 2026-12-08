@@ -566,6 +566,9 @@ pub struct InstallerApp {
     /// The DLC this game does not share with the shared modpack's: with any, the codes cannot
     /// match, and no build changes that.
     shared_dlc: Option<civ5vp_core::DlcDifference>,
+    /// The languages of the shared modpack's game and of this one, when they differ: said
+    /// beside the codes, which leave the game's text out.
+    shared_language: Option<(String, String)>,
     /// A shared modpack being packed or opened, off the thread that draws.
     sharing: Background<Result<PathBuf, String>>,
     share_result: Option<Result<PathBuf, String>>,
@@ -983,6 +986,7 @@ impl InstallerApp {
             pack_code_due: true,
             shared_expected: None,
             shared_dlc: None,
+            shared_language: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -1153,6 +1157,7 @@ impl InstallerApp {
             pack_code_due: true,
             shared_expected: None,
             shared_dlc: None,
+            shared_language: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -3319,6 +3324,7 @@ impl InstallerApp {
                     ));
                     self.shared_expected = Some((shared.expected, false));
                     self.shared_dlc = shared.dlc_difference;
+                    self.shared_language = shared.language_difference;
                 }
                 Err(error) => {
                     crate::log_detail(&format!("shared modpack not opened: {error}"));
@@ -3356,7 +3362,12 @@ impl InstallerApp {
             ui.add_space(4.0);
             let (line, colour) = match &self.pack_code {
                 Some(code) => (
-                    format!("Modpack code: {}{}", code.code, bits_words(code.sixty_four)),
+                    format!(
+                        "Modpack code: {}{}{}",
+                        code.code,
+                        bits_words(code.sixty_four),
+                        language_words(code.language.as_deref())
+                    ),
                     theme::GOLD_BRIGHT,
                 ),
                 None if !self.pack_coding.due(Duration::ZERO) => {
@@ -3431,6 +3442,21 @@ impl InstallerApp {
                         )
                         .blocks_rays(ui);
                 }
+            }
+            if let Some((theirs, ours)) = &self.shared_language {
+                let _ = ui
+                    .label(
+                        egui::RichText::new(format!(
+                            "The recipe's game is in {}, yours in {}. This rarely matters: the \
+                             code leaves the game's text out, and games in different languages \
+                             play together.",
+                            civ5vp_core::language_name(theirs),
+                            civ5vp_core::language_name(ours)
+                        ))
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -6604,6 +6630,13 @@ fn bits_words(sixty_four: Option<bool>) -> &'static str {
         Some(false) => " · 32-bit",
         None => "",
     }
+}
+
+/// The game's language after the code: " · game in English". Nothing when it is not known.
+fn language_words(language: Option<&str>) -> String {
+    language.map_or_else(String::new, |language| {
+        format!(" · game in {}", civ5vp_core::language_name(language))
+    })
 }
 
 /// Which DLC two games do not share, in player words: "Yours lacks Korea. Yours also has a map

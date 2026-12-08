@@ -56,7 +56,7 @@ const CIV5PKG_CONTENTS: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 /// file name, and the Modpack Maker picked these - but they are what every VP modpack uses,
 /// so they stay.
 const GAMEPLAY_DUMP_FILE_NAME: &str = "CIV5Units.xml";
-const TEXT_DUMP_FILE_NAME: &str = "CIV5Units_Mongol.xml";
+pub(crate) const TEXT_DUMP_FILE_NAME: &str = "CIV5Units_Mongol.xml";
 
 /// The UI entry files the game loads from a DLC, and the addin type whose entry points are
 /// hooked into each. A mod file with one of these names, at any depth, is copied into `UI/`
