@@ -12,7 +12,11 @@ Measured in the real game, a Vox Populi pack in a test copy (2026-12-06), playin
 by name with `Events.AudioPlay2DSound`: without the files below, Vox Populi's
 `AS2D_GREAT_WRITER_W__010` and "Elephant Sound When Circus Built"'s `AS2D_ELEPHANT_TRUMPETING`
 both ended in `Runtime Error: Sound cannot be found`, while the game's own sound played. With
-them, all of these played, `AS2D_EVENT_CHOICE` (a `DynamicResident` sound) too.
+them, all of these played, `AS2D_EVENT_CHOICE` (a `DynamicResident` sound) too. A 3D sound
+plays from a unit's animation, not by name: Vox Populi's one, the Yamato's cannon
+(`AS3D_UNIT_YAMATO_CANNON`), was heard in a recording of five Yamato attacks (2026-12-08). Each
+shot's loudest 50 ms reached 5,830-6,670 RMS with the pack's 3D file and 3,807-4,733 without it,
+where the cannon is not registered and the attack's other sounds play alone.
 
 What the audio system does read at every start is the XML of the game's folders, by file name
 (`Sounds/XML/*AudioDefines*.xml`, `*2DScripts*.xml`, `*3DScripts*.xml`), and a file of the
