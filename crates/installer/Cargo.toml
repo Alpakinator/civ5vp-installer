@@ -59,7 +59,7 @@ sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 # (`startup_failure.rs`): the one window that needs no GPU. Already in the tree through winit;
 # this names the one feature it takes.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 # Only the Windows resource compiler needs this, and only on a Windows host - see `build.rs`.
 [target.'cfg(windows)'.build-dependencies]

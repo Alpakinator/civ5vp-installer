@@ -36,6 +36,7 @@ pub mod startup_failure;
 pub mod theme;
 pub mod trash;
 pub mod update;
+pub mod window;
 pub mod wiring;
 
 pub use app::links;

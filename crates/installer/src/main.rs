@@ -106,12 +106,16 @@ fn run_app() -> Result<(), String> {
     if let Some(icon) = civ5vp_installer::theme::window_icon() {
         viewport = viewport.with_icon(icon);
     }
-    let native_options = civ5vp_installer::native_options(
-        viewport
-            .with_title("Vox Populi Launcher")
-            .with_inner_size(cli::DEFAULT_SIZE)
-            .with_min_inner_size(cli::MIN_SIZE),
-    );
+    // Whole on the desktop, never under the taskbar (`window`).
+    let opening = civ5vp_installer::window::opening(civ5vp_installer::window::desktop());
+    viewport = viewport
+        .with_title("Vox Populi Launcher")
+        .with_inner_size(opening.size)
+        .with_min_inner_size(opening.min_size);
+    if let Some(position) = opening.position {
+        viewport = viewport.with_position(position);
+    }
+    let native_options = civ5vp_installer::native_options(viewport);
     eframe::run_native(
         "civ5vp-installer",
         native_options,

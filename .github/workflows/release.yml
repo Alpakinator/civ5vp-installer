@@ -211,7 +211,7 @@ jobs:
       - name: Fast suite
         run: cargo test --workspace --locked --exclude civ5vp-installer --no-fail-fast
       - name: Shell tests that do not render
-        run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --no-fail-fast
+        run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --test window --no-fail-fast -- --nocapture
 
   windows-build:
     needs: reuse
