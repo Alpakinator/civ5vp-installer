@@ -532,12 +532,15 @@ mod tests {
             dlc: game.join("Assets").join("DLC"),
             game_root: game.clone(),
         };
-        // A program the kernel names as Proton's game: the first 15 characters of its file.
+        // A program the kernel names as Proton's game: the first 15 characters of its file. The
+        // shell, waiting on input that never comes: a `sleep` may be a multi-call program that
+        // will not run under another name, as on GitHub's Ubuntu (2026-12-09).
         let exe = dir.path().join("CivilizationV_DX11.exe");
-        std::fs::copy("/usr/bin/sleep", &exe).unwrap();
+        std::fs::copy("/bin/sh", &exe).unwrap();
         let run_in = |prefix: &std::path::Path| {
             let mut child = std::process::Command::new(&exe)
-                .arg("30")
+                .args(["-c", "read line"])
+                .stdin(std::process::Stdio::piped())
                 .env("WINEPREFIX", prefix)
                 .spawn()
                 .unwrap();

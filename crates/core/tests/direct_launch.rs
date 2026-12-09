@@ -2,6 +2,7 @@
 //! and `steam://` whenever something is not as expected.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,10 +30,12 @@ impl Machine {
         direct_launch(&self.folders, &self.locations(), true)
     }
 
+    #[cfg(unix)]
     fn proton(&self) -> PathBuf {
         self.steam.join("steamapps/common/Proton 11.0")
     }
 
+    #[cfg(unix)]
     fn prefix_home(&self) -> PathBuf {
         self.steam.join("steamapps/compatdata/8930")
     }
@@ -114,10 +117,12 @@ fn machine(options: &str, tool: &str) -> Machine {
     }
 }
 
+#[cfg(unix)]
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }
 
+#[cfg(unix)]
 fn variable<'a>(launch: &'a DirectLaunch, name: &str) -> Option<&'a OsString> {
     launch
         .environment
@@ -126,6 +131,8 @@ fn variable<'a>(launch: &'a DirectLaunch, name: &str) -> Option<&'a OsString> {
         .map(|(_, value)| value)
 }
 
+// Proton's command: on Windows the game's EXE is the plan.
+#[cfg(unix)]
 #[test]
 fn on_linux_play_runs_steams_own_command_for_the_game() {
     let machine = machine(
@@ -182,6 +189,8 @@ fn on_linux_play_runs_steams_own_command_for_the_game() {
     );
 }
 
+// Proton's command: on Windows the game's EXE is the plan.
+#[cfg(unix)]
 #[test]
 fn without_launch_options_the_command_stands_alone() {
     let machine = machine("", "proton_11");
@@ -193,6 +202,8 @@ fn without_launch_options_the_command_stands_alone() {
     )));
 }
 
+// Proton's command: on Windows the game's EXE is the plan.
+#[cfg(unix)]
 #[test]
 fn a_proton_picked_since_the_last_run_goes_through_steam_once() {
     let machine = machine("", "proton_experimental");
@@ -206,6 +217,8 @@ fn without_steam_running_play_asks_steam() {
     assert!(direct_launch(&machine.folders, &machine.locations(), false).is_err());
 }
 
+// Proton's command: on Windows the game's EXE is the plan.
+#[cfg(unix)]
 #[test]
 fn a_tool_not_started_as_proton_is_goes_through_steam() {
     let machine = machine("", "proton_11");
@@ -216,6 +229,8 @@ fn a_tool_not_started_as_proton_is_goes_through_steam() {
     assert!(machine.launch().is_err());
 }
 
+// Proton's command: on Windows the game's EXE is the plan.
+#[cfg(unix)]
 #[test]
 fn without_the_runtime_play_asks_steam() {
     let machine = machine("", "proton_11");
@@ -233,4 +248,25 @@ fn steam_app_id_is_written_once_and_kept() {
     fs::write(&path, "730").unwrap();
     assert!(ensure_steam_app_id(&machine.folders).unwrap());
     assert_eq!(fs::read_to_string(&path).unwrap(), "8930\n");
+}
+
+/// On Windows the plan is the game's DirectX 11 EXE from its folder, with the game's Steam ID:
+/// no wrapper, no launch options (checked on Windows 11 the same day, 2026-12-09).
+#[cfg(windows)]
+#[test]
+fn on_windows_play_runs_the_games_exe() {
+    let machine = machine("-something", "proton_11");
+    let launch = machine.launch().unwrap();
+    assert_eq!(launch.program, machine.folders.game_root.join("CivilizationV_DX11.exe"));
+    assert!(launch.arguments.is_empty());
+    assert_eq!(launch.directory, machine.folders.game_root);
+    for name in ["SteamAppId", "SteamGameId"] {
+        assert!(
+            launch
+                .environment
+                .iter()
+                .any(|(key, value)| key == name && value == "8930"),
+            "{name}"
+        );
+    }
 }
