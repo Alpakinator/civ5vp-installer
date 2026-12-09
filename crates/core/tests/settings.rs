@@ -767,6 +767,7 @@ fn every_remembered_choice_can_change_again() {
         menu_offer_declined: true,
         folded_mod_kinds: vec!["UI".into()],
         follows_newest_release: true,
+        start_directly: true,
         ..Settings::default()
     };
     store.save(&first).unwrap();
@@ -840,4 +841,26 @@ fn a_release_not_named_yet_reads_back_as_unchosen() {
             ..configuration
         }
     );
+}
+
+/// Play goes through Steam until the player unticks it (owner, 2026-12-09): a file without the
+/// line - every file before it - reads as through Steam, and the direct start is written only
+/// once chosen.
+#[test]
+fn starting_the_game_directly_is_off_until_chosen() {
+    let temp = temp();
+    let store = store(&temp);
+    store.save(&Settings::default()).unwrap();
+    let text = std::fs::read_to_string(store.root().join("settings.txt")).unwrap();
+    assert!(!text.contains("start-directly"), "{text}");
+    assert!(!start_up(&store, &nowhere()).start_directly);
+    store
+        .save(&Settings {
+            start_directly: true,
+            ..Settings::default()
+        })
+        .unwrap();
+    let text = std::fs::read_to_string(store.root().join("settings.txt")).unwrap();
+    assert!(text.contains("start-directly = on"), "{text}");
+    assert!(start_up(&store, &nowhere()).start_directly);
 }

@@ -256,6 +256,11 @@ pub struct Settings {
     /// that the page knows what is installed before the list of Releases arrives; without this
     /// line a newer Release was never offered, the tag reading as a Release picked by name.
     pub follows_newest_release: bool,
+    /// Play starts the game's EXE itself, not through Steam (ADR-0043): faster, without
+    /// Steam's overlay - its Shift+Tab, F12 screenshots and the game's "Invite friends" - and,
+    /// on Windows, without the player's launch options. Off until the player turns it on
+    /// (owner, 2026-12-09).
+    pub start_directly: bool,
 }
 
 impl Settings {
@@ -291,6 +296,9 @@ impl Settings {
         }
         if self.follows_newest_release {
             write_line(&mut text, "follow-newest-release", on_off(true));
+        }
+        if self.start_directly {
+            write_line(&mut text, "start-directly", on_off(true));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -378,6 +386,7 @@ impl Settings {
             build_tools_agreed: values.get("build-tools-agreed") == Some("on"),
             menu_offer_declined: values.get("menu-offer-declined") == Some("on"),
             follows_newest_release: values.get("follow-newest-release") == Some("on"),
+            start_directly: values.get("start-directly") == Some("on"),
             folded_mod_kinds: values
                 .get("folded-mod-kinds")
                 .map(|line| {
@@ -435,6 +444,8 @@ pub struct Startup {
     pub folded_mod_kinds: Vec<String>,
     /// See [`Settings::follows_newest_release`].
     pub follows_newest_release: bool,
+    /// See [`Settings::start_directly`].
+    pub start_directly: bool,
 }
 
 impl Startup {
@@ -472,6 +483,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     let menu_offer_declined = settings.menu_offer_declined;
     let folded_mod_kinds = settings.folded_mod_kinds.clone();
     let follows_newest_release = settings.follows_newest_release;
+    let start_directly = settings.start_directly;
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -495,6 +507,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     menu_offer_declined,
                     folded_mod_kinds: folded_mod_kinds.clone(),
                     follows_newest_release,
+                    start_directly,
                 };
             }
             Err(rejected) => {
@@ -521,6 +534,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
+            start_directly,
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -538,6 +552,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
+            start_directly,
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -558,6 +573,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             menu_offer_declined,
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
+            start_directly,
         },
     }
 }
@@ -780,6 +796,7 @@ const KNOWN_KEYS: &[&str] = &[
     "menu-offer-declined",
     "folded-mod-kinds",
     "follow-newest-release",
+    "start-directly",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be

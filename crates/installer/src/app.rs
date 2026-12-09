@@ -564,6 +564,9 @@ pub struct InstallerApp {
     catalogue_open: bool,
     /// The kinds of mod folded away under it, as the player left them: remembered.
     folded_mod_kinds: Vec<String>,
+    /// Play starts the game's EXE itself, not through Steam: remembered, off until the player
+    /// turns it on (`Settings::start_directly`).
+    start_directly: bool,
     /// What is typed in its search box: while there is something, the mods it finds are listed
     /// instead of every kind.
     catalogue_query: String,
@@ -995,6 +998,7 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             folded_mod_kinds: startup.folded_mod_kinds.clone(),
+            start_directly: startup.start_directly,
             catalogue_query: String::new(),
             report_open: false,
             together_open: false,
@@ -1167,6 +1171,7 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             folded_mod_kinds: Vec::new(),
+            start_directly: false,
             catalogue_query: String::new(),
             report_open: false,
             together_open: false,
@@ -3897,6 +3902,7 @@ impl InstallerApp {
             }
             ui.label(egui::RichText::new("Options").color(theme::GOLD_BRIGHT));
             chosen |= self.game_options(ui);
+            chosen |= self.start_option(ui);
             ui.add_space(6.0);
             if self.resolved.is_ok() {
                 self.game_folders_panel(ui);
@@ -4046,6 +4052,52 @@ impl InstallerApp {
             chosen = true;
         }
         chosen
+    }
+
+    /// How Play starts the game directly, or `None` for through Steam: only when the player
+    /// chose it, and the Core can say how (ADR-0043). Says in the log why not.
+    fn direct_start(&self, folders: &GameFolders) -> Option<civ5vp_core::DirectLaunch> {
+        if !self.start_directly {
+            crate::log_detail(&format!(
+                "launch: through Steam, as '{START_THROUGH_STEAM}' is ticked"
+            ));
+            return None;
+        }
+        match civ5vp_core::direct_launch(folders, &self.locations, (self.launcher.steam_running)())
+        {
+            Ok(plan) => match civ5vp_core::ensure_steam_app_id(folders) {
+                Ok(wrote) => {
+                    if wrote {
+                        crate::log_detail(&format!(
+                            "launch: wrote {} beside the game's EXE",
+                            civ5vp_core::STEAM_APP_ID_FILE
+                        ));
+                    }
+                    Some(plan)
+                }
+                Err(error) => {
+                    crate::log_detail(&format!("launch: through Steam: {error}"));
+                    None
+                }
+            },
+            Err(why) => {
+                crate::log_detail(&format!("launch: through Steam: {why}"));
+                None
+            }
+        }
+    }
+
+    /// How Play starts the game: through Steam, as Steam's own Play does, unless the player
+    /// unticks it (owner, 2026-12-09). Returns whether it changed.
+    fn start_option(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut through_steam = !self.start_directly;
+        let changed = deco::checkbox(ui, &mut through_steam, START_THROUGH_STEAM)
+            .tip(START_THROUGH_STEAM_TIP)
+            .changed();
+        if changed {
+            self.start_directly = !through_steam;
+        }
+        changed
     }
 
     /// The game's two folders, as detected or chosen, and the three the Core works out from
@@ -4762,33 +4814,9 @@ impl InstallerApp {
                 log_launch(&outcome);
                 // Play unticked everything the pack has.
                 self.ticked_beside_pack.clear();
-                // Directly when the Core can say how (ADR-0043): Steam spends seconds before the
-                // game exists, and asks which DirectX to use.
-                let direct = match civ5vp_core::direct_launch(
-                    &folders,
-                    &self.locations,
-                    (self.launcher.steam_running)(),
-                ) {
-                    Ok(plan) => match civ5vp_core::ensure_steam_app_id(&folders) {
-                        Ok(wrote) => {
-                            if wrote {
-                                crate::log_detail(&format!(
-                                    "launch: wrote {} beside the game's EXE",
-                                    civ5vp_core::STEAM_APP_ID_FILE
-                                ));
-                            }
-                            Some(plan)
-                        }
-                        Err(error) => {
-                            crate::log_detail(&format!("launch: through Steam: {error}"));
-                            None
-                        }
-                    },
-                    Err(why) => {
-                        crate::log_detail(&format!("launch: through Steam: {why}"));
-                        None
-                    }
-                };
+                // Directly when the player chose it and the Core can say how (ADR-0043): Steam
+                // spends seconds before the game exists, and asks which DirectX to use.
+                let direct = self.direct_start(&folders);
                 if (self.launcher.start)(direct.as_ref()) {
                     self.launch_started = Some(Instant::now());
                     // What it started with is said on the main button's rules; under it, only
@@ -5001,6 +5029,7 @@ impl InstallerApp {
             build_tools_agreed: self.notices.build_tools_agreed,
             menu_offer_declined: self.notices.menu_offer_declined,
             folded_mod_kinds: self.folded_mod_kinds.clone(),
+            start_directly: self.start_directly,
             follows_newest_release: self.source_choice == SourceChoice::GitHub
                 && match &self.picked_version {
                     PickedVersion::NewestRelease => true,
@@ -6604,6 +6633,15 @@ fn folder_field(ui: &mut egui::Ui, caption: &str, value: &mut String) -> FolderR
     });
     row
 }
+
+/// The option under More options for how Play starts the game.
+pub const START_THROUGH_STEAM: &str = "Start the game through Steam";
+
+const START_THROUGH_STEAM_TIP: &str = "Play asks Steam to start the game, as Steam's own Play \
+     button does: Steam's overlay works (Shift+Tab, F12 screenshots, the game's 'Invite \
+     friends'). Untick it to start the game directly: several seconds faster, without the \
+     overlay, and always the DirectX 11 version. It needs Steam open: with Steam closed, Play \
+     goes through Steam anyway. Steam counts the time played either way.";
 
 /// What the second button says on screen. Like `Browse`, its accessible name adds the folder,
 /// because three `Open`s stacked read as a column rather than as three separate offers.

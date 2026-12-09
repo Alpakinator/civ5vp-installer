@@ -1918,6 +1918,33 @@ fn the_two_game_file_choices_are_both_offered() {
     }
 }
 
+/// Play goes through Steam unless the player unticks "Start the game through Steam" under More
+/// options, and the choice is remembered (owner, 2026-12-09: the direct start loses Steam's
+/// overlay, which multiplayer invites need).
+#[test]
+fn starting_through_steam_is_ticked_until_the_player_unticks_it() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    let label = civ5vp_installer::app::START_THROUGH_STEAM;
+    assert!(is_ticked(&mut harness, label), "ticked from the start");
+    let remembered = || {
+        fs::read_to_string(game.store().settings_file())
+            .unwrap_or_default()
+            .contains("start-directly = on")
+    };
+
+    harness.get_by_label(label).click_accesskit();
+    settle(&mut harness);
+    assert!(!is_ticked(&mut harness, label));
+    assert!(remembered(), "the direct start is remembered");
+
+    harness.get_by_label(label).click_accesskit();
+    settle(&mut harness);
+    assert!(is_ticked(&mut harness, label));
+    assert!(!remembered());
+}
+
 #[test]
 fn every_folder_row_offers_open_beside_browse() {
     let game = TempGame::new();

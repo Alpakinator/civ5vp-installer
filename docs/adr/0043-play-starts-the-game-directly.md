@@ -43,3 +43,14 @@ Steam Cloud saves itself, through the API.
 
 `CODING_STANDARDS.md` rule 5 gets a third exception: the game itself, started at the player's
 Play. Rule 6 lists `steam_appid.txt` in the Game Installation beside the shim of ADR-0024.
+
+## Amended 2026-12-09: through Steam by default, the direct start an option
+
+The direct start loses Steam's overlay - Shift+Tab, F12 screenshots and the game's "Invite
+friends" in a multiplayer lobby - and, on Windows, the player's launch options. The owner chose
+Steam's start as the default: "Start the game through Steam" under More options is ticked, and
+a player who unticks it gets the direct start (`start-directly = on` in the settings; a file
+without the line, every one before it, reads as through Steam). Checked on Windows 11 the same
+day, in the test VM with the GPU passed through: the launcher wrote `steam_appid.txt`, started
+`CivilizationV_DX11.exe` as its own child, Steam reported the game running (`RunningAppID`
+8930) and no second copy came up.
