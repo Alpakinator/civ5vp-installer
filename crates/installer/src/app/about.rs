@@ -294,19 +294,22 @@ fn libraries(ui: &mut egui::Ui) {
     let font = egui::TextStyle::Small.resolve(ui.style());
     let row = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let window = ui.ctx().content_rect().height();
-    egui::ScrollArea::both()
-        .max_height((window - AROUND_LIBRARIES).max(LIBRARIES_HEIGHT))
-        .auto_shrink([false, false])
-        .show_rows(ui, row, lines.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for line in &lines[range] {
-                let text = if line.is_empty() { " " } else { line };
-                ui.add(
-                    egui::Label::new(egui::RichText::new(text).small())
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                );
-            }
-        });
+    deco::gold_bars(ui, |ui, bars| {
+        egui::ScrollArea::both()
+            .max_height((window - AROUND_LIBRARIES).max(LIBRARIES_HEIGHT))
+            .auto_shrink([false, false])
+            .show_rows(ui, row, lines.len(), |ui, range| {
+                bars.inside(ui);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for line in &lines[range] {
+                    let text = if line.is_empty() { " " } else { line };
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).small())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                }
+            });
+    });
 }
 
 #[cfg(test)]

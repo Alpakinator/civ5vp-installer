@@ -43,7 +43,7 @@ fn frame_time(ctx: &egui::Context) -> f64 {
 }
 
 /// The glide's ease: fast out of the start, settling into place, as a panel sliding home.
-fn ease(t: f32) -> f32 {
+pub(crate) fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }

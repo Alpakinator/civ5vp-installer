@@ -182,12 +182,22 @@ fn style() -> egui::Style {
 /// what centres it: half the page margin, less half the bar. The width is held constant -
 /// the default bar swells when the pointer is near it, which would slide a centred bar
 /// sideways every time it was touched.
+///
+/// Its handle is the top bar knob's gold (`deco::gold_bars`), and like the knob it is always
+/// there, on a dark trough as the knob is on its dark edge: a bar that shows only under the
+/// pointer is one a player never learns is there (owner, 2026-12-09).
 fn scroll() -> egui::style::ScrollStyle {
     let bar_width = 8.0;
     egui::style::ScrollStyle {
         bar_width,
         floating_width: bar_width,
         bar_outer_margin: (f32::from(crate::deco::PAGE_MARGIN) - bar_width) / 2.0,
+        dormant_handle_opacity: 0.85,
+        active_handle_opacity: 0.85,
+        interact_handle_opacity: 1.0,
+        dormant_background_opacity: 0.55,
+        active_background_opacity: 0.55,
+        interact_background_opacity: 0.75,
         ..egui::style::ScrollStyle::floating()
     }
 }
