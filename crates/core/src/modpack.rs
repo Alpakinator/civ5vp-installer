@@ -396,9 +396,9 @@ impl ExtraModScan {
 /// What [`ExtraModScan::offer`] found for a configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtraModOffer {
-    /// The mods a Modpack can bake in whole, by folder name. Sorted; that is also the order
-    /// they are applied in, after the managed set, which is what a modmod patching Vox
-    /// Populi expects.
+    /// The mods a Modpack can bake in whole, by folder name, sorted. They are applied after
+    /// the managed set, which is what a modmod patching Vox Populi expects, from this order,
+    /// each after the mods it names (ADR-0042).
     pub offered: Vec<String>,
     /// The mods it cannot, sorted by folder name.
     pub refused: Vec<RefusedMod>,
@@ -433,6 +433,8 @@ struct ModFacts {
     ids: Vec<String>,
     /// What it cannot do without, as ID and title.
     needs: Vec<(String, String)>,
+    /// What it is activated after when it is active too ([`modinfo::loads_after`]).
+    after: Vec<String>,
     /// What it cannot run beside, as ID and title.
     blocks: Vec<(String, String)>,
     /// Its files that can shadow another mod's.
@@ -650,7 +652,8 @@ impl Selection {
 
 /// What a selection settles into under the cross-mod rules.
 struct Settled<'a> {
-    /// The ticked mods the pack can carry beside each other, in `ticked` order.
+    /// The ticked mods the pack can carry beside each other, in the order the game activates
+    /// them ([`modinfo::activation_order`] of `ticked` order).
     kept: Vec<(&'a str, &'a ModFacts)>,
     /// The ticked mods the pack cannot carry beside the rest, each with the reason it had when it went. A clash can stop
     /// being true once the other mod goes too, and a mod dropped for one is still dropped.
@@ -901,8 +904,19 @@ fn settle_selection<'a>(
             continue;
         }
         let Some((index, reason)) = first_clash(&kept, managed) else {
+            // In the order the game activates them, as the pack applies them, so what is
+            // said of whose file is used is true of the pack.
+            let order = modinfo::activation_order(
+                &kept
+                    .iter()
+                    .map(|(_, facts)| modinfo::Activated {
+                        ids: facts.ids.clone(),
+                        after: facts.after.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
             return Settled {
-                kept,
+                kept: order.into_iter().map(|at| kept[at]).collect(),
                 dropped,
                 selection,
             };
@@ -922,6 +936,26 @@ fn first_clash(kept: &[(&str, &ModFacts)], managed: &Selection) -> Option<(usize
         before.add(name, facts);
     }
     None
+}
+
+/// The mod at `root`, as [`modinfo::activation_order`] sees it.
+fn activated_at(root: &Path) -> Result<modinfo::Activated, InstallError> {
+    let text = match modinfo::find(root)? {
+        Some(modinfo) => read_file(&modinfo)?,
+        None => String::new(),
+    };
+    Ok(activated_of(&text))
+}
+
+/// A mod's `.modinfo`, as [`modinfo::activation_order`] sees it.
+fn activated_of(text: &str) -> modinfo::Activated {
+    modinfo::Activated {
+        ids: modinfo::mod_id(text)
+            .map(|id| id.to_ascii_lowercase())
+            .into_iter()
+            .collect(),
+        after: modinfo::loads_after(text),
+    }
 }
 
 /// Why a folder in MODS cannot be baked into a Modpack.
@@ -960,6 +994,7 @@ fn bakeable_mod_roots(folder: &Path) -> Result<(Vec<PathBuf>, ModFacts), Unbakea
         facts.plugs_into.extend(root_facts.plugs_into);
         facts.ids.extend(root_facts.ids);
         facts.needs.extend(root_facts.needs);
+        facts.after.extend(root_facts.after);
         facts.blocks.extend(root_facts.blocks);
         facts.files.extend(root_facts.files);
     }
@@ -1025,6 +1060,7 @@ fn why_not_bakeable(root: &Path) -> Result<ModFacts, Unbakeable> {
             .into_iter()
             .map(|named| (named.id, named.title))
             .collect(),
+        after: modinfo::loads_after(&text),
         blocks: modinfo::blocks(&text)
             .into_iter()
             .map(|named| (named.id, named.title))
@@ -1350,6 +1386,7 @@ pub(crate) fn assemble(
         progress.heads_up(Stage::Modpack, overlap.log_line());
     }
 
+    let first_pick = staged_mods.len();
     for (name, from, roots, facts) in picks {
         let destination = mods_dir.join(name);
         tree::copy_selected(
@@ -1379,6 +1416,22 @@ pub(crate) fn assemble(
             staged_mods.push(destination.join(inner));
             staged_owners.push(Some(name.clone()));
         }
+    }
+    // Each of the player's mods after the ones it names, as the game activates them: what is
+    // staged in this order is applied in it - database updates, UI files, map scripts, sounds.
+    // The managed set stays first, in its own order, which is already this one.
+    let picked: Vec<(PathBuf, Option<String>)> = staged_mods
+        .drain(first_pick..)
+        .zip(staged_owners.drain(first_pick..))
+        .collect();
+    let mut activated = Vec::new();
+    for (root, _) in &picked {
+        activated.push(activated_at(root)?);
+    }
+    for at in modinfo::activation_order(&activated) {
+        let (root, owner) = picked[at].clone();
+        staged_mods.push(root);
+        staged_owners.push(owner);
     }
 
     // The DLL, where the game's VFS will find it: in `(1) Community Patch`, which every
@@ -1636,6 +1689,8 @@ fn run_data_check(
         })
         .map(|modinfo| modinfo.text.clone())
         .collect();
+    // Each after the ones it names, as the game activates them.
+    let mut ticked: Vec<(&String, PathBuf, String)> = Vec::new();
     for name in players {
         if is_claimed_name(name) {
             continue;
@@ -1647,22 +1702,28 @@ fn run_data_check(
             else {
                 continue;
             };
-            active_modinfos.push(text.clone());
-            database_updates_of(
-                root,
-                &text,
-                name,
-                &|relative| {
-                    relative
-                        .components()
-                        .all(|part| !tree::is_excluded(&part.as_os_str().to_string_lossy()))
-                },
-                Stage::Check,
-                &mut updates,
-                progress,
-            );
-            owners.resize(updates.len(), Some(name.clone()));
+            ticked.push((name, root.to_path_buf(), text));
         }
+    }
+    let activated: Vec<modinfo::Activated> =
+        ticked.iter().map(|(_, _, text)| activated_of(text)).collect();
+    for at in modinfo::activation_order(&activated) {
+        let (name, root, text) = &ticked[at];
+        active_modinfos.push(text.clone());
+        database_updates_of(
+            root,
+            text,
+            name,
+            &|relative| {
+                relative
+                    .components()
+                    .all(|part| !tree::is_excluded(&part.as_os_str().to_string_lossy()))
+            },
+            Stage::Check,
+            &mut updates,
+            progress,
+        );
+        owners.resize(updates.len(), Some((*name).clone()));
     }
     let blocked = crate::blocked_dlc::blocked_by(
         active_modinfos.iter().map(String::as_str),

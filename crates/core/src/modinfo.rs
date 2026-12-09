@@ -162,16 +162,69 @@ pub(crate) struct NamedMod {
 }
 
 /// Every `<Dependencies><Mod id="..." title="..."/></Dependencies>`, in document order.
-///
-/// `<References>` are soft: no rule goes by them.
 pub(crate) fn dependencies(modinfo: &str) -> Vec<NamedMod> {
     mods_named_in(modinfo, "Dependencies")
 }
 
 /// Every `<References><Mod id="..." title="..."/></References>`, in document order: the mods
-/// it works with but does not need. Only to tell the player.
+/// it works with but does not need. No rule of what may go together goes by them, but the
+/// game's activation order does ([`activation_order`]).
 pub(crate) fn references(modinfo: &str) -> Vec<NamedMod> {
     mods_named_in(modinfo, "References")
+}
+
+/// The IDs a mod is activated after when they are active too: its `<Dependencies>`, then its
+/// `<References>`, each in document order, lowercase.
+pub(crate) fn loads_after(modinfo: &str) -> Vec<String> {
+    dependencies(modinfo)
+        .into_iter()
+        .chain(references(modinfo))
+        .map(|named| named.id)
+        .collect()
+}
+
+/// One mod as [`activation_order`] sees it: its IDs (lowercase; a folder of several mods has
+/// several) and [`loads_after`] of it.
+pub(crate) struct Activated {
+    pub(crate) ids: Vec<String>,
+    pub(crate) after: Vec<String>,
+}
+
+/// The order the game activates `mods` in, as indices into them (ADR-0042): their order here,
+/// with each moved after the mods among them it names under `<Dependencies>` or
+/// `<References>`. A depth-first walk: each mod in turn is placed after the ones it names,
+/// placed first in the order it names them, each after the ones it names in turn. So a mod
+/// never runs before one it names, and mods that name none of each other keep their order. A
+/// name of a mod not among them, or of itself, is passed over, and a loop - two mods naming
+/// each other - is cut where the walk comes back to a mod it is placing.
+pub(crate) fn activation_order(mods: &[Activated]) -> Vec<usize> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mark {
+        Waiting,
+        Placing,
+        Placed,
+    }
+    fn place(at: usize, mods: &[Activated], marks: &mut [Mark], order: &mut Vec<usize>) {
+        if marks[at] != Mark::Waiting {
+            return;
+        }
+        marks[at] = Mark::Placing;
+        for named in &mods[at].after {
+            for (other, candidate) in mods.iter().enumerate() {
+                if other != at && candidate.ids.contains(named) {
+                    place(other, mods, marks, order);
+                }
+            }
+        }
+        marks[at] = Mark::Placed;
+        order.push(at);
+    }
+    let mut marks = vec![Mark::Waiting; mods.len()];
+    let mut order = Vec::with_capacity(mods.len());
+    for at in 0..mods.len() {
+        place(at, mods, &mut marks, &mut order);
+    }
+    order
 }
 
 /// Every `<Blocks><Mod id="..." title="..."/></Blocks>`, in document order.
@@ -511,4 +564,54 @@ pub(crate) fn resolve_case_insensitive(root: &Path, relative: &str) -> Option<Pa
         current = found.path();
     }
     current.is_file().then_some(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Activated, activation_order};
+
+    /// A mod as `ids` naming `after`.
+    fn named(ids: &[&str], after: &[&str]) -> Activated {
+        Activated {
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            after: after.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn mods_naming_none_of_each_other_keep_their_order() {
+        let mods = [named(&["a"], &[]), named(&["b"], &["vp"]), named(&["c"], &[])];
+        assert_eq!(activation_order(&mods), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_mod_goes_after_what_it_names_and_that_after_what_it_names() {
+        // a names b, b names c: c, b, a - and d, naming none, stays after them.
+        let mods = [
+            named(&["a"], &["b"]),
+            named(&["b"], &["c"]),
+            named(&["c"], &[]),
+            named(&["d"], &[]),
+        ];
+        assert_eq!(activation_order(&mods), [2, 1, 0, 3]);
+    }
+
+    #[test]
+    fn the_mods_a_mod_names_go_before_it_in_the_order_it_names_them() {
+        let mods = [named(&["z"], &["c", "b"]), named(&["b"], &[]), named(&["c"], &[])];
+        assert_eq!(activation_order(&mods), [2, 1, 0]);
+    }
+
+    #[test]
+    fn a_folder_of_several_mods_goes_after_what_any_of_them_names() {
+        let mods = [named(&["a1", "a2"], &["b"]), named(&["b"], &["a1"])];
+        // A loop: a names b, b names a. Cut where the walk comes back: b first, as a placed it.
+        assert_eq!(activation_order(&mods), [1, 0]);
+    }
+
+    #[test]
+    fn a_name_of_itself_or_of_a_mod_not_there_is_passed_over() {
+        let mods = [named(&["a"], &["a", "gone"]), named(&["b"], &[])];
+        assert_eq!(activation_order(&mods), [0, 1]);
+    }
 }

@@ -318,3 +318,42 @@ fn a_published_version_is_checked_with_the_players_ticked_mods() {
     );
     assert!(game.game_root().join("MODS/Alpha/alpha.sql").is_file());
 }
+
+/// Through the Mods menu the game activates each ticked mod after the mods it names under
+/// `<Dependencies>` or `<References>` (ADR-0042), and the check merges them in that order: here
+/// "Alpha" needs "Beta", so Beta's update runs first.
+#[test]
+fn the_check_merges_each_ticked_mod_after_the_mods_it_names() {
+    let (game, checkout) = game_and_checkout();
+    for (folder, names) in [
+        ("Alpha", "<Dependencies><Mod id=\"beta\" title=\"Beta\"/></Dependencies>"),
+        ("Beta", ""),
+    ] {
+        game.plant(
+            &format!("MODS/{folder}/{folder}.modinfo"),
+            &format!(
+                "<Mod id=\"{folder}\" version=\"1\">{names}<Actions><OnModActivated>\
+                 <UpdateDatabase>{folder}.sql</UpdateDatabase></OnModActivated></Actions></Mod>"
+            ),
+        );
+        game.plant(&format!("MODS/{folder}/{folder}.sql"), "UPDATE Units SET Combat = 1;");
+    }
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let mut configuration = local_repo(&checkout, Eui::Disabled);
+    configuration.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-2.0".to_owned()),
+    };
+    configuration.extra_mods = vec!["Alpha".to_owned(), "Beta".to_owned()];
+
+    deploy(&game, &checkout, assembler, &configuration);
+
+    let jobs = jobs.lock().unwrap();
+    let named: Vec<String> = jobs[0]
+        .updates
+        .iter()
+        .zip(&jobs[0].owners)
+        .filter(|(_, owner)| owner.is_some())
+        .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(named, ["Beta.sql", "Alpha.sql"]);
+}

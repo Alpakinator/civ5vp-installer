@@ -14,7 +14,8 @@ meet, since nothing reports it - went unsaid; and through the Mods menu none of 
   to change its values. Rows added or removed are not followed; two mods adding one row is the
   game's own error, which the database check already reports.
 - **Whose value is used is said only where it is known.** In a pack the installer sets the
-  order (the installed mods, then the player's by folder name). Through the Mods menu the game
+  order (the installed mods, then the player's by folder name, each after the mods it names:
+  ADR-0042). Through the Mods menu the game
   does, by an order it does not show, so there the line says only that one is used.
 - **Same-named files leave out database updates.** A `.sql`, or an `.xml` of `<GameData>`, is
   run for each mod whatever it is called. What remains - Lua and UI XML - the game's VFS finds

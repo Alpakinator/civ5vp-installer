@@ -2660,3 +2660,88 @@ fn a_modpack_build_unticks_vox_populi_in_the_mods_menu() {
     assert_eq!(core.game_ticks(&folders), None, "the Mods menu's ticks are gone");
     assert!(core.ticked_beside_the_modpack(&folders).is_empty());
 }
+
+/// The player's mods are applied in the order the game activates them, each after the mods it
+/// names under `<Dependencies>` or `<References>` (owner, 2026-12-09: "it's terrible that our
+/// launcher does not follow dependencies"; ADR-0042) - not by folder name alone. Here "Addon
+/// For Zebra" needs "Zebra Base", and "Map Labels" names the addon among its references;
+/// "Quiet Mod" names none and keeps its place after "Map Labels". What the page says of a file
+/// two of them share names the copy the pack really uses.
+#[test]
+fn a_mod_is_applied_after_the_mods_it_names() {
+    let game = modpack_game();
+    let plant = |folder: &str, id: &str, names: &str, sql: &str| {
+        game.plant(
+            &format!("MODS/{folder}/{folder}.modinfo"),
+            &format!(
+                "<Mod id=\"{id}\" version=\"1\">\n{names}\
+                 \t<Actions><OnModActivated>\n\
+                 \t\t<UpdateDatabase>Data/{sql}</UpdateDatabase>\n\
+                 \t</OnModActivated></Actions>\n\
+                 </Mod>"
+            ),
+        );
+        game.plant(&format!("MODS/{folder}/Data/{sql}"), "-- fixture");
+        game.plant(&format!("MODS/{folder}/Lua/Shared.lua"), &format!("-- {folder}"));
+    };
+    plant(
+        "Addon For Zebra",
+        "addon",
+        "\t<Dependencies><Mod id=\"ZEBRA\" title=\"Zebra Base\"/></Dependencies>\n",
+        "Addon.sql",
+    );
+    plant(
+        "Map Labels",
+        "labels",
+        "\t<References><Mod id=\"addon\" title=\"Addon For Zebra\"/></References>\n",
+        "Labels.sql",
+    );
+    plant("Quiet Mod", "quiet", "", "Quiet.sql");
+    plant("Zebra Base", "zebra", "", "Zebra.sql");
+
+    let mut configuration = vox_populi_modpack();
+    configuration.extra_mods = ["Addon For Zebra", "Map Labels", "Quiet Mod", "Zebra Base"]
+        .map(str::to_owned)
+        .to_vec();
+    let offer = civ5vp_core::extra_mod_offer(&game.folders().mods, &configuration);
+    assert_eq!(offer.offered, configuration.extra_mods);
+    let notes = offer.notes;
+    let note_on = |name: &str| -> Vec<String> {
+        notes
+            .iter()
+            .filter(|note| note.name == name)
+            .map(|note| note.note.clone())
+            .collect()
+    };
+    assert!(
+        note_on("Zebra Base").contains(
+            &"it shares Shared.lua with Addon For Zebra: the copy from Addon For Zebra wins"
+                .to_owned()
+        ),
+        "{notes:#?}"
+    );
+
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let core = core_over(&game, assembler);
+    let plan = core.plan(&configuration, &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+
+    let jobs = jobs.lock().unwrap();
+    let players: Vec<(String, Option<String>)> = jobs[0]
+        .updates
+        .iter()
+        .zip(&jobs[0].owners)
+        .filter(|(_, owner)| owner.is_some())
+        .map(|(path, owner)| (path.file_name().unwrap().to_string_lossy().into_owned(), owner.clone()))
+        .collect();
+    let named = |file: &str, folder: &str| (file.to_owned(), Some(folder.to_owned()));
+    assert_eq!(
+        players,
+        [
+            named("Zebra.sql", "Zebra Base"),
+            named("Addon.sql", "Addon For Zebra"),
+            named("Labels.sql", "Map Labels"),
+            named("Quiet.sql", "Quiet Mod"),
+        ]
+    );
+}
