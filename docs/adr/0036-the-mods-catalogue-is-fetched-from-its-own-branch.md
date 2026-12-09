@@ -54,7 +54,26 @@ installer's code - and GitHub gives access per repository, so whoever may push t
   changes missing for a mod not on GitHub, a revision not raised. The check reports; it gates
   only where the repository's settings require it before a merge.
 - **A release still copies the list** - now from that repository - into
-  `assets/mods-catalogue.txt`, for a first start offline.
+  `assets/mods-catalogue.txt`, for a first start offline (since 2026-12-09 the build does it,
+  below).
 - The first revision there is 6: the branch's revision 5 (Accurate Earth, under a new heading,
   Map) and `main`'s (the forum pages of the Dropbox mods) were two different lists of the same
   revision, merged.
+
+## Amended 2026-12-09: every build carries the list online
+
+The copy in the launcher is used only until the launcher has downloaded the list - a first start
+offline, or GitHub out of reach - and a downloaded list replaces it whole, mods added and
+removed, unless the copy's revision is higher. Copying it by hand at each release was a step to
+forget (owner, 2026-12-09: "make it in sync with the other one").
+
+- **The build workflow downloads the list once** (its `catalogue` job,
+  `scripts/latest-catalogue.sh`), checks it with `check_catalogue`, and both builds carry it in
+  place of `assets/mods-catalogue.txt`. Main's builds do too, and a tag reuses them, so a
+  release carries the list as it was at its commit's build.
+- **A list that cannot be had leaves the repository's copy**, with a warning: unreachable,
+  breaking the launcher's rules, or of a lower revision. The copy is a fallback, so a stale one
+  fails no build.
+- **The tests keep to the repository's copy**, which is still updated by hand now and then: its
+  mods are in the pictures the snapshot tests compare (the count under "Mods to download"), so a
+  new list there means new pictures.

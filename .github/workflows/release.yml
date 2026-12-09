@@ -166,8 +166,31 @@ jobs:
             crates/installer/tests/snapshots/*.new.png
           if-no-files-found: ignore
 
-  linux-build:
+  # The mods list online, for both builds to carry (owner, 2026-12-09: the copy in the launcher
+  # kept in step with it, ADR-0036) - downloaded once, so the two binaries carry the same one.
+  # The repository's copy when it cannot be had (scripts/latest-catalogue.sh).
+  catalogue:
     needs: reuse
+    if: needs.reuse.outputs.run == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: catalogue
+      - name: The mods list online
+        shell: bash
+        run: bash scripts/latest-catalogue.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mods-catalogue
+          path: assets/mods-catalogue.txt
+
+  linux-build:
+    needs: [reuse, catalogue]
     if: needs.reuse.outputs.run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -180,6 +203,13 @@ jobs:
       - name: Checks
         shell: bash
         run: bash scripts/check.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: mods-catalogue
+          path: catalogue-online
+      - name: The mods list it carries
+        shell: bash
+        run: mv catalogue-online/mods-catalogue.txt assets/mods-catalogue.txt
       # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
         run: cargo build --profile dist --locked -p civ5vp-installer
@@ -214,7 +244,7 @@ jobs:
         run: cargo test --locked -p civ5vp-installer --lib --bins --test cli --test window --no-fail-fast -- --nocapture
 
   windows-build:
-    needs: reuse
+    needs: [reuse, catalogue]
     if: needs.reuse.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 45
@@ -227,6 +257,13 @@ jobs:
       - name: Checks
         shell: bash
         run: bash scripts/check.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: mods-catalogue
+          path: catalogue-online
+      - name: The mods list it carries
+        shell: bash
+        run: mv catalogue-online/mods-catalogue.txt assets/mods-catalogue.txt
       # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`).
       - name: Build
         run: cargo build --profile dist --locked -p civ5vp-installer
