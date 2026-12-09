@@ -2634,3 +2634,29 @@ fn the_pack_holds_the_constants_of_the_dll_it_runs() {
         Some(civ5vp_core::DllPostProcessing::stock())
     );
 }
+
+/// A player switching from the Mods menu to a modpack has Vox Populi and the Community Patch
+/// ticked there from before, which beside the pack would load them twice (a player's report,
+/// 2026-12-05). The build unticks them: it empties the game's cache, the Mods menu's ticks with
+/// it, so the page has nothing to warn of after it.
+#[test]
+fn a_modpack_build_unticks_vox_populi_in_the_mods_menu() {
+    const COMMUNITY_PATCH: &str = "d1b6328c-ff44-4b0d-aad7-c657f83610cd";
+    const VOX_POPULI: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
+    let game = modpack_game();
+    game.plant("MODS/(1) Community Patch/existing.txt", "from Mods mode");
+    game.plant("MODS/(2) Vox Populi/existing.txt", "from Mods mode");
+    game.plant(
+        "cache/Civ5ModsDatabase.db",
+        &format!("{COMMUNITY_PATCH} 152 1\n{VOX_POPULI} 17 1\n"),
+    );
+    let core = core_over(&game, FixtureModpackAssembler::ignored());
+    let folders = game.folders();
+
+    let plan = core.plan(&vox_populi_modpack(), &folders).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+
+    assert!(game.game_root().join("DLC/VP_MODPACK").is_dir());
+    assert_eq!(core.game_ticks(&folders), None, "the Mods menu's ticks are gone");
+    assert!(core.ticked_beside_the_modpack(&folders).is_empty());
+}
