@@ -14,6 +14,13 @@
 //! bare, REALs through `%.14g` - and a value that is NULL or an empty string is simply not
 //! written (zeros are).
 //!
+//! The `<Table>` blocks follow the Maker as fixed on 2026-12-09 (Vox Populi branch
+//! `modpack-maker-keep-constraints`): `unique="true"` for a column a unique index covers on its
+//! own, and `reference="Table(Column)"` for a single-column foreign key. The Maker before it
+//! wrote `unique` only for a `Type` primary key and no reference, so a pack lost the index
+//! SQLite keeps for each unique `Type` (118 in Vox Populi) and the Community Patch's prefetch
+//! scanned whole tables: 12.7 s instead of 1.8 s on a 43-civ pack.
+//!
 //! One known divergence from the in-game bytes: the column `type` attribute is whatever
 //! `PRAGMA table_info` reports, and the bundled SQLite interns standard type names at parse
 //! time - a column declared `integer` comes back `INTEGER`, where the game's 2010 SQLite
@@ -21,6 +28,7 @@
 //! is not a standard name so the Lua's boolean-default special case still fires; but a diff
 //! against an in-game dump must compare `type=` case-insensitively.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -130,7 +138,9 @@ pub(crate) fn dump_gameplay(conn: &Connection, path: &Path) -> Result<(), Bounda
         let columns = columns_of(conn, table).map_err(dump_error)?;
 
         if !SKIPPED_SCHEMAS.contains(&table.as_str()) {
-            dump.chunk(&table_structure(table, &columns)).map_err(io)?;
+            let constraints = constraints_of(conn, table).map_err(dump_error)?;
+            dump.chunk(&table_structure(table, &columns, &constraints))
+                .map_err(io)?;
         }
 
         dump.chunk(&format!("\t<{table}>\n\t\t<Delete/>\n"))
@@ -188,10 +198,80 @@ fn columns_of(conn: &Connection, table: &str) -> Result<Vec<ColumnInfo>, String>
     Ok(columns)
 }
 
-/// The `<Table name="…">` block, attribute for attribute in the Lua's order. The
-/// `autoincrement` and `unique` attributes are emitted from the column's *name* - `ID` and
-/// `Type` - combined with the primary-key flag, because that is all the Lua looks at.
-fn table_structure(table: &str, columns: &[ColumnInfo]) -> String {
+/// What the Lua reads besides `table_info`: the columns a unique index covers on their own,
+/// and for each column the reference of its single-column foreign key (the lowest key id
+/// when there are two).
+struct Constraints {
+    unique: BTreeSet<String>,
+    references: BTreeMap<String, String>,
+}
+
+fn constraints_of(conn: &Connection, table: &str) -> Result<Constraints, String> {
+    let context = |error: rusqlite::Error| format!("reading the constraints of {table}: {error}");
+
+    let mut indexes = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA index_list(\"{table}\")"))
+            .map_err(context)?;
+        let mut rows = stmt.query([]).map_err(context)?;
+        while let Some(row) = rows.next().map_err(context)? {
+            let is_unique: i64 = row.get(2).map_err(context)?;
+            if is_unique == 1 {
+                indexes.push(row.get::<_, String>(1).map_err(context)?);
+            }
+        }
+    }
+    let mut unique = BTreeSet::new();
+    for index in indexes {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA index_info(\"{index}\")"))
+            .map_err(context)?;
+        let names: Vec<String> = stmt
+            .query_map([], |row| row.get(2))
+            .and_then(Iterator::collect)
+            .map_err(context)?;
+        if let [only] = names.as_slice() {
+            unique.insert(only.clone());
+        }
+    }
+
+    // key id -> (its column count, its column and reference when it names a parent column)
+    let mut keys: BTreeMap<i64, (usize, Option<(String, String)>)> = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA foreign_key_list(\"{table}\")"))
+            .map_err(context)?;
+        let mut rows = stmt.query([]).map_err(context)?;
+        while let Some(row) = rows.next().map_err(context)? {
+            let id: i64 = row.get(0).map_err(context)?;
+            let parent: String = row.get(2).map_err(context)?;
+            let from: String = row.get(3).map_err(context)?;
+            let to: Option<String> = row.get(4).map_err(context)?;
+            let key = keys.entry(id).or_insert((0, None));
+            key.0 += 1;
+            if let Some(to) = to {
+                key.1 = Some((from, format!("{parent}({to})")));
+            }
+        }
+    }
+    let mut references = BTreeMap::new();
+    for (count, reference) in keys.into_values() {
+        if count == 1
+            && let Some((column, reference)) = reference
+        {
+            references.entry(column).or_insert(reference);
+        }
+    }
+    Ok(Constraints { unique, references })
+}
+
+/// The `<Table name="…">` block, attribute for attribute in the Lua's order. `autoincrement`
+/// is emitted from the column's *name* - `ID` - combined with the primary-key flag, because
+/// that is all the Lua looks at; `unique` for a `Type` primary key, as the Lua always did, and
+/// for a column outside the key that a unique index covers alone; `reference` from the
+/// column's single-column foreign key.
+fn table_structure(table: &str, columns: &[ColumnInfo], constraints: &Constraints) -> String {
     let mut block = format!("\t<Table name=\"{table}\">\n");
     for column in columns {
         block.push_str(&format!(
@@ -205,8 +285,13 @@ fn table_structure(table: &str, columns: &[ColumnInfo]) -> String {
         if column.name == "ID" && column.primary_key > 0 {
             block.push_str(" autoincrement=\"true\"");
         }
-        if column.name == "Type" && column.primary_key > 0 {
+        if (column.name == "Type" && column.primary_key > 0)
+            || (column.primary_key == 0 && constraints.unique.contains(&column.name))
+        {
             block.push_str(" unique=\"true\"");
+        }
+        if let Some(reference) = constraints.references.get(&column.name) {
+            block.push_str(&format!(" reference=\"{}\"", escape_tag(reference)));
         }
         if column.notnull > 0 {
             block.push_str(" notnull=\"true\"");

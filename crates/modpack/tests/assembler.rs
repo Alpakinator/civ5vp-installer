@@ -412,6 +412,48 @@ fn a_table_element_creates_the_table_with_its_constraints() {
     );
 }
 
+#[test]
+fn a_unique_column_and_a_reference_survive_into_the_pack() {
+    let merged = run_merge(
+        "",
+        "",
+        &[(
+            "schema.xml",
+            "<GameData>\n\
+             \t<Table name=\"Hues\">\n\
+             \t\t<Column name=\"ID\" type=\"integer\" primarykey=\"true\" autoincrement=\"true\"/>\n\
+             \t\t<Column name=\"Type\" type=\"text\" notnull=\"true\" unique=\"true\"/>\n\
+             \t</Table>\n\
+             \t<Table name=\"Banners\">\n\
+             \t\t<Column name=\"Type\" type=\"text\" unique=\"true\"/>\n\
+             \t\t<Column name=\"Hue\" type=\"text\" reference=\"Hues(Type)\"/>\n\
+             \t\t<Column name=\"Odd\" type=\"text\" reference=\"not a reference\"/>\n\
+             \t</Table>\n\
+             </GameData>",
+        )],
+    )
+    .unwrap();
+
+    // Without unique="true" the pack's table would lose the index SQLite keeps for the column,
+    // and every lookup by Type would scan the table; without reference= the database
+    // validation would have no foreign key to check. A reference that is not two plain names
+    // is left out, as nothing could check it.
+    assert!(merged.gameplay.contains(
+        "<Column name=\"Type\" type=\"TEXT\" unique=\"true\" notnull=\"true\"/>"
+    ));
+    assert!(
+        merged
+            .gameplay
+            .contains("<Column name=\"Type\" type=\"TEXT\" unique=\"true\"/>")
+    );
+    assert!(
+        merged
+            .gameplay
+            .contains("<Column name=\"Hue\" type=\"TEXT\" reference=\"Hues(Type)\"/>")
+    );
+    assert!(merged.gameplay.contains("<Column name=\"Odd\" type=\"TEXT\"/>"));
+}
+
 /// The cases below were put through the game's own XML loader, so they are its rules.
 ///
 /// `GreatPersons.Specialist` is declared `default="NULL"`, and Vox Populi's Rationalism.sql

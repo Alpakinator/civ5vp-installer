@@ -324,6 +324,7 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
 
     let mut columns = Vec::new();
     let mut definitions = Vec::new();
+    let mut references = Vec::new();
     for child in &declaration.children {
         if child.name != "Column" {
             return Err(format!(
@@ -358,9 +359,19 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
             definition.push_str(" DEFAULT ");
             definition.push_str(&literal);
         }
-        // A reference="OtherTable(Col)" attribute exists in the wild; the game does not
-        // enforce foreign keys on this path and neither do we.
         definitions.push(definition);
+        // The game's loader records a reference="OtherTable(Col)" as a foreign key clause
+        // after the columns, spelt as written. Nothing enforces it on this path (foreign keys
+        // are off, as in the game), but the database validation reads it, and the dump writes
+        // it back into the pack. One not written as two plain names is left out: it could
+        // only ever fail the check.
+        if let Some((parent, parent_column)) =
+            child.attribute("reference").and_then(parse_reference)
+        {
+            references.push(format!(
+                "FOREIGN KEY (\"{name}\") REFERENCES \"{parent}\"(\"{parent_column}\")"
+            ));
+        }
     }
 
     let primary_keys: Vec<&Column> = columns.iter().filter(|column| column.primary_key).collect();
@@ -384,12 +395,21 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
             .collect();
         definitions.push(format!("PRIMARY KEY ({})", names.join(", ")));
     }
+    definitions.extend(references);
 
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS \"{table}\" ({})",
         definitions.join(", ")
     ))
     .map_err(|error| format!("creating table {table}: {error}"))
+}
+
+/// `Table(Column)` of a `reference` attribute, both plain names.
+fn parse_reference(reference: &str) -> Option<(&str, &str)> {
+    let (parent, rest) = reference.split_once('(')?;
+    let parent_column = rest.strip_suffix(')')?;
+    (valid_name(parent).is_ok() && valid_name(parent_column).is_ok())
+        .then_some((parent, parent_column))
 }
 
 /// The declared type is spliced into the CREATE, so it gets the same guard as names - plus
