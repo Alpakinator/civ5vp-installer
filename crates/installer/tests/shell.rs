@@ -2231,7 +2231,7 @@ fn recording_launcher() -> (
     let launcher = civ5vp_installer::app::GameLauncher {
         is_running: {
             let running = Arc::clone(&running);
-            Arc::new(move || running.load(Ordering::SeqCst))
+            Arc::new(move |_| running.load(Ordering::SeqCst))
         },
         start: {
             let starts = Arc::clone(&starts);
@@ -2242,7 +2242,7 @@ fn recording_launcher() -> (
         },
         steam_running: Arc::new(|| false),
         close_steam: Arc::new(|| false),
-        read_process: Arc::new(|| None),
+        read_process: Arc::new(|_| None),
         force_close: Arc::new(|_| 0),
     };
     (launcher, starts, running)
@@ -3851,7 +3851,7 @@ fn the_proton_card_says_whether_the_setup_took_effect_on_the_games_run() {
     let process = Arc::new(Mutex::new(None::<civ5vp_core::GameProcess>));
     launcher.read_process = {
         let process = Arc::clone(&process);
-        Arc::new(move || process.lock().unwrap().clone())
+        Arc::new(move |_| process.lock().unwrap().clone())
     };
     // What the game's process showed on the owner's machine, cut down (2026-12-03).
     let seen = |wow64: bool, shim: bool, variables: &str| {

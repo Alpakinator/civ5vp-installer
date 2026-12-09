@@ -335,6 +335,13 @@ enum UnofficialState {
 /// Starts the game by a direct plan, or through Steam without one; whether it could.
 pub type StartGame = dyn Fn(Option<&civ5vp_core::DirectLaunch>) -> bool + Send + Sync;
 
+/// Whether the player's game runs, given the folders it is in; any copy without them.
+pub type IsRunning = dyn Fn(Option<&civ5vp_core::GameFolders>) -> bool + Send + Sync;
+
+/// What Linux shows of the player's running game, given the folders it is in.
+pub type ReadProcess =
+    dyn Fn(Option<&civ5vp_core::GameFolders>) -> Option<civ5vp_core::GameProcess> + Send + Sync;
+
 /// How Launch reaches the machine: whether the game is running, and starting it - directly
 /// when the Core has a plan for that (ADR-0043), through Steam otherwise.
 ///
@@ -342,7 +349,9 @@ pub type StartGame = dyn Fn(Option<&civ5vp_core::DirectLaunch>) -> bool + Send +
 /// preview that pressed Launch must never start the player's game.
 #[derive(Clone)]
 pub struct GameLauncher {
-    pub is_running: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the player's game runs: the one in the folders given, not a copy run from
+    /// elsewhere; any copy without folders.
+    pub is_running: Arc<IsRunning>,
     /// Starts the game by the plan, or asks Steam to without one. Returns whether either could
     /// be made.
     pub start: Arc<StartGame>,
@@ -351,7 +360,7 @@ pub struct GameLauncher {
     pub close_steam: Arc<dyn Fn() -> bool + Send + Sync>,
     /// What Linux shows of the running game, once it has settled: whether the Proton setup took
     /// effect (ADR-0024). Blocks until then; `None` without a game to read.
-    pub read_process: Arc<dyn Fn() -> Option<civ5vp_core::GameProcess> + Send + Sync>,
+    pub read_process: Arc<ReadProcess>,
     /// Ending the player's game, after the player has confirmed it: how many of its processes
     /// were ended.
     pub force_close: Arc<dyn Fn(&civ5vp_core::GameFolders) -> usize + Send + Sync>,
@@ -373,14 +382,14 @@ impl GameLauncher {
     /// Sees no game and starts none.
     pub fn inert() -> Self {
         Self {
-            is_running: Arc::new(|| false),
+            is_running: Arc::new(|_| false),
             start: Arc::new(|_| {
                 crate::log_detail("launch: no game launcher wired in, nothing started");
                 false
             }),
             steam_running: Arc::new(|| false),
             close_steam: Arc::new(|| false),
-            read_process: Arc::new(|| None),
+            read_process: Arc::new(|_| None),
             force_close: Arc::new(|_| {
                 crate::log_detail("force-close: no game launcher wired in, nothing ended");
                 0
@@ -4518,12 +4527,13 @@ impl InstallerApp {
         }
         match self.game_checked {
             None => {
-                let running = (self.launcher.is_running)();
+                let running = (self.launcher.is_running)(self.resolved.as_ref().ok());
                 self.game_seen(running, true);
             }
             Some(checked) if checked.elapsed() >= GAME_POLL && self.game_probe.due(GAME_POLL) => {
                 let is_running = Arc::clone(&self.launcher.is_running);
-                self.game_probe.start(ui.ctx(), move || is_running());
+                let folders = self.resolved.clone().ok();
+                self.game_probe.start(ui.ctx(), move || is_running(folders.as_ref()));
             }
             Some(_) => {}
         }
@@ -4690,7 +4700,7 @@ impl InstallerApp {
     /// under it.
     fn look_for_the_game(&mut self) {
         self.game_probe.forget();
-        self.game_running = (self.launcher.is_running)();
+        self.game_running = (self.launcher.is_running)(self.resolved.as_ref().ok());
         self.game_checked = Some(Instant::now());
     }
 
@@ -4820,7 +4830,7 @@ impl InstallerApp {
         let Ok(folders) = self.resolved.clone() else {
             return;
         };
-        if (self.launcher.is_running)() {
+        if (self.launcher.is_running)(Some(&folders)) {
             crate::log_detail("launch: the game is running, so the ticks wait for Launch");
             return;
         }

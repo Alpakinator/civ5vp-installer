@@ -21,42 +21,90 @@
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-/// Whether a process of the game is running now.
-pub fn game_is_running() -> bool {
+/// Whether a process of the player's game is running now: of the game in `folders`, as
+/// [`force_close_game`] tells it, not a copy run from elsewhere - this machine runs test
+/// copies beside the real one, and one counted as the player's kept the page on "Closing"
+/// after a force-close had ended the player's game (owner, 2026-12-09). Without folders, any
+/// copy.
+pub fn game_is_running(folders: Option<&civ5vp_core::GameFolders>) -> bool {
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
         ProcessRefreshKind::nothing().with_exe(UpdateKind::Never),
     );
-    system
+    let named: Vec<_> = system
         .processes()
-        .values()
-        .any(|process| is_the_game(&process.name().to_string_lossy()))
-        || steam_has_the_game_up(&mut system)
+        .iter()
+        .filter(|(_, process)| is_the_game(&process.name().to_string_lossy()))
+        .map(|(pid, _)| *pid)
+        .collect();
+    let Some(folders) = folders else {
+        return !named.is_empty() || steam_has_the_game_up(&mut system, None);
+    };
+    // Only theirs: where every process runs from is not worth reading every two seconds.
+    read_whose(&mut system, &named);
+    named
+        .iter()
+        .filter_map(|pid| system.process(*pid))
+        .any(|process| is_the_players(process, folders))
+        || steam_has_the_game_up(&mut system, Some(folders))
 }
 
-/// Whether Steam's launcher for the game is among the processes `system` has read.
-fn steam_has_the_game_up(system: &mut System) -> bool {
+/// Read of the processes `pids` what tells whose game they are: their program, arguments and
+/// environment.
+fn read_whose(system: &mut System, pids: &[sysinfo::Pid]) {
+    if pids.is_empty() {
+        return;
+    }
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(pids),
+        false,
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always)
+            .with_environ(UpdateKind::Always),
+    );
+}
+
+/// Whether Steam's launcher for the game - for the player's, given `folders` - is among the
+/// processes `system` has read.
+fn steam_has_the_game_up(system: &mut System, folders: Option<&civ5vp_core::GameFolders>) -> bool {
     let launchers: Vec<_> = system
         .processes()
         .iter()
         .filter(|(_, process)| process.name() == STEAMS_LAUNCHER)
         .map(|(pid, _)| *pid)
         .collect();
-    if launchers.is_empty() {
-        return false;
-    }
-    // Only theirs: the arguments of every process are not worth reading every two seconds.
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&launchers),
-        false,
-        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
-    );
+    read_whose(system, &launchers);
     launchers
         .iter()
         .filter_map(|pid| system.process(*pid))
-        .any(|process| launches_the_game(process.cmd()))
+        .filter(|process| launches_the_game(process.cmd()))
+        .any(|process| folders.is_none_or(|folders| launches_the_players(process, folders)))
+}
+
+/// Whether Steam's launcher `process` runs the player's game: the game's EXE in `folders`
+/// among its arguments, or its Proton prefix holding the player's MODS folder. One that says
+/// neither counts, as before this was asked.
+fn launches_the_players(process: &sysinfo::Process, folders: &civ5vp_core::GameFolders) -> bool {
+    let prefix = process
+        .environ()
+        .iter()
+        .filter_map(|variable| variable.to_str()?.strip_prefix("STEAM_COMPAT_DATA_PATH="))
+        .map(std::path::PathBuf::from)
+        .collect::<Vec<_>>();
+    let programs: Vec<std::path::PathBuf> = process
+        .cmd()
+        .iter()
+        .filter(|argument| runs_a_game_exe(argument))
+        .map(std::path::PathBuf::from)
+        .collect();
+    if prefix.is_empty() && programs.is_empty() {
+        return true;
+    }
+    prefix.iter().any(|prefix| within(&folders.mods, prefix))
+        || programs.iter().any(|program| within(program, &folders.game_root))
 }
 
 /// How long the game runs before it is looked at for the Proton check: Wine has loaded the
@@ -84,7 +132,9 @@ const READ_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 /// and the last reading kept - with how long the game had run when it closed before that.
 /// Waits for the game up to [`LOOK_FOR`]; `None` when none came up or it could not be read.
 /// Never on Windows, where there is no Proton.
-pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
+pub fn read_game_process(
+    folders: Option<&civ5vp_core::GameFolders>,
+) -> Option<civ5vp_core::GameProcess> {
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -94,7 +144,7 @@ pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
         if std::time::Instant::now() >= deadline {
             return None;
         }
-        if let Some(found) = find_the_game(&mut system) {
+        if let Some(found) = find_the_game(&mut system, folders) {
             break found;
         }
         std::thread::sleep(FIND_EVERY);
@@ -136,11 +186,15 @@ pub fn read_game_process() -> Option<civ5vp_core::GameProcess> {
     }
 }
 
-/// The game's process, if it runs, and how many seconds it has run. Its EXE, not the 64-bit
-/// patch's server beside it, which is 64-bit whatever Proton does. The arguments are read
-/// afresh, and only of the processes named like the game: Wine names the process and rewrites
-/// its arguments as it starts, and arguments read a moment before would be kept for good.
-fn find_the_game(system: &mut System) -> Option<(sysinfo::Pid, u64)> {
+/// The game's process, if it runs, and how many seconds it has run - the player's, given
+/// `folders`, not a test copy's. Its EXE, not the 64-bit patch's server beside it, which is
+/// 64-bit whatever Proton does. The arguments are read afresh, and only of the processes named
+/// like the game: Wine names the process and rewrites its arguments as it starts, and
+/// arguments read a moment before would be kept for good.
+fn find_the_game(
+    system: &mut System,
+    folders: Option<&civ5vp_core::GameFolders>,
+) -> Option<(sysinfo::Pid, u64)> {
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
@@ -155,18 +209,15 @@ fn find_the_game(system: &mut System) -> Option<(sysinfo::Pid, u64)> {
     if named.is_empty() {
         return None;
     }
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&named),
-        false,
-        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
-    );
+    read_whose(system, &named);
     named.iter().find_map(|pid| {
         let process = system.process(*pid)?;
-        process
+        (process
             .cmd()
             .first()
             .is_some_and(|program| runs_a_game_exe(program))
-            .then(|| (*pid, process.run_time()))
+            && folders.is_none_or(|folders| is_the_players(process, folders)))
+        .then(|| (*pid, process.run_time()))
     })
 }
 
@@ -360,7 +411,7 @@ mod tests {
     #[test]
     #[ignore = "needs Civilization V running under Proton"]
     fn the_running_game_is_read() {
-        let process = super::read_game_process().expect("the game's process");
+        let process = super::read_game_process(None).expect("the game's process");
         let header = &process.program_header;
         println!("ELF class {:?}, closed after {:?} s", header.get(4), process.closed_after);
         for line in process.maps.lines().filter(|line| {
@@ -454,6 +505,55 @@ mod tests {
             game_root: game,
         };
         println!("force-close ended {} processes", super::force_close_game(&folders));
+    }
+
+    /// A copy of the game run from another Proton prefix - a test copy beside the real one - is
+    /// not the player's game running, and a copy from the player's own prefix is (owner,
+    /// 2026-12-09: a test copy kept the page on "Closing" after a force-close had ended the
+    /// player's game). A real process named as the game's, with each prefix in turn.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a stand-in for the game's process, run and ended by the test itself"
+    )]
+    fn a_copy_of_the_game_from_another_prefix_is_not_the_players() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("compatdata/8930/pfx");
+        let documents = prefix.join("drive_c/users/steamuser/Documents/My Games/Sid Meier's Civilization 5");
+        let other = dir.path().join("civ5-test/compatdata/8930/pfx");
+        let game = dir.path().join("common/Sid Meier's Civilization V");
+        for folder in [&documents.join("MODS"), &other, &game] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let folders = civ5vp_core::GameFolders {
+            mods: documents.join("MODS"),
+            text: documents.join("Text"),
+            dlc: game.join("Assets").join("DLC"),
+            game_root: game.clone(),
+        };
+        // A program the kernel names as Proton's game: the first 15 characters of its file.
+        let exe = dir.path().join("CivilizationV_DX11.exe");
+        std::fs::copy("/usr/bin/sleep", &exe).unwrap();
+        let run_in = |prefix: &std::path::Path| {
+            let mut child = std::process::Command::new(&exe)
+                .arg("30")
+                .env("WINEPREFIX", prefix)
+                .spawn()
+                .unwrap();
+            // Until the process table shows it under the game's name.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !super::game_is_running(None) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let seen = super::game_is_running(Some(&folders));
+            let read = super::find_the_game(&mut sysinfo::System::new(), Some(&folders)).is_some();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            (seen, read)
+        };
+        assert_eq!(run_in(&other), (false, false), "another prefix's copy");
+        assert_eq!(run_in(&prefix), (true, true), "the player's");
     }
 }
 

@@ -158,7 +158,8 @@ impl InstallerApp {
         }
         self.proton.run_looked = true;
         let read = Arc::clone(&self.launcher.read_process);
-        self.proton.run_reading.start(ctx, move || read());
+        let folders = self.resolved.clone().ok();
+        self.proton.run_reading.start(ctx, move || read(folders.as_ref()));
     }
 
     /// Why the setup cannot be made here, and - when the game looks run without Proton - which
