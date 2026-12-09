@@ -40,7 +40,7 @@
 # could misread the file; they then keep the list they have.
 
 format = 1
-revision = 7
+revision = 8
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -49,7 +49,7 @@ keywords = world wonders, buildings
 by = Infixo, adan_eslavo
 id = 3e151552-1683-4881-b736-8ee89226f599
 download = https://www.dropbox.com/scl/fo/bl3e4c895gw9e6x92yske/AG7jY7TRrgb0hkLoXyiEseY?rlkey=n1mi4oahfg6k0n2180msp1504&dl=1
-changes = https://forums.civfanatics.com/threads/more-wonders-for-vp.653498/
+changes = https://github.com/adaneslavo/More-Wonders-for-VP/blob/master/Changelog.txt
 
 [enlightenment-era]
 name = (overhaul) Enlightenment Era for VP
