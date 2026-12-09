@@ -64,7 +64,14 @@ impl InstallerApp {
         let mut open = self
             .proton
             .open
-            .unwrap_or(!setup.is_set_up() || setup.proton_too_old() || failed);
+            .unwrap_or(
+                !setup.is_set_up()
+                    || matches!(
+                        setup.proton_choice(),
+                        civ5vp_core::ProtonChoice::TooOld | civ5vp_core::ProtonChoice::LinuxVersion
+                    )
+                    || failed,
+            );
         let before = open;
         deco::fold(ui, PROTON_CAPTION, &mut open, |ui| {
             crate::motion::morph(ui, "proton", |ui| self.proton_body(ui, &setup));
@@ -224,23 +231,9 @@ impl InstallerApp {
         if let Some(run) = run.as_ref().filter(|run| tried && !run.works()) {
             ui.label(egui::RichText::new(why_not(run, setup)).color(theme::EMBER));
         }
-        if let Some(version) = setup
-            .proton_version
-            .as_deref()
-            .filter(|_| setup.proton_too_old() && run.is_none())
-        {
-            // A warning, not a stop: the version is the one of the game's last run, and the
-            // setup is as right for the newer Proton the player picks next.
-            ui.label(
-                egui::RichText::new(format!(
-                    "The game last ran under Proton {version}, which ignores this setup. It \
-                     needs Proton {} or newer: in Steam, right-click the game, choose \
-                     'Properties', then 'Compatibility', pick a newer Proton, and start the \
-                     game once.",
-                    civ5vp_core::WOW64_SINCE_PROTON
-                ))
-                .color(theme::EMBER),
-            );
+        if let Some((note, colour)) = proton_choice_note(setup).filter(|_| run.is_none()) {
+            // A note, not a stop: the setup is as right for the Proton the player picks next.
+            ui.label(egui::RichText::new(note).color(colour));
         }
         ui.add_space(4.0);
         // The same squeeze either way; what it costs differs (ADR-0024, the measurements).
@@ -425,6 +418,47 @@ fn options_line(ui: &mut egui::Ui, label: &str, options: &str) {
 
 /// Which half of the setup the game's last run went without, and what reached it: the reason,
 /// and what the player can do about it.
+/// What the page says of the Proton the game runs under, with the steps to another (owner,
+/// 2026-12-09: "I would like to encourage people to use 11 or experimental"): nothing for
+/// Proton 11, Experimental and tools it does not know.
+pub fn proton_choice_note(setup: &ProtonSetup) -> Option<(String, egui::Color32)> {
+    use civ5vp_core::{PICK_PROTON_IN_STEAM, ProtonChoice};
+    // What Steam has picked counts from the next start; without it, the last run's version.
+    let runs = |name: String| match setup.steam_tool {
+        civ5vp_core::SteamTool::Unread => format!("The game last ran under {name}"),
+        _ => format!("Steam runs the game under {name}"),
+    };
+    let name = setup.proton_name().unwrap_or_else(|| "Proton".to_owned());
+    match setup.proton_choice() {
+        ProtonChoice::Recommended | ProtonChoice::Unknown => None,
+        ProtonChoice::Older => Some((
+            format!(
+                "{}. Proton {} or Proton Experimental is recommended: they are the ones this \
+                 installer is tested with. {PICK_PROTON_IN_STEAM}",
+                runs(name),
+                civ5vp_core::RECOMMENDED_PROTON
+            ),
+            theme::GOLD_BRIGHT,
+        )),
+        ProtonChoice::TooOld => Some((
+            format!(
+                "{}, which ignores this setup: it needs Proton {} or newer. \
+                 {PICK_PROTON_IN_STEAM} Then start the game once.",
+                runs(name),
+                civ5vp_core::WOW64_SINCE_PROTON
+            ),
+            theme::EMBER,
+        )),
+        ProtonChoice::LinuxVersion => Some((
+            format!(
+                "Steam runs the game's version for Linux, which cannot run Vox Populi: its DLL \
+                 is made for Windows, and only Proton runs it. {PICK_PROTON_IN_STEAM}"
+            ),
+            theme::EMBER,
+        )),
+    }
+}
+
 fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
     // A game gone in its first seconds under WoW64 without the shim is that crash, seen: Proton
     // Experimental 11 on a player's machine ended it half a second in (2026-12-05).
@@ -453,10 +487,8 @@ fn why_not(run: &ProtonRun, setup: &ProtonSetup) -> String {
             .map_or_else(String::new, |version| format!(" It ran under Proton {version}."));
         return format!(
             "PROTON_USE_WOW64=1 reached the game, but that Proton version ignored it, so Wine \
-             stayed inside the 4 GB.{ran_under} In Steam, right-click the game, choose \
-             'Properties', then 'Compatibility', pick Proton {} or newer, and start the game \
-             once.",
-            civ5vp_core::WOW64_SINCE_PROTON
+             stayed inside the 4 GB.{ran_under} {} Then start the game once.",
+            civ5vp_core::PICK_PROTON_IN_STEAM
         );
     }
     if !run.override_asked {

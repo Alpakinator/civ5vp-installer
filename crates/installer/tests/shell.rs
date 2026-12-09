@@ -3759,7 +3759,7 @@ fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
     settle(&mut harness);
     wait_for_label(&mut harness, "Linux: set up Proton");
     wait_for_label(&mut harness, "The game last ran under Proton 9.0-203");
-    wait_for_label(&mut harness, "It needs Proton 10 or newer");
+    wait_for_label(&mut harness, "it needs Proton 10 or newer");
 
     harness.get_by_label("Set up Proton").click_accesskit();
     settle(&mut harness);
@@ -3776,6 +3776,64 @@ fn a_proton_too_old_for_the_setup_is_said_on_its_card() {
             .next()
             .is_none()
     );
+}
+
+/// The Proton picked for the game in Steam is read, and the card recommends Proton 11 or
+/// Experimental where it is older, with where to pick one in Steam as its Properties window
+/// says it (owner, 2026-12-09); under 11 it says nothing of it, and with no Proton at all it
+/// says the game's Linux version cannot run Vox Populi.
+#[test]
+fn the_card_recommends_proton_11_or_experimental() {
+    let game = TempGame::new();
+    plant_steam_account(&game, "%command%");
+    let config = game.library().join("config/config.vdf");
+    let picked = |name: &str| {
+        format!(
+            "\"InstallConfigStore\"\n{{\n\t\"Software\"\n\t{{\n\t\t\"Valve\"\n\t\t{{\n\
+             \t\t\t\"Steam\"\n\t\t\t{{\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{{\n\
+             \t\t\t\t\t\"8930\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"name\"\t\t\"{name}\"\n\
+             \t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n"
+        )
+    };
+    fs::write(&config, picked("proton_10")).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(WINDOW[0], 1500.0))
+        .build_ui_state(
+            |ui, app: &mut InstallerApp| app.show(ui),
+            game.launch(&game.locations()),
+        );
+    settle(&mut harness);
+    // Open by itself: Proton is not set up yet.
+    wait_for_label(
+        &mut harness,
+        "Steam runs the game under Proton 10. Proton 11 or Proton Experimental is recommended",
+    );
+    wait_for_label(&mut harness, "under 'Select compatibility tool'");
+    wait_for_label(&mut harness, "switch on 'Show all compatibility tools'");
+
+    // The player picks Proton 11: the card is read again, and says nothing of it.
+    fs::write(&config, picked("proton_11")).unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    for _ in 0..30 {
+        harness.step();
+    }
+    let gone = |harness: &Harness<'_, InstallerApp>| {
+        harness
+            .query_all_by_label_contains("is recommended")
+            .next()
+            .is_none()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !gone(&harness) && std::time::Instant::now() < deadline {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(gone(&harness), "the note stays under Proton 11");
+
+    // No Proton picked: Steam runs the game's own Linux version.
+    fs::write(&config, picked("")).unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "Steam runs the game's version for Linux, which cannot run Vox Populi");
 }
 
 /// The card says whether the setup took effect, from the running game, not only that it is in

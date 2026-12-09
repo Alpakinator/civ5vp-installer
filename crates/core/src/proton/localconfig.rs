@@ -82,6 +82,51 @@ pub(crate) fn launch_options(text: &str, app: &str) -> String {
     }
 }
 
+/// The compatibility tool Steam runs `app` with, from Steam's `config/config.vdf`:
+/// `InstallConfigStore/Software/Valve/Steam/CompatToolMapping/<app>/name` - `proton_11`,
+/// `proton_experimental`, `GE-Proton10-25`. `None` when the app has no entry, or an empty name:
+/// Steam then runs a game with a version of its own for Linux - Civilization V has one - as it
+/// is.
+pub(crate) fn compat_tool(text: &str, app: &str) -> Option<String> {
+    let path = [
+        "InstallConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "CompatToolMapping",
+        app,
+    ];
+    let tokens = tokenize(text);
+    let mut at: Vec<String> = Vec::new();
+    let mut pending: Option<String> = None;
+    let mut index = 0;
+    while index < tokens.len() {
+        match &tokens[index].kind {
+            Kind::Open => at.push(pending.take().unwrap_or_default()),
+            Kind::Close => {
+                at.pop();
+            }
+            Kind::Text(key) => {
+                if tokens.get(index + 1).is_some_and(|next| next.kind == Kind::Open) {
+                    pending = Some(key.clone());
+                } else {
+                    if at.len() == path.len()
+                        && under(&at, &path)
+                        && key.eq_ignore_ascii_case("name")
+                        && let Some(Kind::Text(value)) =
+                            tokens.get(index + 1).map(|next| &next.kind)
+                    {
+                        return Some(value.clone()).filter(|name| !name.is_empty());
+                    }
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
 /// `text` with `app`'s launch options set to `options`; `None` when `text` is not a
 /// `localconfig.vdf` (it has no `UserLocalConfigStore/Software/Valve/Steam` block).
 pub(crate) fn with_launch_options(text: &str, app: &str, options: &str) -> Option<String> {

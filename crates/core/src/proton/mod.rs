@@ -46,6 +46,87 @@ const ADDITIONS: options::Additions<'static> = options::Additions {
 /// (read 2026-11-30). An older Proton ignores the launch option and the game keeps its squeeze.
 pub const WOW64_SINCE_PROTON: u32 = 10;
 
+/// The Proton recommended to players, with Proton Experimental: the ones the installer is
+/// tested with (owner, 2026-12-09: "I would like to encourage people to use 11 or
+/// experimental").
+pub const RECOMMENDED_PROTON: u32 = 11;
+
+/// How to pick a Proton in Steam, as its Properties window says it (2026-12-09).
+pub const PICK_PROTON_IN_STEAM: &str = "In Steam, right-click the game, choose 'Properties', \
+     then 'Compatibility', and pick 'Proton 11.0' or 'Proton Experimental' under 'Select \
+     compatibility tool'. If it is not in the list, switch on 'Show all compatibility tools'.";
+
+/// What Steam runs the game with, from its `config/config.vdf`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SteamTool {
+    /// The file could not be read.
+    Unread,
+    /// No compatibility tool: Steam runs Civilization V's own version for Linux.
+    None,
+    /// The tool's name as Steam keeps it: `proton_11`, `proton_experimental`, `GE-Proton10-25`.
+    Named(String),
+}
+
+/// The Proton the game runs under, for what the page recommends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtonChoice {
+    /// [`RECOMMENDED_PROTON`] or newer, or Proton Experimental.
+    Recommended,
+    /// New enough for the setup, older than [`RECOMMENDED_PROTON`].
+    Older,
+    /// Older than [`WOW64_SINCE_PROTON`]: it ignores the setup.
+    TooOld,
+    /// No Proton: Civilization V's version for Linux, which cannot load Vox Populi's DLL - a
+    /// Windows DLL.
+    LinuxVersion,
+    /// A tool the installer does not know, or nothing to tell by.
+    Unknown,
+}
+
+impl ProtonChoice {
+    /// Of a Proton by its major version.
+    fn of_major(major: u32) -> Self {
+        if major >= RECOMMENDED_PROTON {
+            Self::Recommended
+        } else if major >= WOW64_SINCE_PROTON {
+            Self::Older
+        } else {
+            Self::TooOld
+        }
+    }
+
+    /// Of a compatibility tool by its name in Steam. Valve's are `proton_<version>`, the
+    /// version's digits run together before 7 (`proton_63` for 6.3, `proton_513` for 5.13);
+    /// others name the version after "Proton" (`GE-Proton10-25`, `Proton-6.21-GE-2`). Hotfix,
+    /// whose version changes under it, is not told apart.
+    fn of_tool(name: &str) -> Self {
+        let lower = name.to_ascii_lowercase();
+        if lower == "proton_experimental" {
+            return Self::Recommended;
+        }
+        if let Some(digits) = lower.strip_prefix("proton_")
+            && !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let major = if digits.len() >= 2 && digits.as_bytes()[0] >= b'3' {
+                // `proton_63`, `proton_411`: 3.x to 6.x.
+                u32::from(digits.as_bytes()[0] - b'0')
+            } else {
+                digits.parse().unwrap_or(0)
+            };
+            return Self::of_major(major);
+        }
+        let Some(after) = lower.find("proton").map(|at| &lower[at + "proton".len()..]) else {
+            return Self::Unknown;
+        };
+        after
+            .split(|character: char| !character.is_ascii_digit())
+            .find(|digits| !digits.is_empty())
+            .and_then(|digits| digits.parse().ok())
+            .map_or(Self::Unknown, Self::of_major)
+    }
+}
+
 /// The record Undo reads: the launch options before, and the ones written.
 const RECORD_FILE_NAME: &str = "proton-setup.txt";
 
@@ -64,6 +145,8 @@ pub struct ProtonSetup {
     /// The Proton the game last ran under, as the `version` file beside its prefix says
     /// ("11.0-100", "GE-Proton9-20"); none before the game's first run.
     pub proton_version: Option<String>,
+    /// What Steam runs the game with now, as picked in its Properties.
+    pub steam_tool: SteamTool,
 }
 
 /// Why a game started under WoW64 crashes at startup.
@@ -117,21 +200,55 @@ impl ProtonSetup {
         }
     }
 
-    /// The Proton the game last ran under is known and older than [`WOW64_SINCE_PROTON`]: the
-    /// setup would change nothing for the game. The version is the first number in the file,
-    /// which holds for Valve's ("9.0-203", Experimental's "10.1000-105") and for GE's older
-    /// spelling ("GE-Proton9-20"); a file that names none says nothing.
+    /// The Proton the game runs under is older than [`WOW64_SINCE_PROTON`]: the setup would
+    /// change nothing for the game.
     pub fn proton_too_old(&self) -> bool {
-        self.proton_version
-            .as_deref()
-            .and_then(|version| {
-                version
-                    .split(|character: char| !character.is_ascii_digit())
-                    .find(|digits| !digits.is_empty())?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .is_some_and(|major| major < WOW64_SINCE_PROTON)
+        self.proton_choice() == ProtonChoice::TooOld
+    }
+
+    /// The Proton the game runs under, for what the page recommends: the tool picked in Steam,
+    /// which counts from the next start, else the one the game last ran under. That one is
+    /// the first number in the prefix's `version` file, which holds for Valve's ("9.0-203",
+    /// Proton 10's "10.1000-105"; 11, Experimental and Hotfix all write "11.0-100") and for
+    /// GE's older spelling ("GE-Proton9-20"); a file that names none says nothing.
+    pub fn proton_choice(&self) -> ProtonChoice {
+        match &self.steam_tool {
+            SteamTool::Named(name) => ProtonChoice::of_tool(name),
+            SteamTool::None => ProtonChoice::LinuxVersion,
+            SteamTool::Unread => self
+                .proton_version
+                .as_deref()
+                .and_then(|version| {
+                    version
+                        .split(|character: char| !character.is_ascii_digit())
+                        .find(|digits| !digits.is_empty())?
+                        .parse::<u32>()
+                        .ok()
+                })
+                .map_or(ProtonChoice::Unknown, ProtonChoice::of_major),
+        }
+    }
+
+    /// The Proton the game runs under, in a player's words: "Proton 11", "Proton
+    /// Experimental", "GE-Proton10-25", or the version it last ran under.
+    pub fn proton_name(&self) -> Option<String> {
+        match &self.steam_tool {
+            SteamTool::Named(name) => Some(match name.to_ascii_lowercase().as_str() {
+                "proton_experimental" => "Proton Experimental".to_owned(),
+                "proton_hotfix" => "Proton Hotfix".to_owned(),
+                lower => match lower.strip_prefix("proton_") {
+                    Some(version) if version.bytes().all(|byte| byte.is_ascii_digit()) => {
+                        format!("Proton {version}")
+                    }
+                    _ => name.clone(),
+                },
+            }),
+            SteamTool::None => None,
+            SteamTool::Unread => self
+                .proton_version
+                .as_deref()
+                .map(|version| format!("Proton {version}")),
+        }
     }
 }
 
@@ -222,6 +339,13 @@ pub fn proton_setup(
             .ok()
             .map(|text| text.trim().to_owned())
             .filter(|version| !version.is_empty()),
+        steam_tool: std::fs::read_to_string(steam.join("config").join("config.vdf")).map_or(
+            SteamTool::Unread,
+            |text| {
+                localconfig::compat_tool(&text, detect::STEAM_APP_ID)
+                    .map_or(SteamTool::None, SteamTool::Named)
+            },
+        ),
     })
 }
 

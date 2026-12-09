@@ -154,3 +154,23 @@ without, and the patch wrote no report. The game's own setting is left alone.
   hidden where the setup could not be made, and the player looked for it in vain). Where it
   cannot be made - no Steam settings for the account, or a Documents Folder outside Steam's
   prefix - it is folded and says why, naming the Documents Folder in use.
+
+## Amended 2026-12-09: Proton 11 or Experimental is recommended
+
+The owner: "I would like to encourage people to use 11 or experimental" - the Protons the
+installer is tested with. The card reads which Proton the player picked for the game, from
+Steam's `config/config.vdf` (`CompatToolMapping/8930/name`: `proton_11`, `proton_experimental`,
+`proton_10`, `GE-Proton10-25`), which counts from the next start; the prefix's `version` file,
+which only says what the game last ran under, stays the fallback, and cannot tell 11,
+Experimental and Hotfix apart (all write `11.0-100`).
+
+- **Proton 11 or newer, Experimental:** nothing is said.
+- **Proton 10:** a gold note - it works, and 11 or Experimental is recommended.
+- **Older than 10:** the warning as before, that it ignores the setup.
+- **No tool picked:** Steam runs Civilization V's own version for Linux, which cannot load Vox
+  Populi's Windows DLL: said in red.
+- **Hotfix and tools it does not know:** nothing.
+
+Each says where to pick one, as Steam's Properties window has it now: 'Compatibility', 'Select
+compatibility tool', and 'Show all compatibility tools' when it is not listed. Nothing is
+picked for the player: Steam rewrites `config.vdf` while it runs.

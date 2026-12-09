@@ -465,3 +465,69 @@ fn the_running_game_says_whether_the_setup_took_effect() {
     note_proton_run(&run, &machine.store).unwrap();
     assert_eq!(last_proton_run(&machine.store), Some(run));
 }
+
+/// Steam's `config.vdf` as Steam writes it, with `name` as the game's compatibility tool, or
+/// no entry for the game when `None`.
+fn steam_config(tool: Option<&str>) -> String {
+    let game = tool.map_or_else(String::new, |name| {
+        format!(
+            "\t\t\t\t\t\"8930\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"name\"\t\t\"{name}\"\n\
+             \t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}}\n"
+        )
+    });
+    format!(
+        "\"InstallConfigStore\"\n{{\n\t\"Software\"\n\t{{\n\t\t\"Valve\"\n\t\t{{\n\t\t\t\"Steam\"\n\
+         \t\t\t{{\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{{\n\t\t\t\t\t\"16830\"\n\t\t\t\t\t{{\n\
+         \t\t\t\t\t\t\"name\"\t\t\"proton_9\"\n\t\t\t\t\t}}\n{game}\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n\
+         \t}}\n}}\n"
+    )
+}
+
+/// The Proton picked for the game in Steam's Properties is read from Steam's `config.vdf`, and
+/// counts over the one the game last ran under: Proton 11 and Experimental are recommended
+/// (owner, 2026-12-09), 10 works, 9 ignores the setup, and no tool at all is Civilization V's
+/// version for Linux, which cannot run Vox Populi.
+#[test]
+fn the_proton_picked_in_steam_is_read_and_sorted() {
+    use civ5vp_core::{ProtonChoice, SteamTool};
+    let machine = machine(None);
+    fs::write(
+        machine.steam.join("steamapps/compatdata/8930/version"),
+        "9.0-203\n",
+    )
+    .unwrap();
+    let config = machine.steam.join("config/config.vdf");
+    let read = || proton_setup(&machine.folders, &machine.locations()).unwrap();
+
+    // Without Steam's config, the last run's version.
+    assert_eq!(read().steam_tool, SteamTool::Unread);
+    assert_eq!(read().proton_choice(), ProtonChoice::TooOld);
+    assert_eq!(read().proton_name().as_deref(), Some("Proton 9.0-203"));
+
+    for (tool, choice, name) in [
+        ("proton_11", ProtonChoice::Recommended, "Proton 11"),
+        ("proton_experimental", ProtonChoice::Recommended, "Proton Experimental"),
+        ("GE-Proton11-2", ProtonChoice::Recommended, "GE-Proton11-2"),
+        ("proton_10", ProtonChoice::Older, "Proton 10"),
+        ("GE-Proton10-25", ProtonChoice::Older, "GE-Proton10-25"),
+        ("proton-cachyos-10.0-20261101", ProtonChoice::Older, "proton-cachyos-10.0-20261101"),
+        ("proton_9", ProtonChoice::TooOld, "Proton 9"),
+        ("proton_63", ProtonChoice::TooOld, "Proton 63"),
+        ("proton_513", ProtonChoice::TooOld, "Proton 513"),
+        ("Proton-6.21-GE-2", ProtonChoice::TooOld, "Proton-6.21-GE-2"),
+        ("proton_hotfix", ProtonChoice::Unknown, "Proton Hotfix"),
+        ("steamlinuxruntime", ProtonChoice::Unknown, "steamlinuxruntime"),
+    ] {
+        fs::write(&config, steam_config(Some(tool))).unwrap();
+        let setup = read();
+        assert_eq!(setup.steam_tool, SteamTool::Named(tool.to_owned()), "{tool}");
+        assert_eq!(setup.proton_choice(), choice, "{tool}");
+        assert_eq!(setup.proton_name().as_deref(), Some(name), "{tool}");
+    }
+
+    for config_text in [steam_config(None), steam_config(Some(""))] {
+        fs::write(&config, config_text).unwrap();
+        assert_eq!(read().steam_tool, SteamTool::None);
+        assert_eq!(read().proton_choice(), ProtonChoice::LinuxVersion);
+    }
+}
