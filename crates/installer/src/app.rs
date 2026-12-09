@@ -521,6 +521,8 @@ pub struct InstallerApp {
     /// and the deployed Modpack, and when. Re-read on a timer, like the extra mods.
     launch_list: civ5vp_core::LaunchList,
     launch_listed: Option<Instant>,
+    /// The list's skipped `.modinfo` files already in the log, so the timer adds each once.
+    skipped_logged: Vec<String>,
     /// Whether the list above is stated rather than read: a preview's.
     launch_stated: bool,
     /// The Launch Picks, by mod ID. `None` until the player has had any.
@@ -967,6 +969,7 @@ impl InstallerApp {
             open_flavor_list: false,
             reveal_result: false,
             launch_list: civ5vp_core::LaunchList::default(),
+            skipped_logged: Vec::new(),
             launch_listed: None,
             launch_stated: false,
             launch_picks,
@@ -1131,6 +1134,7 @@ impl InstallerApp {
             // The Play panel's list is stated like the extra mods are: the MODS path above is
             // illustrative. Vox Populi ticked, as after an install.
             launch_list: placeholder::preview_launch_list(),
+            skipped_logged: Vec::new(),
             launch_listed: None,
             launch_stated: true,
             launch_picks: Some(
@@ -4490,6 +4494,7 @@ impl InstallerApp {
         {
             self.launch_list = list;
             self.launch_listed = Some(Instant::now());
+            self.log_skipped_modinfos();
             self.refresh_catalogue();
         }
         match self.launch_listed {
@@ -4627,7 +4632,22 @@ impl InstallerApp {
             Ok(folders) => civ5vp_core::LaunchList::of(folders),
             Err(_) => civ5vp_core::LaunchList::default(),
         };
+        self.log_skipped_modinfos();
         self.refresh_catalogue();
+    }
+
+    /// Say in the log each `.modinfo` in MODS that the list leaves out, and why - once, when
+    /// it is first seen: a player whose mod is not listed finds the reason there (owner,
+    /// 2026-12-09). The game leaves them out too.
+    fn log_skipped_modinfos(&mut self) {
+        for skipped in self.launch_list.skipped() {
+            if !self.skipped_logged.contains(skipped) {
+                crate::log_detail(&format!(
+                    "mods list: skipped MODS/{skipped}; the game skips it too"
+                ));
+                self.skipped_logged.push(skipped.clone());
+            }
+        }
     }
 
     /// How each mod of the catalogue stands in the MODS folder as the Launch list has it.

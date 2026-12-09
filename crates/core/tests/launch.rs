@@ -658,3 +658,28 @@ fn a_linked_mod_folder_is_listed_and_ticked() {
     let found = list.mods().iter().find(|listed| listed.name == "Linked Mod");
     assert_eq!(found.map(|listed| listed.folder.as_str()), Some("Linked Mod"));
 }
+
+/// A `.modinfo` that is no mod - without an ID or a version - is left out of the list, as the
+/// game leaves it out of its Mods menu, and said with its path and why, for the log (owner,
+/// 2026-12-09: a mod that does not show up should leave a clue).
+#[test]
+fn a_modinfo_that_is_no_mod_is_left_out_and_said() {
+    let game = game_with_mods();
+    game.plant(
+        "MODS/No ID/No ID (v 1).modinfo",
+        "<?xml version=\"1.0\"?>\n<Mod version=\"1\"><Properties><Name>No ID</Name></Properties></Mod>\n",
+    );
+    game.plant(
+        "MODS/Packed/Inner/No Version.modinfo",
+        "<Mod id=\"bbbbbbbb-0000-0000-0000-000000000001\"><Properties><Name>No Version</Name></Properties></Mod>\n",
+    );
+    let list = LaunchList::of(&game.folders());
+    assert_eq!(
+        list.skipped(),
+        [
+            "No ID/No ID (v 1).modinfo: it gives no mod ID (<Mod id=\"...\">)",
+            "Packed/Inner/No Version.modinfo: it gives no version (<Mod version=\"...\">)",
+        ]
+    );
+    assert!(list.mods().iter().any(|listed| listed.id == VP), "the rest is listed as before");
+}

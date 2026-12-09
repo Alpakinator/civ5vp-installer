@@ -83,6 +83,8 @@ pub struct LaunchList {
     mods: Vec<LaunchMod>,
     /// The IDs the deployed Modpack has baked in.
     baked: BTreeSet<String>,
+    /// The `.modinfo` files in the MODS folder that are no mod, each as "path: why", sorted.
+    skipped: Vec<String>,
 }
 
 /// Whether `id` is one of the installer's own mods - a Claimed Folder's.
@@ -114,17 +116,30 @@ impl LaunchList {
     pub fn of(folders: &GameFolders) -> Self {
         let baked: BTreeSet<String> =
             read_mods(&ClaimedFolder::Modpack.path_in(folders).join("Mods"))
+                .0
                 .into_iter()
                 .map(|found| found.id)
                 .collect();
-        let mut mods = read_mods(&folders.mods);
+        let (mut mods, mut skipped) = read_mods(&folders.mods);
+        skipped.sort();
         mods.sort_by(|a, b| {
             a.name
                 .to_lowercase()
                 .cmp(&b.name.to_lowercase())
                 .then_with(|| a.folder.cmp(&b.folder))
         });
-        Self { mods, baked }
+        Self {
+            mods,
+            baked,
+            skipped,
+        }
+    }
+
+    /// The `.modinfo` files in the MODS folder the list leaves out, as the game does, each as
+    /// "path in MODS: why" - for the log, where a player whose mod is not listed finds why
+    /// (owner, 2026-12-09).
+    pub fn skipped(&self) -> &[String] {
+        &self.skipped
     }
 
     /// Every mod in the MODS folder, sorted by name.
@@ -385,7 +400,7 @@ impl LaunchList {
 
 /// The IDs of every mod under `folder`.
 pub(crate) fn mod_ids_under(folder: &Path) -> Vec<String> {
-    read_mods(folder).into_iter().map(|listed| listed.id).collect()
+    read_mods(folder).0.into_iter().map(|listed| listed.id).collect()
 }
 
 /// Whether either names the other under `<Blocks>`.
@@ -395,13 +410,15 @@ fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
 
 /// Every mod under `folder`, at any depth, as the game finds them: each `.modinfo` is one.
 /// Where one ID is there in several versions, the newest, which is the one the Mods menu
-/// ticks. Unreadable and malformed modinfos are skipped: the game skips them too.
+/// ticks. Unreadable and malformed modinfos are skipped: the game skips them too. They come
+/// second, each as "path: why", the path under `folder`.
 ///
 /// Links are followed, as the game follows them - on Windows a junction, under Proton a
 /// symlink: a mod kept as a link is listed, or every Play would untick it for not being seen.
 /// Each real folder is read once, so a link back up the tree ends there.
-fn read_mods(folder: &Path) -> Vec<LaunchMod> {
+fn read_mods(folder: &Path) -> (Vec<LaunchMod>, Vec<String>) {
     let mut found: Vec<LaunchMod> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     // Each folder to read, with where it really is. A folder's kind comes with its listing,
     // and its real place follows from its parent's: only a link is asked about by itself. The
     // page reads this tree every few seconds, and a MODS folder holds thousands of files - a
@@ -451,8 +468,17 @@ fn read_mods(folder: &Path) -> Vec<LaunchMod> {
             if !is_modinfo {
                 continue;
             }
-            let Some(listed) = read_mod(folder, &path) else {
-                continue;
+            let listed = match read_mod(folder, &path) {
+                Ok(listed) => listed,
+                Err(why) => {
+                    let shown = path.strip_prefix(folder).unwrap_or(&path);
+                    let shown: Vec<String> = shown
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    skipped.push(format!("{}: {why}", shown.join("/")));
+                    continue;
+                }
             };
             match found.iter_mut().find(|known| known.id == listed.id) {
                 Some(known) if known.version < listed.version => *known = listed,
@@ -461,15 +487,19 @@ fn read_mods(folder: &Path) -> Vec<LaunchMod> {
             }
         }
     }
-    found
+    (found, skipped)
 }
 
-fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
-    let bytes = std::fs::read(path).ok()?;
+/// The mod `path` describes, or why it describes none.
+fn read_mod(folder: &Path, path: &Path) -> Result<LaunchMod, &'static str> {
+    let bytes = std::fs::read(path).map_err(|_| "it cannot be read")?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let id = modinfo::mod_id(text)?.trim().to_ascii_lowercase();
-    let version = modinfo::mod_version(text)?;
+    let id = modinfo::mod_id(text)
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .ok_or("it gives no mod ID (<Mod id=\"...\">)")?;
+    let version = modinfo::mod_version(text).ok_or("it gives no version (<Mod version=\"...\">)")?;
     let relative = path
         .parent()
         .and_then(|parent| parent.strip_prefix(folder).ok())
@@ -509,7 +539,7 @@ fn read_mod(folder: &Path, path: &Path) -> Option<LaunchMod> {
         works_with: titles(modinfo::references(text)),
         blocks: titles(modinfo::blocks(text)),
     };
-    Some(LaunchMod {
+    Ok(LaunchMod {
         id,
         version,
         name,
