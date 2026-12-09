@@ -151,6 +151,22 @@ fn unit_script_problems(conn: &Connection) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The rows a problem line is about, as `(table, column, value)`: the rows of `table` whose
+/// `column` holds `value` are the ones that make the line. `None` for a tag line, which is
+/// about the text database.
+pub(crate) fn subject(line: &str) -> Option<(String, String, String)> {
+    if let Some(rest) = line.strip_prefix("Invalid Reference on ") {
+        let (place, rest) = rest.split_once(" - \"")?;
+        let (table, column) = place.split_once('.')?;
+        let (value, _) = rest.rsplit_once("\" does not exist in ")?;
+        return Some((table.to_owned(), column.to_owned(), value.to_owned()));
+    }
+    let unit = line
+        .strip_prefix("Missing Entry for ")?
+        .strip_suffix(" in UnitGameplay2DScripts")?;
+    Some(("Units".to_owned(), "Type".to_owned(), unit.to_owned()))
+}
+
 /// The first column of every row, as the game's `GetText` would render it. NULLs are
 /// dropped: the game would crash on one, and its queries exclude them where they can occur.
 fn values(conn: &Connection, query: &str) -> Result<Vec<String>, rusqlite::Error> {

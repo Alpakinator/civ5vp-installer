@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Added
+
+- When the database check finds problems, it says which of your mods brought them: "VP Fun
+  Rebalance (v 1) writes rows of Resource_YieldChanges for RESOURCE_BEER, ... and nothing in
+  the pack adds them to Resources". It also names the mod in your MODS folder that would add what
+  is missing, when you have one there but did not pick it.
+- A mod with a second folder in MODS that holds a different mod under the same ID and version
+  (two builds of one mod) says so under its name, and which one the launcher uses: the game
+  cannot tell them apart.
+
 ## 1.2.1 - 2026-12-09
 
 ### Highlights

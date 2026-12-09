@@ -2,10 +2,15 @@
 //! the gameplay database is written down with the mod it belongs to, so two of the player's
 //! mods changing the same value can be told apart from two that only meet in a file name.
 //!
-//! Temporary triggers do the writing, one per table, kept in the connection's `temp` schema:
-//! nothing of them reaches the database file or the dump. A table a mod creates partway is
-//! watched from the next watched update on. Rows added or removed are not followed - two mods
-//! adding the same row is already the game's own error, which the validation reports.
+//! Temporary triggers do the writing, kept in the connection's `temp` schema: nothing of them
+//! reaches the database file or the dump. A table a mod creates partway is watched from the
+//! next watched update on.
+//!
+//! The rows a watched update adds are written down too, with an empty column: whose a row is
+//! when the Database Validation finds it pointing at nothing ([`written_by`]). A row removed is
+//! written down as nobody's, so a row added later in its place is not taken for the removed
+//! one's. A row whose rowid changes - the DLL's renumbering of `ID`s, after the updates - takes
+//! what was written down of it along.
 
 use civ5vp_core::OverwrittenValue;
 use rusqlite::Connection;
@@ -13,6 +18,10 @@ use rusqlite::Connection;
 const OWNER_TABLE: &str = "civ5vp_watch_owner";
 const CHANGES_TABLE: &str = "civ5vp_watch_changes";
 const TRIGGER_PREFIX: &str = "civ5vp_watch_";
+/// The other triggers of a table, named so none can be a [`TRIGGER_PREFIX`] name of a table.
+const ADDED_PREFIX: &str = "civ5vp_added_";
+const REMOVED_PREFIX: &str = "civ5vp_removed_";
+const MOVED_PREFIX: &str = "civ5vp_moved_";
 
 /// The bookkeeping tables, once per merge that watches anything.
 pub(crate) fn prepare(conn: &Connection) -> Result<(), String> {
@@ -20,7 +29,8 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), String> {
         "CREATE TEMP TABLE {OWNER_TABLE} (owner TEXT NOT NULL);
          CREATE TEMP TABLE {CHANGES_TABLE} (
              seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL,
-             col TEXT NOT NULL, owner TEXT NOT NULL);"
+             col TEXT NOT NULL, owner TEXT NOT NULL);
+         CREATE INDEX temp.civ5vp_watch_rows ON {CHANGES_TABLE} (tbl, rid);"
     ))
     .map_err(|error| format!("prepare the value watch: {error}"))
 }
@@ -94,14 +104,40 @@ fn watch_new_tables(conn: &Connection) -> Result<(), String> {
                 column = quote(column),
             ));
         }
+        // A row moving to a rowid finds there only what was written down of rows removed
+        // before - the DLL's renumbering closes the gaps they left - and that is let go first.
+        // Not during a watched update, which may already have written the move down there.
+        let table_literal = literal(&table);
         conn.execute_batch(&format!(
-            "CREATE TEMP TRIGGER {trigger} AFTER UPDATE ON main.{table}
+            "CREATE TEMP TRIGGER {changed} AFTER UPDATE ON main.{quoted}
              WHEN EXISTS (SELECT 1 FROM {OWNER_TABLE})
              BEGIN
              {body}
+             END;
+             CREATE TEMP TRIGGER {added} AFTER INSERT ON main.{quoted}
+             WHEN EXISTS (SELECT 1 FROM {OWNER_TABLE})
+             BEGIN
+             INSERT INTO {CHANGES_TABLE} (tbl, rid, col, owner)
+             SELECT {table_literal}, NEW.rowid, '', owner FROM {OWNER_TABLE};
+             END;
+             CREATE TEMP TRIGGER {removed} AFTER DELETE ON main.{quoted}
+             BEGIN
+             INSERT INTO {CHANGES_TABLE} (tbl, rid, col, owner)
+             VALUES ({table_literal}, OLD.rowid, '', '');
+             END;
+             CREATE TEMP TRIGGER {moved} AFTER UPDATE ON main.{quoted}
+             WHEN OLD.rowid IS NOT NEW.rowid
+             BEGIN
+             DELETE FROM {CHANGES_TABLE} WHERE tbl = {table_literal} AND rid = NEW.rowid
+                 AND NOT EXISTS (SELECT 1 FROM {OWNER_TABLE});
+             UPDATE {CHANGES_TABLE} SET rid = NEW.rowid
+             WHERE tbl = {table_literal} AND rid = OLD.rowid;
              END;",
-            trigger = quote(&format!("{TRIGGER_PREFIX}{table}")),
-            table = quote(&table),
+            changed = quote(&format!("{TRIGGER_PREFIX}{table}")),
+            added = quote(&format!("{ADDED_PREFIX}{table}")),
+            removed = quote(&format!("{REMOVED_PREFIX}{table}")),
+            moved = quote(&format!("{MOVED_PREFIX}{table}")),
+            quoted = quote(&table),
         ))
         .map_err(|error| format!("watch {table}: {error}"))?;
     }
@@ -115,7 +151,7 @@ pub(crate) fn overwritten(conn: &Connection) -> Result<Vec<OverwrittenValue>, St
     let changes: Vec<(String, i64, String, String)> = {
         let mut statement = conn
             .prepare(&format!(
-                "SELECT tbl, rid, col, owner FROM temp.{CHANGES_TABLE} ORDER BY seq"
+                "SELECT tbl, rid, col, owner FROM temp.{CHANGES_TABLE} WHERE col <> '' ORDER BY seq"
             ))
             .map_err(|error| error.to_string())?;
         statement
@@ -155,6 +191,55 @@ pub(crate) fn overwritten(conn: &Connection) -> Result<Vec<OverwrittenValue>, St
                 column: column.clone(),
             });
         }
+    }
+    Ok(found)
+}
+
+/// For each line of the Database Validation, the watched mods that wrote what it is about, in
+/// the order their rows are: whoever last added the row or set its value. Empty for a line
+/// about rows only the unwatched updates or the base wrote, and for a line about no rows.
+pub(crate) fn written_by(conn: &Connection, lines: &[String]) -> Result<Vec<Vec<String>>, String> {
+    let mut found = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut owners: Vec<String> = Vec::new();
+        if let Some((table, column, value)) = crate::validate::subject(line) {
+            // A table without a rowid has no rows written down: nobody's, then.
+            let rows: Vec<i64> = conn
+                .prepare(&format!(
+                    "SELECT rowid FROM main.{} WHERE CAST({} AS TEXT) = ?1",
+                    quote(&table),
+                    quote(&column)
+                ))
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([&value], |row| row.get(0))
+                        .and_then(Iterator::collect)
+                })
+                .unwrap_or_default();
+            for row in rows {
+                let owner: Option<String> = conn
+                    .query_row(
+                        &format!(
+                            "SELECT owner FROM temp.{CHANGES_TABLE}
+                             WHERE tbl = ?1 AND rid = ?2 AND (col = ?3 OR col = '')
+                             ORDER BY seq DESC LIMIT 1"
+                        ),
+                        rusqlite::params![table, row, column],
+                        |found| found.get(0),
+                    )
+                    .map(Some)
+                    .or_else(|error| match error {
+                        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                        error => Err(format!("who wrote {table} row {row}: {error}")),
+                    })?;
+                if let Some(owner) = owner.filter(|owner| !owner.is_empty())
+                    && !owners.contains(&owner)
+                {
+                    owners.push(owner);
+                }
+            }
+        }
+        found.push(owners);
     }
     Ok(found)
 }

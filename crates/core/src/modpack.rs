@@ -819,7 +819,7 @@ fn pack_post_processing(
 }
 
 /// `A, B and C`, or `A, B and 3 more` past `limit` names.
-fn named_list(names: &[&str], limit: usize) -> String {
+pub(crate) fn named_list(names: &[&str], limit: usize) -> String {
     if names.len() > limit {
         let more = names.len() - limit;
         return format!("{} and {more} more", names[..limit].join(", "));
@@ -1237,6 +1237,8 @@ pub(crate) struct AssembledModpack {
     pub(crate) map_script_text: Option<String>,
     /// What the Database Validation found that the mods brought.
     pub(crate) validation: Vec<String>,
+    /// Which of the player's mods brought it, and which left out would add what is missing.
+    pub(crate) causes: Vec<String>,
     /// Two of the player's mods changing the same values, a sentence for each two.
     pub(crate) overwritten: Vec<String>,
 }
@@ -1494,7 +1496,14 @@ pub(crate) fn assemble(
     let merged = assembler
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
-    report_validation(Stage::Modpack, &merged.validation, progress);
+    let causes = crate::validation_causes::causes(
+        &merged.validation,
+        &merged.written_by,
+        crate::validation_causes::Selected::Pack,
+        &plan.folders.mods,
+        &plan.configuration.extra_mods,
+    );
+    report_validation(Stage::Modpack, &merged.validation, &causes, progress);
     let overwritten = overwritten_lines(&merged.overwritten, true);
     for line in &overwritten {
         progress.heads_up(Stage::Modpack, line.clone());
@@ -1508,6 +1517,7 @@ pub(crate) fn assemble(
         map_scripts,
         map_script_text: (!added_texts.is_empty()).then(|| map_script_text(&added_texts)),
         validation,
+        causes,
         overwritten,
     })
 }
@@ -1533,7 +1543,7 @@ pub(crate) fn check_mods_deployment(
     work_dir: &Path,
     assembler: &dyn ModpackAssembler,
     progress: &ProgressReporter,
-) -> (Vec<String>, Vec<String>) {
+) -> CheckedMods {
     match check_data(
         plan,
         source.resolved,
@@ -1548,19 +1558,36 @@ pub(crate) fn check_mods_deployment(
             for line in &overwritten {
                 progress.heads_up(Stage::Check, line.clone());
             }
-            (checked.lines, overwritten)
+            CheckedMods {
+                validation: checked.lines,
+                causes: checked.causes,
+                overwritten,
+            }
         }
         Err(skipped) => {
             progress.heads_up(Stage::Check, skipped);
-            (Vec::new(), Vec::new())
+            CheckedMods::default()
         }
     }
+}
+
+/// What the check of a Mods Deployment found, for the install's outcome.
+#[derive(Debug, Default)]
+pub(crate) struct CheckedMods {
+    /// The Database Validation's lines, in the game's words.
+    pub(crate) validation: Vec<String>,
+    /// Which ticked mods brought them, and which not ticked would add what is missing.
+    pub(crate) causes: Vec<String>,
+    /// Two ticked mods changing the same values, a sentence for each two.
+    pub(crate) overwritten: Vec<String>,
 }
 
 /// What the data check merged and what the game's own check found in it.
 pub(crate) struct DataChecked {
     /// The findings, in the game's words: what the mods brought.
     pub(crate) lines: Vec<String>,
+    /// Which of the `players` mods brought them, and which left out would add what is missing.
+    pub(crate) causes: Vec<String>,
     /// Every file the merge read, in the order it read them.
     pub(crate) updates: Vec<PathBuf>,
     /// Values two of the player's mods both change.
@@ -1589,7 +1616,7 @@ pub(crate) fn check_data(
     let _ = tree::remove_if_present(&scratch);
     match checked {
         Ok(checked) => {
-            report_validation(Stage::Check, &checked.lines, progress);
+            report_validation(Stage::Check, &checked.lines, &checked.causes, progress);
             Ok(checked)
         }
         Err(InstallError::ModpackBaseUnavailable { .. }) => Err(
@@ -1742,15 +1769,23 @@ fn run_data_check(
     let merged = assembler
         .merge_and_dump(&job, progress)
         .map_err(InstallError::Modpack)?;
+    let causes = crate::validation_causes::causes(
+        &merged.validation,
+        &merged.written_by,
+        crate::validation_causes::Selected::Ticked,
+        &plan.folders.mods,
+        players,
+    );
     Ok(DataChecked {
         lines: merged.validation,
+        causes,
         updates,
         overwritten: merged.overwritten,
     })
 }
 
 /// Every `.modinfo` under `dir`, at any depth, sorted - each one mod, as the Mods menu has it.
-fn find_modinfos(dir: &Path, found: &mut Vec<PathBuf>) {
+pub(crate) fn find_modinfos(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in sorted_dir(dir).unwrap_or_default() {
         let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
             continue;
@@ -1769,7 +1804,7 @@ fn find_modinfos(dir: &Path, found: &mut Vec<PathBuf>) {
 /// Say what the Database Validation found, as heads-ups so the log keeps them. Not a
 /// refusal: the game loads the data all the same, and shows a broken text reference as its
 /// raw `TXT_KEY_`.
-fn report_validation(stage: Stage, lines: &[String], progress: &ProgressReporter) {
+fn report_validation(stage: Stage, lines: &[String], causes: &[String], progress: &ProgressReporter) {
     if lines.is_empty() {
         progress.report(
             stage,
@@ -1790,6 +1825,9 @@ fn report_validation(stage: Stage, lines: &[String], progress: &ProgressReporter
     // where the result is (`InstallOutcome::validation`).
     for line in lines {
         progress.heads_up(stage, format!("  {line}"));
+    }
+    for cause in causes {
+        progress.heads_up(stage, cause.clone());
     }
 }
 

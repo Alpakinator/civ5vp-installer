@@ -577,6 +577,10 @@ pub struct MergeReport {
     /// `Invalid Reference on Buildings.Description - "TXT_KEY_X" does not exist in
     /// Language_en_US`. What the mods broke, not what the game ships broken.
     pub validation: Vec<String>,
+    /// By position in `validation`: the named mods of the job that wrote the rows each line is
+    /// about - added the row, or set the value it points with - in the order of the rows.
+    /// Empty where none of them did: the installed mods' doing, or a line about no rows.
+    pub written_by: Vec<Vec<String>>,
     /// Each value in the gameplay database that one named mod of the job changed and a later,
     /// different one changed again - the later one's value is what the game gets.
     pub overwritten: Vec<OverwrittenValue>,

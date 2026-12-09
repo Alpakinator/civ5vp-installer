@@ -595,6 +595,56 @@ fn xml_adds(xml: &str) -> Adds {
     Ok(names)
 }
 
+/// The rows a database file adds under a key, by table, both lowercase - each INSERT, and each
+/// XML row, that can be read off the text; what is commented out adds nothing. What another
+/// mod's data points at is looked for among these (ADR-0017).
+pub(crate) fn keys_added(file: &Path) -> Vec<(String, BTreeSet<String>)> {
+    let Some(text) = read_lossy(file) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    if has_extension(file, &["sql"]) {
+        let all = tokens(&text);
+        for statement in split_outside_brackets(&all, |token| *token == Token::Punctuation(';')) {
+            if !(is_word(statement.first(), "insert") || is_word(statement.first(), "replace")) {
+                continue;
+            }
+            let Some(into) = statement.iter().position(|token| is_word(Some(token), "into")) else {
+                continue;
+            };
+            let (Some(table), Ok(names)) = (
+                word_at(statement, into + 1),
+                insert_adds(statement.get(into + 2..).unwrap_or_default()),
+            ) else {
+                continue;
+            };
+            found.push((table, names));
+        }
+    } else if has_extension(file, &["xml"]) {
+        let masked = xml_scan::mask_comments(&text);
+        let Some(data) = xml_scan::first(&masked, 0..masked.len(), "GameData") else {
+            return found;
+        };
+        for (table, element) in xml_scan::children(&masked, data.inner.clone()) {
+            let mut names = BTreeSet::new();
+            for (kind, row) in xml_scan::children(&masked, element.inner.clone()) {
+                if !["Row", "Replace", "InsertOrAbort", "InsertOrIgnore"]
+                    .iter()
+                    .any(|adding| kind.eq_ignore_ascii_case(adding))
+                {
+                    continue;
+                }
+                for key in ["Type", "Tag", "Name"] {
+                    names.extend(xml_scan::raw_attribute(&masked, &row, key).and_then(as_name));
+                    names.extend(as_name(xml_scan::child_text(&masked, &row, key)));
+                }
+            }
+            found.push((table.to_ascii_lowercase(), names));
+        }
+    }
+    found
+}
+
 /// Every word of `text`, lowercase: what a name another file adds is looked for among.
 fn words(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))

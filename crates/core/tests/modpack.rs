@@ -207,6 +207,82 @@ fn what_the_database_validation_finds_is_said_and_the_pack_still_installs() {
     );
 }
 
+/// A player's report (2026-12-09): ten broken references and a unit without its 2D script,
+/// from two mods. The lines alone name no mod; the outcome says whose rows they are, and that
+/// what one of them points at is added by a mod in MODS that is not in the pack - found in its
+/// SQL, not in a mod that only mentions the names in a comment or in rows of its own.
+#[test]
+fn the_validation_says_which_mod_wrote_the_broken_rows_and_who_adds_what_they_need() {
+    let game = modpack_game();
+    let rebalance = "VP Fun Rebalance (v 1)";
+    let settler = "(qua) Supersettler (v 2)";
+    for (folder, id) in [(rebalance, "fun"), (settler, "settler")] {
+        plant_mod_needing(&game, folder, id, &[]);
+    }
+    let beer = "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_BEER\" does not exist in Resources";
+    let honey = "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_HONEY\" does not exist in Resources";
+    let unit = "Missing Entry for UNIT_SUPERSETTLER in UnitGameplay2DScripts";
+    let vp = "Invalid Reference on Buildings.Description - \"TXT_KEY_VP\" does not exist in Language_en_US";
+    // Unique City States adds both resources, in SQL; the UCS build of Even More Resources has
+    // its own adding commented out, and only gives them yields.
+    game.plant(
+        "MODS/Unique City States/UCS.modinfo",
+        "<Mod id=\"ucs\" version=\"19\"><Actions><OnModActivated>\
+         <UpdateDatabase>SQL/Bonuses.sql</UpdateDatabase></OnModActivated></Actions></Mod>",
+    );
+    game.plant(
+        "MODS/Unique City States/SQL/Bonuses.sql",
+        "INSERT INTO Resources (Type, Description) VALUES \
+             ('RESOURCE_BEER', 'TXT_KEY_RESOURCE_BEER'), ('RESOURCE_HONEY', 'TXT_KEY_RESOURCE_HONEY');",
+    );
+    game.plant(
+        "MODS/Even More Resources UCS/EMR.modinfo",
+        "<Mod id=\"emr\" version=\"15\"><Actions><OnModActivated>\
+         <UpdateDatabase>Core/GameDefines.sql</UpdateDatabase></OnModActivated></Actions></Mod>",
+    );
+    game.plant(
+        "MODS/Even More Resources UCS/Core/GameDefines.sql",
+        "/*INSERT INTO Resources (Type) VALUES ('RESOURCE_BEER');*/\
+         INSERT INTO Resource_YieldChanges (ResourceType, YieldType, Yield) \
+             VALUES ('RESOURCE_HONEY', 'YIELD_FOOD', 1);",
+    );
+    let core = core_over(
+        &game,
+        FixtureModpackAssembler::finding_by(&[
+            (vp, &[]),
+            (beer, &[rebalance]),
+            (honey, &[rebalance]),
+            (unit, &[settler]),
+        ]),
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    let plan = core
+        .plan(&modpack_with(&[settler, rebalance]), &game.folders())
+        .unwrap();
+    let outcome = core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+
+    let causes = [
+        "VP Fun Rebalance (v 1) writes rows of Resource_YieldChanges for RESOURCE_BEER and \
+         RESOURCE_HONEY, and nothing in the pack adds them to Resources.",
+        "(qua) Supersettler (v 2) adds UNIT_SUPERSETTLER without a row in UnitGameplay2DScripts.",
+        "RESOURCE_BEER and RESOURCE_HONEY are added to Resources by Unique City States, which is \
+         in the MODS folder but not in the pack.",
+    ];
+    assert_eq!(outcome.validation, [vp, beer, honey, unit]);
+    assert_eq!(outcome.validation_causes, causes);
+    let heads_ups: Vec<String> = receiver
+        .iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    for cause in causes {
+        assert!(heads_ups.iter().any(|line| line == cause), "{cause} is in the log: {heads_ups:#?}");
+    }
+}
+
 /// The whole Modpack path at once: the pack is assembled and deployed, the databases cross
 /// the seam in activation order, and - the user's rule - a Vox Populi install already
 /// sitting in MODS is left exactly where it is.

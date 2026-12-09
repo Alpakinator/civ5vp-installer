@@ -312,6 +312,8 @@ pub struct FixtureModpackAssembler {
     jobs: std::sync::Arc<std::sync::Mutex<Vec<ModpackDatabaseJob>>>,
     /// What the merge's Database Validation "finds": none unless a test asks for some.
     validation: Vec<String>,
+    /// By line of `validation`, the mods it says wrote what the line is about.
+    written_by: Vec<Vec<String>>,
     /// What it says two mods both changed: nothing unless a test asks.
     overwritten: Vec<civ5vp_core::OverwrittenValue>,
 }
@@ -326,6 +328,7 @@ impl FixtureModpackAssembler {
             Self {
                 jobs: jobs.clone(),
                 validation: Vec::new(),
+                written_by: Vec::new(),
                 overwritten: Vec::new(),
             },
             jobs,
@@ -336,6 +339,19 @@ impl FixtureModpackAssembler {
     pub fn finding(validation: &[&str]) -> Self {
         Self {
             validation: validation.iter().map(|line| (*line).to_owned()).collect(),
+            written_by: vec![Vec::new(); validation.len()],
+            ..Self::ignored()
+        }
+    }
+
+    /// One whose merge reports these validation lines, each with the mods that wrote it.
+    pub fn finding_by(validation: &[(&str, &[&str])]) -> Self {
+        Self {
+            validation: validation.iter().map(|(line, _)| (*line).to_owned()).collect(),
+            written_by: validation
+                .iter()
+                .map(|(_, mods)| mods.iter().map(|name| (*name).to_owned()).collect())
+                .collect(),
             ..Self::ignored()
         }
     }
@@ -408,6 +424,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
                 })
                 .collect(),
             validation: self.validation.clone(),
+            written_by: self.written_by.clone(),
             overwritten: self.overwritten.clone(),
         })
     }

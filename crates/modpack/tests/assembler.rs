@@ -1553,3 +1553,157 @@ fn a_failing_file_says_whose_it_is_and_what_can_fix_it() {
     assert!(theirs.message().contains("Remove or update that mod"));
     assert!(theirs.help().is_none(), "taking that mod out is the step");
 }
+
+// ---------------------------------------------------------------- whose a broken row is
+
+/// The game's schema in miniature again, with resources and their yields, units numbered by an
+/// `ID` the DLL renumbers, and their 2D scripts.
+const WRITTEN_GAMEPLAY: &str = "\
+    PRAGMA foreign_keys = OFF; \
+    CREATE TABLE Resources (ID integer PRIMARY KEY, Type text NOT NULL UNIQUE); \
+    INSERT INTO Resources (Type) VALUES ('RESOURCE_IRON'); \
+    CREATE TABLE Resource_YieldChanges (ResourceType text REFERENCES Resources (Type), \
+        YieldType text, Yield integer); \
+    INSERT INTO Resource_YieldChanges VALUES ('RESOURCE_IRON', 'YIELD_PRODUCTION', 1); \
+    CREATE TABLE Units (ID integer PRIMARY KEY, Type text NOT NULL UNIQUE); \
+    INSERT INTO Units VALUES (0, 'UNIT_WORKER'), (1, 'UNIT_SCOUT'); \
+    CREATE TABLE UnitGameplay2DScripts (UnitType text REFERENCES Units (Type)); \
+    INSERT INTO UnitGameplay2DScripts VALUES ('UNIT_WORKER'), ('UNIT_SCOUT'); \
+    CREATE TABLE Remapper (name text); \
+    INSERT INTO Remapper VALUES ('Units');";
+
+/// The merge of `updates`, each named by its owner: every validation line with the mods it
+/// says wrote it. With the DLL's post-processing when `post_processing`.
+fn written_by(
+    updates: &[(&str, Option<&str>, &str)],
+    post_processing: bool,
+) -> Vec<(String, Vec<String>)> {
+    let dir = tempfile::tempdir().unwrap();
+    let named: Vec<(&str, &str)> = updates.iter().map(|(name, _, text)| (*name, *text)).collect();
+    let mut job = job_in(dir.path(), &named);
+    job.owners = updates
+        .iter()
+        .map(|(_, owner, _)| owner.map(str::to_owned))
+        .collect();
+    if post_processing {
+        job.post_processing = Some(civ5vp_core::DllPostProcessing::community_patch(43));
+    }
+    create_db(&job.gameplay_base, WRITTEN_GAMEPLAY);
+    create_db(&job.text_base, VALIDATED_TEXT);
+    for ((_, content), path) in named.iter().zip(job.updates.iter()) {
+        fs::write(path, content).unwrap();
+    }
+    let report = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(report.written_by.len(), report.validation.len());
+    report.validation.into_iter().zip(report.written_by).collect()
+}
+
+fn line_by(line: &str, mods: &[&str]) -> (String, Vec<String>) {
+    (line.to_owned(), mods.iter().map(|name| (*name).to_owned()).collect())
+}
+
+/// A player's report (2026-12-09): one mod gave yields to resources only another mod it was
+/// not packed with adds, and another added a unit without a 2D script. Each line is the doing
+/// of the mod that wrote the row, not of a mod that was merely merged before it, nor of the
+/// installed mods.
+#[test]
+fn each_broken_row_is_put_down_to_the_mod_that_wrote_it() {
+    let found = written_by(
+        &[
+            ("vp.sql", None, "INSERT INTO Resource_YieldChanges VALUES ('RESOURCE_VP', 'YIELD_GOLD', 1);"),
+            ("resources.sql", Some("Even More Resources UCS"), "INSERT INTO Resources (Type) VALUES ('RESOURCE_TIN');"),
+            (
+                "rebalance.sql",
+                Some("VP Fun Rebalance"),
+                "INSERT INTO Resource_YieldChanges VALUES \
+                     ('RESOURCE_BEER', 'YIELD_CULTURE', 1), ('RESOURCE_TIN', 'YIELD_GOLD', 1);",
+            ),
+            (
+                "settler.xml",
+                Some("Supersettler"),
+                "<GameData><Units><Row><Type>UNIT_SUPERSETTLER</Type></Row></Units></GameData>",
+            ),
+        ],
+        false,
+    );
+    assert_eq!(
+        found,
+        vec![
+            line_by(
+                "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_VP\" does not exist in Resources",
+                &[],
+            ),
+            line_by(
+                "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_BEER\" does not exist in Resources",
+                &["VP Fun Rebalance"],
+            ),
+            line_by("Missing Entry for UNIT_SUPERSETTLER in UnitGameplay2DScripts", &["Supersettler"]),
+        ]
+    );
+}
+
+/// A row is the doing of whoever last set the value it points with, and a row a mod added that
+/// the installed mods then removed and added again is theirs.
+#[test]
+fn a_value_set_later_is_the_setters_and_a_row_added_again_is_not_the_first_adders() {
+    let found = written_by(
+        &[
+            (
+                "alpha.sql",
+                Some("Alpha"),
+                "INSERT INTO Resource_YieldChanges VALUES ('RESOURCE_GONE', 'YIELD_FOOD', 1);\
+                 UPDATE Resource_YieldChanges SET ResourceType = 'RESOURCE_RENAMED' \
+                     WHERE YieldType = 'YIELD_PRODUCTION';",
+            ),
+            (
+                "vp.sql",
+                None,
+                "DELETE FROM Resource_YieldChanges WHERE ResourceType = 'RESOURCE_GONE';\
+                 INSERT INTO Resource_YieldChanges VALUES ('RESOURCE_GONE', 'YIELD_FOOD', 2);",
+            ),
+        ],
+        false,
+    );
+    assert_eq!(
+        found,
+        vec![
+            line_by(
+                "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_RENAMED\" does not exist in Resources",
+                &["Alpha"],
+            ),
+            line_by(
+                "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_GONE\" does not exist in Resources",
+                &[],
+            ),
+        ]
+    );
+}
+
+/// The DLL renumbers the units after the updates, into the gap a removed unit left: the unit
+/// a mod added is still its own there, not the removed one's.
+#[test]
+fn a_row_the_dll_renumbers_is_still_its_writers() {
+    let found = written_by(
+        &[
+            (
+                "alpha.sql",
+                Some("Alpha"),
+                "INSERT INTO Units (ID, Type) VALUES (2, 'UNIT_ALPHA');",
+            ),
+            ("vp.sql", None, "DELETE FROM Units WHERE Type = 'UNIT_SCOUT';"),
+        ],
+        true,
+    );
+    assert_eq!(
+        found,
+        vec![
+            line_by(
+                "Invalid Reference on UnitGameplay2DScripts.UnitType - \"UNIT_SCOUT\" does not exist in Units",
+                &[],
+            ),
+            line_by("Missing Entry for UNIT_ALPHA in UnitGameplay2DScripts", &["Alpha"]),
+        ]
+    );
+}

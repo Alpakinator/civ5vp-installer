@@ -121,12 +121,10 @@ impl ModpackAssembler for SqliteModpackAssembler {
         // checked before the first update too, and only the difference is reported.
         let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
 
-        // Values two of the player's mods both change: watched only when there are two to
-        // tell apart, so a merge of the installed mods alone runs as it always did.
-        let mut named: Vec<&String> = job.owners.iter().flatten().collect();
-        named.sort();
-        named.dedup();
-        let watching = named.len() > 1;
+        // What the player's mods write: the values two of them both change, and whose the rows
+        // are that the validation finds broken. Watched only when the player has a mod in it,
+        // so a merge of the installed mods alone runs as it always did.
+        let watching = job.owners.iter().any(Option::is_some);
         if watching {
             watch::prepare(&gameplay).map_err(validation_error)?;
         }
@@ -150,6 +148,12 @@ impl ModpackAssembler for SqliteModpackAssembler {
         }
 
         let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
+        let validation = validate::added(&base_problems, merged_problems);
+        let written_by = if watching {
+            watch::written_by(&gameplay, &validation).map_err(validation_error)?
+        } else {
+            vec![Vec::new(); validation.len()]
+        };
         dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
         if let Some(audio) = &job.audio {
             audio::write(&gameplay, audio)?;
@@ -157,7 +161,8 @@ impl ModpackAssembler for SqliteModpackAssembler {
         dump::dump_text(&text, &job.text_dump)?;
         Ok(MergeReport {
             added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,
-            validation: validate::added(&base_problems, merged_problems),
+            validation,
+            written_by,
             overwritten,
         })
     }

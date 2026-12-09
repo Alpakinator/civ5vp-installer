@@ -319,6 +319,51 @@ fn a_published_version_is_checked_with_the_players_ticked_mods() {
     assert!(game.game_root().join("MODS/Alpha/alpha.sql").is_file());
 }
 
+/// Through the Mods menu the causes speak of what is ticked: a ticked mod wrote the broken row,
+/// and a mod in MODS that is not ticked adds what it points at.
+#[test]
+fn the_causes_of_a_ticked_mods_findings_speak_of_what_is_ticked() {
+    let (game, checkout) = game_and_checkout();
+    for (folder, sql) in [
+        ("Alpha", "INSERT INTO Building_Flavors (BuildingType) VALUES ('BUILDING_GAMMA');"),
+        ("Gamma", "INSERT INTO Buildings (Type, Description) VALUES ('BUILDING_GAMMA', 'TXT_KEY_GAMMA');"),
+    ] {
+        game.plant(
+            &format!("MODS/{folder}/{folder}.modinfo"),
+            &format!(
+                "<Mod id=\"{folder}\" version=\"1\"><Actions><OnModActivated>\
+                 <UpdateDatabase>data.sql</UpdateDatabase></OnModActivated></Actions></Mod>"
+            ),
+        );
+        game.plant(&format!("MODS/{folder}/data.sql"), sql);
+    }
+    let line = "Invalid Reference on Building_Flavors.BuildingType - \"BUILDING_GAMMA\" does not \
+                exist in Buildings";
+    let mut configuration = local_repo(&checkout, Eui::Disabled);
+    configuration.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-2.0".to_owned()),
+    };
+    configuration.extra_mods = vec!["Alpha".to_owned()];
+
+    let (outcome, _) = deploy(
+        &game,
+        &checkout,
+        FixtureModpackAssembler::finding_by(&[(line, &["Alpha"])]),
+        &configuration,
+    );
+
+    assert_eq!(outcome.validation, [line]);
+    assert_eq!(
+        outcome.validation_causes,
+        [
+            "Alpha writes rows of Building_Flavors for BUILDING_GAMMA, and nothing ticked adds it \
+             to Buildings.",
+            "BUILDING_GAMMA is added to Buildings by Gamma, which is in the MODS folder but not \
+             ticked.",
+        ]
+    );
+}
+
 /// Through the Mods menu the game activates each ticked mod after the mods it names under
 /// `<Dependencies>` or `<References>` (ADR-0042), and the check merges them in that order: here
 /// "Alpha" needs "Beta", so Beta's update runs first.

@@ -70,6 +70,10 @@ pub struct InstallOutcome {
     /// it found nothing or did not run. The progress events carry the same, for the log;
     /// this is for showing it where the result is shown.
     pub validation: Vec<String>,
+    /// What brought `validation`, a sentence each: which of the player's mods wrote the broken
+    /// rows, and which mod in the MODS folder, left out, adds what they point at. Empty when
+    /// the installed mods alone did.
+    pub validation_causes: Vec<String>,
     /// Two of the player's mods in a Modpack changing the same values: a sentence for each
     /// two, saying whose the game gets. Not a problem of the install - a mod may mean to - but
     /// shown beside the result, since nothing else would tell the player.
@@ -375,6 +379,10 @@ impl Core {
             .as_ref()
             .map(|pack| pack.validation.clone())
             .unwrap_or_default();
+        let mut validation_causes = staged_modpack
+            .as_ref()
+            .map(|pack| pack.causes.clone())
+            .unwrap_or_default();
         let mut overwritten = staged_modpack
             .as_ref()
             .map(|pack| pack.overwritten.clone())
@@ -391,7 +399,11 @@ impl Core {
                 && (developing || !plan.configuration.extra_mods.is_empty())
             {
                 let resolved = self.resolve_sources(plan, &from.root)?;
-                (validation, overwritten) = crate::modpack::check_mods_deployment(
+                crate::modpack::CheckedMods {
+                    validation,
+                    causes: validation_causes,
+                    overwritten,
+                } = crate::modpack::check_mods_deployment(
                     plan,
                     &crate::modpack::PackSource {
                         resolved: &resolved,
@@ -421,6 +433,7 @@ impl Core {
             progress,
         )?;
         outcome.validation = validation;
+        outcome.validation_causes = validation_causes;
         outcome.overwritten = overwritten;
         crate::deployed::record(
             &self.work_dir,
@@ -1071,6 +1084,7 @@ impl Core {
             built_dll,
             engine,
             validation: Vec::new(),
+            validation_causes: Vec::new(),
             overwritten: Vec::new(),
         })
     }

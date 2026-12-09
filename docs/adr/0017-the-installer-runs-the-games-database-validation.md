@@ -80,3 +80,32 @@ learning before the game does.
 - The assembler's progress lines carry the stage the Core gives the job. Before this they
   reported under "Preparing the DLL", which a Modpack build on a Release never does.
 - Prepare Release (ticket 22) can refuse on what this finds, where an install only warns.
+
+## Amendment (2026-12-09): whose rows they are
+
+A player's modpack showed ten `Invalid Reference on Resource_YieldChanges.ResourceType` lines
+and a `Missing Entry for UNIT_SUPERSETTLER`. The lines name tables and values, not mods: it took
+reading three mods' SQL to see that "VP Fun Rebalance" gives yields to six city-state luxuries
+that only "Unique City States" adds, while the player had the build of "Even More Resources" that
+leaves adding them to Unique City States, and no Unique City States.
+
+- **The merge says whose each broken row is.** While a player's mod is merged, temporary
+  triggers write down every row it adds, besides the values it changes (ADR-0034's watch, now on
+  whenever the merge has a player's mod in it). A removed row is written down as nobody's, so a
+  row added in its place later is not taken for its; a row the DLL's renumbering moves takes what
+  was written of it along. Each line of the check comes back with the player's mods that wrote
+  the rows it is about (`MergeReport::written_by`): whoever last added the row or set the value
+  it points with. The installed mods' rows are nobody's.
+- **The page says it in sentences, above the game's lines**: "VP Fun Rebalance (v 1) writes rows
+  of Resource_YieldChanges for RESOURCE_BEER, ... and nothing in the pack adds them to
+  Resources." A value nothing selected adds is looked for in the MODS folder's other mods, in the
+  rows their database files add (comments left out, as the game leaves them out), and the mod that
+  adds it is named: "... are added to Resources by (overhaul) Unique City States for VP, which is
+  in the MODS folder but not in the pack." The game's lines stay as they were, below.
+- **Two folders with one mod's ID and version**, the two builds of Even More Resources both being
+  version 15: the game's mods database keys every row of a mod by ID and version, so it cannot
+  tell them apart, and the page lists one mod per ID. The one listed says, under it, which other
+  folder holds a different mod by the same ID and version, which one the page and a modpack use,
+  and to remove the one not wanted. Two copies with the same `.modinfo` are the same mod and say
+  nothing.
+

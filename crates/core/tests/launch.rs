@@ -211,6 +211,48 @@ fn a_mod_versioned_4_1_is_listed_as_the_game_files_it() {
     assert_eq!(listed.version, 4);
 }
 
+/// Two builds of one mod under one ID and version - Even More Resources and its build for
+/// Unique City States, both version 15 (a player's report, 2026-12-09): the list shows one, as
+/// the game can tell them apart no better, and that one says where the other is. A second copy
+/// that is the same mod, and an older version, say nothing.
+#[test]
+fn a_mod_of_the_same_id_and_version_elsewhere_is_said_under_the_one_listed() {
+    let game = game_with_mods();
+    let emr = "8e54eb87-31e8-4fcd-aafe-ede055b463d0";
+    let plain = modinfo(emr, 15, "Even More Resources for Vox Populi", &[], &[]);
+    let ucs = modinfo(emr, 15, "Even More Resources for Vox Populi - UCS", &[], &[]);
+    game.plant("MODS/(overhaul) Even More Resources (v 15)/EMR.modinfo", &plain);
+    game.plant("MODS/Even More Resources UCS (v 15)/EMR.modinfo", &ucs);
+    game.plant("MODS/Even More Resources (v 8)/EMR.modinfo", &modinfo(emr, 8, "Even More Resources for Vox Populi", &[], &[]));
+    let copied = modinfo("0c0d7b8e-5f5e-4f0e-9d7e-3f2a1b0c9d8e", 2, "Copied Mod", &[], &[]);
+    game.plant("MODS/Copied Mod/Copied Mod.modinfo", &copied);
+    game.plant("MODS/Copied Mod (1)/Copied Mod.modinfo", &copied);
+
+    let list = LaunchList::of(&game.folders());
+
+    let listed: Vec<&civ5vp_core::LaunchMod> =
+        list.mods().iter().filter(|listed| listed.id == emr).collect();
+    assert_eq!(listed.len(), 1);
+    let (shown, other) = if listed[0].folder == "Even More Resources UCS (v 15)" {
+        ("Even More Resources UCS (v 15)", "(overhaul) Even More Resources (v 15)")
+    } else {
+        ("(overhaul) Even More Resources (v 15)", "Even More Resources UCS (v 15)")
+    };
+    assert_eq!(listed[0].folder, shown);
+    assert_eq!(
+        listed[0].same_id_note().as_deref(),
+        Some(
+            format!(
+                "\"{other}\" has this mod's ID and version 15 too, with other files. The game \
+                 knows a mod by these alone and cannot tell them apart, and this list and a \
+                 modpack use \"{shown}\". Remove the one you do not want from the MODS folder."
+            )
+            .as_str()
+        )
+    );
+    assert!(list.mods().iter().filter(|listed| listed.id != emr).all(|listed| listed.same_id_note().is_none()));
+}
+
 #[test]
 fn a_tick_brings_its_dependencies_and_an_untick_takes_its_dependents() {
     let game = game_with_mods();

@@ -39,6 +39,11 @@ pub struct LaunchMod {
     /// How many of its parts are on, and how many it has (ADR-0029): the database files its
     /// `.modinfo` has the game run. `None` for a mod with fewer than two.
     pub parts: Option<(usize, usize)>,
+    /// Other places in the MODS folder, as `folder` gives this one, holding a mod of the same ID
+    /// and version with another `.modinfo` - other files, then. The list shows this one alone, as
+    /// it shows one mod per ID, and the game cannot tell the two apart either: its mods database
+    /// keys every row of a mod by the two.
+    pub same_id_elsewhere: Vec<String>,
     /// Its `.modinfo`.
     modinfo: PathBuf,
     /// What it cannot run without, as ID and name.
@@ -51,6 +56,26 @@ impl LaunchMod {
     /// The mod's folder: where its `.modinfo` is.
     pub fn root(&self) -> &Path {
         self.modinfo.parent().unwrap_or(Path::new(""))
+    }
+
+    /// What to say under the mod when another folder holds a different mod by its ID and
+    /// version: a player who downloaded two builds of one mod - Even More Resources and its
+    /// build for Unique City States, both version 15 (2026-12-09) - has one of them used without
+    /// knowing which.
+    pub fn same_id_note(&self) -> Option<String> {
+        let (last, others) = self.same_id_elsewhere.split_last()?;
+        let elsewhere = if others.is_empty() {
+            format!("\"{last}\" has")
+        } else {
+            let quoted: Vec<String> = others.iter().map(|folder| format!("\"{folder}\"")).collect();
+            format!("{} and \"{last}\" have", quoted.join(", "))
+        };
+        Some(format!(
+            "{elsewhere} this mod's ID and version {} too, with other files. The game knows a \
+             mod by these alone and cannot tell them apart, and this list and a modpack use \
+             \"{}\". Remove the one you do not want from the MODS folder.",
+            self.version, self.folder
+        ))
     }
 }
 
@@ -482,6 +507,13 @@ fn read_mods(folder: &Path) -> (Vec<LaunchMod>, Vec<String>) {
             };
             match found.iter_mut().find(|known| known.id == listed.id) {
                 Some(known) if known.version < listed.version => *known = listed,
+                Some(known)
+                    if known.version == listed.version
+                        && std::fs::read(&known.modinfo).ok()
+                            != std::fs::read(&listed.modinfo).ok() =>
+                {
+                    known.same_id_elsewhere.push(listed.folder);
+                }
                 Some(_) => {}
                 None => found.push(listed),
             }
@@ -546,6 +578,7 @@ fn read_mod(folder: &Path, path: &Path) -> Result<LaunchMod, &'static str> {
         folder: relative,
         details,
         parts: path.parent().and_then(crate::parts::counts),
+        same_id_elsewhere: Vec::new(),
         modinfo: path.to_path_buf(),
         needs: named(modinfo::dependencies(text)),
         blocks: named(modinfo::blocks(text)),

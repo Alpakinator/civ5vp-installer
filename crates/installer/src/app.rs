@@ -148,6 +148,8 @@ enum Status {
         summary: String,
         /// What the game's own database check would find that this install brought.
         validation: Vec<String>,
+        /// What brought it: whose rows, and which mod left out adds what they need.
+        causes: Vec<String>,
         /// Two of the player's mods changing the same values, a sentence for each two.
         overwritten: Vec<String>,
     },
@@ -177,6 +179,10 @@ pub enum Screen {
     /// Installed from a Local Repo whose data the game's own check would fault: the finding
     /// in red under the result (ADR-0017).
     InstalledWithProblems,
+    /// A modpack whose player's mods break the data: the findings, and above them which mod
+    /// wrote the broken rows and which mod left out adds what they need - a player's report
+    /// (2026-12-09).
+    ModpackWithProblems,
     /// Dev mode after Check: upstream d88c1c80f's typo pointed back into its sources, and
     /// a `.modinfo` behind its `.civ5proj`.
     CheckedLocalRepo,
@@ -205,12 +211,13 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
         Self::Installed,
         Self::InstalledWithProblems,
+        Self::ModpackWithProblems,
         Self::CheckedLocalRepo,
         Self::Failed,
         Self::Browsing,
@@ -231,6 +238,7 @@ impl Screen {
             Self::Installing => "installing",
             Self::Installed => "installed",
             Self::InstalledWithProblems => "installed-with-problems",
+            Self::ModpackWithProblems => "modpack-with-problems",
             Self::CheckedLocalRepo => "checked-local-repo",
             Self::Failed => "failed",
             Self::Browsing => "browsing",
@@ -271,6 +279,7 @@ enum Finished {
     Run {
         summary: String,
         validation: Vec<String>,
+        causes: Vec<String>,
         overwritten: Vec<String>,
         /// The mods it put in the MODS folder, by ID, for the Launch Picks.
         mods_to_tick: Vec<String>,
@@ -1322,6 +1331,7 @@ impl InstallerApp {
                 app.status = Status::Installed {
                     summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: Vec::new(),
+                    causes: Vec::new(),
                     overwritten: Vec::new(),
                 };
                 app.activity = vec![
@@ -1338,6 +1348,7 @@ impl InstallerApp {
                 app.status = Status::Installed {
                     summary: "Done: Vox Populi is installed.".to_owned(),
                     validation: vec![PREVIEW_FINDING.to_owned()],
+                    causes: Vec::new(),
                     overwritten: Vec::new(),
                 };
                 app.activity = vec![
@@ -1347,6 +1358,46 @@ impl InstallerApp {
                         .to_owned(),
                     format!("Installing into the game: {summary}"),
                 ];
+            }
+            Screen::ModpackWithProblems => {
+                app.install_mode = InstallMode::Modpack;
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
+                let resource = |name: &str| {
+                    format!(
+                        "Invalid Reference on Resource_YieldChanges.ResourceType - \"{name}\" \
+                         does not exist in Resources"
+                    )
+                };
+                let mut validation: Vec<String> = [
+                    "RESOURCE_BEER",
+                    "RESOURCE_BIRDS_NEST",
+                    "RESOURCE_CHAMPAGNE",
+                    "RESOURCE_CHAMPAGNE",
+                    "RESOURCE_CHEESE",
+                ]
+                .map(resource)
+                .to_vec();
+                validation
+                    .push("Missing Entry for UNIT_SUPERSETTLER in UnitGameplay2DScripts".to_owned());
+                // The Core's wording, quoted.
+                app.status = Status::Installed {
+                    summary: "Done: the modpack is built.".to_owned(),
+                    validation,
+                    causes: vec![
+                        "VP Fun Rebalance (v 1) writes rows of Resource_YieldChanges for \
+                         RESOURCE_BEER, RESOURCE_BIRDS_NEST, RESOURCE_CHAMPAGNE, RESOURCE_CHEESE \
+                         and 2 more, and nothing in the pack adds them to Resources."
+                            .to_owned(),
+                        "(qua) Supersettler (v 2) adds UNIT_SUPERSETTLER without a row in \
+                         UnitGameplay2DScripts."
+                            .to_owned(),
+                        "RESOURCE_BEER, RESOURCE_CHAMPAGNE, RESOURCE_CHEESE, RESOURCE_HONEY and 1 \
+                         more are added to Resources by (overhaul) Unique City States for VP, \
+                         which is in the MODS folder but not in the pack."
+                            .to_owned(),
+                    ],
+                    overwritten: Vec::new(),
+                };
             }
             Screen::CheckedLocalRepo => {
                 app.source_choice = SourceChoice::OwnCheckout;
@@ -2409,6 +2460,7 @@ impl InstallerApp {
             }
             Status::Installed {
                 validation,
+                causes,
                 overwritten,
                 ..
             } => {
@@ -2416,7 +2468,7 @@ impl InstallerApp {
                 deco::centered_note(ui, egui::RichText::new(line).color(theme::LAUREL));
                 if !validation.is_empty() {
                     ui.add_space(4.0);
-                    deco::blocking_rays(ui, |ui| validation_notice(ui, validation));
+                    deco::blocking_rays(ui, |ui| validation_notice(ui, validation, causes));
                 }
                 if !overwritten.is_empty() {
                     ui.add_space(4.0);
@@ -2757,6 +2809,10 @@ impl InstallerApp {
                 for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
                     note_under_mod(ui, &note.note);
                 }
+            }
+            // Ticked or not: which of the two the player gets is not theirs to see otherwise.
+            if let Some(note) = listed.same_id_note() {
+                note_under_mod(ui, &note);
             }
             if self.mod_parts_open.contains(&listed.id) {
                 self.mod_parts_list(ui, listed);
@@ -5995,6 +6051,7 @@ impl InstallerApp {
                     summary: headline.to_owned(),
                     mods_to_tick: outcome.mods_to_tick(),
                     validation: outcome.validation,
+                    causes: outcome.validation_causes,
                     overwritten: outcome.overwritten,
                 }
             });
@@ -6162,6 +6219,7 @@ impl InstallerApp {
                 Finished::Run {
                     summary,
                     validation: Vec::new(),
+                    causes: Vec::new(),
                     overwritten: Vec::new(),
                     mods_to_tick: Vec::new(),
                 }
@@ -6261,12 +6319,14 @@ impl InstallerApp {
             Ok(Ok(Finished::Run {
                 summary,
                 validation,
+                causes,
                 overwritten,
                 mods_to_tick,
             })) => {
                 self.status = Status::Installed {
                     summary,
                     validation,
+                    causes,
                     overwritten,
                 };
                 if !mods_to_tick.is_empty() {
@@ -7051,8 +7111,9 @@ const FINDINGS_SHOWN: usize = 12;
 
 /// What the game's own database check would find, where the result is: under the status line,
 /// in red, before anything else on the page - a typo found only in the activity log was found
-/// too late once already (ADR-0017). Every finding the notice has room for, in the game's words.
-fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
+/// too late once already (ADR-0017). First what brought them, which a player can act on, then
+/// every finding the notice has room for, in the game's words.
+fn validation_notice(ui: &mut egui::Ui, validation: &[String], causes: &[String]) {
     deco::notice(ui, theme::NEGATIVE, |ui| {
         let count = validation.len();
         ui.label(
@@ -7064,6 +7125,12 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String]) {
             .color(theme::NEGATIVE),
         );
         ui.add_space(4.0);
+        for cause in causes {
+            ui.label(egui::RichText::new(cause.as_str()).color(theme::PARCHMENT));
+        }
+        if !causes.is_empty() {
+            ui.add_space(4.0);
+        }
         for finding in validation.iter().take(FINDINGS_SHOWN) {
             ui.label(
                 egui::RichText::new(finding.as_str())
