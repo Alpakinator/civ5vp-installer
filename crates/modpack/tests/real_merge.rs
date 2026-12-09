@@ -42,6 +42,7 @@ fn the_real_vox_populi_merge_runs_dry() {
         gameplay_dump: out.join("CIV5Units.xml"),
         text_dump: out.join("CIV5Units_Mongol.xml"),
         scratch_dir: out.join("scratch"),
+        kept: None,
         text_tags: Vec::new(),
         owners: Vec::new(),
         withdrawn: std::env::var("CIV5VP_REAL_MERGE_WITHDRAWN")

@@ -90,6 +90,7 @@ fn merge(dir: &Path, updates: &[&str], audio: bool) -> std::path::PathBuf {
         gameplay_dump: out_dir.join("CIV5Units.xml"),
         text_dump: out_dir.join("CIV5Units_Mongol.xml"),
         scratch_dir: dir.join("scratch"),
+        kept: None,
         text_tags: Vec::new(),
         owners: Vec::new(),
         withdrawn: Vec::new(),

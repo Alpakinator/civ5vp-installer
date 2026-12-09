@@ -466,6 +466,10 @@ pub struct ModpackDatabaseJob {
     pub text_dump: PathBuf,
     /// Scratch space owned by the assembler for the working database copies.
     pub scratch_dir: PathBuf,
+    /// Where the assembler may keep the databases as the unnamed updates at the front of
+    /// `updates` leave them - the installed mods' - to start the next merge from when all that
+    /// made them is the same. `None` merges from the start every time.
+    pub kept: Option<PathBuf>,
     /// Text tags whose strings the Core needs outside the dump: those the Modpack's map
     /// scripts look up while the game scans them, before the dump is loaded (ADR-0008).
     pub text_tags: Vec<String>,

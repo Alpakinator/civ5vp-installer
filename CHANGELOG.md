@@ -8,10 +8,11 @@ publishes binaries for.
 
 ### Changed
 
-- **Building a modpack is over ten times faster**: 43 seconds became under 3 for Vox Populi with
-  EUI, 43 civilizations, the 64-bit patch and two mods of your own. The pack it builds is the
-  same, byte for byte. A Vox Populi release that is already downloaded is no longer asked of
-  GitHub again, and the files are copied into the game on every core.
+- **Building a modpack is twenty times faster**: 43 seconds became 2 for Vox Populi with EUI,
+  43 civilizations, the 64-bit patch and two mods of your own - 4 the first time after Vox
+  Populi changes. The pack it builds is the same, byte for byte. A Vox Populi release that is
+  already downloaded is no longer asked of GitHub again, and the files are copied into the game
+  on every core.
 
 ### Added
 

@@ -70,6 +70,7 @@ fn a_43_civ_pack_holds_what_vox_populis_dll_leaves() {
         gameplay_dump: dir.path().join("CIV5Units.xml"),
         text_dump: dir.path().join("CIV5Units_Mongol.xml"),
         scratch_dir: dir.path().join("scratch"),
+        kept: None,
         text_tags: Vec::new(),
         stage: civ5vp_core::Stage::Modpack,
         audio: None,

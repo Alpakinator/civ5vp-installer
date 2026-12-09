@@ -41,6 +41,7 @@ mod cache;
 mod digest;
 mod dump;
 mod gamedata;
+mod kept;
 mod postprocess;
 mod ticks;
 mod validate;
@@ -95,8 +96,19 @@ impl ModpackAssembler for SqliteModpackAssembler {
 
         let gameplay_copy = job.scratch_dir.join("gameplay.db");
         let text_copy = job.scratch_dir.join("localization.db");
-        prepare_scratch_copy(&job.gameplay_base, &gameplay_copy)?;
-        prepare_scratch_copy(&job.text_base, &text_copy)?;
+        // The installed mods' updates come first and nobody's; the player's mods after them.
+        let installed = (0..job.updates.len())
+            .take_while(|&at| job.owners.get(at).is_none_or(Option::is_none))
+            .count();
+        let key = job.kept.as_ref().and_then(|_| kept::key(job, installed));
+        let restored = match (&job.kept, &key) {
+            (Some(dir), Some(key)) => kept::restore(dir, key, &gameplay_copy, &text_copy),
+            _ => None,
+        };
+        if restored.is_none() {
+            prepare_scratch_copy(&job.gameplay_base, &gameplay_copy)?;
+            prepare_scratch_copy(&job.text_base, &text_copy)?;
+        }
 
         let mut gameplay = open_scratch(&gameplay_copy)?;
         let mut text = open_scratch(&text_copy)?;
@@ -113,14 +125,32 @@ impl ModpackAssembler for SqliteModpackAssembler {
             progress,
             stage: job.stage,
         };
-        // What the game drops before it activates the mods: a DLC one of them blocks.
-        for withdrawn in &job.withdrawn {
-            apply::withdraw(withdrawn, &gameplay, &text, &reporter)?;
-        }
-
-        // The game's vanilla data already fails its own validation, so the copies are
-        // checked before the first update too, and only the difference is reported.
-        let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
+        let (base_problems, first) = match restored {
+            Some(base_problems) => {
+                progress.report(
+                    job.stage,
+                    "The data of what the launcher installs is as in the last build, so it is \
+                     not merged again.",
+                );
+                (base_problems, installed)
+            }
+            None => {
+                // What the game drops before it activates the mods: a DLC one of them blocks.
+                for withdrawn in &job.withdrawn {
+                    apply::withdraw(withdrawn, &gameplay, &text, &reporter)?;
+                }
+                // The game's vanilla data already fails its own validation, so the copies are
+                // checked before the first update too, and only the difference is reported.
+                let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
+                for update in &job.updates[..installed] {
+                    apply::apply_update(update, None, &mut gameplay, &mut text, &reporter, None)?;
+                }
+                if let (Some(dir), Some(key)) = (&job.kept, &key) {
+                    kept::keep(dir, key, &gameplay_copy, &text_copy, &base_problems);
+                }
+                (base_problems, installed)
+            }
+        };
 
         // What the player's mods write: the values two of them both change, and whose the rows
         // are that the validation finds broken. Watched only when the player has a mod in it,
@@ -130,7 +160,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
         } else {
             None
         };
-        for (index, update) in job.updates.iter().enumerate() {
+        for (index, update) in job.updates.iter().enumerate().skip(first) {
             let owner = job.owners.get(index).and_then(Option::as_deref);
             if let Some(watch) = &watch {
                 watch.set_owner(&gameplay, owner).map_err(validation_error)?;
@@ -151,19 +181,38 @@ impl ModpackAssembler for SqliteModpackAssembler {
             postprocess::apply(&gameplay, post).map_err(validation_error)?;
         }
 
-        let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
-        let validation = validate::added(&base_problems, merged_problems);
-        let written_by = if watch.is_some() {
-            watch::written_by(&gameplay, &validation).map_err(validation_error)?
-        } else {
-            vec![Vec::new(); validation.len()]
-        };
-        dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
-        if let Some(audio) = &job.audio {
-            audio::write(&gameplay, audio)?;
-        }
-        dump::dump_text(&text, &job.text_dump)?;
-        let added_texts = added_texts(&text, &job.text_base, &job.text_tags)?;
+        // From here both databases are only read: the text is dumped on a thread of its own,
+        // while the gameplay database is checked and dumped.
+        let (gameplay_done, text_done) = std::thread::scope(|scope| {
+            let text_done = scope.spawn(move || {
+                dump::dump_text(&text, &job.text_dump)?;
+                added_texts(&text, &job.text_base, &job.text_tags)
+            });
+            let gameplay_done = (|| {
+                let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
+                let validation = validate::added(&base_problems, merged_problems);
+                let written_by = if watch.is_some() {
+                    watch::written_by(&gameplay, &validation).map_err(validation_error)?
+                } else {
+                    vec![Vec::new(); validation.len()]
+                };
+                dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
+                if let Some(audio) = &job.audio {
+                    audio::write(&gameplay, audio)?;
+                }
+                Ok::<_, BoundaryError>((validation, written_by))
+            })();
+            let text_done = text_done.join().unwrap_or_else(|_| {
+                Err(BoundaryError::new(
+                    "Could not write the modpack data. Try again, and report it if it keeps \
+                     happening.",
+                    "the text dump's thread stopped",
+                ))
+            });
+            (gameplay_done, text_done)
+        });
+        let (validation, written_by) = gameplay_done?;
+        let added_texts = text_done?;
         Ok(MergeReport {
             added_texts,
             validation,
@@ -285,7 +334,7 @@ fn scratch_error(action: String, error: &std::io::Error) -> BoundaryError {
 ///
 /// The main file is simply overwritten, but a stale rollback journal or WAL next to it would
 /// make SQLite "recover" the fresh copy into garbage - those are deleted first.
-fn prepare_scratch_copy(base: &Path, dest: &Path) -> Result<(), BoundaryError> {
+pub(crate) fn prepare_scratch_copy(base: &Path, dest: &Path) -> Result<(), BoundaryError> {
     for suffix in ["-journal", "-wal", "-shm"] {
         let mut sidecar = dest.as_os_str().to_owned();
         sidecar.push(suffix);

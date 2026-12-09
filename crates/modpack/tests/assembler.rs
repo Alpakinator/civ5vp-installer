@@ -66,6 +66,7 @@ fn job_in(dir: &Path, updates: &[(&str, &str)]) -> ModpackDatabaseJob {
         gameplay_dump: dir.join("gameplay-dump.xml"),
         text_dump: dir.join("text-dump.xml"),
         scratch_dir: dir.join("scratch"),
+        kept: None,
         text_tags: Vec::new(),
         owners: Vec::new(),
         withdrawn: Vec::new(),
@@ -1326,6 +1327,49 @@ fn a_database_without_the_games_tables_validates_quietly() {
     .unwrap();
 
     assert_eq!(merged.validation, Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------- the installed mods' data kept
+
+/// A second build with the same installed mods starts from their data as the first left it,
+/// and builds the same pack; a changed file of theirs is merged from the start again.
+#[test]
+fn the_installed_mods_data_is_kept_for_the_next_build_while_it_is_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job_in(dir.path(), &[("vp.sql", ""), ("mine.sql", "")]);
+    job.owners = vec![None, Some("Mine".to_owned())];
+    job.kept = Some(dir.path().join("kept"));
+    create_db(
+        &job.gameplay_base,
+        "CREATE TABLE Units (ID integer PRIMARY KEY, Type text UNIQUE, Cost integer, Other text REFERENCES Units(Type));\
+         INSERT INTO Units (Type, Cost) VALUES ('UNIT_A', 40);",
+    );
+    create_db(&job.text_base, "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);");
+    let build = |vp: &str| {
+        fs::write(&job.updates[0], vp).unwrap();
+        fs::write(&job.updates[1], "UPDATE Units SET Cost = Cost + 1;").unwrap();
+        let (sender, receiver) = mpsc::channel::<ProgressEvent>();
+        let report = SqliteModpackAssembler::new()
+            .merge_and_dump(&job, &ProgressReporter::to_channel(sender))
+            .unwrap();
+        let kept = receiver
+            .try_iter()
+            .any(|event| event.message.contains("not merged again"));
+        (fs::read_to_string(&job.gameplay_dump).unwrap(), report.validation, kept)
+    };
+    let vp = "ALTER TABLE Units ADD Moves integer DEFAULT 2; INSERT INTO Units (Type, Cost, Other) VALUES ('UNIT_B', 60, 'UNIT_GONE');";
+    let (first, first_problems, first_kept) = build(vp);
+    let (second, second_problems, second_kept) = build(vp);
+    assert!(!first_kept && second_kept);
+    assert_eq!(first, second);
+    assert_eq!(first_problems, second_problems);
+    assert!(first.contains("<Cost>61</Cost>"), "{first}");
+    // What the installed mods broke is found, kept or not.
+    assert_eq!(first_problems, vec!["Invalid Reference on Units.Other - \"UNIT_GONE\" does not exist in Units".to_owned()]);
+
+    let (third, _, third_kept) = build("INSERT INTO Units (Type, Cost) VALUES ('UNIT_C', 90);");
+    assert!(!third_kept);
+    assert!(third.contains("UNIT_C") && !third.contains("UNIT_B"), "{third}");
 }
 
 // ---------------------------------------------------------------- values two mods change
