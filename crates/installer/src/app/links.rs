@@ -64,8 +64,8 @@ impl InstallerApp {
 
     /// In the top bar, right of the wordmark: Vox Populi's forum on CivFanatics, its Discord,
     /// and where it and the 64-bit patch are made, in that order (owner, 2026-12-01). One row, at the bar's right end; where the bar has
-    /// not the room for all of it, the row scrolls sideways - by the wheel, by dragging it, or
-    /// by its knob on the bar's lower rule.
+    /// not the room for all of it, the row scrolls sideways - by the wheel, by dragging it,
+    /// by its knob on the bar's lower rule, or by the chevron at an end it goes on past.
     pub(super) fn community_links(&self, ui: &mut egui::Ui, bar: &deco::HeaderTile) {
         const BETWEEN: f32 = 6.0;
         let patch64 = format!("https://github.com/{}", civ5vp_core::PATCH64_REPOSITORY);
@@ -139,8 +139,10 @@ impl InstallerApp {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .show(&mut band, row_of_cards);
+        // A fade with a chevron at each end the row goes on past, and the knob over it.
         let mut offset = shown.state.offset.x;
-        if deco::bar_scroll_knob(ui, room, shown.content_size.x, &mut offset) {
+        let glided = deco::bar_scroll_cues(ui, room, shown.content_size.x, &mut offset);
+        if deco::bar_scroll_knob(ui, room, shown.content_size.x, &mut offset) || glided {
             shown.state.offset.x = offset;
             shown.state.store(ui.ctx(), shown.id);
             ui.ctx().request_repaint();

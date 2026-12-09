@@ -1511,7 +1511,7 @@ impl InstallerApp {
             if let Some(offset) = held {
                 area = area.vertical_scroll_offset(offset);
             }
-            let page = area
+            let area = area
                 .auto_shrink([false, false])
                 // Both side margins, held inside the scrolling area rather than outside it:
                 // see [`deco::page`]. The bar is centred in the right one by [`theme`], and
@@ -1521,8 +1521,10 @@ impl InstallerApp {
                     right: deco::PAGE_MARGIN,
                     top: deco::BELOW_TOP_BAR as i8,
                     ..egui::Margin::ZERO
-                })
-                .show(ui, |ui| {
+                });
+            let page = deco::gold_bars(ui, |ui, bars| {
+                area.show(ui, |ui| {
+                    bars.inside(ui);
                     if slack.top > 0.0 {
                         ui.add_space(slack.top);
                     }
@@ -1530,7 +1532,8 @@ impl InstallerApp {
                     if slack.bottom > 0.0 {
                         ui.add_space(slack.bottom);
                     }
-                });
+                })
+            });
             crate::motion::after_page(
                 ui.ctx(),
                 page.id,
@@ -4385,7 +4388,12 @@ impl InstallerApp {
         area: egui::ScrollArea,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> R {
-        let output = area.show(ui, add_contents);
+        let output = deco::gold_bars(ui, |ui, bars| {
+            area.show(ui, |ui| {
+                bars.inside(ui);
+                add_contents(ui)
+            })
+        });
         let has_room_to_scroll = output.content_size.y > output.inner_rect.height();
         if has_room_to_scroll && ui.rect_contains_pointer(output.inner_rect) {
             ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);

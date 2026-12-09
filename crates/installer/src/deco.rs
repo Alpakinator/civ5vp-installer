@@ -1484,7 +1484,7 @@ const BESIDE_WORDS: f32 = 18.0;
 /// The knob that rides the bar's lower rule: how short it may get, how far it stands out of
 /// the rule above and below, and how far from the rule the pointer still takes hold of it.
 const KNOB_SHORTEST: f32 = 28.0;
-const KNOB_PROUD: f32 = 1.0;
+const KNOB_PROUD: f32 = 2.0;
 const KNOB_REACH: f32 = 7.0;
 
 /// The scroll knob of what is in `room` of the top bar - [`HeaderTile::room`], or that run on
@@ -1536,6 +1536,129 @@ pub fn bar_scroll_knob(ui: &mut egui::Ui, room: Rect, whole: f32, offset: &mut f
         if held { theme::HEADING } else { theme::GOLD_BRIGHT },
     );
     (*offset - before).abs() > f32::EPSILON
+}
+
+/// How wide the fade is at an end of the top bar's row where more of it lies beyond, and how
+/// much of it, at the end, is solid.
+const CUE_FADE: f32 = 64.0;
+const CUE_SOLID: f32 = 22.0;
+/// The chevron in it: half its height, its depth, and how far in from the end it stands.
+const CUE_HALF: f32 = 5.0;
+const CUE_DEPTH: f32 = 4.0;
+const CUE_IN: f32 = 11.0;
+
+/// The sign that the top bar's row goes on past an end of `room` (owner, 2026-12-09): the row
+/// fades into the bar there, with a small gold chevron pointing on, in the knob's gold on its
+/// dark edge. A click on the fade glides the row to that end. `whole` and `offset` are as
+/// [`bar_scroll_knob`] takes them. Nothing at an end the row is already at. Returns whether it
+/// moved `offset`.
+pub fn bar_scroll_cues(ui: &mut egui::Ui, room: Rect, whole: f32, offset: &mut f32) -> bool {
+    let most = whole - room.width();
+    if most <= 0.5 || room.width() <= 3.0 * CUE_FADE {
+        return false;
+    }
+    let glide_key = ui.id().with("bar-scroll-glide");
+    let now = ui.input(|input| input.time);
+    let before = *offset;
+    // A glide under way, set by a click: from, to, and when it began.
+    if let Some((from, to, start)) = ui.data(|data| data.get_temp::<(f32, f32, f64)>(glide_key)) {
+        let t = ((now - start) as f32 / crate::motion::GLIDE).min(1.0);
+        *offset = from + (to - from) * crate::motion::ease(t);
+        if t >= 1.0 {
+            ui.data_mut(|data| data.remove::<(f32, f32, f64)>(glide_key));
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+    *offset = offset.clamp(0.0, most);
+    let ppp = ui.ctx().pixels_per_point();
+    // The knob's reach, along the lower rule, is left to the knob.
+    let hit_bottom = room.bottom() - KNOB_REACH;
+    for (end, more, toward) in [
+        (room.right(), *offset < most - 0.5, most),
+        (room.left(), *offset > 0.5, 0.0),
+    ] {
+        if !more {
+            continue;
+        }
+        let inward = if end > room.center().x { -1.0 } else { 1.0 };
+        let deep = end + inward * CUE_FADE;
+        let fade = Rect::from_x_y_ranges(end.min(deep)..=end.max(deep), room.y_range());
+        let response = ui
+            .interact(
+                fade.with_max_y(hit_bottom),
+                ui.id().with(("bar-scroll-cue", toward > 0.0)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            ui.data_mut(|data| data.insert_temp(glide_key, (*offset, toward, now)));
+            ui.ctx().request_repaint();
+        }
+        let painter = ui.painter();
+        // Clear where the row begins to go, and the bar's own navy under the chevron.
+        let solid = theme::PAGE_NAVY;
+        let stops = [
+            (deep, Color32::TRANSPARENT),
+            (end + inward * CUE_SOLID, solid),
+            (end, solid),
+        ];
+        let mut mesh = egui::Mesh::default();
+        for (x, colour) in stops {
+            mesh.colored_vertex(pos2(x, fade.top()), colour);
+            mesh.colored_vertex(pos2(x, fade.bottom()), colour);
+        }
+        for step in 0..2 {
+            let base = 2 * step;
+            mesh.add_triangle(base, base + 1, base + 3);
+            mesh.add_triangle(base, base + 3, base + 2);
+        }
+        painter.add(Shape::mesh(mesh));
+        // The chevron points away from the row's middle: on, to what is out of sight.
+        let tip = pos2(end + inward * CUE_IN, room.center().y).round_to_pixels(ppp);
+        let back = tip.x + inward * CUE_DEPTH;
+        let chevron = vec![
+            pos2(back, tip.y - CUE_HALF),
+            tip,
+            pos2(back, tip.y + CUE_HALF),
+        ];
+        let lit = response.hovered();
+        painter.add(Shape::line(
+            chevron.clone(),
+            Stroke::new(4.0, Color32::from_black_alpha(150)),
+        ));
+        painter.add(Shape::line(
+            chevron,
+            Stroke::new(2.0, if lit { theme::HEADING } else { theme::GOLD_BRIGHT }),
+        ));
+    }
+    (*offset - before).abs() > f32::EPSILON
+}
+
+/// What `show` shows - a scroll area - with its bars in the gold of the top bar's knob, at rest
+/// and lit under the pointer the same, so a player who has seen one knows the other (owner,
+/// 2026-12-09). egui paints a bar's handle in the widgets' lettering colour, so that is gold
+/// while the area is shown; the area's contents take their own back first, through
+/// [`GoldBars::inside`].
+pub fn gold_bars<R>(ui: &mut egui::Ui, show: impl FnOnce(&mut egui::Ui, &GoldBars) -> R) -> R {
+    let own = ui.style().clone();
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.fg_stroke.color = theme::GOLD_BRIGHT;
+    widgets.hovered.fg_stroke.color = theme::HEADING;
+    widgets.active.fg_stroke.color = theme::HEADING;
+    let shown = show(ui, &GoldBars(own.clone()));
+    ui.set_style(own);
+    shown
+}
+
+/// The style a [`gold_bars`] area's contents are to have.
+pub struct GoldBars(Arc<egui::Style>);
+
+impl GoldBars {
+    /// The contents' own style back: the first thing inside the area.
+    pub fn inside(&self, ui: &mut egui::Ui) {
+        ui.set_style(self.0.clone());
+    }
 }
 
 /// The top bar's tile, to be painted once the page under it has been: see [`header`].
