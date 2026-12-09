@@ -4,6 +4,49 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## 1.2.1 - 2026-12-09
+
+### Highlights
+
+- **Modpacks load mods in the game's own order**: a mod that changes another mod is now applied
+  after it, as the game's Mods menu does. Before, such a change could be lost in a modpack.
+  Checked against the modpack Vox Populi's in-game Modpack Maker builds: the same. Build your
+  modpack again to get it.
+- **Modpacks load faster**: about 5 seconds sooner to the main menu with 43 civilizations.
+- **Multiplayer**: a game in Polish and a game in English now get the same modpack code.
+- **The window fits the screen** on Windows, and can be made smaller.
+
+### Added
+
+- "Start the game through Steam" under More options, ticked. Untick it and Play starts the
+  game itself instead of asking Steam: several seconds faster, but without Steam's overlay
+  (Shift+Tab, F12 screenshots, the game's "Invite friends"), and always in DirectX 11. Steam
+  must be open; with Steam closed, Play goes through Steam anyway.
+- On Linux, the Proton card recommends Proton 11 or Proton Experimental, the ones the launcher
+  is tested with, and says where to pick one in Steam. It warns when no Proton is picked:
+  Steam then runs the game's Linux version, which cannot run Vox Populi.
+- The launcher's log names every `.modinfo` in the MODS folder that the list of your mods
+  leaves out, and why ("it gives no version"), so a mod that does not show up leaves a clue.
+
+### Fixed
+
+- A mod that names another under `<Dependencies>` or `<References>` is applied after it in a
+  modpack, as the game applies it. Before, mods went in folder order, and a mod changing a mod
+  whose folder sorts after its own had its change overwritten. The mods' UI files and addins
+  go in the order the game uses for them, which is a different one: folders by name, a mod's
+  addins by their names.
+- A modpack keeps its tables' unique columns and the links between them, so the game indexes
+  them again: the Community Patch's start-up reads 12.7 s became 1.8 s with 43 civilizations.
+- The modpack code no longer depends on the game's language; the language is shown beside it.
+- On Windows the window opens whole on the screen, never under the taskbar, and can be dragged
+  down to 560 points tall. Before, it could not be made smaller at all.
+- Version names under Play keep their own capitals: "Release-5.5", not "RELEASE-5.5".
+- A copy of the game run from another folder - a second install, a test copy - no longer
+  counts as your game running. After "Force-close" it kept the page on "Closing", then said
+  the game was playing.
+- A mod whose ID uses letters beyond A-F (Semper Fidelis) can be offered under Mods to
+  download.
+
 ## 1.2.0 - 2026-12-07
 
 ### Highlights
