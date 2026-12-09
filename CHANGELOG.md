@@ -35,8 +35,9 @@ publishes binaries for.
   whose folder sorts after its own had its change overwritten. The mods' UI files and addins
   go in the order the game uses for them, which is a different one: folders by name, a mod's
   addins by their names.
-- A modpack keeps its tables' unique columns and the links between them, so the game indexes
-  them again: the Community Patch's start-up reads 12.7 s became 1.8 s with 43 civilizations.
+- A modpack starts faster: the game reaches its main menu about 5 seconds sooner with 43
+  civilizations. The modpack keeps what the game needs to find its data quickly, which it lost
+  before.
 - The modpack code no longer depends on the game's language; the language is shown beside it.
 - On Windows the window opens whole on the screen, never under the taskbar, and can be dragged
   down to 560 points tall. Before, it could not be made smaller at all.
@@ -44,8 +45,6 @@ publishes binaries for.
 - A copy of the game run from another folder - a second install, a test copy - no longer
   counts as your game running. After "Force-close" it kept the page on "Closing", then said
   the game was playing.
-- A mod whose ID uses letters beyond A-F (Semper Fidelis) can be offered under Mods to
-  download.
 
 ## 1.2.0 - 2026-12-07
 
