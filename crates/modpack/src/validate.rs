@@ -27,7 +27,10 @@
 //! (nine `ArtDefine_Landmarks.LayoutHandler` references, one barbarian unit without a 2D
 //! script), so [`added`] keeps only what the mods brought.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use rusqlite::Connection;
+use rusqlite::types::ValueRef;
 
 /// Every problem the game's validation would log for this database, in the order it would
 /// log them. `gameplay` must have the localization database attached.
@@ -57,28 +60,169 @@ pub(crate) fn added(before: &[String], after: Vec<String>) -> Vec<String> {
 }
 
 fn foreign_key_problems(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut parents = Parents::default();
     let mut found = Vec::new();
     for table in strings(conn, "select name from sqlite_master where type = 'table'")? {
         for (parent, from, to) in foreign_keys(conn, &table)? {
-            // The game's query, character for character: the child column unquoted in the
-            // WHERE clause, quoted in the selects.
-            let query = format!(
-                "select \"{from}\" from {table} where {from} not null and {from} not in \
-                 (select \"{to}\" from {parent});"
-            );
-            match values(conn, &query) {
-                Ok(invalid) => found.extend(invalid.into_iter().map(|value| {
-                    format!(
-                        "Invalid Reference on {table}.{from} - \"{value}\" does not exist in {parent}"
-                    )
-                })),
-                Err(_) => found.push(format!(
-                    "Failure to check references for foreign key {parent}({to})."
-                )),
-            }
+            let known = parents.known(conn, &table, &parent, &from, &to);
+            found.extend(match known {
+                Some(lines) => lines,
+                None => key_problems(conn, &table, &parent, &from, &to),
+            });
         }
     }
     Ok(found)
+}
+
+/// The lines of one foreign key, by the game's own query: `table.from` referring to
+/// `parent.to`.
+fn key_problems(conn: &Connection, table: &str, parent: &str, from: &str, to: &str) -> Vec<String> {
+    // The game's query, character for character: the child column unquoted in the WHERE
+    // clause, quoted in the selects.
+    let query = format!(
+        "select \"{from}\" from {table} where {from} not null and {from} not in \
+         (select \"{to}\" from {parent});"
+    );
+    match values(conn, &query) {
+        Ok(invalid) => invalid
+            .into_iter()
+            .map(|value| invalid_reference(table, from, &value, parent))
+            .collect(),
+        Err(_) => vec![format!("Failure to check references for foreign key {parent}({to}).")],
+    }
+}
+
+fn invalid_reference(table: &str, from: &str, value: &str, parent: &str) -> String {
+    format!("Invalid Reference on {table}.{from} - \"{value}\" does not exist in {parent}")
+}
+
+/// The game's query gathers its parent's keys anew for every key that names them, and over a
+/// hundred keys name the text through the `Language_en_US` view - 85 ms each, most of the
+/// check. Where its `NOT IN` is plainly text against text, it is the same as looking each
+/// value up among the parent's keys gathered once, which is done here.
+#[derive(Default)]
+struct Parents {
+    /// Each parent's keys, `None` where they are not all text.
+    keys: BTreeMap<(String, String), Option<Keys>>,
+    /// The declared types of each table's or view's columns, `None` where a collation may
+    /// take part in the comparison.
+    columns: BTreeMap<String, Option<BTreeMap<String, String>>>,
+}
+
+struct Keys {
+    text: BTreeSet<Vec<u8>>,
+    /// A NULL among them: `NOT IN` is then never true, and no value is reported.
+    null: bool,
+}
+
+/// SQLite's TEXT affinity, by the rules of its declared type.
+fn text_affinity(declared: &str) -> bool {
+    let declared = declared.to_ascii_uppercase();
+    !declared.contains("INT") && ["CHAR", "CLOB", "TEXT"].iter().any(|word| declared.contains(word))
+}
+
+impl Parents {
+    /// The lines of a key the way [`key_problems`] finds them, where that is certain to be
+    /// the same; `None` where only the game's query will do.
+    fn known(&mut self, conn: &Connection, table: &str, parent: &str, from: &str, to: &str) -> Option<Vec<String>> {
+        let child_type = self.column_type(conn, table, from)?;
+        let parent_type = self.column_type(conn, parent, to)?;
+        if !text_affinity(&child_type) || !text_affinity(&parent_type) {
+            return None;
+        }
+        let keys = self
+            .keys
+            .entry((parent.to_owned(), to.to_owned()))
+            .or_insert_with(|| gather(conn, parent, to))
+            .as_ref()?;
+        // The rows as the game's query reads them, before its NOT IN.
+        let query = format!("select \"{from}\" from {table} where {from} not null;");
+        let mut statement = conn.prepare(&query).ok()?;
+        let mut rows = statement.query([]).ok()?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().ok()? {
+            let ValueRef::Text(value) = row.get_ref(0).ok()? else {
+                return None;
+            };
+            if !keys.null && !keys.text.contains(value) {
+                found.push(invalid_reference(table, from, &String::from_utf8_lossy(value), parent));
+            }
+        }
+        Some(found)
+    }
+
+    fn column_type(&mut self, conn: &Connection, table: &str, column: &str) -> Option<String> {
+        self.columns
+            .entry(table.to_owned())
+            .or_insert_with(|| declared_types(conn, table))
+            .as_ref()?
+            .get(column)
+            .cloned()
+    }
+}
+
+/// The declared types of `table`'s columns - a table or view, wherever the name resolves -
+/// or `None` where a collation could be part of comparing them: the object names one, or is
+/// a view in a database where anything does.
+fn declared_types(conn: &Connection, table: &str) -> Option<BTreeMap<String, String>> {
+    let mut found = None;
+    for schema in ["temp", "main", "localization"] {
+        let object: Option<(String, String)> = conn
+            .query_row(
+                &format!("SELECT type, COALESCE(sql, '') FROM {schema}.sqlite_master WHERE name = ?1 COLLATE NOCASE"),
+                [table],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok();
+        if let Some((kind, sql)) = object {
+            found = Some((schema, kind, sql));
+            break;
+        }
+    }
+    let (schema, kind, sql) = found?;
+    if kind != "table" && kind != "view" {
+        return None;
+    }
+    let collated = |text: &str| text.to_ascii_uppercase().contains("COLLATE");
+    if collated(&sql) {
+        return None;
+    }
+    if kind == "view" {
+        let any: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM {schema}.sqlite_master WHERE upper(sql) LIKE '%COLLATE%'"),
+                [],
+                |row| row.get(0),
+            )
+            .ok()?;
+        if any > 0 {
+            return None;
+        }
+    }
+    let mut statement = conn.prepare(&format!("PRAGMA {schema}.table_info(\"{table}\")")).ok()?;
+    let columns = statement
+        .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?.unwrap_or_default())))
+        .ok()?
+        .collect::<Result<BTreeMap<_, _>, _>>()
+        .ok()?;
+    Some(columns)
+}
+
+/// The parent's keys, as the game's subquery reads them; `None` if any is not text or NULL.
+fn gather(conn: &Connection, parent: &str, to: &str) -> Option<Keys> {
+    let mut statement = conn.prepare(&format!("select \"{to}\" from {parent}")).ok()?;
+    let mut rows = statement.query([]).ok()?;
+    let mut keys = Keys { text: BTreeSet::new(), null: false };
+    while let Some(row) = rows.next().ok()? {
+        match row.get_ref(0).ok()? {
+            ValueRef::Text(value) => {
+                keys.text.insert(value.to_vec());
+            }
+            ValueRef::Null => keys.null = true,
+            _ => return None,
+        }
+    }
+    Some(keys)
 }
 
 /// `(parent table, child column, parent column)` of each of `table`'s foreign keys.

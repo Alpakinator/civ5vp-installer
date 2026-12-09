@@ -309,20 +309,33 @@ impl Core {
         // A Modpack of only the player's own mods takes nothing from the Installation Source:
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
-        let from_source = if plan.configuration.flavor.includes_community_patch() {
-            Some(self.fetch_and_settle_dll(plan, progress)?)
-        } else {
-            progress.report(
-                Stage::Fetch,
-                "There is nothing to download: the modpack holds only other mods.",
-            );
-            None
-        };
+        //
+        // The list of the 64-bit patch's releases is asked of GitHub meanwhile, on a thread of
+        // its own: the two round trips took two seconds one after the other.
+        let (from_source, patch64_catalog) = std::thread::scope(|scope| {
+            let catalog = plan
+                .configuration
+                .patch64
+                .is_sixty_four_bit()
+                .then(|| scope.spawn(|| self.patch64_releases(progress)));
+            let from_source = if plan.configuration.flavor.includes_community_patch() {
+                self.fetch_and_settle_dll(plan, progress).map(Some)
+            } else {
+                progress.report(
+                    Stage::Fetch,
+                    "There is nothing to download: the modpack holds only other mods.",
+                );
+                Ok(None)
+            };
+            (from_source, catalog.and_then(|lookup| lookup.join().ok()))
+        });
+        let from_source = from_source?;
         // The 64-bit patch, checked against the DLL just settled and against the game, before
         // the game is touched: a release that does not fit is refused here, not half placed.
         let patch64 = self.prepare_patch64(
             plan,
             from_source.as_ref().map(|from| from.dll.as_path()),
+            patch64_catalog,
             progress,
         )?;
         // Built before Sync for the same reason the DLL is: the game is not touched until

@@ -209,3 +209,36 @@ fn how_long_a_compiled_thirty_two_bit_install_takes() {
     install(&core, &configuration, &folders, "the first compiled 32-bit install");
     install(&core, &configuration, &folders, "the same compiled 32-bit install again");
 }
+
+/// A modpack install as a player makes it: the configuration their launcher remembers,
+/// against copies of their game, Documents and App Data Store (reflinked, so a run costs no
+/// disk and touches nothing real). Then the same install again.
+///
+/// ```bash
+/// CIV5VP_TIMING_GAME=<copy of the game> CIV5VP_TIMING_DOCS=<copy of Documents> \
+///   CIV5VP_TIMING_STORE=<copy of the App Data Store> \
+///   cargo test --release -p civ5vp-installer --test install_time modpack -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "a measurement: needs copies of a real game, Documents and App Data Store"]
+fn how_long_a_modpack_install_takes() {
+    let variable = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")));
+    let game = variable("CIV5VP_TIMING_GAME");
+    let documents = variable("CIV5VP_TIMING_DOCS");
+    let store = variable("CIV5VP_TIMING_STORE");
+    let folders = GameFolders {
+        mods: documents.join("MODS"),
+        dlc: game.join("Assets/DLC"),
+        text: documents.join("Text"),
+        game_root: game,
+    };
+    let configuration = civ5vp_core::AppDataStore::at(store.clone())
+        .load()
+        .unwrap()
+        .configuration
+        .expect("the store remembers a configuration");
+    assert_eq!(configuration.install_mode, InstallMode::Modpack);
+    let core = wiring::core_at(&store);
+    install(&core, &configuration, &folders, "the modpack install");
+    install(&core, &configuration, &folders, "the same modpack install again");
+}

@@ -2,7 +2,7 @@
 //! Claimed Folder root by the caller; nothing in this module invents one.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::BUILT_DLL_FILE_NAME;
 use crate::error::InstallError;
@@ -66,6 +66,18 @@ pub(crate) fn copy_selected(
     to: &Path,
     selection: &SourceSelection,
 ) -> Result<(), InstallError> {
+    let mut files = Vec::new();
+    folders_of_selected(from, to, selection, &mut files)?;
+    copy_files(&files)
+}
+
+/// The folders of [`copy_selected`] made, its files gathered to copy.
+fn folders_of_selected(
+    from: &Path,
+    to: &Path,
+    selection: &SourceSelection,
+    files: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), InstallError> {
     create_dir_all(to)?;
 
     for source in sorted_entries(from)? {
@@ -80,13 +92,48 @@ pub(crate) fn copy_selected(
         if source.is_dir() {
             // Below the top level the selection no longer applies, only the standard
             // exclusions - which is what anchors an entry like `LUA` to the source root.
-            copy_selected(&source, &destination, &SourceSelection::Everything)?;
+            folders_of_selected(&source, &destination, &SourceSelection::Everything, files)?;
         } else {
-            copy_file(&source, &destination)?;
+            files.push((source, destination));
         }
     }
 
     Ok(())
+}
+
+/// Copy each `(from, to)`, on every core: a pack is thousands of files, and one at a time
+/// the disk waited on each. The first failure in the list's order is the one returned.
+fn copy_files(files: &[(PathBuf, PathBuf)]) -> Result<(), InstallError> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let next = AtomicUsize::new(0);
+    let failed: Mutex<Option<(usize, InstallError)>> = Mutex::new(None);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(files.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((from, to)) = files.get(at) else {
+                        return;
+                    };
+                    if let Err(error) = copy_file(from, to) {
+                        let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if failed.as_ref().is_none_or(|(first, _)| at < *first) {
+                            *failed = Some((at, error));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    match failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Copy `from` into `to` verbatim - no selection, no standard exclusions.
@@ -95,6 +142,13 @@ pub(crate) fn copy_selected(
 /// to keep repository clutter out of the game, and everything in an assembled tree is there
 /// because the Core put it there - including the Built DLL, which `is_excluded` would strip.
 pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<(), InstallError> {
+    let mut files = Vec::new();
+    folders_of_all(from, to, &mut files)?;
+    copy_files(&files)
+}
+
+/// The folders of [`copy_all`] made, its files gathered to copy.
+fn folders_of_all(from: &Path, to: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), InstallError> {
     create_dir_all(to)?;
     for source in sorted_entries(from)? {
         let Some(name) = source.file_name() else {
@@ -102,9 +156,9 @@ pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<(), InstallError> {
         };
         let destination = to.join(name);
         if source.is_dir() {
-            copy_all(&source, &destination)?;
+            folders_of_all(&source, &destination, files)?;
         } else {
-            copy_file(&source, &destination)?;
+            files.push((source, destination));
         }
     }
     Ok(())

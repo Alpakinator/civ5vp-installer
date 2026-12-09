@@ -92,10 +92,16 @@ fn remap_ids(conn: &Connection) {
         }
         // Each new ID is at most the old one and the old ones ascend, so renumbering in this
         // order never meets an ID still in use.
-        let update = format!("UPDATE {} SET ID = ?1 WHERE ID = ?2", quote(&table));
+        // One statement for the table, compiled once: compiling it compiles the table's
+        // triggers too, and a watched table has one with a statement for every column.
+        let Ok(mut update) =
+            conn.prepare(&format!("UPDATE {} SET ID = ?1 WHERE ID = ?2", quote(&table)))
+        else {
+            continue;
+        };
         for (new, old) in (0_i64..).zip(ids) {
             if new != old {
-                let _ = conn.execute(&update, [new, old]);
+                let _ = update.execute([new, old]);
             }
         }
     }

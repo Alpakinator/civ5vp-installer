@@ -363,6 +363,8 @@ impl Core {
         &self,
         plan: &Plan,
         dll: Option<&Path>,
+        // The list of the patch's releases, when it was asked for already.
+        catalog: Option<Result<Patch64Catalog, InstallError>>,
         progress: &ProgressReporter,
     ) -> Result<Option<Prepared>, InstallError> {
         let configuration = &plan.configuration;
@@ -370,7 +372,8 @@ impl Core {
             return Ok(None);
         }
         let pick_32 = " Pick 32-bit to install without it.";
-        let catalog = self.patch64_releases(progress).map_err(|error| {
+        let catalog = catalog.unwrap_or_else(|| self.patch64_releases(progress));
+        let catalog = catalog.map_err(|error| {
             refusal(
                 format!(
                     "Could not look up the releases of the 64-bit patch. Check the internet \

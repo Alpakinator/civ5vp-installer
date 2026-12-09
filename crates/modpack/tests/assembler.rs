@@ -1384,6 +1384,24 @@ fn two_mods_changing_the_same_value_are_reported() {
     assert_eq!(found, vec![owned("Alpha", "Beta", "Units", "UNIT_SWORDSMAN", "Combat")]);
 }
 
+/// A mod's statement the merge compiled before, for a file of the installed mods or of another
+/// mod, is watched all the same: the second mod's change of the value is still told apart.
+#[test]
+fn a_statement_shaped_as_one_before_is_watched_too() {
+    let update = |combat: u32| {
+        format!(
+            "<GameData><Units><Update><Where Type=\"UNIT_SWORDSMAN\"/><Set Combat=\"{combat}\"/></Update></Units></GameData>"
+        )
+    };
+    let (vp, alpha, beta) = (update(15), update(16), update(18));
+    let found = overwritten_by(&[
+        ("vp.xml", None, vp.as_str()),
+        ("a.xml", Some("Alpha"), alpha.as_str()),
+        ("b.xml", Some("Beta"), beta.as_str()),
+    ]);
+    assert_eq!(found, vec![owned("Alpha", "Beta", "Units", "UNIT_SWORDSMAN", "Combat")]);
+}
+
 /// The installed mods changing what a player's mod changes is how a mod for Vox Populi works,
 /// and one mod changing its own value twice is its own business: neither is reported. Nor is a
 /// second mod setting a value to what it already is.

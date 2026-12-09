@@ -39,14 +39,18 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
 use crate::gamedata::{self, Element};
+use crate::watch::Watch;
 
 /// Apply one update file, routing per its content, reporting one progress line per file.
+///
+/// `watch`, for a mod's update: told of each statement before it runs.
 pub(crate) fn apply_update(
     path: &Path,
     owner: Option<&str>,
     gameplay: &mut Connection,
     text: &mut Connection,
     progress: &Reporter<'_>,
+    watch: Option<&Watch>,
 ) -> Result<(), BoundaryError> {
     let name = path
         .file_name()
@@ -63,8 +67,7 @@ pub(crate) fn apply_update(
             progress.report(format!("Applying {name}."));
             let sql = fs::read_to_string(path)
                 .map_err(|error| file_error(path, &name, owner, format!("read: {error}")))?;
-            gameplay
-                .execute_batch(&sql)
+            crate::alter::execute(gameplay, &sql, watch)
                 .map_err(|error| file_error(path, &name, owner, error.to_string()))
         }
         Some("xml") => {
@@ -81,7 +84,7 @@ pub(crate) fn apply_update(
             let text_tx = text
                 .transaction()
                 .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
-            apply_gamedata(&document, &gameplay_tx, &text_tx, &name, progress)
+            apply_gamedata(&document, &gameplay_tx, &text_tx, &name, progress, watch)
                 .map_err(|detail| file_error(path, &name, owner, detail))?;
             gameplay_tx
                 .commit()
@@ -167,6 +170,7 @@ fn apply_gamedata(
     text: &Connection,
     file_name: &str,
     progress: &Reporter<'_>,
+    watch: Option<&Watch>,
 ) -> Result<(), String> {
     if document.name != "GameData" {
         return Err(format!(
@@ -216,7 +220,9 @@ fn apply_gamedata(
                     ));
                     continue;
                 }
-                apply_operations(route(table), table, child, file_name, progress)?;
+                // The text is not watched: only the gameplay database is.
+                let watch = watch.filter(|_| !table.starts_with("Language_"));
+                apply_operations(route(table), table, child, file_name, progress, watch)?;
             }
         }
     }
@@ -286,12 +292,11 @@ fn quoted(name: &str) -> String {
 /// localization database exposes the active language?
 fn has_table(conn: &Connection, table: &str) -> Result<bool, String> {
     let count: i64 = conn
-        .query_row(
+        .prepare_cached(
             "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') \
              AND name = ?1 COLLATE NOCASE",
-            [table],
-            |row| row.get(0),
         )
+        .and_then(|mut statement| statement.query_row([table], |row| row.get(0)))
         .map_err(|error| format!("looking for {table}: {error}"))?;
     Ok(count > 0)
 }
@@ -454,6 +459,7 @@ fn apply_operations(
     container: &Element,
     file_name: &str,
     progress: &Reporter<'_>,
+    watch: Option<&Watch>,
 ) -> Result<(), String> {
     for operation in &container.children {
         match operation.name.as_str() {
@@ -467,6 +473,7 @@ fn apply_operations(
                 InsertKind::Plain,
                 file_name,
                 progress,
+                watch,
             )?,
             "Replace" => insert(
                 conn,
@@ -475,6 +482,7 @@ fn apply_operations(
                 InsertKind::Replace,
                 file_name,
                 progress,
+                watch,
             )?,
             "InsertOrIgnore" => insert(
                 conn,
@@ -483,8 +491,9 @@ fn apply_operations(
                 InsertKind::Ignore,
                 file_name,
                 progress,
+                watch,
             )?,
-            "Update" => update(conn, table, operation)?,
+            "Update" => update(conn, table, operation, watch)?,
             "Delete" => delete(conn, table, operation)?,
             "DeleteMissingReferences" => {
                 return Err(format!(
@@ -551,6 +560,7 @@ fn insert(
     kind: InsertKind,
     file_name: &str,
     progress: &Reporter<'_>,
+    watch: Option<&Watch>,
 ) -> Result<(), String> {
     let pairs = pairs_of(operation, table)?;
     let verb = match kind {
@@ -572,7 +582,15 @@ fn insert(
             placeholders.join(", ")
         )
     };
-    let result = conn.execute(&sql, params_from_iter(pairs.iter().map(|(_, value)| value)));
+    // Cached: a file inserts thousands of rows of a few shapes, and compiling a statement on a
+    // watched table compiles its triggers with it - a column's worth for every column.
+    let mut statement = conn
+        .prepare_cached(&sql)
+        .map_err(|error| format!("inserting into {table}: {error}"))?;
+    if let Some(watch) = watch {
+        watch.before_step(conn)?;
+    }
+    let result = statement.execute(params_from_iter(pairs.iter().map(|(_, value)| value)));
     match result {
         Ok(_) => Ok(()),
         // The rows the base keeps from DLC the game drops first (see the module docs): log it,
@@ -646,7 +664,10 @@ pub(crate) fn withdraw(
                 .map(|(index, (column, _))| format!("\"{column}\" IS ?{}", index + 1))
                 .collect();
             let sql = format!("DELETE FROM \"{table}\" WHERE {}", tests.join(" AND "));
-            conn.execute(&sql, params_from_iter(pairs.iter().map(|(_, value)| value)))
+            conn.prepare_cached(&sql)
+                .and_then(|mut statement| {
+                    statement.execute(params_from_iter(pairs.iter().map(|(_, value)| value)))
+                })
                 .map_err(|error| failed(format!("deleting from {table}: {error}")))?;
         }
     }
@@ -664,7 +685,7 @@ fn is_duplicate(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn update(conn: &Connection, table: &str, operation: &Element) -> Result<(), String> {
+fn update(conn: &Connection, table: &str, operation: &Element, watch: Option<&Watch>) -> Result<(), String> {
     let mut sets = Vec::new();
     let mut conditions = Vec::new();
     for child in &operation.children {
@@ -701,7 +722,14 @@ fn update(conn: &Connection, table: &str, operation: &Element) -> Result<(), Str
     let values = sets.iter().chain(conditions.iter()).map(|(_, value)| value);
     // Zero rows matched is fine - the game tolerates updates aimed at content that is not
     // installed. A missing table is not: execute fails and the merge stops.
-    conn.execute(&sql, params_from_iter(values))
+    let mut statement = conn
+        .prepare_cached(&sql)
+        .map_err(|error| format!("updating {table}: {error}"))?;
+    if let Some(watch) = watch {
+        watch.before_step(conn)?;
+    }
+    statement
+        .execute(params_from_iter(values))
         .map(|_| ())
         .map_err(|error| format!("updating {table}: {error}"))
 }
@@ -718,10 +746,10 @@ fn delete(conn: &Connection, table: &str, operation: &Element) -> Result<(), Str
             .collect();
         format!("DELETE FROM \"{table}\" WHERE {}", tests.join(" AND "))
     };
-    conn.execute(
-        &sql,
-        params_from_iter(conditions.iter().map(|(_, value)| value)),
-    )
-    .map(|_| ())
+    conn.prepare_cached(&sql)
+        .and_then(|mut statement| {
+            statement.execute(params_from_iter(conditions.iter().map(|(_, value)| value)))
+        })
+        .map(|_| ())
     .map_err(|error| format!("deleting from {table}: {error}"))
 }

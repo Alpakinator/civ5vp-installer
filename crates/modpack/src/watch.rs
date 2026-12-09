@@ -3,8 +3,12 @@
 //! mods changing the same value can be told apart from two that only meet in a file name.
 //!
 //! Temporary triggers do the writing, kept in the connection's `temp` schema: nothing of them
-//! reaches the database file or the dump. A table a mod creates partway is watched from the
-//! next watched update on.
+//! reaches the database file or the dump. Only the tables the player's mods write to carry
+//! them: SQLite's authorizer names, as each statement of theirs is compiled, every table it -
+//! and every trigger it sets off - writes to, and those get triggers before it runs. A thousand
+//! tables watched whether written or not took most of a second to set up, and their triggers
+//! were compiled into every statement that wrote to one. A table nobody's mod writes to has
+//! nothing of theirs to tell, so nothing is lost.
 //!
 //! The rows a watched update adds are written down too, with an empty column: whose a row is
 //! when the Database Validation finds it pointing at nothing ([`written_by`]). A row removed is
@@ -12,8 +16,12 @@
 //! one's. A row whose rowid changes - the DLL's renumbering of `ID`s, after the updates - takes
 //! what was written down of it along.
 
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use civ5vp_core::OverwrittenValue;
 use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 const OWNER_TABLE: &str = "civ5vp_watch_owner";
 const CHANGES_TABLE: &str = "civ5vp_watch_changes";
@@ -23,8 +31,71 @@ const ADDED_PREFIX: &str = "civ5vp_added_";
 const REMOVED_PREFIX: &str = "civ5vp_removed_";
 const MOVED_PREFIX: &str = "civ5vp_moved_";
 
+/// The tables a watched statement writes to, as the authorizer names them while it is compiled.
+#[derive(Default)]
+struct Written {
+    /// A mod's update is running: what its statements write is to be watched.
+    owned: bool,
+    tables: BTreeSet<String>,
+}
+
+/// The watch of one merge.
+pub(crate) struct Watch {
+    written: Arc<Mutex<Written>>,
+}
+
+impl Watch {
+    /// The bookkeeping tables, and the authorizer on `conn`.
+    pub(crate) fn start(conn: &Connection) -> Result<Self, String> {
+        prepare(conn)?;
+        let written = Arc::new(Mutex::new(Written::default()));
+        let hooked = Arc::clone(&written);
+        conn.authorizer(Some(move |context: AuthContext<'_>| {
+            let table = match context.action {
+                AuthAction::Insert { table_name }
+                | AuthAction::Update { table_name, .. }
+                | AuthAction::Delete { table_name } => table_name,
+                _ => return Authorization::Allow,
+            };
+            if context.database_name == Some("main") && !table.starts_with("sqlite_") {
+                let mut written = hooked.lock().unwrap_or_else(PoisonError::into_inner);
+                if written.owned && !written.tables.contains(table) {
+                    written.tables.insert(table.to_owned());
+                }
+            }
+            Authorization::Allow
+        }));
+        Ok(Self { written })
+    }
+
+    /// Who the next update is written down as: `Some` mod, or `None` for an update nobody
+    /// needs told apart (the managed mods).
+    pub(crate) fn set_owner(&self, conn: &Connection, owner: Option<&str>) -> Result<(), String> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.owned = owner.is_some();
+        written.tables.clear();
+        drop(written);
+        // A statement compiled before, and kept, would run without being compiled again - so
+        // without the authorizer seeing what it writes.
+        conn.flush_prepared_statement_cache();
+        set_owner(conn, owner)
+    }
+
+    /// Before a statement of a mod's runs: triggers on each table it writes to that has none.
+    pub(crate) fn before_step(&self, conn: &Connection) -> Result<(), String> {
+        let tables = {
+            let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+            if written.tables.is_empty() {
+                return Ok(());
+            }
+            std::mem::take(&mut written.tables)
+        };
+        watch_tables(conn, &tables)
+    }
+}
+
 /// The bookkeeping tables, once per merge that watches anything.
-pub(crate) fn prepare(conn: &Connection) -> Result<(), String> {
+fn prepare(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(&format!(
         "CREATE TEMP TABLE {OWNER_TABLE} (owner TEXT NOT NULL);
          CREATE TEMP TABLE {CHANGES_TABLE} (
@@ -35,15 +106,12 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), String> {
     .map_err(|error| format!("prepare the value watch: {error}"))
 }
 
-/// Who the next update is written down as: `Some` mod, or `None` for an update nobody needs
-/// told apart (the managed mods). Every table without a trigger gets one first.
-pub(crate) fn set_owner(conn: &Connection, owner: Option<&str>) -> Result<(), String> {
+fn set_owner(conn: &Connection, owner: Option<&str>) -> Result<(), String> {
     conn.execute(&format!("DELETE FROM temp.{OWNER_TABLE}"), [])
         .map_err(|error| format!("clear the watch owner: {error}"))?;
     let Some(owner) = owner else {
         return Ok(());
     };
-    watch_new_tables(conn)?;
     conn.execute(
         &format!("INSERT INTO temp.{OWNER_TABLE} (owner) VALUES (?1)"),
         [owner],
@@ -60,23 +128,31 @@ fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// A trigger on every table of `main` that has none yet. A table without a rowid has no
+/// Triggers on each of `tables` of `main` that has none yet. A table without a rowid has no
 /// stable row to name and is left unwatched.
-fn watch_new_tables(conn: &Connection) -> Result<(), String> {
-    let unwatched: Vec<(String, String)> = {
-        let mut statement = conn
-            .prepare(&format!(
+fn watch_tables(conn: &Connection, tables: &BTreeSet<String>) -> Result<(), String> {
+    let mut unwatched: Vec<(String, String)> = Vec::new();
+    for table in tables {
+        let found: Option<(String, String)> = conn
+            .prepare_cached(&format!(
                 "SELECT name, COALESCE(sql, '') FROM main.sqlite_master
-                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                 WHERE type = 'table' AND name = ?1
                    AND '{TRIGGER_PREFIX}' || name NOT IN
                        (SELECT name FROM temp.sqlite_master WHERE type = 'trigger')"
             ))
+            .and_then(|mut statement| statement.query_row([table], |row| Ok((row.get(0)?, row.get(1)?))))
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                error => Err(error),
+            })
             .map_err(|error| error.to_string())?;
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .and_then(Iterator::collect)
-            .map_err(|error| error.to_string())?
-    };
+        unwatched.extend(found);
+    }
+    if unwatched.is_empty() {
+        return Ok(());
+    }
+    let mut batch = String::from("SAVEPOINT civ5vp_watch;\n");
     for (table, sql) in unwatched {
         if sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
             continue;
@@ -108,7 +184,7 @@ fn watch_new_tables(conn: &Connection) -> Result<(), String> {
         // before - the DLL's renumbering closes the gaps they left - and that is let go first.
         // Not during a watched update, which may already have written the move down there.
         let table_literal = literal(&table);
-        conn.execute_batch(&format!(
+        batch.push_str(&format!(
             "CREATE TEMP TRIGGER {changed} AFTER UPDATE ON main.{quoted}
              WHEN EXISTS (SELECT 1 FROM {OWNER_TABLE})
              BEGIN
@@ -138,10 +214,13 @@ fn watch_new_tables(conn: &Connection) -> Result<(), String> {
             removed = quote(&format!("{REMOVED_PREFIX}{table}")),
             moved = quote(&format!("{MOVED_PREFIX}{table}")),
             quoted = quote(&table),
-        ))
-        .map_err(|error| format!("watch {table}: {error}"))?;
+        ));
     }
-    Ok(())
+    batch.push_str("RELEASE civ5vp_watch;");
+    conn.execute_batch(&batch).map_err(|error| {
+        let _ = conn.execute_batch("ROLLBACK TO civ5vp_watch; RELEASE civ5vp_watch;");
+        format!("watch the tables: {error}")
+    })
 }
 
 /// Every value a later mod changed after an earlier, different one had: one entry per earlier

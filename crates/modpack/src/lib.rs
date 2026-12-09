@@ -34,6 +34,7 @@
 
 /// The steps that take a new copy of the game's data, said with a failing file of an installed mod.
 pub use apply::FRESH_BASE_STEPS;
+mod alter;
 mod apply;
 mod audio;
 mod cache;
@@ -124,22 +125,25 @@ impl ModpackAssembler for SqliteModpackAssembler {
         // What the player's mods write: the values two of them both change, and whose the rows
         // are that the validation finds broken. Watched only when the player has a mod in it,
         // so a merge of the installed mods alone runs as it always did.
-        let watching = job.owners.iter().any(Option::is_some);
-        if watching {
-            watch::prepare(&gameplay).map_err(validation_error)?;
-        }
+        let watch = if job.owners.iter().any(Option::is_some) {
+            Some(watch::Watch::start(&gameplay).map_err(validation_error)?)
+        } else {
+            None
+        };
         for (index, update) in job.updates.iter().enumerate() {
             let owner = job.owners.get(index).and_then(Option::as_deref);
-            if watching {
-                watch::set_owner(&gameplay, owner).map_err(validation_error)?;
+            if let Some(watch) = &watch {
+                watch.set_owner(&gameplay, owner).map_err(validation_error)?;
             }
-            apply::apply_update(update, owner, &mut gameplay, &mut text, &reporter)?;
+            let watched = watch.as_ref().filter(|_| owner.is_some());
+            apply::apply_update(update, owner, &mut gameplay, &mut text, &reporter, watched)?;
         }
-        let overwritten = if watching {
-            watch::set_owner(&gameplay, None).map_err(validation_error)?;
-            watch::overwritten(&gameplay).map_err(validation_error)?
-        } else {
-            Vec::new()
+        let overwritten = match &watch {
+            Some(watch) => {
+                watch.set_owner(&gameplay, None).map_err(validation_error)?;
+                watch::overwritten(&gameplay).map_err(validation_error)?
+            }
+            None => Vec::new(),
         };
         // What the pack's DLL would do at load, so the dump already holds it.
         if let Some(post) = &job.post_processing {
@@ -149,7 +153,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
 
         let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
         let validation = validate::added(&base_problems, merged_problems);
-        let written_by = if watching {
+        let written_by = if watch.is_some() {
             watch::written_by(&gameplay, &validation).map_err(validation_error)?
         } else {
             vec![Vec::new(); validation.len()]
@@ -159,8 +163,9 @@ impl ModpackAssembler for SqliteModpackAssembler {
             audio::write(&gameplay, audio)?;
         }
         dump::dump_text(&text, &job.text_dump)?;
+        let added_texts = added_texts(&text, &job.text_base, &job.text_tags)?;
         Ok(MergeReport {
-            added_texts: added_texts(&text, &job.text_base, &job.text_tags)?,
+            added_texts,
             validation,
             written_by,
             overwritten,
@@ -237,12 +242,20 @@ fn added_texts(
 /// Attach the localization scratch copy to the gameplay connection, under the name the
 /// merge uses nowhere else - mods address the tables unqualified, never the schema.
 fn attach_text(gameplay: &Connection, text_copy: &Path) -> Result<(), BoundaryError> {
+    // The attached copy is tuned as the gameplay one is: a pragma names one schema, and left
+    // at the defaults, each of the thousands of text statements a .sql file runs on its own
+    // wrote a journal and waited for the disk - 15 of a 38 s build.
     gameplay
         .execute(
             "ATTACH DATABASE ?1 AS localization",
             [text_copy.to_string_lossy().as_ref()],
         )
-        .map(|_| ())
+        .and_then(|_| {
+            gameplay.execute_batch(
+                "PRAGMA localization.journal_mode = MEMORY; PRAGMA localization.synchronous = OFF; \
+                 PRAGMA localization.cache_size = -262144; PRAGMA localization.mmap_size = 268435456;",
+            )
+        })
         .map_err(|error| {
             BoundaryError::new(
                 "Could not open the files the modpack is built in. Check there is free disk \
@@ -309,6 +322,12 @@ fn open_scratch(path: &Path) -> Result<Connection, BoundaryError> {
         .map_err(|error| failure(format!("open {}: {error}", path.display())))?;
     conn.pragma_update(None, "journal_mode", "MEMORY")
         .and_then(|()| conn.pragma_update(None, "synchronous", "OFF"))
+        // The value watch's bookkeeping and triggers live in `temp`: in memory, not a file.
+        .and_then(|()| conn.pragma_update(None, "temp_store", "MEMORY"))
+        // The whole database in SQLite's own cache - 2 MB by default, against 50 - and read
+        // through a mapping of the file, not a copy per page.
+        .and_then(|()| conn.pragma_update(None, "cache_size", -262_144))
+        .and_then(|()| conn.pragma_update(None, "mmap_size", 268_435_456))
         // Match the game's 2010-era SQLite, which the Community Patch's SQL is written
         // against. Its tables carry *dangling* `REFERENCES Language_en_US` clauses by
         // design - text lives in the other database - and the game neither enforces
@@ -319,5 +338,7 @@ fn open_scratch(path: &Path) -> Result<Connection, BoundaryError> {
         .and_then(|()| conn.pragma_update(None, "foreign_keys", "OFF"))
         .and_then(|()| conn.pragma_update(None, "legacy_alter_table", "ON"))
         .map_err(|error| failure(format!("tune {}: {error}", path.display())))?;
+    // Room for every statement shape the merge repeats - one per table and operation.
+    conn.set_prepared_statement_cache_capacity(1024);
     Ok(conn)
 }

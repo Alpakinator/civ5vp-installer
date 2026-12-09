@@ -18,7 +18,8 @@ civ5vp-core = { path = "../core" }
 # `bundled` compiles SQLite's C source in (rule 17's one tolerated C dependency): it keeps
 # the deliverable a single static binary with no runtime SQLite to find, and it compiles
 # identically on the Windows cross-build.
-rusqlite = { version = "0.37", features = ["bundled"] }
+# `hooks`: the authorizer, which names the tables a mod's statement writes to (`watch`).
+rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 
 # GameData XML parsing for the mods' .xml updates. Pure Rust, no C toolchain (rule 17).
 quick-xml = "0.38"

@@ -485,26 +485,25 @@ impl UpstreamCache {
         let target = RefTarget::for_version(version);
         let repo = self.open_or_init()?;
 
-        progress.report(
-            Stage::Fetch,
-            format!("Downloading what is new in {}.", target.label),
-        );
-        if let Err(error) = self.fetch(&repo, &self.url, &target, progress.interrupt_flag()) {
-            // A Release is a tag, and a tag does not move: the one downloaded before is the
-            // same, and installs without GitHub. Anything else may have moved, and fails.
-            let downloaded = matches!(version, Version::Release(_))
-                && !progress.is_cancelled()
-                && local_commit(&repo, &target).is_ok();
-            if !downloaded {
-                return Err(error);
-            }
+        // A Release's tag and an unofficial version's commit do not move: one downloaded before
+        // is what GitHub would send again, and asking it cost the most of a second.
+        let settled = matches!(
+            version,
+            Version::Release(_) | Version::UnofficialBuild { .. }
+        ) && local_commit(&repo, &target).is_ok();
+        if settled {
             progress.report(
                 Stage::Fetch,
-                format!(
-                    "GitHub cannot be reached: {} is installed as it was downloaded before.",
-                    target.label
-                ),
+                format!("{} was downloaded before.", target.label),
             );
+        } else {
+            progress.report(
+                Stage::Fetch,
+                format!("Downloading what is new in {}.", target.label),
+            );
+            // Offline, a Release downloaded before was settled above and installs without
+            // GitHub; anything else may have moved, and fails.
+            self.fetch(&repo, &self.url, &target, progress.interrupt_flag())?;
         }
         if progress.is_cancelled() {
             return Err(SourceError::CheckoutFailed {
