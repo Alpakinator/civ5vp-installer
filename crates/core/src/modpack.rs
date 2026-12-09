@@ -652,8 +652,8 @@ impl Selection {
 
 /// What a selection settles into under the cross-mod rules.
 struct Settled<'a> {
-    /// The ticked mods the pack can carry beside each other, in the order the game activates
-    /// them ([`modinfo::activation_order`] of `ticked` order).
+    /// The ticked mods the pack can carry beside each other, in `ticked` order: by folder name,
+    /// the order the game takes their files in (ADR-0042).
     kept: Vec<(&'a str, &'a ModFacts)>,
     /// The ticked mods the pack cannot carry beside the rest, each with the reason it had when it went. A clash can stop
     /// being true once the other mod goes too, and a mod dropped for one is still dropped.
@@ -904,19 +904,8 @@ fn settle_selection<'a>(
             continue;
         }
         let Some((index, reason)) = first_clash(&kept, managed) else {
-            // In the order the game activates them, as the pack applies them, so what is
-            // said of whose file is used is true of the pack.
-            let order = modinfo::activation_order(
-                &kept
-                    .iter()
-                    .map(|(_, facts)| modinfo::Activated {
-                        ids: facts.ids.clone(),
-                        after: facts.after.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-            );
             return Settled {
-                kept: order.into_iter().map(|at| kept[at]).collect(),
+                kept,
                 dropped,
                 selection,
             };
@@ -1417,22 +1406,9 @@ pub(crate) fn assemble(
             staged_owners.push(Some(name.clone()));
         }
     }
-    // Each of the player's mods after the ones it names, as the game activates them: what is
-    // staged in this order is applied in it - database updates, UI files, map scripts, sounds.
-    // The managed set stays first, in its own order, which is already this one.
-    let picked: Vec<(PathBuf, Option<String>)> = staged_mods
-        .drain(first_pick..)
-        .zip(staged_owners.drain(first_pick..))
-        .collect();
-    let mut activated = Vec::new();
-    for (root, _) in &picked {
-        activated.push(activated_at(root)?);
-    }
-    for at in modinfo::activation_order(&activated) {
-        let (root, owner) = picked[at].clone();
-        staged_mods.push(root);
-        staged_owners.push(owner);
-    }
+    // Staged by folder name, the order the game takes mods' files in - its UI files, its
+    // addins, its map scripts (ADR-0042). Their database updates go in the order the game
+    // activates them instead, below.
 
     // The DLL, where the game's VFS will find it: in `(1) Community Patch`, which every
     // Flavor with a DLL stages. A pack without the Community Patch runs the game's own, or the
@@ -1476,9 +1452,20 @@ pub(crate) fn assemble(
         None => Vec::new(),
     };
     let mut owners: Vec<Option<String>> = vec![None; updates.len()];
-    for (staged, owner) in staged_mods.iter().zip(&staged_owners) {
-        collect_database_updates(staged, &mut updates, progress)?;
-        owners.resize(updates.len(), owner.clone());
+    // The managed set first, in its own order (each of its mods names only those before it),
+    // then each of the player's mods after the ones it names, as the game activates them.
+    let mut activated = Vec::new();
+    for root in &staged_mods[first_pick..] {
+        activated.push(activated_at(root)?);
+    }
+    let applied = (0..first_pick).chain(
+        modinfo::activation_order(&activated)
+            .into_iter()
+            .map(|at| first_pick + at),
+    );
+    for at in applied {
+        collect_database_updates(&staged_mods[at], &mut updates, progress)?;
+        owners.resize(updates.len(), staged_owners[at].clone());
     }
     progress.report(
         Stage::Modpack,
@@ -2138,7 +2125,8 @@ fn stage_ui(
             continue;
         };
         let text = read_file(&modinfo)?;
-        for point in modinfo::entry_points(&text) {
+        // Mod by mod in staged order, each mod's in the order the game lists them.
+        for point in modinfo::entry_points_in_game_order(&text) {
             let Some((file, target)) = UI_ENTRY_FILES
                 .iter()
                 .find(|(_, addin_type)| addin_type.eq_ignore_ascii_case(&point.addin_type))

@@ -77,10 +77,44 @@ not run for this audit.
   *Since settled (ADR-0035):* the build does the DLL's post-processing itself, and a
   43-civ pack's database matched the one VP 5.5's DLL left in the game, define for
   define and ID for ID.
-- **No independent in-game output comparison was available at audit time.** A
-  full comparison needs a pack generated in-game from the same release, DLC set,
-  language, and extra mods. Tests and code review cannot establish equivalent
-  gameplay by themselves.
+- **No independent in-game output comparison was available at audit time.** *Since done
+  (2026-12-09), below.*
 
 The audit changes are local development changes; they are not part of the
 already-published 0.1.6 release.
+
+## The in-game Maker's pack beside the launcher's (2026-12-09)
+
+Built in a test copy of the owner's game from the same inputs: Release-5.5.1 with EUI and 43
+Civs, 32-bit, the owner's five mods (Accurate Earth, Elephant Sound, InGame Editor+, Promotion
+Tree, Small Resource Icons) and three load-order test mods (ADR-0042). One pack by the
+launcher's build, one by VP 5.5.1's `(5) Modpack Maker for VP` (`CreateMP()` in a game started
+with the same mods ticked); then each pack loaded in a new game.
+
+**The same:** every row of all 823 dumped tables and every text; the database each game loaded,
+all 830 tables, the DLL's pass at load included (`Defines`, renumbered IDs, `MAX_MAJOR_CIVS`
+43); the five UI entry files with their hooks, in the same order; which mods' files are copied
+over which; the same Lua contexts started, and no database or Lua error in either.
+
+**Different on purpose, the launcher's additions:** the mods' map scripts go to
+`Documents/Maps/VP_MODPACK` (ADR-0008), so a launcher's pack lists 3 more in game setup; the
+three audio files (ADR-0041), so the mods' sounds play.
+
+**Different, with no effect in the game:**
+
+- Row order in 28 tables without an `ID`, filled by mods' `INSERT ... SELECT` with no
+  `ORDER BY`: the game's SQLite 3.7.17 and the launcher's walk the join in different orders.
+  The same rows; the DLL reads each of these tables by owner into arrays by key (no owner has a
+  key twice), so its state is the same. A Lua list of them (a unit's free promotions) can come
+  in another order.
+- Writing: column types `integer`/`INTEGER` (`dump.rs`); booleans `false`/`0`, which the game
+  reads alike (the loaded databases match); Windows line breaks; folder names in `Mods/`
+  (the Maker's are the mods' names, the launcher's the MODS folders').
+- The Maker doubles the carriage return in 29 texts whose source has Windows line breaks (its
+  text-mode stream); the launcher keeps the mods' text as written.
+- The Maker leaves the mods' own copies of the UI entry files in `Mods/` beside the hooked one
+  in `UI/`; the game used the hooked one, but the launcher keeps one copy.
+
+**Found and fixed by the comparison:** the order of a mod's UI addins (the game's is by
+`<Name>`, the launcher's was the `.modinfo`'s), and the player's mods' database updates in
+folder-name order instead of the game's activation order (ADR-0042).

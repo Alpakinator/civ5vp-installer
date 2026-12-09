@@ -2661,12 +2661,14 @@ fn a_modpack_build_unticks_vox_populi_in_the_mods_menu() {
     assert!(core.ticked_beside_the_modpack(&folders).is_empty());
 }
 
-/// The player's mods are applied in the order the game activates them, each after the mods it
-/// names under `<Dependencies>` or `<References>` (owner, 2026-12-09: "it's terrible that our
-/// launcher does not follow dependencies"; ADR-0042) - not by folder name alone. Here "Addon
-/// For Zebra" needs "Zebra Base", and "Map Labels" names the addon among its references;
-/// "Quiet Mod" names none and keeps its place after "Map Labels". What the page says of a file
-/// two of them share names the copy the pack really uses.
+/// The player's mods' database updates are applied in the order the game activates them, each
+/// after the mods it names under `<Dependencies>` or `<References>` (owner, 2026-12-09: "it's
+/// terrible that our launcher does not follow dependencies"; ADR-0042) - not by folder name
+/// alone. Here "Addon For Zebra" needs "Zebra Base", and "Map Labels" names the addon among its
+/// references; "Quiet Mod" names none and keeps its place after "Map Labels". Their files go
+/// by folder name, as the game takes them (its `Mods` table's order): the UI addins mod by mod
+/// in that order, each mod's by `<Name>`, and of a file two of them share, the copy of the
+/// later folder is the one said to win.
 #[test]
 fn a_mod_is_applied_after_the_mods_it_names() {
     let game = modpack_game();
@@ -2684,6 +2686,24 @@ fn a_mod_is_applied_after_the_mods_it_names() {
         game.plant(&format!("MODS/{folder}/Data/{sql}"), "-- fixture");
         game.plant(&format!("MODS/{folder}/Lua/Shared.lua"), &format!("-- {folder}"));
     };
+    // Addins: Zebra's two in document order "Second" then "First" by name.
+    let addins = |folder: &str, points: &[(&str, &str)]| {
+        let modinfo = format!("MODS/{folder}/{folder}.modinfo");
+        let entries: String = points
+            .iter()
+            .map(|(file, name)| {
+                game.plant(&format!("MODS/{folder}/UI/{file}.lua"), "-- addin");
+                format!(
+                    "<EntryPoint type=\"InGameUIAddin\" file=\"UI/{file}.lua\"><Name>{name}</Name></EntryPoint>"
+                )
+            })
+            .collect();
+        let text = game.read(&modinfo).replace(
+            "</Mod>",
+            &format!("<EntryPoints>{entries}</EntryPoints>\n</Mod>"),
+        );
+        game.plant(&modinfo, &text);
+    };
     plant(
         "Addon For Zebra",
         "addon",
@@ -2698,6 +2718,8 @@ fn a_mod_is_applied_after_the_mods_it_names() {
     );
     plant("Quiet Mod", "quiet", "", "Quiet.sql");
     plant("Zebra Base", "zebra", "", "Zebra.sql");
+    addins("Addon For Zebra", &[("AddonHook", "Addon hook")]);
+    addins("Zebra Base", &[("ZebraSecond", "Second by name"), ("ZebraFirst", "First by name")]);
 
     let mut configuration = vox_populi_modpack();
     configuration.extra_mods = ["Addon For Zebra", "Map Labels", "Quiet Mod", "Zebra Base"]
@@ -2715,7 +2737,7 @@ fn a_mod_is_applied_after_the_mods_it_names() {
     };
     assert!(
         note_on("Zebra Base").contains(
-            &"it shares Shared.lua with Addon For Zebra: the copy from Addon For Zebra wins"
+            &"it shares Shared.lua with Addon For Zebra: the copy from Zebra Base wins"
                 .to_owned()
         ),
         "{notes:#?}"
@@ -2743,5 +2765,15 @@ fn a_mod_is_applied_after_the_mods_it_names() {
             named("Labels.sql", "Map Labels"),
             named("Quiet.sql", "Quiet Mod"),
         ]
+    );
+    let in_game = game.read("DLC/VP_MODPACK/UI/InGame.lua");
+    let at = |stem: &str| {
+        in_game
+            .find(&format!("\"{stem}\""))
+            .unwrap_or_else(|| panic!("{stem} is not hooked: {in_game}"))
+    };
+    assert!(
+        at("AddonHook") < at("ZebraFirst") && at("ZebraFirst") < at("ZebraSecond"),
+        "{in_game}"
     );
 }

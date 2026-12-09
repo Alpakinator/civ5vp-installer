@@ -153,6 +153,47 @@ pub(crate) fn entry_points(modinfo: &str) -> Vec<EntryPoint> {
         .collect()
 }
 
+/// [`entry_points`] in the order the game lists one mod's entry points of a type (ADR-0042):
+/// by `<Name>`, then `<Description>`, then file, byte by byte. The game asks its mods
+/// database for them with no order (`SELECT * FROM ModEntryPoints inner join Mods ... WHERE
+/// Mods.Activated = 1 AND ModEntryPoints.Type = ?`), and its SQLite 3.7.17, with no index to
+/// use, builds one on the join's columns and the rest in the table's order - `Name`,
+/// `Description`, `File` - and reads each mod's rows through it. Seen in the game: the
+/// Community Patch's ten addins, listed by the in-game Maker in `<Name>` order (2026-12-09).
+/// Document order when the names cannot be read.
+pub(crate) fn entry_points_in_game_order(modinfo: &str) -> Vec<EntryPoint> {
+    use crate::xml_scan;
+    let points = entry_points(modinfo);
+    let masked = xml_scan::mask_comments(modinfo.strip_prefix('\u{feff}').unwrap_or(modinfo));
+    let xml = masked.as_str();
+    let named: Vec<(String, String)> = xml_scan::first(xml, 0..xml.len(), "Mod")
+        .and_then(|root| xml_scan::first(xml, root.inner, "EntryPoints"))
+        .map(|section| {
+            xml_scan::elements(xml, section.inner, "EntryPoint")
+                .iter()
+                .map(|point| {
+                    (
+                        unescape_xml(xml_scan::child_text(xml, point, "Name")),
+                        unescape_xml(xml_scan::child_text(xml, point, "Description")),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if named.len() != points.len() {
+        return points;
+    }
+    let mut sorted: Vec<((String, String), EntryPoint)> = named.into_iter().zip(points).collect();
+    // Stable: rows the same in every column keep their order, as the index keeps them.
+    sorted.sort_by(|(a, a_point), (b, b_point)| {
+        a.0.as_bytes()
+            .cmp(b.0.as_bytes())
+            .then_with(|| a.1.as_bytes().cmp(b.1.as_bytes()))
+            .then_with(|| a_point.file.as_bytes().cmp(b_point.file.as_bytes()))
+    });
+    sorted.into_iter().map(|(_, point)| point).collect()
+}
+
 /// A mod named in another mod's `<Dependencies>` or `<Blocks>`.
 pub(crate) struct NamedMod {
     /// Lowercase: the game does not go by the case of a mod ID.
@@ -576,6 +617,23 @@ mod tests {
             ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             after: after.iter().map(|id| (*id).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn a_mods_entry_points_are_listed_by_name_then_description_then_file() {
+        let modinfo = "<Mod id=\"m\" version=\"1\"><EntryPoints>\
+            <EntryPoint type=\"InGameUIAddin\" file=\"b.lua\"><Name>beta lower</Name></EntryPoint>\
+            <!-- <EntryPoint type=\"InGameUIAddin\" file=\"gone.lua\"><Name>A</Name></EntryPoint> -->\
+            <EntryPoint type=\"InGameUIAddin\" file=\"d.lua\"><Name>Same</Name><Description>z</Description></EntryPoint>\
+            <EntryPoint type=\"InGameUIAddin\" file=\"c.lua\"><Name>Same</Name><Description>a</Description></EntryPoint>\
+            <EntryPoint type=\"InGameUIAddin\" file=\"a.lua\"><Name>Beta Upper</Name></EntryPoint>\
+            </EntryPoints></Mod>";
+        let files: Vec<String> = super::entry_points_in_game_order(modinfo)
+            .into_iter()
+            .map(|point| point.file)
+            .collect();
+        // Byte order: capitals first, so "Beta Upper" before "Same" before "beta lower".
+        assert_eq!(files, ["a.lua", "c.lua", "d.lua", "b.lua"]);
     }
 
     #[test]

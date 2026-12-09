@@ -19,18 +19,37 @@ gets that order from the game.
   names in turn. `<References>` count as `<Dependencies>` do here; a name of a mod that is not
   active, or of itself, is passed over, and a loop is cut where the walk comes back to a mod it
   is placing.
-- **Each `.modinfo` on its own, as the game sees it:** a folder of several mods is copied whole
-  into the pack, and its mods are each placed by the rule. That order is the staged one, so
-  everything that goes by it follows: the database updates, the UI files of the same name, map
-  scripts, sounds.
-- **The starting order is the pack's own:** Vox Populi's mods first, in their order (which the
-  rule keeps: each names only those before it), then the player's by folder name - the game's
-  order after a cleared cache, which every build makes.
-- **What the page says follows it:** the settled selection is in this order, so a note that two
-  mods share a file names the copy that really wins, and the values two mods both change name
-  the mod whose value the game gets.
-- **The data check of a Mods-menu install** merges the ticked mods in the same order, as the
-  game activates them - from folder-name order, where the game starts from its rows.
+- **It orders the database updates only, each `.modinfo` on its own**, as the game activates
+  them: a folder of several mods is copied whole into the pack, and its mods are each placed by
+  the rule. The starting order is the pack's own: Vox Populi's mods first, in their order (which
+  the rule keeps: each names only those before it), then the player's by folder name - the
+  game's order after a cleared cache, which every build makes. The values two mods both change
+  name the mod whose value the game gets, from the merge in this order.
+- **The files go by folder name, as the game takes them.** The game lists the activated mods
+  with no order (`SELECT ModID, Version from Mods where Activated = 1`), so in the order of
+  their rows in `Civ5ModsDatabase.db` - by folder name after a cleared cache - and the in-game
+  Maker copies them in it ("Load order is not followed for non-database files, instead they are
+  loaded in alphabetical folder order", its header says). So the pack stages them in that order:
+  a UI entry file two mods carry is the later folder's, the addin hooks go mod by mod in it, map
+  scripts too, and the notes on shared files name the later folder's copy.
+- **A mod's addins in the game's order:** `modinfo::entry_points_in_game_order`, by `<Name>`,
+  then `<Description>`, then file, byte by byte. The game reads them with no order either
+  (`SELECT * FROM ModEntryPoints inner join Mods ... WHERE Mods.Activated = 1 AND
+  ModEntryPoints.Type = ?`), and its SQLite 3.7.17, with no index to use, builds one on the
+  join's columns and the rest in the table's order. The in-game Maker listed the Community
+  Patch's ten addins and Vox Populi's seven that way (2026-12-09).
+- **The data check of a Mods-menu install** merges the ticked mods in the activation order, as
+  the game does - from folder-name order, where the game starts from its rows.
+
+## Measured in the game (2026-12-09)
+
+Three test mods, in a test copy of the owner's game with Release-5.5.1 (EUI, 43 Civs) and the
+owner's five mods: "Zeta Base" adds two `Defines`, "Alpha Addon" needs it and sets one to 2,
+"Beta Reader" names it under `<References>` and sets the other to 3; Alpha and Zeta both carry a
+`MiniMapPanel.lua`, and the addins have names out of document order. The launcher before this
+change built 1 and 1 - both changes lost, run before the rows they change existed; the launcher
+after it, and the in-game Maker, built 2 and 3. The rest of the comparison with the Maker's pack
+is in `docs/modpack-audit.md`.
 
 ## Consequences
 
@@ -38,3 +57,5 @@ gets that order from the game.
   code differs: players building it together need the same launcher.
 - Which of two mods a mod names goes first, when neither names the other, has not been seen in
   the game: the order the mod names them is taken, as a depth-first walk takes it.
+- After a cleared cache the game's rows follow folder names; a Mods-menu player who added mods
+  one by one has other rows, and so another file order. A pack is built after a cleared cache.
