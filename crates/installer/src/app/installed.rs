@@ -43,6 +43,10 @@ fn bits_words(patch64: &Patch64Choice) -> String {
     }
 }
 
+/// A part of the gold line, and whether it is a name, kept as it is written in the line's
+/// capitals.
+type MainPart = (String, bool);
+
 fn mode_words(mode: InstallMode) -> &'static str {
     match mode {
         InstallMode::Modpack => "as a modpack",
@@ -59,7 +63,7 @@ fn mode_words(mode: InstallMode) -> &'static str {
 fn installed_lines(
     installed: &InstallConfiguration,
     changed_options: Option<&[String]>,
-) -> (Option<&'static str>, Option<String>, Vec<String>) {
+) -> (Option<&'static str>, Option<Vec<MainPart>>, Vec<String>) {
     // Through the Mods menu Vox Populi is all that is installed - the other mods are switched
     // on at Play - so a heading over a list of one read as a list that forgot the mods
     // (owner, 2026-12-07); the line after it says where they are instead.
@@ -70,15 +74,24 @@ fn installed_lines(
     let mut main = None;
     let mut lines = Vec::new();
     if installed.flavor != Flavor::OwnModsOnly {
-        let from = match &installed.source {
-            InstallationSource::LocalRepo { .. } => "from your checkout".to_owned(),
-            source => source.version_label(),
-        };
-        let mut what = format!("{} {from}", capitalised(flavor_words(&installed.flavor)));
+        // In parts, each with whether it is a name, shown as it is written in the line's
+        // capitals (owner, 2026-12-09: "so that the actual capital letters can stand out"):
+        // "Release-5.5", an unofficial build's commit, the 64-bit patch's "0.1b7".
+        let mut what = vec![(capitalised(flavor_words(&installed.flavor)) + " ", false)];
+        what.push(match &installed.source {
+            InstallationSource::LocalRepo { .. } => ("from your checkout".to_owned(), false),
+            source => (source.version_label(), true),
+        });
         if installed.forty_three_civs == FortyThreeCivs::Enabled {
-            what.push_str(", with 43 civilizations");
+            what.push((", with 43 civilizations".to_owned(), false));
         }
-        what.push_str(&format!(", {}", bits_words(&installed.patch64)));
+        match &installed.patch64 {
+            Patch64Choice::SixtyFourBit { release } if !release.is_empty() => {
+                what.push((", 64-bit patch ".to_owned(), false));
+                what.push((release.clone(), true));
+            }
+            patch64 => what.push((format!(", {}", bits_words(patch64)), false)),
+        }
         main = Some(what);
         if installed.install_mode == InstallMode::Mods {
             lines.push("Installed through the Mods menu.".to_owned());
@@ -320,16 +333,16 @@ impl InstallerApp {
             ..Default::default()
         };
         if let Some(main) = main {
-            job.append(
-                &main.to_uppercase(),
-                0.0,
-                egui::TextFormat {
-                    font_id: egui::TextStyle::Body.resolve(ui.style()),
-                    color: theme::HEADING,
-                    extra_letter_spacing: 1.2,
-                    ..Default::default()
-                },
-            );
+            let format = egui::TextFormat {
+                font_id: egui::TextStyle::Body.resolve(ui.style()),
+                color: theme::HEADING,
+                extra_letter_spacing: 1.2,
+                ..Default::default()
+            };
+            for (part, name) in main {
+                let part = if name { part } else { part.to_uppercase() };
+                job.append(&part, 0.0, format.clone());
+            }
             if !lines.is_empty() {
                 job.append("\n", 0.0, small.clone());
             }
@@ -381,7 +394,12 @@ mod tests {
         let (heading, main, lines) =
             installed_lines(&pack(&["Quest Log (v 2.9)", "IGE"]), Some(&options));
         assert_eq!(heading, Some("Installed now, as a modpack:"));
-        assert_eq!(main.as_deref(), Some("Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7"));
+        let main = main.unwrap_or_default();
+        let text: String = main.iter().map(|(part, _)| part.as_str()).collect();
+        assert_eq!(text, "Vox Populi with EUI Release-5.5, 64-bit patch 0.1b7");
+        let names: Vec<&str> =
+            main.iter().filter(|(_, name)| *name).map(|(part, _)| part.as_str()).collect();
+        assert_eq!(names, ["Release-5.5", "0.1b7"], "the names are kept as written");
         assert_eq!(
             lines,
             [
