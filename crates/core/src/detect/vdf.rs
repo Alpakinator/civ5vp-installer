@@ -20,6 +20,18 @@
 
 use std::path::PathBuf;
 
+/// The value of the first `"key" "value"` pair named `key` at any depth, of any of Steam's VDF
+/// files: `installdir` in an `appmanifest_<id>.acf`, `commandline` in a `toolmanifest.vdf`.
+pub(crate) fn value(text: &str, key: &str) -> Option<String> {
+    let tokens = tokenize(text);
+    tokens.windows(2).find_map(|pair| match pair {
+        [Token::Text(found), Token::Text(value)] if found.eq_ignore_ascii_case(key) => {
+            Some(value.clone())
+        }
+        _ => None,
+    })
+}
+
 /// Every library path the file names, in the order it names them.
 ///
 /// Anything that is not a library path is ignored rather than rejected: this file is written

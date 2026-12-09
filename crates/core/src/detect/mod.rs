@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 
 use crate::claimed::GameFolders;
 
-mod platform;
+pub(crate) mod platform;
 mod vdf;
+pub(crate) use vdf::value as vdf_value;
 
 pub(crate) use platform::vc_runtime_x64_dlls;
 
@@ -504,7 +505,7 @@ pub fn detect_game(locations: &SearchLocations) -> Detection {
 }
 
 /// Every Steam library: the given roots, plus everything their `libraryfolders.vdf` names.
-fn steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn steam_libraries(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     for root in steam_roots {
         push_unique(&mut libraries, root.clone());

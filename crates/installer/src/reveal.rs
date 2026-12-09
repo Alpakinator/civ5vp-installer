@@ -101,6 +101,61 @@ pub fn select(path: &Path) -> bool {
 /// Civilization V's Steam app ID.
 pub(crate) const CIVILIZATION_V_APP_ID: u32 = 8930;
 
+/// Start Civilization V: by the Core's plan when there is one (ADR-0043), else through Steam.
+/// Returns whether a start could be made.
+pub fn start_game(direct: Option<&civ5vp_core::DirectLaunch>) -> bool {
+    if let Some(plan) = direct {
+        if start_directly(plan) {
+            return true;
+        }
+        crate::log_detail("launch: asking Steam instead");
+    }
+    ask_steam_to_start_the_game()
+}
+
+/// Start the game's process as the plan says, detached from the installer: it outlives it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rule 5's third exception: the game itself, at the player's Play (ADR-0043)"
+)]
+fn start_directly(plan: &civ5vp_core::DirectLaunch) -> bool {
+    match Command::new(&plan.program)
+        .args(&plan.arguments)
+        .envs(plan.environment.iter().map(|(name, value)| (name, value)))
+        .current_dir(&plan.directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            let pid = child.id();
+            // Waited for off the UI thread, so that it ends as a process and not as a zombie
+            // under the installer.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            crate::log_detail(&format!(
+                "launch: started the game directly (pid {pid}): {} {}",
+                plan.program.display(),
+                plan.arguments
+                    .iter()
+                    .map(|argument| argument.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+            true
+        }
+        Err(error) => {
+            crate::log_detail(&format!(
+                "launch: could not start {}: {error}",
+                plan.program.display()
+            ));
+            false
+        }
+    }
+}
+
 /// Ask Steam to start Civilization V, through the desktop's handler for `steam://` links -
 /// the way a desktop shortcut to the game does. Steam then shows its own launch choices
 /// (DirectX 9 or 10/11) as a Play from the library would. Returns whether the command
@@ -109,7 +164,7 @@ pub(crate) const CIVILIZATION_V_APP_ID: u32 = 8930;
     clippy::disallowed_methods,
     reason = "rule 5's second exception: the desktop's own opener, off the install path"
 )]
-pub fn start_game() -> bool {
+fn ask_steam_to_start_the_game() -> bool {
     let url = format!("steam://rungameid/{CIVILIZATION_V_APP_ID}");
     let (program, args) = opener();
     match Command::new(program)

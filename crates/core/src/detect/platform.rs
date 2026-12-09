@@ -31,6 +31,17 @@ pub(crate) const APP_DATA_VARIABLE: &str = "HOME";
 #[cfg(windows)]
 pub(crate) const APP_DATA_VARIABLE: &str = "LOCALAPPDATA";
 
+/// Whether this platform runs the game's Windows EXE itself, rather than through Proton.
+#[cfg(windows)]
+pub(crate) const fn runs_windows_programs() -> bool {
+    true
+}
+
+#[cfg(not(windows))]
+pub(crate) const fn runs_windows_programs() -> bool {
+    false
+}
+
 fn variable(name: &str) -> Option<PathBuf> {
     match std::env::var_os(name) {
         Some(value) if !value.is_empty() => Some(PathBuf::from(value)),

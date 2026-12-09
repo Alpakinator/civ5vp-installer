@@ -353,7 +353,7 @@ pub fn proton_setup(
 /// `steamapps/compatdata/<app id>`, which holds `pfx` and Proton's `version` file. Another launcher's Wine prefix - Heroic's for the Epic
 /// copy, Lutris's - has a `drive_c` too, but Steam's launch options are not what starts that
 /// game: setting them would say "Set up." over a game that never sees them.
-fn steams_prefix_home(path: &Path) -> Option<PathBuf> {
+pub(crate) fn steams_prefix_home(path: &Path) -> Option<PathBuf> {
     let parts: Vec<&std::ffi::OsStr> = path.components().map(|part| part.as_os_str()).collect();
     let app = detect::STEAM_APP_ID.to_string();
     let at = parts.windows(3).position(|three| {

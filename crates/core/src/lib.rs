@@ -43,6 +43,7 @@ mod completion;
 mod configuration;
 mod deployed;
 mod detect;
+mod direct_launch;
 mod error;
 mod fingerprint;
 mod install;
@@ -103,6 +104,9 @@ pub use detect::{
     FolderRejected, GameInstallation, RejectionReason, SearchLocations, browse_start, detect_game,
     game_folders, home_directory, resolve_game_folders, validate_documents_folder,
     validate_game_installation,
+};
+pub use direct_launch::{
+    DIRECT_LAUNCH_EXE, DirectLaunch, STEAM_APP_ID_FILE, direct_launch, ensure_steam_app_id,
 };
 pub use error::{GameFolderProblem, InstallError, SourceItem};
 pub use fingerprint::{

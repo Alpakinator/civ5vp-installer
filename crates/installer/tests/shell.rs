@@ -2235,7 +2235,7 @@ fn recording_launcher() -> (
         },
         start: {
             let starts = Arc::clone(&starts);
-            Arc::new(move || {
+            Arc::new(move |_| {
                 starts.fetch_add(1, Ordering::SeqCst);
                 true
             })

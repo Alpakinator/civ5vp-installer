@@ -332,15 +332,20 @@ enum UnofficialState {
     Failed(String),
 }
 
-/// How Launch reaches the machine: whether the game is running, and asking Steam to start it.
+/// Starts the game by a direct plan, or through Steam without one; whether it could.
+pub type StartGame = dyn Fn(Option<&civ5vp_core::DirectLaunch>) -> bool + Send + Sync;
+
+/// How Launch reaches the machine: whether the game is running, and starting it - directly
+/// when the Core has a plan for that (ADR-0043), through Steam otherwise.
 ///
 /// Wired only by the real binary ([`GameLauncher::real`]), as the update ping is: a test or a
 /// preview that pressed Launch must never start the player's game.
 #[derive(Clone)]
 pub struct GameLauncher {
     pub is_running: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Returns whether the request could be made.
-    pub start: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Starts the game by the plan, or asks Steam to without one. Returns whether either could
+    /// be made.
+    pub start: Arc<StartGame>,
     /// Whether the Steam client runs, and asking it to close: Proton Setup (ADR-0024).
     pub steam_running: Arc<dyn Fn() -> bool + Send + Sync>,
     pub close_steam: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -369,7 +374,7 @@ impl GameLauncher {
     pub fn inert() -> Self {
         Self {
             is_running: Arc::new(|| false),
-            start: Arc::new(|| {
+            start: Arc::new(|_| {
                 crate::log_detail("launch: no game launcher wired in, nothing started");
                 false
             }),
@@ -4727,13 +4732,40 @@ impl InstallerApp {
                 log_launch(&outcome);
                 // Play unticked everything the pack has.
                 self.ticked_beside_pack.clear();
-                if (self.launcher.start)() {
+                // Directly when the Core can say how (ADR-0043): Steam spends seconds before the
+                // game exists, and asks which DirectX to use.
+                let direct = match civ5vp_core::direct_launch(
+                    &folders,
+                    &self.locations,
+                    (self.launcher.steam_running)(),
+                ) {
+                    Ok(plan) => match civ5vp_core::ensure_steam_app_id(&folders) {
+                        Ok(wrote) => {
+                            if wrote {
+                                crate::log_detail(&format!(
+                                    "launch: wrote {} beside the game's EXE",
+                                    civ5vp_core::STEAM_APP_ID_FILE
+                                ));
+                            }
+                            Some(plan)
+                        }
+                        Err(error) => {
+                            crate::log_detail(&format!("launch: through Steam: {error}"));
+                            None
+                        }
+                    },
+                    Err(why) => {
+                        crate::log_detail(&format!("launch: through Steam: {why}"));
+                        None
+                    }
+                };
+                if (self.launcher.start)(direct.as_ref()) {
                     self.launch_started = Some(Instant::now());
                     // What it started with is said on the main button's rules; under it, only
                     // what Steam may ask.
                     self.launched_with =
                         Some((outcome.ticks.ticks.len(), self.launch_list.modpack_deployed()));
-                    self.launch_note = sixty_four.then(|| {
+                    self.launch_note = (sixty_four && direct.is_none()).then(|| {
                         (
                             "The 64-bit patch runs in the DirectX 11 version: pick that one if \
                              Steam asks."
