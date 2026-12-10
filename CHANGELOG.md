@@ -6,6 +6,13 @@ publishes binaries for.
 
 ## Unreleased
 
+### Changed
+
+- With 64-bit chosen, the patch's three main switches - Bugfixes, Visual additions and Gameplay
+  changes - are right under the 64-bit choice, with "All 64-bit options" beside them, so they
+  are seen without scrolling. Each one's tip names the extras it turns on. Choosing 64-bit no
+  longer opens the full list at the foot of the page, out of sight.
+
 ### Fixed
 
 - With the 64-bit patch, "Latest release" waits for the patch: when a Vox Populi release comes

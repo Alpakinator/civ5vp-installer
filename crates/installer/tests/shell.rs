@@ -312,6 +312,28 @@ fn chosen_flavor(harness: &mut Harness<'_, InstallerApp>) -> String {
 
 /// Whether a radio button or checkbox is on, read the way a screen reader reads it.
 #[track_caller]
+/// Click the first of the widgets labelled `label`: a switch of the 64-bit patch is both in the
+/// row under the choice and in the full list.
+fn click_first(harness: &mut Harness<'_, InstallerApp>, label: &str) {
+    harness
+        .query_all_by_label(label)
+        .next()
+        .unwrap_or_else(|| panic!("no {label:?}"))
+        .click_accesskit();
+}
+
+/// Whether every widget labelled `label` is ticked - and they all agree.
+fn ticked_everywhere(harness: &mut Harness<'_, InstallerApp>, label: &str) -> bool {
+    use egui_kittest::kittest::NodeT as _;
+    let states: Vec<bool> = harness
+        .query_all_by_label(label)
+        .map(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+        .collect();
+    assert!(!states.is_empty(), "no {label:?}");
+    assert!(states.iter().all(|state| *state == states[0]), "{label:?} disagrees: {states:?}");
+    states[0]
+}
+
 fn is_ticked(harness: &mut Harness<'_, InstallerApp>, label: &str) -> bool {
     use egui_kittest::kittest::NodeT as _;
     harness.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
@@ -3295,8 +3317,12 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
-    // Chosen before the patch is in the game: its options open by themselves.
     choose_64_bit(&mut harness);
+    // All of its options, from beside its main switches under the choice.
+    wait_for_label(&mut harness, civ5vp_installer::ALL_PATCH64_OPTIONS);
+    harness
+        .get_by_label(civ5vp_installer::ALL_PATCH64_OPTIONS)
+        .click_accesskit();
     wait_for_label(&mut harness, "The patch is not installed yet");
     // The switch's own option is the patch's, and the install turns it on: it shows on, and
     // what needs it can be set already.
@@ -3315,7 +3341,7 @@ fn the_patch_options_can_be_set_before_the_patch_is_installed() {
         assert!(is_ticked(&mut harness, "Server draws the units"));
         assert!(!game.documents_folder().join("VP64Options.ini").exists());
     }
-    harness.get_by_label("Visual additions").click_accesskit();
+    click_first(&mut harness, "Visual additions");
     harness.step();
     let file = game.documents_folder().join("VP64Options.ini");
     let written = fs::read_to_string(&file).unwrap_or_default();
@@ -3423,19 +3449,23 @@ fn the_patch_options_are_reset_to_what_the_release_ships() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
-    // Chosen before the patch is in the game: its options open by themselves.
     choose_64_bit(&mut harness);
+    // All of its options, from beside its main switches under the choice.
+    wait_for_label(&mut harness, civ5vp_installer::ALL_PATCH64_OPTIONS);
+    harness
+        .get_by_label(civ5vp_installer::ALL_PATCH64_OPTIONS)
+        .click_accesskit();
     wait_for_label(&mut harness, "The patch is not installed yet");
     let reset = civ5vp_installer::PATCH64_RESET_OPTIONS;
     assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
 
     // Two changes: one option on that ships off, one off that the release's set ships on.
-    harness.get_by_label("Visual additions").click_accesskit();
+    click_first(&mut harness, "Visual additions");
     harness.step();
     harness.get_by_label("Server draws the units").click_accesskit();
     harness.step();
     harness.step();
-    assert!(is_ticked(&mut harness, "Visual additions"));
+    assert!(ticked_everywhere(&mut harness, "Visual additions"));
     assert!(!is_ticked(&mut harness, "Server draws the units"));
     assert!(!harness.get_by_label(reset).accesskit_node().is_disabled());
 
@@ -3443,7 +3473,7 @@ fn the_patch_options_are_reset_to_what_the_release_ships() {
     harness.step();
     harness.step();
 
-    assert!(!is_ticked(&mut harness, "Visual additions"));
+    assert!(!ticked_everywhere(&mut harness, "Visual additions"));
     assert!(is_ticked(&mut harness, "Server draws the units"));
     assert!(is_ticked(&mut harness, "Server draws the map's terrain"));
     assert!(harness.get_by_label(reset).accesskit_node().is_disabled());
@@ -5199,23 +5229,37 @@ fn a_file_that_is_not_a_shared_modpack_is_refused_with_what_to_do() {
     wait_for_label(&mut harness, "This is not a .zip or .7z file.");
 }
 
-/// The patch's extras are not missed: choosing 64-bit before the patch is in the game says
-/// they are there, all off, and opens its options to them - as the patch's own installer walks
-/// every player through its options page (owner, 2026-12-02). With 32-bit, nothing is said.
+/// The patch's extras are not missed: choosing 64-bit puts its main switches right under the
+/// choice, on the first screen - a fold at the foot of the page went unseen (owner,
+/// 2026-12-10). A tick there is written into VP64Options.ini as the full list writes it, and
+/// "All 64-bit options" opens that list. With 32-bit, none of it is there.
 #[test]
-fn choosing_64_bit_points_out_the_patchs_extras() {
+fn choosing_64_bit_shows_the_patchs_main_switches_under_it() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
-    assert!(harness
-        .query_by_label_contains("The patch has optional extras")
-        .is_none());
-    assert!(harness.query_by_label("Visual additions").is_none(), "folded until 64-bit");
+    assert!(harness.query_by_label("Visual additions").is_none(), "nothing until 64-bit");
 
     choose_64_bit(&mut harness);
-    wait_for_label(&mut harness, "The patch has optional extras");
     wait_for_exact_label(&mut harness, "Visual additions");
-    harness.get_by_label(civ5vp_installer::SHOW_PATCH64_OPTIONS);
+    harness.get_by_label("Bugfixes");
+    assert!(
+        harness.query_by_label("Quick combat animations").is_none(),
+        "the full list stays folded until asked for"
+    );
+
+    harness.get_by_label("Visual additions").click_accesskit();
+    for _ in 0..10 {
+        harness.step();
+    }
+    let written = fs::read_to_string(game.documents_folder().join("VP64Options.ini")).unwrap();
+    assert!(written.contains("EnableVisualAdditions = 1"), "{written}");
+    assert!(is_ticked(&mut harness, "Visual additions"));
+
+    harness
+        .get_by_label(civ5vp_installer::ALL_PATCH64_OPTIONS)
+        .click_accesskit();
+    wait_for_exact_label(&mut harness, "Quick combat animations");
 
     harness
         .get_by_label(civ5vp_installer::THIRTY_TWO_BIT_CHOICE)
@@ -5224,9 +5268,7 @@ fn choosing_64_bit_points_out_the_patchs_extras() {
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(harness
-        .query_by_label_contains("The patch has optional extras")
-        .is_none());
+    assert!(harness.query_by_label("Visual additions").is_none());
 }
 
 /// A modpack build stopped by a file of Vox Populi's own says so, and hovering the message

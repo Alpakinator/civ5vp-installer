@@ -17,11 +17,8 @@ use crate::deco::Tip as _;
 use crate::{deco, theme};
 
 pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
-/// Said under the 32/64-bit choice while the patch is chosen and not in the game yet.
-pub const PATCH64_EXTRAS_NOTE: &str = "The patch has optional extras, and they all start off. \
-     Some change the look, like ships moored in cities, quicker fight animations and tidier \
-     roads; others change the gameplay. You can set them before you install or any time after.";
-pub const SHOW_PATCH64_OPTIONS: &str = "Show the 64-bit options";
+/// Beside the patch's main switches under the 32/64-bit choice: the rest of its options.
+pub const ALL_PATCH64_OPTIONS: &str = "All 64-bit options";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
 /// The link beside a failed patch's reports: they go to the patch's developers.
@@ -195,27 +192,20 @@ impl InstallerApp {
                 );
             }
         });
-        // Before the patch is in the game, its extras are pointed out: the patch's own installer
-        // walks every player through its options page, where they are all off, and here they
-        // would be missed in a fold (owner, 2026-12-02).
-        let extras_unseen = shown && self.patch64_status() == Patch64Status::NotInstalled;
-        let mut show_extras = false;
-        crate::motion::reveal(ui, "patch64-extras", extras_unseen, |ui| {
-            deco::centered_note(
-                ui,
-                egui::RichText::new(PATCH64_EXTRAS_NOTE)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
-            ui.vertical_centered(|ui| {
-                show_extras = deco::button(
-                    ui,
-                    true,
-                    egui::Button::new(egui::RichText::new(SHOW_PATCH64_OPTIONS).small()),
-                )
-                .clicked();
-            });
-        });
+        // The patch's main switches, on the first screen under the choice, whenever 64-bit is:
+        // the patch's own installer walks every player through its options page, and a fold
+        // at the foot of the page went unseen (owner, 2026-12-10: "users who install 64-bit
+        // are aware of the options" - no pop-up).
+        let release = match &offer {
+            Patch64Offer::Offered(release) if shown => Some(release.clone()),
+            _ => None,
+        };
+        let show_all = crate::motion::reveal(ui, "patch64-extras", release.is_some(), |ui| {
+            release
+                .as_ref()
+                .is_some_and(|release| self.patch64_main_switches(ui, release))
+        })
+        .unwrap_or(false);
         let changed = shown != shown_before;
         if changed {
             self.patch64 = if shown {
@@ -226,12 +216,7 @@ impl InstallerApp {
             ui.ctx()
                 .request_discard("the page follows the 64-bit choice");
         }
-        // Chosen now, and not in the game yet: its options open, as the patch's installer shows
-        // them - the page stays on the card, where Install is; the button goes to them.
-        if changed && shown && self.patch64_status() == Patch64Status::NotInstalled {
-            self.patch64_options_open = true;
-        }
-        if show_extras {
+        if show_all {
             self.patch64_options_open = true;
             self.patch64_options_scroll = true;
         }
@@ -481,6 +466,114 @@ impl InstallerApp {
         true
     }
 
+    /// The patch's main switches in a row - the options at the top of its Extras section, each
+    /// turning on a group (bugfixes, visual additions, gameplay changes) - and the way to all
+    /// of its options. Each switch's tip is the patch's own help and the parts it turns on.
+    /// Returns whether "All 64-bit options" was clicked.
+    fn patch64_main_switches(&mut self, ui: &mut egui::Ui, release: &Patch64Release) -> bool {
+        self.load_patch64_options(ui.ctx(), release);
+        let extras = match &self.patch64_options {
+            Patch64Options::Ready { values, .. } => values
+                .iter()
+                .find(|section| section.section == "Extras")
+                .map(|section| section.options.clone())
+                .unwrap_or_default(),
+            Patch64Options::Failed(message) => {
+                let message = message.clone();
+                deco::centered_note(
+                    ui,
+                    egui::RichText::new(message).small().color(theme::EMBER),
+                );
+                Vec::new()
+            }
+            Patch64Options::NotAsked | Patch64Options::Loading { .. } => {
+                deco::centered_note(
+                    ui,
+                    egui::RichText::new("Reading the patch options…")
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                );
+                return false;
+            }
+        };
+        let main: Vec<&Patch64OptionState> = extras
+            .iter()
+            .filter(|state| {
+                state.option.depth <= 1
+                    && !state.option.locked
+                    && state.option.kind == Patch64OptionKind::Switch
+            })
+            .collect();
+        let editable = !self.game_running && !self.busy();
+        let mut set = None;
+        let show_all = deco::centered_row(ui, "patch64-main-switches", |ui| {
+            for state in &main {
+                let option = &state.option;
+                let parts: Vec<&str> = extras
+                    .iter()
+                    .filter(|part| part.option.needs.as_deref() == Some(option.key.as_str()))
+                    .map(|part| part.option.title.as_str())
+                    .collect();
+                let mut tip = option.help.clone();
+                if !parts.is_empty() {
+                    tip.push_str(&format!(
+                        "\n\nEach of these can be turned on and off in {ALL_PATCH64_OPTIONS}: {}.",
+                        parts.join(", ")
+                    ));
+                }
+                if self.game_running {
+                    tip.push_str("\n\nClose the game to change it.");
+                }
+                let mut on = state.value != 0;
+                let clicked = ui
+                    .add_enabled_ui(editable, |ui| deco::checkbox(ui, &mut on, &option.title))
+                    .inner
+                    .tip(tip)
+                    .changed();
+                if clicked {
+                    set = Some((option.clone(), i32::from(on)));
+                }
+                ui.add_space(10.0);
+            }
+            deco::button(
+                ui,
+                true,
+                egui::Button::new(egui::RichText::new(ALL_PATCH64_OPTIONS).small()),
+            )
+            .clicked()
+        });
+        if let (Some((option, value)), Ok(folders)) = (set, &self.resolved) {
+            let written = self
+                .core
+                .set_patch64_option(folders, &option, value)
+                .map(|line| vec![line]);
+            self.patch64_options_written(written);
+        }
+        show_all
+    }
+
+    /// After a write into `VP64Options.ini`: what was written goes in the log, a failure on
+    /// the page, and the values are read again so every place showing them agrees.
+    fn patch64_options_written(&mut self, written: Result<Vec<String>, civ5vp_core::InstallError>) {
+        match written {
+            Ok(lines) => lines.iter().for_each(|line| crate::log_detail(line)),
+            Err(error) => {
+                crate::log_detail(&error.log_detail());
+                self.launch_note = Some((error.user_message(), true));
+            }
+        }
+        if let (
+            Patch64Options::Ready {
+                tree, values, read, ..
+            },
+            Ok(folders),
+        ) = (&mut self.patch64_options, &self.resolved)
+        {
+            *values = self.core.patch64_option_values(folders, tree);
+            *read = Instant::now();
+        }
+    }
+
     /// The options of `release`, its tree read once on a thread and the values of
     /// `VP64Options.ini` read again every few seconds, into [`Self::patch64_options`].
     pub(super) fn load_patch64_options(&mut self, ctx: &egui::Context, release: &Patch64Release) {
@@ -646,21 +739,8 @@ impl InstallerApp {
             }
             _ => None,
         };
-        if let (Some(done), Ok(folders)) = (done, &self.resolved) {
-            match done {
-                Ok(lines) => lines.iter().for_each(|line| crate::log_detail(line)),
-                Err(error) => {
-                    crate::log_detail(&error.log_detail());
-                    self.launch_note = Some((error.user_message(), true));
-                }
-            }
-            if let Patch64Options::Ready {
-                tree, values, read, ..
-            } = &mut self.patch64_options
-            {
-                *values = self.core.patch64_option_values(folders, tree);
-                *read = Instant::now();
-            }
+        if let Some(done) = done {
+            self.patch64_options_written(done);
         }
     }
 }
