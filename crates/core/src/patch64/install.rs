@@ -133,6 +133,103 @@ impl Core {
         super::offer::offer_after(configuration, lookup)
     }
 
+    /// The Release "Latest release" means for `configuration`, of `releases` (newest first):
+    /// the newest - unless the 64-bit patch is chosen and has nothing for the newest yet, and
+    /// then the newest it has a release for. Vox Populi 5.5.1 came out two days before the
+    /// patch did (2026-12-08): "Latest" moved the player to it, the card turned 32-bit, and
+    /// keeping the patch meant picking 5.5 by name - and a Release picked by name is never
+    /// told about the next one, so the patch for 5.5.1 went unseen. With this, the page
+    /// stays on 5.5 with the patch, says why, and offers the update once the patch is out.
+    /// While the patch's releases are still being looked up, or none has one, the newest.
+    pub fn newest_release_for(
+        &self,
+        configuration: &crate::InstallConfiguration,
+        releases: &[String],
+        lookup: super::Patch64Lookup<'_>,
+    ) -> Option<String> {
+        let newest = releases.first()?;
+        if !configuration.patch64.is_sixty_four_bit() {
+            return Some(newest.clone());
+        }
+        let Some(catalog) = lookup.catalog() else {
+            return Some(newest.clone());
+        };
+        let has_the_patch = |tag: &String| {
+            let mut at = configuration.clone();
+            at.source = crate::InstallationSource::UpstreamCache {
+                version: crate::Version::Release(tag.clone()),
+            };
+            matches!(super::offer::offer(&at, Some(catalog)), Patch64Offer::Offered(_))
+        };
+        let with_the_patch = releases
+            .iter()
+            .filter(|tag| !catalog.for_vp_release(tag).is_empty())
+            .find(|tag| has_the_patch(tag));
+        Some(with_the_patch.unwrap_or(newest).clone())
+    }
+
+    /// What the page says about a newer Vox Populi Release and the 64-bit patch, for a player
+    /// who chose the patch: "Latest release" held back on an older Release because the newest
+    /// has no patch yet ([`Self::newest_release_for`]), or a Release picked by name while a
+    /// newer one has the patch - the page never moves a pick made by name, so without this
+    /// line nothing said the patch had come (a player's report, 2026-12-10). `picked` is the
+    /// Release picked by name; `None` when the player follows "Latest release".
+    pub fn patch64_release_news(
+        &self,
+        configuration: &crate::InstallConfiguration,
+        picked: Option<&str>,
+        releases: &[String],
+        lookup: super::Patch64Lookup<'_>,
+    ) -> Option<String> {
+        use super::offer::vp_version;
+        let newest = releases.first()?;
+        let catalog = lookup.catalog()?;
+        if !configuration.patch64.is_sixty_four_bit() {
+            return None;
+        }
+        let with_the_patch = self.newest_release_for(configuration, releases, lookup)?;
+        match picked {
+            None if &with_the_patch != newest => Some(format!(
+                "Vox Populi {} is out, and there is no 64-bit patch for it yet: \"Latest \
+                 release\" stays on {} with the patch until there is. To play {} now, choose \
+                 32-bit.",
+                vp_version(newest),
+                vp_version(&with_the_patch),
+                vp_version(newest),
+            )),
+            None => None,
+            Some(picked) => {
+                let position = |tag: &str| releases.iter().position(|release| release == tag);
+                let newer = match (position(&with_the_patch), position(picked)) {
+                    (Some(offered), Some(picked)) => offered < picked,
+                    (Some(_), None) => true,
+                    _ => false,
+                };
+                if !newer {
+                    return None;
+                }
+                let mut at = configuration.clone();
+                at.source = crate::InstallationSource::UpstreamCache {
+                    version: crate::Version::Release(with_the_patch.clone()),
+                };
+                let Patch64Offer::Offered(release) = super::offer::offer(&at, Some(catalog)) else {
+                    return None;
+                };
+                let latest = if &with_the_patch == newest {
+                    "\"Latest release\"".to_owned()
+                } else {
+                    with_the_patch.clone()
+                };
+                Some(format!(
+                    "The 64-bit patch {} is out for Vox Populi {}. To get it, open More options \
+                     and pick {latest} as the Version.",
+                    release.label,
+                    vp_version(&with_the_patch),
+                ))
+            }
+        }
+    }
+
     /// The patch choice `configuration` installs with: the 64-bit patch is the default
     /// wherever there is one for it, and where there is none - an older Version, a checkout,
     /// 43 civilizations without a 43-civ pack - it is 32-bit, which the page says. The

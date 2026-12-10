@@ -179,9 +179,11 @@ impl InstallerApp {
         });
         // What either is, is said by its tooltip (owner, 2026-11-30): the card holds only why
         // the choice is not the player's, when it is not.
+        // Or that a newer Vox Populi Release and the patch do not line up with the pick: the
+        // version list is under More options, which a player need never open.
         let says = match &offer {
             Patch64Offer::NotOffered(reason) => Some(format!("32-bit: {reason}")),
-            _ => None,
+            _ => self.patch64_release_news(),
         };
         crate::motion::reveal(ui, "bitness-says", says.is_some(), |ui| {
             if let Some(says) = &says {

@@ -5474,7 +5474,7 @@ impl InstallerApp {
         // because which Release is newest is not known until the catalog lands.
         let picks_the_newest = match (&self.versions, &self.picked_version) {
             (VersionsState::Ready(catalog), PickedVersion::Release(tag)) => {
-                catalog.newest_release() == Some(Version::Release(tag.clone()))
+                self.newest_release_here(catalog) == Some(Version::Release(tag.clone()))
                     || self.following_newest.as_ref() == Some(tag)
             }
             _ => false,
@@ -5555,7 +5555,7 @@ impl InstallerApp {
                 }
             }
             VersionsState::Ready(catalog) => {
-                let newest = catalog.newest_release();
+                let newest = self.newest_release_here(catalog);
                 let selected_label = match &self.picked_version {
                     PickedVersion::NewestRelease => match &newest {
                         Some(Version::Release(tag)) if catalog.offline() => {
@@ -5765,8 +5765,8 @@ impl InstallerApp {
             // `master` - "latest release" quietly installing the development version is the
             // one wrong answer available here.
             PickedVersion::NewestRelease => match &self.versions {
-                VersionsState::Ready(catalog) => catalog
-                    .newest_release()
+                VersionsState::Ready(catalog) => self
+                    .newest_release_here(catalog)
                     .unwrap_or_else(|| Version::Release(String::new())),
                 _ => Version::Release(String::new()),
             },
@@ -5946,7 +5946,19 @@ impl InstallerApp {
                 version: self.effective_version(),
             },
         };
-        let mut configuration = InstallConfiguration {
+        let mut configuration = self.choices_from(source);
+        // Installed with the 64-bit patch where there is one for it; 32-bit where not, which
+        // the card says - the Core's ruling, the player's preference kept as made.
+        configuration.patch64 = self
+            .core
+            .settled_patch64(&configuration, self.patch64_lookup());
+        configuration
+    }
+
+    /// The page's choices with `source`, the 64-bit patch as the player prefers it - before
+    /// the Core settles whether the patch goes in.
+    fn choices_from(&self, source: InstallationSource) -> InstallConfiguration {
+        InstallConfiguration {
             source,
             flavor: self.flavor.clone(),
             forty_three_civs: self.forty_three_civs,
@@ -5983,13 +5995,43 @@ impl InstallerApp {
                 DllSource::ShippedWhenCurrent
             },
             patch64: self.patch64.clone(),
+        }
+    }
+
+    /// The Release "Latest release" stands for: the newest, or with the 64-bit patch chosen,
+    /// the newest the patch has a release for - the Core's ruling.
+    fn newest_release_here(&self, catalog: &civ5vp_core::VersionCatalog) -> Option<Version> {
+        let choices = self.choices_from(InstallationSource::UpstreamCache {
+            version: Version::Release(String::new()),
+        });
+        self.core
+            .newest_release_for(&choices, catalog.releases(), self.patch64_lookup())
+            .map(Version::Release)
+    }
+
+    /// The line under the version list about a newer Release and the 64-bit patch, when there
+    /// is one to say.
+    fn patch64_release_news(&self) -> Option<String> {
+        let VersionsState::Ready(catalog) = &self.versions else {
+            return None;
         };
-        // Installed with the 64-bit patch where there is one for it; 32-bit where not, which
-        // the card says - the Core's ruling, the player's preference kept as made.
-        configuration.patch64 = self
-            .core
-            .settled_patch64(&configuration, self.patch64_lookup());
-        configuration
+        if self.source_choice != SourceChoice::GitHub || catalog.offline() {
+            return None;
+        }
+        let picked = match &self.picked_version {
+            PickedVersion::NewestRelease => None,
+            PickedVersion::Release(tag) => Some(tag.as_str()),
+            _ => return None,
+        };
+        let choices = self.choices_from(InstallationSource::UpstreamCache {
+            version: Version::Release(String::new()),
+        });
+        self.core.patch64_release_news(
+            &choices,
+            picked,
+            catalog.releases(),
+            self.patch64_lookup(),
+        )
     }
 
     fn start_install(&mut self) {

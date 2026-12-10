@@ -783,3 +783,67 @@ fn an_install_takes_the_releases_the_page_looked_up() {
         DeploymentState::Current
     );
 }
+
+/// Vox Populi 5.5.1 came out two days before a 64-bit patch for it (2026-12-08): "Latest
+/// release" with the patch chosen stays on the newest Release the patch has, and says why,
+/// until the patch for the newest is out - then it is the newest, and the page offers the
+/// update. A Release picked by name is told when a newer one has the patch: nothing else on
+/// the page moves a pick made by name, and a player missed the patch for 5.5.1 (2026-12-10).
+#[test]
+fn latest_release_with_the_patch_waits_for_the_patch_and_a_pick_by_name_is_told() {
+    let setup = setup();
+    let releases = vec!["Release-2.1".to_owned(), "Release-2.0".to_owned()];
+    let sixty_four = release_2_0(Patch64Choice::newest());
+    let thirty_two = release_2_0(Patch64Choice::ThirtyTwoBit);
+
+    // The patch has nothing for 2.1 yet.
+    let before = catalog();
+    let lookup = Patch64Lookup::Ready(&before);
+    let newest = |configuration: &InstallConfiguration, lookup| {
+        setup.core.newest_release_for(configuration, &releases, lookup)
+    };
+    assert_eq!(newest(&sixty_four, lookup).as_deref(), Some("Release-2.0"));
+    assert_eq!(newest(&thirty_two, lookup).as_deref(), Some("Release-2.1"));
+    assert_eq!(
+        newest(&sixty_four, Patch64Lookup::Pending).as_deref(),
+        Some("Release-2.1"),
+        "the newest while the patch is still being looked up"
+    );
+    assert_eq!(
+        setup.core.patch64_release_news(&sixty_four, None, &releases, lookup).as_deref(),
+        Some(
+            "Vox Populi 2.1 is out, and there is no 64-bit patch for it yet: \"Latest release\" \
+             stays on 2.0 with the patch until there is. To play 2.1 now, choose 32-bit."
+        )
+    );
+    assert_eq!(
+        setup.core.patch64_release_news(&thirty_two, None, &releases, lookup),
+        None,
+        "32-bit follows the newest and has nothing to say"
+    );
+    assert_eq!(
+        setup.core.patch64_release_news(&sixty_four, Some("Release-2.0"), &releases, lookup),
+        None,
+        "2.0 by name is the newest with the patch"
+    );
+
+    // The patch for 2.1 is out.
+    let mut releases_after = catalog().releases().to_vec();
+    releases_after.insert(0, support::patch64_release("0.1b8", "Release-2.1", "2026-12-10T07:17:21Z"));
+    let after = Patch64Catalog::new(releases_after);
+    let lookup = Patch64Lookup::Ready(&after);
+    assert_eq!(newest(&sixty_four, lookup).as_deref(), Some("Release-2.1"));
+    assert_eq!(setup.core.patch64_release_news(&sixty_four, None, &releases, lookup), None);
+    assert_eq!(
+        setup.core.patch64_release_news(&sixty_four, Some("Release-2.0"), &releases, lookup).as_deref(),
+        Some(
+            "The 64-bit patch 0.1b8 is out for Vox Populi 2.1. To get it, open More options \
+             and pick \"Latest release\" as the Version."
+        )
+    );
+    assert_eq!(
+        setup.core.patch64_release_news(&thirty_two, Some("Release-2.0"), &releases, lookup),
+        None,
+        "a 32-bit pick by name is left alone"
+    );
+}

@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- With the 64-bit patch, "Latest release" waits for the patch: when a Vox Populi release comes
+  out before a 64-bit patch for it, the page stays on the newest release the patch has, says
+  so under the 64-bit choice, and offers the update once the patch is out. Before, it moved to
+  the new release without the patch, and keeping the patch meant picking the older release by
+  name - after which nothing said the patch had come.
+- A release picked by name, with the 64-bit patch, is told under the 64-bit choice when a
+  newer Vox Populi release has the patch, and how to get it.
+
 ## 2.0.0 - 2026-12-10
 
 ### Highlights
