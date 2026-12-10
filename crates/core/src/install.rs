@@ -290,7 +290,21 @@ impl Core {
         plan: &Plan,
         progress: &ProgressReporter,
     ) -> Result<InstallOutcome, InstallError> {
-        match self.prepare_and_sync(plan, progress) {
+        self.execute_with(plan, None, progress)
+    }
+
+    /// [`Core::execute`], with the 64-bit patch's releases the page looked up this session:
+    /// the install puts in the release the page offered, and GitHub is not asked again (an
+    /// answer of its takes seconds). With `None` the install asks, as [`Core::execute`] does.
+    /// A release published after the page asked shows up when it asks next, as a new Version
+    /// of Vox Populi does.
+    pub fn execute_with(
+        &self,
+        plan: &Plan,
+        patch64_releases: Option<crate::Patch64Catalog>,
+        progress: &ProgressReporter,
+    ) -> Result<InstallOutcome, InstallError> {
+        match self.prepare_and_sync(plan, patch64_releases, progress) {
             // Cancelled is only ever seen before the game is written: writing it takes the
             // token first.
             Err(_) if progress.is_cancelled() => Err(InstallError::Cancelled),
@@ -301,6 +315,7 @@ impl Core {
     fn prepare_and_sync(
         &self,
         plan: &Plan,
+        patch64_releases: Option<crate::Patch64Catalog>,
         progress: &ProgressReporter,
     ) -> Result<InstallOutcome, InstallError> {
         // Before anything of the source is read: a checkout file changed from here on may not
@@ -310,13 +325,11 @@ impl Core {
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
         //
-        // The list of the 64-bit patch's releases is asked of GitHub meanwhile, on a thread of
-        // its own: the two round trips took two seconds one after the other.
+        // The 64-bit patch's releases, unless the page has them, are looked up while the
+        // Version is fetched and the DLL settled.
+        let known = patch64_releases.map(Ok);
         let (from_source, patch64_catalog) = std::thread::scope(|scope| {
-            let catalog = plan
-                .configuration
-                .patch64
-                .is_sixty_four_bit()
+            let catalog = (known.is_none() && plan.configuration.patch64.is_sixty_four_bit())
                 .then(|| scope.spawn(|| self.patch64_releases(progress)));
             let from_source = if plan.configuration.flavor.includes_community_patch() {
                 self.fetch_and_settle_dll(plan, progress).map(Some)
@@ -327,7 +340,7 @@ impl Core {
                 );
                 Ok(None)
             };
-            (from_source, catalog.and_then(|lookup| lookup.join().ok()))
+            (from_source, known.or_else(|| catalog.and_then(|lookup| lookup.join().ok())))
         });
         let from_source = from_source?;
         // The 64-bit patch, checked against the DLL just settled and against the game, before
@@ -979,77 +992,113 @@ impl Core {
             }
         }
 
-        let mut deployed = Vec::new();
-        for ResolvedFolder { deployment, from } in &sources.folders {
-            // In Modpack mode the MODS-target folders were staged inside the pack instead
-            // of deploying here - and, deliberately, whatever is in MODS stays.
-            if !plan.deploys_directly(deployment) {
-                continue;
-            }
-            let destination = deployment.claimed.path_in(&plan.folders);
-            // Replace rather than merge: this is what makes Sync exact - no file from a
-            // previous configuration can survive inside a Claimed Folder. Every *other* name
-            // this folder has gone by is removed too, so installing a newer Version over an
-            // older one cannot leave the game with both.
-            for stale in deployment.claimed.every_path_in(&plan.folders) {
-                if stale != destination {
-                    tree::remove_if_present(&stale)?;
+        // Sync direct Claimed Folders and (in Modpack mode) the assembled pack concurrently:
+        // their destination paths are disjoint, and progress lines are emitted in the exact
+        // deterministic order below.
+        let direct_folders: Vec<&ResolvedFolder> = sources
+            .folders
+            .iter()
+            .filter(|folder| plan.deploys_directly(&folder.deployment))
+            .collect();
+
+        let (direct_results, modpack_result) = std::thread::scope(|scope| {
+            let direct_handles: Vec<_> = direct_folders
+                .iter()
+                .map(|ResolvedFolder { deployment, from }| {
+                    scope.spawn(move || -> Result<(ClaimedFolder, bool), InstallError> {
+                        let destination = deployment.claimed.path_in(&plan.folders);
+                        for stale in deployment.claimed.every_path_in(&plan.folders) {
+                            if stale != destination {
+                                tree::remove_if_present(&stale)?;
+                            }
+                        }
+                        tree::copy_selected(from, &destination, &deployment.selection)?;
+                        let added_eui = deployment.claimed == ClaimedFolder::UiBc1
+                            && crate::layout::add_missing_eui_packages(&destination)?;
+                        if let Some(source) = from_source {
+                            crate::completion::write_completed(
+                                &source.modinfos,
+                                deployment.claimed,
+                                &destination,
+                            )?;
+                        }
+                        Ok((deployment.claimed, added_eui))
+                    })
+                })
+                .collect();
+
+            let modpack_result = staged_modpack.map(|modpack| -> Result<(bool, bool), InstallError> {
+                let destination = ClaimedFolder::Modpack.path_in(&plan.folders);
+                tree::copy_all(&modpack.stage, &destination)?;
+
+                let maps = ClaimedFolder::ModpackMaps.path_in(&plan.folders);
+                let has_maps = tree::has_entries(&modpack.map_scripts)?;
+                if has_maps {
+                    tree::copy_all(&modpack.map_scripts, &maps)?;
+                } else {
+                    tree::remove_if_present(&maps)?;
                 }
+                let text = ClaimedFile::ModpackMapScriptText.path_in(&plan.folders);
+                tree::remove_file_if_present(&text)?;
+                let has_text = if let Some(contents) = &modpack.map_script_text {
+                    tree::write_file(&text, contents.as_bytes())?;
+                    true
+                } else {
+                    false
+                };
+                Ok((has_maps, has_text))
+            });
+
+            let mut direct_results = Vec::with_capacity(direct_handles.len());
+            for handle in direct_handles {
+                let res = handle.join().unwrap_or_else(|_| {
+                    Err(InstallError::Deployment {
+                        action: "sync folder",
+                        path: plan.folders.dlc.clone(),
+                        cause: std::io::Error::other("folder sync thread panicked"),
+                    })
+                });
+                direct_results.push(res);
             }
-            tree::remove_if_present(&destination)?;
-            tree::copy_selected(from, &destination, &deployment.selection)?;
-            if deployment.claimed == ClaimedFolder::UiBc1
-                && crate::layout::add_missing_eui_packages(&destination)?
-            {
+            (direct_results, modpack_result)
+        });
+
+        let mut deployed = Vec::new();
+        for result in direct_results {
+            let (claimed, added_eui) = result?;
+            if added_eui {
                 progress.report(
                     Stage::Sync,
                     "Added the EUI packages missing from UI_bc1 in this version.",
                 );
             }
-            if let Some(source) = from_source {
-                crate::completion::write_completed(
-                    &source.modinfos,
-                    deployment.claimed,
-                    &destination,
-                )?;
-            }
             progress.report(
                 Stage::Sync,
-                format!("Installed {}.", deployment.claimed.folder_name()),
+                format!("Installed {}.", claimed.folder_name()),
             );
-            deployed.push(deployment.claimed);
+            deployed.push(claimed);
         }
         deployed.sort_unstable();
 
         // The assembled Modpack, deployed whole. Verbatim: the stage is the Core's own
         // work, Built DLL included, so the source-tree exclusions must not apply.
         let mut deployed_files = Vec::new();
-        if let Some(modpack) = staged_modpack {
-            let destination = ClaimedFolder::Modpack.path_in(&plan.folders);
-            tree::remove_if_present(&destination)?;
-            tree::copy_all(&modpack.stage, &destination)?;
+        if let Some(result) = modpack_result {
+            let (has_maps, has_text) = result?;
             progress.report(
                 Stage::Sync,
                 format!("Installed {}.", ClaimedFolder::Modpack.label()),
             );
             deployed.push(ClaimedFolder::Modpack);
 
-            // Its map scripts and their scan-time text, replaced like everything else here -
-            // and left out entirely when the pack has none, rather than deployed empty.
-            let maps = ClaimedFolder::ModpackMaps.path_in(&plan.folders);
-            tree::remove_if_present(&maps)?;
-            if tree::has_entries(&modpack.map_scripts)? {
-                tree::copy_all(&modpack.map_scripts, &maps)?;
+            if has_maps {
                 progress.report(
                     Stage::Sync,
                     format!("Installed {}.", ClaimedFolder::ModpackMaps.label()),
                 );
                 deployed.push(ClaimedFolder::ModpackMaps);
             }
-            let text = ClaimedFile::ModpackMapScriptText.path_in(&plan.folders);
-            tree::remove_file_if_present(&text)?;
-            if let Some(contents) = &modpack.map_script_text {
-                tree::write_file(&text, contents.as_bytes())?;
+            if has_text {
                 progress.report(
                     Stage::Sync,
                     format!(

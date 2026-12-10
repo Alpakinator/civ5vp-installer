@@ -1,27 +1,23 @@
 //! Applying one mod update file to the working databases.
 //!
-//! `.sql` files run as plain SQLite batches against the gameplay database - VP's SQL is
-//! written for the game's own SQLite and nothing else. `.xml` files are the game's GameData
-//! format: a `<GameData>` root whose children either declare a table (`<Table name="…">`)
+//! `.sql` files run as plain SQLite batches against the gameplay connection (with the
+//! localization database attached as schema `localization`). `.xml` files are the game's
+//! GameData format: a `<GameData>` root whose children either declare a table (`<Table name="…">`)
 //! or carry operations for one (`<Row>`, `<InsertOrAbort>`, `<Replace>`, `<InsertOrIgnore>`,
 //! `<Update>`, `<Delete>`), or are a `<DeleteMissingReferences table="…" column="…"/>`
-//! cleanup.
-//! `Language_*` tables live in the localization database and every other table
-//! in the gameplay database - routed per top-level element, exactly as the game routes them.
-//!
-//! Values and column defaults follow the game's XML loader; `convert` and `default_literal`
-//! say how, and were checked against it case by case. Strictness does not quite: the game fails
-//! a file on any constraint error and takes none of it. A `<Row>` colliding with an existing
-//! primary key or unique value is logged and skipped here: a base can hold rows the game drops
-//! before mods activate, and a mod can add them back (Vox Populi's EMP_Maps.xml does, over the
-//! Explorer's Map Pack it blocks - whose rows [`withdraw`] now takes out first, ADR-0039). An `<Update>` or `<Delete>` matching zero rows is silently fine. Anything else,
-//! such as a missing table, a malformed file, an unknown construct or NULL in a required
-//! column, is a mod bug and aborts the merge before anything is dumped.
+//! cleanup. `Language_*` tables route to `localization`, everything else to `main`.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
 use civ5vp_core::{BoundaryError, ProgressReporter, Stage};
+use rusqlite::types::{ToSqlOutput, ValueRef};
+use rusqlite::{Connection, params_from_iter};
+
+use crate::gamedata::{self, Element};
+use crate::watch::Watcher;
 
 /// Where the merge's lines go, under the stage its Core asked for: a Modpack build's, or a
 /// Mods Deployment's data check.
@@ -35,23 +31,56 @@ impl Reporter<'_> {
         self.progress.report(self.stage, message);
     }
 }
-use rusqlite::types::Value;
-use rusqlite::{Connection, params_from_iter};
 
-use crate::gamedata::{self, Element};
-use crate::watch::Watch;
+/// One step of a pre-split `.sql` update file.
+pub(crate) enum SqlStep {
+    /// Raw SQL batch to pass straight to SQLite.
+    Raw(String),
+    /// Consecutive plain `ALTER TABLE <T> ADD [COLUMN] <col_def>` statements eligible for
+    /// single-reload schema batching.
+    AlterAdds(Vec<AlterAdd>),
+    /// Plain `ALTER TABLE <old> RENAME TO <new>` eligible for batched schema reload.
+    AlterRename(AlterRename),
+}
 
-/// Apply one update file, routing per its content, reporting one progress line per file.
-///
-/// `watch`, for a mod's update: told of each statement before it runs.
-pub(crate) fn apply_update(
-    path: &Path,
-    owner: Option<&str>,
-    gameplay: &mut Connection,
-    text: &mut Connection,
-    progress: &Reporter<'_>,
-    watch: Option<&Watch>,
-) -> Result<(), BoundaryError> {
+/// A parsed `ALTER TABLE <table> ADD [COLUMN] <col_def>` statement.
+pub(crate) struct AlterAdd {
+    table: String,
+    col_name: String,
+    col_def: String,
+    raw_stmt: String,
+}
+
+/// A parsed `ALTER TABLE <old> RENAME TO <new>` statement.
+pub(crate) struct AlterRename {
+    old_name: String,
+    new_name: String,
+    raw_stmt: String,
+}
+
+/// An update file already read from disk and (if XML) parsed into its element tree, ready to
+/// apply on the SQLite connection thread. Produced on worker threads in parallel.
+pub(crate) enum PreparedUpdate {
+    Sql {
+        name: String,
+        steps: Vec<SqlStep>,
+        needs_own_tx: bool,
+    },
+    Xml {
+        name: String,
+        document: Element,
+    },
+    Skipped {
+        name: String,
+    },
+    Failed {
+        name: String,
+        detail: String,
+    },
+}
+
+/// Read and parse one update file off the SQLite thread.
+pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -63,47 +92,1464 @@ pub(crate) fn apply_update(
         .map(str::to_ascii_lowercase);
 
     match extension.as_deref() {
-        Some("sql") => {
-            progress.report(format!("Applying {name}."));
-            let sql = fs::read_to_string(path)
-                .map_err(|error| file_error(path, &name, owner, format!("read: {error}")))?;
-            crate::alter::execute(gameplay, &sql, watch)
-                .map_err(|error| file_error(path, &name, owner, error.to_string()))
-        }
-        Some("xml") => {
-            progress.report(format!("Applying {name}."));
-            let bytes =
-                fs::read(path).map_err(|error| file_error(path, &name, owner, format!("read: {error}")))?;
-            let document = gamedata::parse(&bytes).map_err(|detail| file_error(path, &name, owner, detail))?;
-
-            // One transaction per database per file: the merge either takes the whole file
-            // or fails it, and a hundred thousand single-row autocommits would crawl.
-            let gameplay_tx = gameplay
-                .transaction()
-                .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
-            let text_tx = text
-                .transaction()
-                .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
-            apply_gamedata(&document, &gameplay_tx, &text_tx, &name, progress, watch)
-                .map_err(|detail| file_error(path, &name, owner, detail))?;
-            gameplay_tx
-                .commit()
-                .and_then(|()| text_tx.commit())
-                .map_err(|error| file_error(path, &name, owner, error.to_string()))
-        }
-        _ => {
-            // Not a database update at all - .lua, .dds and friends are the Core's problem.
-            progress.report(format!("{name} is not a database update, so it is skipped."));
-            Ok(())
-        }
+        Some("sql") => match fs::read_to_string(path) {
+            Ok(sql) => {
+                let needs_own_tx = needs_own_transaction(&sql);
+                let steps = if needs_own_tx {
+                    vec![SqlStep::Raw(sql)]
+                } else {
+                    split_sql_steps(&sql)
+                };
+                PreparedUpdate::Sql {
+                    name,
+                    steps,
+                    needs_own_tx,
+                }
+            }
+            Err(error) => PreparedUpdate::Failed {
+                name,
+                detail: format!("read: {error}"),
+            },
+        },
+        Some("xml") => match fs::read(path) {
+            Ok(bytes) => match gamedata::parse(&bytes) {
+                Ok(document) => PreparedUpdate::Xml { name, document },
+                Err(detail) => PreparedUpdate::Failed { name, detail },
+            },
+            Err(error) => PreparedUpdate::Failed {
+                name,
+                detail: format!("read: {error}"),
+            },
+        },
+        _ => PreparedUpdate::Skipped { name },
     }
 }
 
-/// What a player can do when `file_name` fails: for one of their mods, take it out or get its
-/// newer version; for a file of what the launcher installs (`owner` none), nothing about mods
-/// helps - the copy of the game's data the pack is built on can, so the steps that take a new
-/// copy come with it (owner, 2026-12-02, after Vox Populi 5.5's own WorkerPlanner.sql failed
-/// for a player and the message sent them looking for a mod).
+/// Cached table/view existence per schema (`main` and `localization`), avoiding repeated
+/// `sqlite_master` lookups for every `<Language_*>` block.
+#[derive(Default)]
+pub(crate) struct TableCache {
+    main_tables: Option<BTreeSet<String>>,
+    loc_tables: Option<BTreeSet<String>>,
+}
+
+impl TableCache {
+    pub(crate) fn invalidate(&mut self) {
+        self.main_tables = None;
+        self.loc_tables = None;
+    }
+
+    fn note_created(&mut self, schema: &str, table: &str) {
+        let lower = table.to_ascii_lowercase();
+        let slot = if schema == "localization" {
+            &mut self.loc_tables
+        } else {
+            &mut self.main_tables
+        };
+        if let Some(set) = slot {
+            set.insert(lower);
+        }
+    }
+
+    fn has_table(&mut self, conn: &Connection, schema: &str, table: &str) -> Result<bool, String> {
+        let slot = if schema == "localization" {
+            &mut self.loc_tables
+        } else {
+            &mut self.main_tables
+        };
+        if slot.is_none() {
+            let query = format!(
+                "SELECT name FROM {schema}.sqlite_master WHERE type IN ('table', 'view')"
+            );
+            let mut stmt = conn
+                .prepare(&query)
+                .map_err(|error| format!("listing tables in {schema}: {error}"))?;
+            let names: BTreeSet<String> = stmt
+                .query_map([], |row| Ok(row.get::<_, String>(0)?.to_ascii_lowercase()))
+                .and_then(Iterator::collect)
+                .map_err(|error| format!("listing tables in {schema}: {error}"))?;
+            *slot = Some(names);
+        }
+        Ok(slot
+            .as_ref()
+            .is_some_and(|set| set.contains(&table.to_ascii_lowercase())))
+    }
+}
+
+/// Reusable SQL formatting buffer to avoid per-row heap allocations.
+#[derive(Default)]
+pub(crate) struct SqlScratch {
+    buf: String,
+    last_verb: &'static str,
+    last_schema: &'static str,
+    last_table: String,
+    last_cols: Vec<String>,
+}
+
+impl SqlScratch {
+    fn insert_sql(
+        &mut self,
+        verb: &'static str,
+        schema: &'static str,
+        table: &str,
+        pairs: &[(&str, ValueRef<'_>)],
+    ) -> &str {
+        let same_shape = self.last_verb == verb
+            && self.last_schema == schema
+            && self.last_table == table
+            && self.last_cols.len() == pairs.len()
+            && self
+                .last_cols
+                .iter()
+                .zip(pairs.iter())
+                .all(|(prev, (col, _))| prev == col);
+        if same_shape && !self.buf.is_empty() {
+            return &self.buf;
+        }
+        self.buf.clear();
+        if pairs.is_empty() {
+            let _ = write!(self.buf, "{verb} INTO {schema}.\"{table}\" DEFAULT VALUES");
+        } else {
+            let _ = write!(self.buf, "{verb} INTO {schema}.\"{table}\" (");
+            for (i, (col, _)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    self.buf.push_str(", ");
+                }
+                self.buf.push('"');
+                self.buf.push_str(col);
+                self.buf.push('"');
+            }
+            self.buf.push_str(") VALUES (");
+            for i in 1..=pairs.len() {
+                if i > 1 {
+                    self.buf.push_str(", ");
+                }
+                let _ = write!(self.buf, "?{i}");
+            }
+            self.buf.push(')');
+        }
+        self.last_verb = verb;
+        self.last_schema = schema;
+        self.last_table.clear();
+        self.last_table.push_str(table);
+        self.last_cols.clear();
+        self.last_cols.extend(pairs.iter().map(|(c, _)| (*c).to_owned()));
+        &self.buf
+    }
+
+    fn invalidate_shape(&mut self) {
+        self.buf.clear();
+        self.last_table.clear();
+        self.last_cols.clear();
+    }
+}
+
+struct QueuedRename {
+    canonical_old: String,
+    new_name: String,
+    new_sql: String,
+}
+
+/// Batches consecutive `ALTER TABLE <T> ADD [COLUMN] <col_def>` and independent
+/// `ALTER TABLE <old> RENAME TO <new>` statements into a single `sqlite_master` update +
+/// `PRAGMA writable_schema = RESET`.
+///
+/// SQLite's `ALTER TABLE` reloads and re-parses the entire schema (~370 tables) on every
+/// single statement. Vox Populi executes ~1,040 `ALTER TABLE ADD` and ~25 `ALTER TABLE RENAME`
+/// statements, which otherwise spend >5 seconds re-parsing the same schema over a thousand times.
+#[derive(Default)]
+pub(crate) struct PendingAlters {
+    /// Canonical table name -> column additions queued in exact order.
+    edits: BTreeMap<String, Vec<String>>,
+    /// Lowercase table names present in `edits` for fast dependency checks.
+    edit_names: BTreeSet<String>,
+    /// Queued `ALTER TABLE old RENAME TO new` edits.
+    renames: Vec<QueuedRename>,
+    /// Lowercase names involved in pending renames (both `old` and `new`) for dependency checks.
+    rename_names: BTreeSet<String>,
+    /// Lowercase table name -> `(canonical_name, current_sql)` snapshot of `main.sqlite_master`.
+    tables: Option<BTreeMap<String, (String, String)>>,
+    /// Canonical table name -> lowercase existing + queued column names (for duplicate checks).
+    existing_cols: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl PendingAlters {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.edits.is_empty() && self.renames.is_empty()
+    }
+
+    pub(crate) fn invalidate_metadata(&mut self) {
+        self.tables = None;
+        let edits = &self.edits;
+        self.existing_cols.retain(|table, _| edits.contains_key(table));
+    }
+
+    /// Does `sql` (outside comments and string literals, ignoring `REFERENCES <table_name>`
+    /// since `foreign_keys = OFF`) reference any table with pending schema edits/renames, or
+    /// execute a statement that requires a coherent schema?
+    fn raw_touches_pending(&self, sql: &str) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let has_edits = !self.edit_names.is_empty();
+        let has_renames = !self.rename_names.is_empty();
+        let bytes = sql.as_bytes();
+        let len = bytes.len();
+        let mut i = 0;
+        let mut after_references = false;
+
+        let check_ident = |ident: &str, after_ref: bool| -> bool {
+            if after_ref {
+                return false;
+            }
+            let lower = ident.to_ascii_lowercase();
+            if has_edits && self.edit_names.contains(&lower) {
+                return true;
+            }
+            if has_renames && self.rename_names.contains(&lower) {
+                return true;
+            }
+            false
+        };
+
+        while i < len {
+            match bytes[i] {
+                b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                    i += 2;
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                    i += 2;
+                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(len);
+                }
+                b'\'' => {
+                    i += 1;
+                    while i < len {
+                        if bytes[i] == b'\'' {
+                            i += 1;
+                            if i < len && bytes[i] == b'\'' {
+                                i += 1;
+                                continue;
+                            }
+                            break;
+                        }
+                        i += 1;
+                    }
+                    after_references = false;
+                }
+                b'"' | b'`' => {
+                    let quote = bytes[i];
+                    let start = i + 1;
+                    i += 1;
+                    while i < len {
+                        if bytes[i] == quote {
+                            let end = i;
+                            i += 1;
+                            if i < len && bytes[i] == quote {
+                                i += 1;
+                                continue;
+                            }
+                            if check_ident(&sql[start..end], after_references) {
+                                return true;
+                            }
+                            break;
+                        }
+                        i += 1;
+                    }
+                    after_references = false;
+                }
+                b'[' => {
+                    let start = i + 1;
+                    i += 1;
+                    while i < len && bytes[i] != b']' {
+                        i += 1;
+                    }
+                    if check_ident(&sql[start..i], after_references) {
+                        return true;
+                    }
+                    if i < len {
+                        i += 1;
+                    }
+                    after_references = false;
+                }
+                b if b.is_ascii_alphabetic() || b == b'_' => {
+                    let start = i;
+                    i += 1;
+                    while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    let word = &sql[start..i];
+                    if word.eq_ignore_ascii_case("references") {
+                        after_references = true;
+                        continue;
+                    }
+                    if word.eq_ignore_ascii_case("pragma")
+                        || word.eq_ignore_ascii_case("vacuum")
+                        || word.eq_ignore_ascii_case("attach")
+                        || word.eq_ignore_ascii_case("detach")
+                        || word.eq_ignore_ascii_case("trigger")
+                        || word.eq_ignore_ascii_case("view")
+                        || word.eq_ignore_ascii_case("sqlite_master")
+                        || word.eq_ignore_ascii_case("sqlite_schema")
+                        || (has_edits && word.eq_ignore_ascii_case("index"))
+                    {
+                        return true;
+                    }
+                    if check_ident(word, after_references) {
+                        return true;
+                    }
+                    after_references = false;
+                }
+                b if b.is_ascii_whitespace() => {
+                    i += 1;
+                }
+                _ => {
+                    after_references = false;
+                    i += 1;
+                }
+            }
+        }
+        false
+    }
+
+    /// Does an XML `<GameData>` document read, write, or declare any table with pending schema
+    /// edits/renames? Pure `Language_*` text files and unrelated `<Table>` declarations do not.
+    fn xml_touches_pending(&self, document: &Element) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        for child in &document.children {
+            match child.name.as_str() {
+                "DeleteMissingReferences" => return true,
+                "Table" => {
+                    if let Some(name) = child.attribute("name") {
+                        let lower = name.to_ascii_lowercase();
+                        if self.edit_names.contains(&lower) || self.rename_names.contains(&lower) {
+                            return true;
+                        }
+                    }
+                }
+                table if table.starts_with("Language_") => {}
+                table => {
+                    let lower = table.to_ascii_lowercase();
+                    if self.edit_names.contains(&lower) || self.rename_names.contains(&lower) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Flush all queued `ALTER TABLE ADD` and `ALTER TABLE RENAME` edits with a single SQLite
+    /// schema reload.
+    pub(crate) fn flush(
+        &mut self,
+        conn: &Connection,
+        table_cache: &mut TableCache,
+    ) -> Result<(), String> {
+        if self.edits.is_empty() && self.renames.is_empty() {
+            return Ok(());
+        }
+        let edits = std::mem::take(&mut self.edits);
+        self.edit_names.clear();
+        let renames = std::mem::take(&mut self.renames);
+        self.rename_names.clear();
+        let tables = self.tables.take().unwrap_or_default();
+        self.existing_cols.clear();
+
+        let mut sql_by_name: BTreeMap<String, String> = BTreeMap::new();
+        for (_, (canonical, sql)) in tables {
+            sql_by_name.insert(canonical, sql);
+        }
+
+        conn.execute_batch("PRAGMA writable_schema = ON;")
+            .map_err(|error| format!("enable writable_schema: {error}"))?;
+
+        let update_res = (|| -> Result<(), String> {
+            if !edits.is_empty() {
+                let mut lookup = conn
+                    .prepare(
+                        "SELECT COALESCE(sql, '') FROM main.sqlite_master \
+                         WHERE type = 'table' AND name = ?1",
+                    )
+                    .map_err(|error| format!("prepare schema lookup: {error}"))?;
+                let mut stmt = conn
+                    .prepare(
+                        "UPDATE main.sqlite_master SET sql = ?1 WHERE type = 'table' AND name = ?2",
+                    )
+                    .map_err(|error| format!("prepare schema update: {error}"))?;
+                for (table, col_defs) in edits {
+                    let fetched;
+                    let orig_sql = match sql_by_name.get(&table) {
+                        Some(sql) => sql.as_str(),
+                        None => {
+                            fetched = lookup
+                                .query_row([&table], |row| row.get::<_, String>(0))
+                                .map_err(|error| {
+                                    format!("table {table} disappeared before schema flush: {error}")
+                                })?;
+                            fetched.as_str()
+                        }
+                    };
+                    let Some(insert_at) = column_insert_offset(orig_sql) else {
+                        return Err(format!("unexpected CREATE TABLE layout for {table}"));
+                    };
+                    let extra_len: usize = col_defs.iter().map(|c| c.len() + 2).sum();
+                    let mut new_sql = String::with_capacity(orig_sql.len() + extra_len);
+                    new_sql.push_str(&orig_sql[..insert_at]);
+                    for def in &col_defs {
+                        new_sql.push_str(", ");
+                        new_sql.push_str(def);
+                    }
+                    new_sql.push_str(&orig_sql[insert_at..]);
+                    stmt.execute([&new_sql, &table])
+                        .map_err(|error| format!("updating schema of {table}: {error}"))?;
+                }
+            }
+
+            if !renames.is_empty() {
+                let has_sequence: bool = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM main.sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0)
+                    > 0;
+                let mut upd_table = conn
+                    .prepare(
+                        "UPDATE main.sqlite_master SET name = ?1, tbl_name = ?1, sql = ?2 \
+                         WHERE type = 'table' AND name = ?3",
+                    )
+                    .map_err(|error| format!("prepare rename update: {error}"))?;
+                let mut list_auto = conn
+                    .prepare(
+                        "SELECT name FROM main.sqlite_master \
+                         WHERE type = 'index' AND tbl_name = ?1 AND sql IS NULL",
+                    )
+                    .map_err(|error| format!("prepare autoindex list: {error}"))?;
+                let mut upd_auto = conn
+                    .prepare(
+                        "UPDATE main.sqlite_master SET name = ?1, tbl_name = ?2 \
+                         WHERE type = 'index' AND name = ?3",
+                    )
+                    .map_err(|error| format!("prepare autoindex update: {error}"))?;
+
+                for rename in renames {
+                    upd_table
+                        .execute([&rename.new_name, &rename.new_sql, &rename.canonical_old])
+                        .map_err(|error| {
+                            format!(
+                                "renaming {} to {}: {error}",
+                                rename.canonical_old, rename.new_name
+                            )
+                        })?;
+                    let autoindexes: Vec<String> = list_auto
+                        .query_map([&rename.canonical_old], |row| row.get(0))
+                        .and_then(Iterator::collect)
+                        .map_err(|error| format!("listing autoindexes: {error}"))?;
+                    let old_prefix = format!("sqlite_autoindex_{}_", rename.canonical_old);
+                    for idx_name in autoindexes {
+                        if let Some(suffix) = idx_name.strip_prefix(&old_prefix) {
+                            let new_idx = format!("sqlite_autoindex_{}_{suffix}", rename.new_name);
+                            upd_auto
+                                .execute([&new_idx, &rename.new_name, &idx_name])
+                                .map_err(|error| format!("renaming autoindex {idx_name}: {error}"))?;
+                        }
+                    }
+                    if has_sequence {
+                        let _ = conn.execute(
+                            "UPDATE main.sqlite_sequence SET name = ?1 WHERE name = ?2",
+                            [&rename.new_name, &rename.canonical_old],
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+
+        // Always reset writable_schema so SQLite reloads and validates the updated DDL.
+        let reset_res = conn
+            .execute_batch("PRAGMA writable_schema = RESET;")
+            .map_err(|error| format!("reload schema after ALTER TABLE batch: {error}"));
+        table_cache.invalidate();
+        update_res?;
+        reset_res
+    }
+
+    fn apply_rename(
+        &mut self,
+        conn: &Connection,
+        rename: AlterRename,
+        table_cache: &mut TableCache,
+    ) -> Result<(), String> {
+        let old_lower = rename.old_name.to_ascii_lowercase();
+        let new_lower = rename.new_name.to_ascii_lowercase();
+        if self.edit_names.contains(&old_lower)
+            || self.edit_names.contains(&new_lower)
+            || self.rename_names.contains(&old_lower)
+            || self.rename_names.contains(&new_lower)
+        {
+            self.flush(conn, table_cache)?;
+        }
+
+        // Look up live `main.sqlite_master` directly for `old_name` and check no conflict on `new_name`.
+        let old_row: Option<(String, String)> = conn
+            .prepare_cached(
+                "SELECT name, COALESCE(sql, '') FROM main.sqlite_master \
+                 WHERE type = 'table' AND name = ?1 COLLATE NOCASE",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_row([&rename.old_name], |row| Ok((row.get(0)?, row.get(1)?)))
+            })
+            .ok();
+        let new_exists: bool = conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM main.sqlite_master \
+                 WHERE type IN ('table', 'view') AND name = ?1 COLLATE NOCASE",
+            )
+            .and_then(|mut stmt| stmt.query_row([&rename.new_name], |row| row.get::<_, i64>(0)))
+            .unwrap_or(1)
+            > 0;
+
+        let can_batch = if let Some((ref canonical_old, ref old_sql)) = old_row
+            && !new_exists
+        {
+            let has_explicit_objects: bool = conn
+                .prepare_cached(
+                    // A temporary trigger on the table (the watch's) counts too.
+                    "SELECT (SELECT COUNT(*) FROM main.sqlite_master \
+                     WHERE tbl_name = ?1 AND ((type = 'index' AND sql IS NOT NULL) OR type = 'trigger')) \
+                     + (SELECT COUNT(*) FROM temp.sqlite_master WHERE tbl_name = ?1 AND type = 'trigger')",
+                )
+                .and_then(|mut stmt| stmt.query_row([canonical_old], |row| row.get::<_, i64>(0)))
+                .unwrap_or(1)
+                > 0;
+            if has_explicit_objects {
+                None
+            } else {
+                rename_table_in_create_sql(old_sql, canonical_old, &rename.new_name)
+                    .map(|new_sql| (canonical_old.clone(), new_sql))
+            }
+        } else {
+            None
+        };
+
+        if let Some((canonical_old, new_sql)) = can_batch {
+            self.rename_names.insert(old_lower);
+            self.rename_names.insert(new_lower);
+            self.renames.push(QueuedRename {
+                canonical_old,
+                new_name: rename.new_name,
+                new_sql,
+            });
+            Ok(())
+        } else {
+            self.flush(conn, table_cache)?;
+            conn.execute_batch(&rename.raw_stmt)
+                .map_err(|error| error.to_string())?;
+            self.invalidate_metadata();
+            table_cache.invalidate();
+            Ok(())
+        }
+    }
+
+    fn ensure_tables(&mut self, conn: &Connection) -> Result<(), String> {
+        if self.tables.is_some() {
+            return Ok(());
+        }
+        let mut stmt = conn
+            .prepare("SELECT name, COALESCE(sql, '') FROM main.sqlite_master WHERE type = 'table'")
+            .map_err(|error| format!("reading main schema: {error}"))?;
+        let mut map = BTreeMap::new();
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|error| format!("reading main schema: {error}"))?;
+        for row in rows {
+            let (name, sql) = row.map_err(|error| format!("reading main schema: {error}"))?;
+            map.insert(name.to_ascii_lowercase(), (name, sql));
+        }
+        self.tables = Some(map);
+        Ok(())
+    }
+
+    fn has_column(
+        &mut self,
+        conn: &Connection,
+        canonical_table: &str,
+        col_lower: &str,
+    ) -> Result<bool, String> {
+        if !self.existing_cols.contains_key(canonical_table) {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA main.table_info({})", quoted(canonical_table)))
+                .map_err(|error| format!("reading columns of {canonical_table}: {error}"))?;
+            let cols: BTreeSet<String> = stmt
+                .query_map([], |row| Ok(row.get::<_, String>(1)?.to_ascii_lowercase()))
+                .and_then(Iterator::collect)
+                .map_err(|error| format!("reading columns of {canonical_table}: {error}"))?;
+            self.existing_cols.insert(canonical_table.to_owned(), cols);
+        }
+        Ok(self
+            .existing_cols
+            .get(canonical_table)
+            .is_some_and(|set| set.contains(col_lower)))
+    }
+
+    fn apply_alters(
+        &mut self,
+        conn: &Connection,
+        alters: Vec<AlterAdd>,
+        table_cache: &mut TableCache,
+    ) -> Result<(), String> {
+        self.ensure_tables(conn)?;
+        for alter in alters {
+            let table_lower = alter.table.to_ascii_lowercase();
+            if self.rename_names.contains(&table_lower) {
+                self.flush(conn, table_cache)?;
+                self.ensure_tables(conn)?;
+            }
+            let candidate = self
+                .tables
+                .as_ref()
+                .and_then(|map| map.get(&table_lower))
+                .and_then(|(canonical, sql)| {
+                    column_insert_offset(sql).map(|_| canonical.clone())
+                });
+            let Some(canonical) = candidate else {
+                // Missing table or non-standard DDL (e.g. WITHOUT ROWID): flush and let SQLite run it.
+                self.flush(conn, table_cache)?;
+                conn.execute_batch(&alter.raw_stmt)
+                    .map_err(|error| error.to_string())?;
+                self.invalidate_metadata();
+                table_cache.invalidate();
+                self.ensure_tables(conn)?;
+                continue;
+            };
+            let col_lower = alter.col_name.to_ascii_lowercase();
+            if self.has_column(conn, &canonical, &col_lower)? {
+                // Duplicate column name: flush prior edits and let SQLite produce its exact error.
+                self.flush(conn, table_cache)?;
+                conn.execute_batch(&alter.raw_stmt)
+                    .map_err(|error| error.to_string())?;
+                self.invalidate_metadata();
+                table_cache.invalidate();
+                self.ensure_tables(conn)?;
+                continue;
+            }
+            if let Some(cols) = self.existing_cols.get_mut(&canonical) {
+                cols.insert(col_lower);
+            }
+            self.edit_names.insert(table_lower);
+            self.edits
+                .entry(canonical)
+                .or_default()
+                .push(alter.col_def);
+        }
+        Ok(())
+    }
+}
+
+/// Apply one pre-parsed update file on the unified SQLite connection (`main` + `localization`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_prepared(
+    path: &Path,
+    prepared: PreparedUpdate,
+    owner: Option<&str>,
+    conn: &Connection,
+    watch: Option<&Watcher>,
+    in_tx: &mut bool,
+    table_cache: &mut TableCache,
+    pending_alters: &mut PendingAlters,
+    scratch: &mut SqlScratch,
+    progress: &Reporter<'_>,
+) -> Result<(), BoundaryError> {
+    match prepared {
+        PreparedUpdate::Sql {
+            name,
+            steps,
+            needs_own_tx,
+            ..
+        } => {
+            progress.report(format!("Applying {name}."));
+            if needs_own_tx {
+                pending_alters
+                    .flush(conn, table_cache)
+                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+                if *in_tx {
+                    conn.execute_batch("COMMIT")
+                        .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                    *in_tx = false;
+                }
+                for step in steps {
+                    if let SqlStep::Raw(sql) = step {
+                        crate::watch::execute(conn, &sql, watch)
+                            .map_err(|detail| file_error(path, &name, owner, detail))?;
+                    }
+                }
+                table_cache.invalidate();
+                pending_alters.invalidate_metadata();
+            } else {
+                if !*in_tx {
+                    conn.execute_batch("BEGIN")
+                        .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                    *in_tx = true;
+                }
+                for step in steps {
+                    match step {
+                        SqlStep::AlterAdds(alters) => {
+                            pending_alters
+                                .apply_alters(conn, alters, table_cache)
+                                .map_err(|detail| file_error(path, &name, owner, detail))?;
+                        }
+                        SqlStep::AlterRename(rename) => {
+                            pending_alters
+                                .apply_rename(conn, rename, table_cache)
+                                .map_err(|detail| file_error(path, &name, owner, detail))?;
+                        }
+                        SqlStep::Raw(sql) => {
+                            if pending_alters.raw_touches_pending(&sql) {
+                                pending_alters
+                                    .flush(conn, table_cache)
+                                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+                            }
+                            crate::watch::execute(conn, &sql, watch)
+                                .map_err(|detail| file_error(path, &name, owner, detail))?;
+                            table_cache.invalidate();
+                            pending_alters.invalidate_metadata();
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        PreparedUpdate::Xml { name, document, .. } => {
+            progress.report(format!("Applying {name}."));
+            if pending_alters.xml_touches_pending(&document) {
+                pending_alters
+                    .flush(conn, table_cache)
+                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+            }
+            if !*in_tx {
+                conn.execute_batch("BEGIN")
+                    .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                *in_tx = true;
+            }
+            let created_main_table =
+                apply_gamedata(&document, conn, watch, table_cache, scratch, &name, progress)
+                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+            if created_main_table {
+                pending_alters.invalidate_metadata();
+            }
+            Ok(())
+        }
+        PreparedUpdate::Skipped { name } => {
+            progress.report(format!("{name} is not a database update, so it is skipped."));
+            Ok(())
+        }
+        PreparedUpdate::Failed { name, detail } => Err(file_error(path, &name, owner, detail)),
+    }
+}
+
+/// Split a SQL file into raw SQL batches and coalesced `ALTER TABLE ... ADD ...` runs.
+fn split_sql_steps(sql: &str) -> Vec<SqlStep> {
+    if !contains_ascii_ci(sql.as_bytes(), b"alter") {
+        return vec![SqlStep::Raw(sql.to_owned())];
+    }
+
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut stmt_start = 0;
+    let mut trigger_depth: usize = 0;
+    let mut in_create_trigger = false;
+    let mut seen_create = false;
+    let mut steps: Vec<SqlStep> = Vec::new();
+
+    let push_stmt = |steps: &mut Vec<SqlStep>, stmt: &str| {
+        if stmt.trim().is_empty() {
+            return;
+        }
+        if let Some(alter) = parse_safe_alter_add(stmt) {
+            if let Some(SqlStep::AlterAdds(list)) = steps.last_mut() {
+                list.push(alter);
+            } else {
+                steps.push(SqlStep::AlterAdds(vec![alter]));
+            }
+        } else if let Some(rename) = parse_safe_alter_rename(stmt) {
+            steps.push(SqlStep::AlterRename(rename));
+        } else if let Some(SqlStep::Raw(buf)) = steps.last_mut() {
+            buf.push_str(stmt);
+            buf.push(';');
+            buf.push('\n');
+        } else {
+            let mut buf = String::with_capacity(stmt.len() + 2);
+            buf.push_str(stmt);
+            buf.push(';');
+            buf.push('\n');
+            steps.push(SqlStep::Raw(buf));
+        }
+    };
+
+    while i < len {
+        match bytes[i] {
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b'\'' | b'"' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < len && bytes[i] == quote {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' => {
+                i += 1;
+                while i < len && bytes[i] != b']' {
+                    i += 1;
+                }
+                if i < len {
+                    i += 1;
+                }
+            }
+            b';' => {
+                if trigger_depth == 0 {
+                    push_stmt(&mut steps, &sql[stmt_start..i]);
+                    stmt_start = i + 1;
+                    in_create_trigger = false;
+                    seen_create = false;
+                }
+                i += 1;
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &bytes[start..i];
+                if word.eq_ignore_ascii_case(b"create") {
+                    seen_create = true;
+                } else if seen_create && word.eq_ignore_ascii_case(b"trigger") {
+                    in_create_trigger = true;
+                } else if (in_create_trigger && word.eq_ignore_ascii_case(b"begin"))
+                    || (trigger_depth > 0 && word.eq_ignore_ascii_case(b"case"))
+                {
+                    trigger_depth += 1;
+                } else if trigger_depth > 0 && word.eq_ignore_ascii_case(b"end") {
+                    trigger_depth -= 1;
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    if stmt_start < len {
+        push_stmt(&mut steps, &sql[stmt_start..]);
+    }
+    steps
+}
+
+/// Parse a single SQL statement if and only if it is a plain `ALTER TABLE <name> ADD [COLUMN] <col_def>`
+/// targeting a `main` table with no constraints requiring SQLite's full ALTER validation.
+fn parse_safe_alter_add(stmt: &str) -> Option<AlterAdd> {
+    let cleaned = strip_sql_comments(stmt);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut pos = 0;
+
+    let kw1 = next_word(bytes, &mut pos)?;
+    if !kw1.eq_ignore_ascii_case(b"alter") {
+        return None;
+    }
+    let kw2 = next_word(bytes, &mut pos)?;
+    if !kw2.eq_ignore_ascii_case(b"table") {
+        return None;
+    }
+    let table = next_ident(trimmed, &mut pos)?;
+    // Reject schema-qualified `db.table` or localization tables.
+    skip_ws(bytes, &mut pos);
+    if bytes.get(pos) == Some(&b'.') || table.starts_with("Language_") {
+        return None;
+    }
+    let kw3 = next_word(bytes, &mut pos)?;
+    if !kw3.eq_ignore_ascii_case(b"add") {
+        return None;
+    }
+    let after_add = pos;
+    let maybe_col = next_word(bytes, &mut pos)?;
+    if !maybe_col.eq_ignore_ascii_case(b"column") {
+        pos = after_add;
+    }
+    skip_ws(bytes, &mut pos);
+    let col_def_start = pos;
+    let col_name = next_ident(trimmed, &mut pos)?;
+    let col_def = trimmed[col_def_start..].trim();
+    if col_def.is_empty() || !is_safe_column_def(col_def) {
+        return None;
+    }
+    Some(AlterAdd {
+        table,
+        col_name,
+        col_def: col_def.to_owned(),
+        raw_stmt: format!("{stmt};"),
+    })
+}
+
+/// Parse a single SQL statement if and only if it is `ALTER TABLE <old> RENAME TO <new>`
+/// targeting a `main` table with plain identifiers.
+fn parse_safe_alter_rename(stmt: &str) -> Option<AlterRename> {
+    let cleaned = strip_sql_comments(stmt);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut pos = 0;
+
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"alter") {
+        return None;
+    }
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"table") {
+        return None;
+    }
+    let old_name = next_ident(trimmed, &mut pos)?;
+    skip_ws(bytes, &mut pos);
+    if bytes.get(pos) == Some(&b'.') || old_name.starts_with("Language_") {
+        return None;
+    }
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"rename") {
+        return None;
+    }
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"to") {
+        return None;
+    }
+    let new_name = next_ident(trimmed, &mut pos)?;
+    if new_name.starts_with("Language_") {
+        return None;
+    }
+    skip_ws(bytes, &mut pos);
+    if pos != bytes.len() {
+        return None;
+    }
+    Some(AlterRename {
+        old_name,
+        new_name,
+        raw_stmt: format!("{stmt};"),
+    })
+}
+
+/// Replace the table name inside `CREATE TABLE <old> (...)` with `"{new}"`, matching SQLite's
+/// `ALTER TABLE RENAME TO` DDL rewrite.
+fn rename_table_in_create_sql(sql: &str, canonical_old: &str, new_name: &str) -> Option<String> {
+    let bytes = sql.as_bytes();
+    let mut pos = 0;
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"create") {
+        return None;
+    }
+    if !next_word(bytes, &mut pos)?.eq_ignore_ascii_case(b"table") {
+        return None;
+    }
+    skip_ws(bytes, &mut pos);
+    let name_start = pos;
+    let found = next_ident(sql, &mut pos)?;
+    if !found.eq_ignore_ascii_case(canonical_old) {
+        return None;
+    }
+    let name_end = pos;
+    let mut out = String::with_capacity(sql.len() + new_name.len() + 4);
+    out.push_str(&sql[..name_start]);
+    out.push_str(&quoted(new_name));
+    out.push_str(&sql[name_end..]);
+    Some(out)
+}
+
+/// Strip `--` and `/* */` comments outside quoted strings/identifiers, replacing them with spaces.
+fn strip_sql_comments(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    let mut copy_from = 0;
+    while i < len {
+        match bytes[i] {
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                out.push_str(&sql[copy_from..i]);
+                out.push(' ');
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                copy_from = i;
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                out.push_str(&sql[copy_from..i]);
+                out.push(' ');
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                copy_from = i;
+            }
+            b'\'' | b'"' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < len && bytes[i] == quote {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' => {
+                i += 1;
+                while i < len && bytes[i] != b']' {
+                    i += 1;
+                }
+                if i < len {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&sql[copy_from..]);
+    out
+}
+
+/// Reject column definitions that have constraints or non-constant defaults requiring SQLite's
+/// native `ALTER TABLE` checks.
+fn is_safe_column_def(col_def: &str) -> bool {
+    let bytes = col_def.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut paren_depth: i32 = 0;
+    while i < len {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < len && bytes[i] == quote {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' => {
+                i += 1;
+                while i < len && bytes[i] != b']' {
+                    i += 1;
+                }
+                if i < len {
+                    i += 1;
+                }
+            }
+            b'(' => {
+                paren_depth += 1;
+                i += 1;
+            }
+            b')' => {
+                paren_depth -= 1;
+                if paren_depth < 0 {
+                    return false;
+                }
+                i += 1;
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let w = &bytes[start..i];
+                if w.eq_ignore_ascii_case(b"primary")
+                    || w.eq_ignore_ascii_case(b"unique")
+                    || w.eq_ignore_ascii_case(b"check")
+                    || w.eq_ignore_ascii_case(b"not")
+                    || w.eq_ignore_ascii_case(b"generated")
+                    || w.eq_ignore_ascii_case(b"as")
+                    || w.eq_ignore_ascii_case(b"current_time")
+                    || w.eq_ignore_ascii_case(b"current_date")
+                    || w.eq_ignore_ascii_case(b"current_timestamp")
+                {
+                    return false;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    paren_depth == 0
+}
+
+fn skip_ws(bytes: &[u8], pos: &mut usize) {
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn next_word<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    skip_ws(bytes, pos);
+    let start = *pos;
+    if start >= bytes.len() || !(bytes[start].is_ascii_alphabetic() || bytes[start] == b'_') {
+        return None;
+    }
+    *pos += 1;
+    while *pos < bytes.len() && (bytes[*pos].is_ascii_alphanumeric() || bytes[*pos] == b'_') {
+        *pos += 1;
+    }
+    Some(&bytes[start..*pos])
+}
+
+fn next_ident(text: &str, pos: &mut usize) -> Option<String> {
+    let bytes = text.as_bytes();
+    skip_ws(bytes, pos);
+    if *pos >= bytes.len() {
+        return None;
+    }
+    match bytes[*pos] {
+        b'"' | b'`' | b'\'' => {
+            let quote = bytes[*pos];
+            *pos += 1;
+            let mut out = String::new();
+            while *pos < bytes.len() {
+                if bytes[*pos] == quote {
+                    *pos += 1;
+                    if *pos < bytes.len() && bytes[*pos] == quote {
+                        out.push(quote as char);
+                        *pos += 1;
+                        continue;
+                    }
+                    return (!out.is_empty()).then_some(out);
+                }
+                let start = *pos;
+                *pos += 1;
+                while *pos < bytes.len() && bytes[*pos] != quote {
+                    *pos += 1;
+                }
+                out.push_str(&text[start..*pos]);
+            }
+            None
+        }
+        b'[' => {
+            *pos += 1;
+            let start = *pos;
+            while *pos < bytes.len() && bytes[*pos] != b']' {
+                *pos += 1;
+            }
+            if *pos >= bytes.len() || *pos == start {
+                return None;
+            }
+            let ident = text[start..*pos].to_owned();
+            *pos += 1;
+            Some(ident)
+        }
+        b if b.is_ascii_alphabetic() || b == b'_' => {
+            let start = *pos;
+            *pos += 1;
+            while *pos < bytes.len() && (bytes[*pos].is_ascii_alphanumeric() || bytes[*pos] == b'_')
+            {
+                *pos += 1;
+            }
+            Some(text[start..*pos].to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Find the byte offset in a `CREATE TABLE (...)` statement where SQLite's `ALTER TABLE ADD`
+/// splices a new `, <col_def>`: right before the comma preceding the first top-level table
+/// constraint (`CONSTRAINT`, `PRIMARY`, `UNIQUE`, `CHECK`, `FOREIGN`), or right before the
+/// closing `)` if there are no table constraints. Returns `None` for non-standard tails such
+/// as `WITHOUT ROWID` or `STRICT`.
+fn column_insert_offset(sql: &str) -> Option<usize> {
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    // Locate the opening `(` of the column list, skipping comments and quoted names.
+    while i < len {
+        match bytes[i] {
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b'\'' | b'"' | b'`' => {
+                let q = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == q {
+                        i += 1;
+                        if i < len && bytes[i] == q {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' => {
+                i += 1;
+                while i < len && bytes[i] != b']' {
+                    i += 1;
+                }
+                i = (i + 1).min(len);
+            }
+            b'(' => {
+                i += 1;
+                break;
+            }
+            _ => i += 1,
+        }
+    }
+    if i >= len {
+        return None;
+    }
+
+    let mut depth: usize = 1;
+    let mut first_constraint_comma: Option<usize> = None;
+    let mut last_comma: Option<usize> = None;
+    let mut at_item_start = true;
+    let mut close_paren: Option<usize> = None;
+
+    while i < len {
+        match bytes[i] {
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b'\'' | b'"' | b'`' => {
+                at_item_start = false;
+                let q = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == q {
+                        i += 1;
+                        if i < len && bytes[i] == q {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' => {
+                at_item_start = false;
+                i += 1;
+                while i < len && bytes[i] != b']' {
+                    i += 1;
+                }
+                i = (i + 1).min(len);
+            }
+            b'(' => {
+                at_item_start = false;
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_paren = Some(i);
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            b',' if depth == 1 => {
+                last_comma = Some(i);
+                at_item_start = true;
+                i += 1;
+            }
+            b if b.is_ascii_whitespace() => {
+                i += 1;
+            }
+            b if depth == 1 && at_item_start && (b.is_ascii_alphabetic() || b == b'_') => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &bytes[start..i];
+                at_item_start = false;
+                if first_constraint_comma.is_none()
+                    && (word.eq_ignore_ascii_case(b"constraint")
+                        || word.eq_ignore_ascii_case(b"primary")
+                        || word.eq_ignore_ascii_case(b"unique")
+                        || word.eq_ignore_ascii_case(b"check")
+                        || word.eq_ignore_ascii_case(b"foreign"))
+                {
+                    // Must follow at least one column definition.
+                    first_constraint_comma = Some(last_comma?);
+                }
+            }
+            _ => {
+                at_item_start = false;
+                i += 1;
+            }
+        }
+    }
+
+    let close = close_paren?;
+    // Reject `WITHOUT ROWID`, `STRICT`, or anything non-whitespace after closing `)`.
+    if !strip_sql_comments(&sql[i..]).trim().is_empty() {
+        return None;
+    }
+    Some(first_constraint_comma.unwrap_or(close))
+}
+
+/// Whether `sql`, outside comments and string literals, controls transactions itself or has
+/// a `VACUUM` or `PRAGMA`: such a file runs outside the transaction the files around it share.
+fn needs_own_transaction(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut after_begin = false;
+    let mut needs_own_tx = false;
+    while i < len {
+        match bytes[i] {
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b'\'' | b'"' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < len && bytes[i] == quote {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                after_begin = false;
+            }
+            b';' => {
+                if after_begin {
+                    needs_own_tx = true;
+                    after_begin = false;
+                }
+                i += 1;
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &bytes[start..i];
+                if after_begin {
+                    if word.eq_ignore_ascii_case(b"transaction")
+                        || word.eq_ignore_ascii_case(b"deferred")
+                        || word.eq_ignore_ascii_case(b"immediate")
+                        || word.eq_ignore_ascii_case(b"exclusive")
+                    {
+                        needs_own_tx = true;
+                    }
+                    after_begin = false;
+                }
+                if word.eq_ignore_ascii_case(b"begin") {
+                    after_begin = true;
+                } else if word.eq_ignore_ascii_case(b"commit")
+                    || word.eq_ignore_ascii_case(b"rollback")
+                    || word.eq_ignore_ascii_case(b"savepoint")
+                    || word.eq_ignore_ascii_case(b"release")
+                    || word.eq_ignore_ascii_case(b"vacuum")
+                    || word.eq_ignore_ascii_case(b"pragma")
+                {
+                    needs_own_tx = true;
+                }
+            }
+            b if b.is_ascii_whitespace() => {
+                i += 1;
+            }
+            _ => {
+                after_begin = false;
+                i += 1;
+            }
+        }
+    }
+    if after_begin {
+        needs_own_tx = true;
+    }
+    needs_own_tx
+}
+
+/// What a player can do when `file_name` fails.
 fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String) -> BoundaryError {
     let reason = plain_reason(&detail);
     match owner {
@@ -164,14 +1610,24 @@ fn installed_part(path: &Path) -> String {
         )
 }
 
+#[inline]
+fn schema_for(table: &str) -> &'static str {
+    if table.starts_with("Language_") {
+        "localization"
+    } else {
+        "main"
+    }
+}
+
 fn apply_gamedata(
     document: &Element,
-    gameplay: &Connection,
-    text: &Connection,
+    conn: &Connection,
+    watch: Option<&Watcher>,
+    table_cache: &mut TableCache,
+    scratch: &mut SqlScratch,
     file_name: &str,
     progress: &Reporter<'_>,
-    watch: Option<&Watch>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if document.name != "GameData" {
         return Err(format!(
             "the root element is <{}>; a database update must be <GameData>",
@@ -179,14 +1635,7 @@ fn apply_gamedata(
         ));
     }
 
-    let route = |table: &str| {
-        if table.starts_with("Language_") {
-            text
-        } else {
-            gameplay
-        }
-    };
-
+    let mut created_main_table = false;
     for child in &document.children {
         match child.name.as_str() {
             "Table" => {
@@ -194,7 +1643,12 @@ fn apply_gamedata(
                     .attribute("name")
                     .ok_or_else(|| "<Table> without a name attribute".to_string())?;
                 valid_name(table)?;
-                create_table(route(table), table, child)?;
+                let schema = schema_for(table);
+                create_table(conn, schema, table, child)?;
+                table_cache.note_created(schema, table);
+                if schema == "main" {
+                    created_main_table = true;
+                }
             }
             "DeleteMissingReferences" => {
                 let table = child.attribute("table").ok_or_else(|| {
@@ -205,45 +1659,44 @@ fn apply_gamedata(
                 })?;
                 valid_name(table)?;
                 valid_name(column)?;
-                delete_missing_references(route(table), table, column)?;
+                delete_missing_references(conn, schema_for(table), table, column, table_cache)?;
             }
             table => {
                 valid_name(table)?;
-                // Text for a language this game does not have - mods ship translations
-                // for every language, the merged localization database only holds the
-                // installed ones, and the game drops the rest on the floor. So does the
-                // merge, out loud once per element.
-                if table.starts_with("Language_") && !has_table(text, table)? {
+                let schema = schema_for(table);
+                if schema == "localization" && !table_cache.has_table(conn, schema, table)? {
                     progress.report(format!(
                         "The {table} text in {file_name} was skipped: the game does not have that \
                          language."
                     ));
                     continue;
                 }
-                // The text is not watched: only the gameplay database is.
-                let watch = watch.filter(|_| !table.starts_with("Language_"));
-                apply_operations(route(table), table, child, file_name, progress, watch)?;
+                apply_operations(conn, watch, schema, table, child, scratch, file_name, progress)?;
             }
         }
     }
-    Ok(())
+    Ok(created_main_table)
 }
 
 /// `<DeleteMissingReferences table="…" column="…"/>`: every row that refers, through a
-/// declared foreign key, to a `table.column` value no longer there is deleted - the
-/// cleanup a mod runs after deleting civilizations or resources. The game's own
-/// statements, read out of its `CvGameDatabase` DLL: `pragma foreign_key_list` over the
-/// tables, then `DELETE FROM %s WHERE %s NOT IN (SELECT %s FROM %s)` per matching key. The
-/// same statement keeps the same edge: a NULL reference is not "missing", so it stays.
-fn delete_missing_references(conn: &Connection, table: &str, column: &str) -> Result<(), String> {
-    if !has_table(conn, table)? {
+/// declared foreign key, to a `table.column` value no longer there is deleted.
+fn delete_missing_references(
+    conn: &Connection,
+    schema: &str,
+    table: &str,
+    column: &str,
+    table_cache: &mut TableCache,
+) -> Result<(), String> {
+    if !table_cache.has_table(conn, schema, table)? {
         return Err(format!(
             "<DeleteMissingReferences> names {table}, which does not exist"
         ));
     }
     let context = |error: rusqlite::Error| format!("deleting references to {table}: {error}");
     let tables: Vec<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .prepare(&format!(
+            "SELECT name FROM {schema}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ))
         .and_then(|mut statement| {
             statement
                 .query_map([], |row| row.get(0))?
@@ -252,12 +1705,10 @@ fn delete_missing_references(conn: &Connection, table: &str, column: &str) -> Re
         .map_err(context)?;
     for referring in tables {
         let keys: Vec<(String, String, Option<String>)> = conn
-            .prepare("SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?1)")
+            .prepare(&format!("PRAGMA {schema}.foreign_key_list({})", quoted(&referring)))
             .and_then(|mut statement| {
                 statement
-                    .query_map([&referring], |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                    })?
+                    .query_map([], |row| Ok((row.get(2)?, row.get(3)?, row.get(4)?)))?
                     .collect::<Result<_, _>>()
             })
             .map_err(context)?;
@@ -269,7 +1720,7 @@ fn delete_missing_references(conn: &Connection, table: &str, column: &str) -> Re
             }
             conn.execute(
                 &format!(
-                    "DELETE FROM {} WHERE {} NOT IN (SELECT \"{column}\" FROM \"{table}\")",
+                    "DELETE FROM {schema}.{} WHERE {} NOT IN (SELECT \"{column}\" FROM {schema}.\"{table}\")",
                     quoted(&referring),
                     quoted(&from)
                 ),
@@ -281,28 +1732,14 @@ fn delete_missing_references(conn: &Connection, table: &str, column: &str) -> Re
     Ok(())
 }
 
-/// A name read back out of the schema, quoted for splicing into SQL. Unlike names from a
-/// mod's XML these are not checked with [`valid_name`] - they already exist - so they are
-/// escaped instead.
+/// A name read back out of the schema, quoted for splicing into SQL.
 fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// Does the database hold this table - or a view standing in for it, the way the merged
-/// localization database exposes the active language?
-fn has_table(conn: &Connection, table: &str) -> Result<bool, String> {
-    let count: i64 = conn
-        .prepare_cached(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') \
-             AND name = ?1 COLLATE NOCASE",
-        )
-        .and_then(|mut statement| statement.query_row([table], |row| row.get(0)))
-        .map_err(|error| format!("looking for {table}: {error}"))?;
-    Ok(count > 0)
-}
-
 /// Table and column names get spliced into SQL (they cannot be bound), so only the character
 /// set the game's own tables use is allowed through.
+#[inline]
 fn valid_name(name: &str) -> Result<(), String> {
     let plain = !name.is_empty()
         && name
@@ -316,7 +1753,12 @@ fn valid_name(name: &str) -> Result<(), String> {
 }
 
 /// `CREATE TABLE IF NOT EXISTS` from a `<Table name="…">` declaration.
-fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result<(), String> {
+fn create_table(
+    conn: &Connection,
+    schema: &str,
+    table: &str,
+    declaration: &Element,
+) -> Result<(), String> {
     struct Column {
         name: String,
         declared_type: String,
@@ -365,11 +1807,6 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
             definition.push_str(&literal);
         }
         definitions.push(definition);
-        // The game's loader records a reference="OtherTable(Col)" as a foreign key clause
-        // after the columns, spelt as written. Nothing enforces it on this path (foreign keys
-        // are off, as in the game), but the database validation reads it, and the dump writes
-        // it back into the pack. One not written as two plain names is left out: it could
-        // only ever fail the check.
         if let Some((parent, parent_column)) =
             child.attribute("reference").and_then(parse_reference)
         {
@@ -380,8 +1817,6 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
     }
 
     let primary_keys: Vec<&Column> = columns.iter().filter(|column| column.primary_key).collect();
-    // AUTOINCREMENT is only meaningful - and only legal - inline on a single INTEGER
-    // primary key. A composite key becomes a trailing clause and loses it.
     let inline_autoincrement = match primary_keys.as_slice() {
         [only] => only.autoincrement && only.declared_type.eq_ignore_ascii_case("integer"),
         _ => false,
@@ -403,13 +1838,12 @@ fn create_table(conn: &Connection, table: &str, declaration: &Element) -> Result
     definitions.extend(references);
 
     conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS \"{table}\" ({})",
+        "CREATE TABLE IF NOT EXISTS {schema}.\"{table}\" ({})",
         definitions.join(", ")
     ))
     .map_err(|error| format!("creating table {table}: {error}"))
 }
 
-/// `Table(Column)` of a `reference` attribute, both plain names.
 fn parse_reference(reference: &str) -> Option<(&str, &str)> {
     let (parent, rest) = reference.split_once('(')?;
     let parent_column = rest.strip_suffix(')')?;
@@ -417,8 +1851,6 @@ fn parse_reference(reference: &str) -> Option<(&str, &str)> {
         .then_some((parent, parent_column))
 }
 
-/// The declared type is spliced into the CREATE, so it gets the same guard as names - plus
-/// `(`, `)` and space, for the `varchar(64)`-shaped types older mods carry.
 fn valid_type(declared_type: &str) -> Result<(), String> {
     let plain = !declared_type.is_empty()
         && declared_type
@@ -431,10 +1863,6 @@ fn valid_type(declared_type: &str) -> Result<(), String> {
     }
 }
 
-/// The default a `default="…"` attribute gives a column, the way the game's XML loader reads
-/// it: none if empty; on a column declared exactly `boolean`, 1 for true in any case and 0 for
-/// anything else, `NULL` included; then `NULL` as the keyword, exactly so spelt, numbers bare,
-/// and everything else single-quoted with `''` escaping.
 fn default_literal(raw: &str, declared_type: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
@@ -453,48 +1881,70 @@ fn default_literal(raw: &str, declared_type: &str) -> Option<String> {
     Some(format!("'{}'", raw.replace('\'', "''")))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_operations(
     conn: &Connection,
+    watch: Option<&Watcher>,
+    schema: &'static str,
     table: &str,
     container: &Element,
+    scratch: &mut SqlScratch,
     file_name: &str,
     progress: &Reporter<'_>,
-    watch: Option<&Watch>,
 ) -> Result<(), String> {
+    let mut pairs: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(16);
+    let mut sets: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(8);
+    let mut conditions: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(8);
+    // Keep the prepared statement hot across consecutive same-shape rows in the same table
+    // block, avoiding per-row SQL cache hashing and LRU churn.
+    let mut active_insert: Option<(InsertKind, Vec<&str>, rusqlite::CachedStatement<'_>)> = None;
+
     for operation in &container.children {
         match operation.name.as_str() {
-            // `<InsertOrAbort>` is SQLite's plain insert under another name, and the game's own
-            // data uses it (28 files of Brave New World's); a mod that copied rows from them
-            // failed the whole build as an unknown operation (found 2026-12-05).
-            "Row" | "InsertOrAbort" => insert(
+            "Row" | "InsertOrAbort" => insert_reusing(
                 conn,
+                schema,
                 table,
                 operation,
                 InsertKind::Plain,
+                &mut pairs,
+                &mut active_insert,
+                scratch,
                 file_name,
                 progress,
-                watch,
             )?,
-            "Replace" => insert(
+            "Replace" => insert_reusing(
                 conn,
+                schema,
                 table,
                 operation,
                 InsertKind::Replace,
+                &mut pairs,
+                &mut active_insert,
+                scratch,
                 file_name,
                 progress,
-                watch,
             )?,
-            "InsertOrIgnore" => insert(
+            "InsertOrIgnore" => insert_reusing(
                 conn,
+                schema,
                 table,
                 operation,
                 InsertKind::Ignore,
+                &mut pairs,
+                &mut active_insert,
+                scratch,
                 file_name,
                 progress,
-                watch,
             )?,
-            "Update" => update(conn, table, operation, watch)?,
-            "Delete" => delete(conn, table, operation)?,
+            "Update" => {
+                active_insert = None;
+                update(conn, watch, schema, table, operation, &mut sets, &mut conditions, scratch)?;
+            }
+            "Delete" => {
+                active_insert = None;
+                delete(conn, schema, table, operation, &mut conditions, scratch)?;
+            }
             "DeleteMissingReferences" => {
                 return Err(format!(
                     "<DeleteMissingReferences> on table {table} is not supported by the Modpack merge"
@@ -508,14 +1958,16 @@ fn apply_operations(
     Ok(())
 }
 
-/// Column/value pairs of one operation element: attributes first, then child elements.
-/// `<Row Tag="X"><Cost>5</Cost></Row>` yields `[("Tag", "X"), ("Cost", "5")]`. The game trims
-/// an element's text but keeps an attribute's as written.
-fn pairs_of(element: &Element, table: &str) -> Result<Vec<(String, Value)>, String> {
-    let mut pairs = Vec::new();
+/// Borrowed column/value pairs of one operation element: attributes first, then child elements.
+/// Zero heap allocations per row.
+fn fill_pairs<'a>(
+    element: &'a Element,
+    table: &str,
+    out: &mut Vec<(&'a str, ValueRef<'a>)>,
+) -> Result<(), String> {
     for (column, value) in &element.attributes {
         valid_name(column)?;
-        pairs.push((column.clone(), convert(value)));
+        out.push((column.as_str(), convert_ref(value)));
     }
     for child in &element.children {
         if !child.children.is_empty() {
@@ -525,25 +1977,23 @@ fn pairs_of(element: &Element, table: &str) -> Result<Vec<(String, Value)>, Stri
             ));
         }
         valid_name(&child.name)?;
-        pairs.push((child.name.clone(), convert(child.text.trim_ascii())));
+        out.push((child.name.as_str(), convert_ref(child.text.trim_ascii())));
     }
-    Ok(pairs)
+    Ok(())
 }
 
-/// A value the way the game's XML loader stores it, on a column of any type: empty or the word
-/// `NULL`, exactly so spelt, is SQL NULL; true/false in any case is 1/0; everything else is
-/// bound as the text it came as - SQLite's column affinity does the rest, as it does in-game.
-fn convert(value: &str) -> Value {
+#[inline]
+fn convert_ref(value: &str) -> ValueRef<'_> {
     if value.is_empty() || value == "NULL" {
-        return Value::Null;
+        return ValueRef::Null;
     }
     if value.eq_ignore_ascii_case("true") {
-        return Value::Integer(1);
+        return ValueRef::Integer(1);
     }
     if value.eq_ignore_ascii_case("false") {
-        return Value::Integer(0);
+        return ValueRef::Integer(0);
     }
-    Value::Text(value.to_string())
+    ValueRef::Text(value.as_bytes())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -553,48 +2003,54 @@ enum InsertKind {
     Ignore,
 }
 
-fn insert(
-    conn: &Connection,
+#[allow(clippy::too_many_arguments)]
+fn insert_reusing<'a, 'c>(
+    conn: &'c Connection,
+    schema: &'static str,
     table: &str,
-    operation: &Element,
+    operation: &'a Element,
     kind: InsertKind,
+    pairs: &mut Vec<(&'a str, ValueRef<'a>)>,
+    active: &mut Option<(InsertKind, Vec<&'a str>, rusqlite::CachedStatement<'c>)>,
+    scratch: &mut SqlScratch,
     file_name: &str,
     progress: &Reporter<'_>,
-    watch: Option<&Watch>,
 ) -> Result<(), String> {
-    let pairs = pairs_of(operation, table)?;
-    let verb = match kind {
-        InsertKind::Plain => "INSERT",
-        InsertKind::Replace => "INSERT OR REPLACE",
-        InsertKind::Ignore => "INSERT OR IGNORE",
-    };
-    let sql = if pairs.is_empty() {
-        format!("{verb} INTO \"{table}\" DEFAULT VALUES")
-    } else {
-        let columns: Vec<String> = pairs
-            .iter()
-            .map(|(column, _)| format!("\"{column}\""))
-            .collect();
-        let placeholders: Vec<String> = (1..=pairs.len()).map(|n| format!("?{n}")).collect();
-        format!(
-            "{verb} INTO \"{table}\" ({}) VALUES ({})",
-            columns.join(", "),
-            placeholders.join(", ")
-        )
-    };
-    // Cached: a file inserts thousands of rows of a few shapes, and compiling a statement on a
-    // watched table compiles its triggers with it - a column's worth for every column.
-    let mut statement = conn
-        .prepare_cached(&sql)
-        .map_err(|error| format!("inserting into {table}: {error}"))?;
-    if let Some(watch) = watch {
-        watch.before_step(conn)?;
+    pairs.clear();
+    fill_pairs(operation, table, pairs)?;
+
+    let matches_active = active.as_ref().is_some_and(|(prev_kind, prev_cols, _)| {
+        *prev_kind == kind
+            && prev_cols.len() == pairs.len()
+            && prev_cols
+                .iter()
+                .zip(pairs.iter())
+                .all(|(prev, (col, _))| prev == col)
+    });
+
+    if !matches_active {
+        *active = None;
+        let verb = match kind {
+            InsertKind::Plain => "INSERT",
+            InsertKind::Replace => "INSERT OR REPLACE",
+            InsertKind::Ignore => "INSERT OR IGNORE",
+        };
+        let sql = scratch.insert_sql(verb, schema, table, pairs);
+        let stmt = conn
+            .prepare_cached(sql)
+            .map_err(|error| format!("inserting into {table}: {error}"))?;
+        let cols: Vec<&'a str> = pairs.iter().map(|(c, _)| *c).collect();
+        *active = Some((kind, cols, stmt));
     }
-    let result = statement.execute(params_from_iter(pairs.iter().map(|(_, value)| value)));
+
+    let result = match active.as_mut() {
+        Some((_, _, stmt)) => stmt.execute(params_from_iter(
+            pairs.iter().map(|(_, v)| ToSqlOutput::Borrowed(*v)),
+        )),
+        None => return Err(format!("inserting into {table}: missing prepared statement")),
+    };
     match result {
         Ok(_) => Ok(()),
-        // The rows the base keeps from DLC the game drops first (see the module docs): log it,
-        // skip it, keep the first one - the same rows an in-game activation ends up with.
         Err(error) if kind == InsertKind::Plain && is_duplicate(&error) => {
             progress.report(format!("A duplicate {table} row in {file_name} was skipped."));
             Ok(())
@@ -603,16 +2059,14 @@ fn insert(
     }
 }
 
-/// Take out of the working databases the rows a blocked DLC's data file put in, as the game
-/// drops the DLC before it activates the mods (ADR-0039): each row the file inserts is deleted
-/// where every column the file gives matches. A DLC's data file only inserts; anything else in
-/// one is said and left, as it cannot be undone from the file.
+/// Take out of the working databases the rows a blocked DLC's data file put in (ADR-0039).
+/// Returns whether any `localization` (`Language_*`) rows were touched.
 pub(crate) fn withdraw(
     path: &Path,
-    gameplay: &Connection,
-    text: &Connection,
+    conn: &Connection,
+    table_cache: &mut TableCache,
     progress: &Reporter<'_>,
-) -> Result<(), BoundaryError> {
+) -> Result<bool, BoundaryError> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -631,6 +2085,9 @@ pub(crate) fn withdraw(
     ));
     let bytes = fs::read(path).map_err(|error| failed(format!("read: {error}")))?;
     let document = gamedata::parse(&bytes).map_err(&failed)?;
+    let mut pairs: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(16);
+    let mut sql = String::with_capacity(128);
+    let mut touched_localization = false;
     for child in &document.children {
         let table = child.name.as_str();
         if table == "Table" || table == "DeleteMissingReferences" {
@@ -638,9 +2095,12 @@ pub(crate) fn withdraw(
             continue;
         }
         valid_name(table).map_err(&failed)?;
-        let conn = if table.starts_with("Language_") { text } else { gameplay };
-        if !has_table(conn, table).map_err(&failed)? {
+        let schema = schema_for(table);
+        if !table_cache.has_table(conn, schema, table).map_err(&failed)? {
             continue;
+        }
+        if schema == "localization" {
+            touched_localization = true;
         }
         for operation in &child.children {
             if !matches!(
@@ -653,28 +2113,31 @@ pub(crate) fn withdraw(
                 ));
                 continue;
             }
-            let pairs = pairs_of(operation, table).map_err(&failed)?;
+            pairs.clear();
+            fill_pairs(operation, table, &mut pairs).map_err(&failed)?;
             if pairs.is_empty() {
                 continue;
             }
-            // `IS`, not `=`: a value the file leaves empty is NULL in the row, and matches.
-            let tests: Vec<String> = pairs
-                .iter()
-                .enumerate()
-                .map(|(index, (column, _))| format!("\"{column}\" IS ?{}", index + 1))
-                .collect();
-            let sql = format!("DELETE FROM \"{table}\" WHERE {}", tests.join(" AND "));
+            sql.clear();
+            let _ = write!(sql, "DELETE FROM {schema}.\"{table}\" WHERE ");
+            for (index, (column, _)) in pairs.iter().enumerate() {
+                if index > 0 {
+                    sql.push_str(" AND ");
+                }
+                let _ = write!(sql, "\"{column}\" IS ?{}", index + 1);
+            }
             conn.prepare_cached(&sql)
-                .and_then(|mut statement| {
-                    statement.execute(params_from_iter(pairs.iter().map(|(_, value)| value)))
+                .and_then(|mut stmt| {
+                    stmt.execute(params_from_iter(
+                        pairs.iter().map(|(_, v)| ToSqlOutput::Borrowed(*v)),
+                    ))
                 })
                 .map_err(|error| failed(format!("deleting from {table}: {error}")))?;
         }
     }
-    Ok(())
+    Ok(touched_localization)
 }
 
-/// A primary-key or unique-constraint collision - the one insert failure that is tolerated.
 fn is_duplicate(error: &rusqlite::Error) -> bool {
     matches!(
         error,
@@ -685,13 +2148,23 @@ fn is_duplicate(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn update(conn: &Connection, table: &str, operation: &Element, watch: Option<&Watch>) -> Result<(), String> {
-    let mut sets = Vec::new();
-    let mut conditions = Vec::new();
+#[allow(clippy::too_many_arguments)]
+fn update<'a>(
+    conn: &Connection,
+    watch: Option<&Watcher>,
+    schema: &str,
+    table: &str,
+    operation: &'a Element,
+    sets: &mut Vec<(&'a str, ValueRef<'a>)>,
+    conditions: &mut Vec<(&'a str, ValueRef<'a>)>,
+    scratch: &mut SqlScratch,
+) -> Result<(), String> {
+    sets.clear();
+    conditions.clear();
     for child in &operation.children {
         match child.name.as_str() {
-            "Set" => sets.extend(pairs_of(child, table)?),
-            "Where" => conditions.extend(pairs_of(child, table)?),
+            "Set" => fill_pairs(child, table, sets)?,
+            "Where" => fill_pairs(child, table, conditions)?,
             other => {
                 return Err(format!(
                     "unexpected <{other}> inside <Update> of table {table}"
@@ -703,29 +2176,34 @@ fn update(conn: &Connection, table: &str, operation: &Element, watch: Option<&Wa
         return Err(format!("<Update> on table {table} has no <Set>"));
     }
 
-    let assignments: Vec<String> = sets
-        .iter()
-        .enumerate()
-        .map(|(index, (column, _))| format!("\"{column}\" = ?{}", index + 1))
-        .collect();
-    let mut sql = format!("UPDATE \"{table}\" SET {}", assignments.join(", "));
+    scratch.invalidate_shape();
+    let sql = &mut scratch.buf;
+    let _ = write!(sql, "UPDATE {schema}.\"{table}\" SET ");
+    for (index, (column, _)) in sets.iter().enumerate() {
+        if index > 0 {
+            sql.push_str(", ");
+        }
+        let _ = write!(sql, "\"{column}\" = ?{}", index + 1);
+    }
     if !conditions.is_empty() {
-        let tests: Vec<String> = conditions
-            .iter()
-            .enumerate()
-            .map(|(index, (column, _))| format!("\"{column}\" = ?{}", sets.len() + index + 1))
-            .collect();
         sql.push_str(" WHERE ");
-        sql.push_str(&tests.join(" AND "));
+        for (index, (column, _)) in conditions.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(" AND ");
+            }
+            let _ = write!(sql, "\"{column}\" = ?{}", sets.len() + index + 1);
+        }
     }
 
-    let values = sets.iter().chain(conditions.iter()).map(|(_, value)| value);
-    // Zero rows matched is fine - the game tolerates updates aimed at content that is not
-    // installed. A missing table is not: execute fails and the merge stops.
+    let values = sets
+        .iter()
+        .chain(conditions.iter())
+        .map(|(_, value)| ToSqlOutput::Borrowed(*value));
     let mut statement = conn
-        .prepare_cached(&sql)
+        .prepare_cached(sql)
         .map_err(|error| format!("updating {table}: {error}"))?;
     if let Some(watch) = watch {
+        // A <Set> of a row's ID: the watch follows the row to its new ID.
         watch.before_step(conn)?;
     }
     statement
@@ -734,22 +2212,34 @@ fn update(conn: &Connection, table: &str, operation: &Element, watch: Option<&Wa
         .map_err(|error| format!("updating {table}: {error}"))
 }
 
-fn delete(conn: &Connection, table: &str, operation: &Element) -> Result<(), String> {
-    let conditions = pairs_of(operation, table)?;
-    let sql = if conditions.is_empty() {
-        format!("DELETE FROM \"{table}\"")
-    } else {
-        let tests: Vec<String> = conditions
-            .iter()
-            .enumerate()
-            .map(|(index, (column, _))| format!("\"{column}\" = ?{}", index + 1))
-            .collect();
-        format!("DELETE FROM \"{table}\" WHERE {}", tests.join(" AND "))
-    };
-    conn.prepare_cached(&sql)
-        .and_then(|mut statement| {
-            statement.execute(params_from_iter(conditions.iter().map(|(_, value)| value)))
+fn delete<'a>(
+    conn: &Connection,
+    schema: &str,
+    table: &str,
+    operation: &'a Element,
+    conditions: &mut Vec<(&'a str, ValueRef<'a>)>,
+    scratch: &mut SqlScratch,
+) -> Result<(), String> {
+    conditions.clear();
+    fill_pairs(operation, table, conditions)?;
+    scratch.invalidate_shape();
+    let sql = &mut scratch.buf;
+    let _ = write!(sql, "DELETE FROM {schema}.\"{table}\"");
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        for (index, (column, _)) in conditions.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(" AND ");
+            }
+            let _ = write!(sql, "\"{column}\" = ?{}", index + 1);
+        }
+    }
+    conn.prepare_cached(sql)
+        .and_then(|mut stmt| {
+            stmt.execute(params_from_iter(
+                conditions.iter().map(|(_, value)| ToSqlOutput::Borrowed(*value)),
+            ))
         })
         .map(|_| ())
-    .map_err(|error| format!("deleting from {table}: {error}"))
+        .map_err(|error| format!("deleting from {table}: {error}"))
 }

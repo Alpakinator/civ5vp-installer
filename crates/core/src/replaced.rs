@@ -209,19 +209,59 @@ fn looks_like_luajit(bytes: &[u8]) -> bool {
 /// make and reports that failure properly, rather than this check turning an I/O problem into
 /// a silent refusal that looks like success.
 pub(crate) fn file_is_a_replacement(file: ReplacedFile, path: &Path) -> bool {
-    // The game's own movie is 86 MB and the intros are 10 and 2; reading the first only to
-    // find it is the wrong length would cost every Deployment a pointless read of the
-    // largest file here.
-    if file == ReplacedFile::OpeningMovie
-        && std::fs::metadata(path).is_ok_and(|meta| {
-            !INSTALLER_INTROS
-                .iter()
-                .any(|(length, _)| *length == meta.len())
-        })
-    {
+    match file {
+        // The game's own movie is 86 MB and the intros are 10 and 2; reading the first only to
+        // find it is the wrong length would cost every Deployment a pointless read of the
+        // largest file here.
+        ReplacedFile::OpeningMovie => {
+            if std::fs::metadata(path).is_ok_and(|meta| {
+                !INSTALLER_INTROS
+                    .iter()
+                    .any(|(length, _)| *length == meta.len())
+            }) {
+                return false;
+            }
+            std::fs::read(path).is_ok_and(|bytes| file.is_a_replacement(&bytes))
+        }
+        // The game's own menu theme is ~37 MB of PCM audio: streaming checks the WAV header and
+        // returns false on the very first non-zero audio chunk instead of reading all 37 MB.
+        ReplacedFile::MenuTheme => is_silent_wav_file(path),
+        ReplacedFile::LuaEngine => {
+            std::fs::read(path).is_ok_and(|bytes| file.is_a_replacement(&bytes))
+        }
+    }
+}
+
+/// Stream-check whether `path` is a WAV whose audio bytes are all zero, stopping on the first
+/// non-zero byte instead of loading tens of megabytes of game music into memory.
+fn is_silent_wav_file(path: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; WAV_HEADER_LEN];
+    let mut header_read = 0;
+    while header_read < WAV_HEADER_LEN {
+        match file.read(&mut header[header_read..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => header_read += n,
+        }
+    }
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
         return false;
     }
-    std::fs::read(path).is_ok_and(|bytes| file.is_a_replacement(&bytes))
+    let mut buf = [0u8; 8192];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return true,
+            Ok(n) => {
+                if buf[..n].iter().any(|&b| b != 0) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Whether `bytes` are a WAV whose audio is entirely silence.

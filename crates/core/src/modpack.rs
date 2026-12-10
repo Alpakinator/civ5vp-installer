@@ -133,23 +133,50 @@ fn can_shadow(name: &str) -> bool {
             .any(|(file, _)| file.eq_ignore_ascii_case(name))
 }
 
-/// Every file under `dir` that [`can_shadow`], leaving out what a Deployment leaves out.
-fn add_shadowing_files(dir: &Path, files: &mut ShadowingFiles) {
+/// Every file under `dir` (respecting top-level `selection`) that [`can_shadow`] whose
+/// lowercase bare name appears in `only_names` (if `Some`), leaving out what a Deployment
+/// leaves out. Filtering by `only_names` avoids opening thousands of managed XML files when
+/// checking overlaps against a handful of player mods.
+fn add_shadowing_files_filtered(
+    dir: &Path,
+    selection: &crate::plan::SourceSelection,
+    only_names: Option<&BTreeSet<&str>>,
+    files: &mut ShadowingFiles,
+) {
     for entry in sorted_dir(dir).unwrap_or_default() {
         let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if tree::is_excluded(name) {
+        if tree::is_excluded(name) || !selection.admits(name) {
             continue;
         }
         if entry.is_dir() {
-            add_shadowing_files(&entry, files);
-        } else if can_shadow(name) && !holds_gamedata(&entry) {
-            files
-                .entry(name.to_ascii_lowercase())
-                .or_insert_with(|| name.to_owned());
+            add_shadowing_files_filtered(
+                &entry,
+                &crate::plan::SourceSelection::Everything,
+                only_names,
+                files,
+            );
+        } else if can_shadow(name) {
+            let lower = name.to_ascii_lowercase();
+            if only_names.is_some_and(|wanted| !wanted.contains(lower.as_str())) {
+                continue;
+            }
+            if !holds_gamedata(&entry) {
+                files.entry(lower).or_insert_with(|| name.to_owned());
+            }
         }
     }
+}
+
+/// Every file under `dir` that [`can_shadow`], leaving out what a Deployment leaves out.
+fn add_shadowing_files(dir: &Path, files: &mut ShadowingFiles) {
+    add_shadowing_files_filtered(
+        dir,
+        &crate::plan::SourceSelection::Everything,
+        None,
+        files,
+    );
 }
 
 /// Does this copy of an entry file do anything with the hooks appended to it?
@@ -165,16 +192,6 @@ fn consumes_hooks(file: &str, lua: &str) -> bool {
         code.contains("ipairs(g_uiAddins)")
     } else {
         code.contains("setmetatable(g_uiAddins") && code.contains("__newindex")
-    }
-}
-
-/// The line that hooks `stem` into `file`, whose text is `lua`, going by what that text does
-/// with it. MapGenerator.lua only ever lists: it has no UI context to load into.
-fn hook_line(file: &str, stem: &str, lua: &str) -> String {
-    if file == MAP_GENERATOR_FILE || consumes_hooks(file, lua) {
-        format!("g_uiAddins[#g_uiAddins + 1] = \"{stem}\";")
-    } else {
-        format!("ContextPtr:LoadNewContext(\"{stem}\");")
     }
 }
 
@@ -605,21 +622,47 @@ impl Selection {
         selection
     }
 
-    /// What these staged managed folders of a `flavor` really bring.
-    fn staged(staged_mods: &[PathBuf], flavor: &crate::Flavor) -> Result<Self, InstallError> {
+    /// What these resolved managed folders of a `flavor` really bring, read directly from the
+    /// source tree (respecting each deployment's top-level selection and completed `.modinfo`)
+    /// without waiting for files to be copied to the stage directory.
+    fn from_managed_sources(
+        plan: &Plan,
+        resolved: &[crate::plan::ResolvedFolder],
+        modinfos: &[ManagedModinfo],
+    ) -> Result<Self, InstallError> {
         let targets = brought_ui_files();
-        let mut selection = Self::for_flavor(flavor);
-        for staged in staged_mods {
-            selection.add_targets(&ui_files_brought_by(staged, &targets));
-            let Some(path) = modinfo::find(staged)? else {
+        let mut selection = Self::for_flavor(&plan.configuration.flavor);
+        for crate::plan::ResolvedFolder { deployment, from } in resolved {
+            if plan.deploys_directly(deployment) {
                 continue;
+            }
+            selection.add_targets(&ui_files_brought_by_selected(
+                from,
+                &deployment.selection,
+                &targets,
+            ));
+            let text = match modinfos
+                .iter()
+                .find(|m| m.claimed == deployment.claimed)
+                .map(|m| m.text.clone())
+            {
+                Some(text) => text,
+                None => match modinfo::find(from)? {
+                    Some(path)
+                        if path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| deployment.selection.admits(n)) =>
+                    {
+                        read_file(&path)?
+                    }
+                    _ => continue,
+                },
             };
-            let text = read_file(&path)?;
             selection
                 .mod_ids
                 .extend(modinfo::mod_id(&text).map(|id| id.to_ascii_lowercase()));
-            let folder = staged.file_name().unwrap_or_default().to_string_lossy();
-            let name = without_load_order(&folder);
+            let name = without_load_order(deployment.claimed.folder_name());
             for blocked in modinfo::blocks(&text) {
                 selection.blocked.push((blocked.id, name.to_owned()));
             }
@@ -927,15 +970,6 @@ fn first_clash(kept: &[(&str, &ModFacts)], managed: &Selection) -> Option<(usize
     None
 }
 
-/// The mod at `root`, as [`modinfo::activation_order`] sees it.
-fn activated_at(root: &Path) -> Result<modinfo::Activated, InstallError> {
-    let text = match modinfo::find(root)? {
-        Some(modinfo) => read_file(&modinfo)?,
-        None => String::new(),
-    };
-    Ok(activated_of(&text))
-}
-
 /// A mod's `.modinfo`, as [`modinfo::activation_order`] sees it.
 fn activated_of(text: &str) -> modinfo::Activated {
     modinfo::Activated {
@@ -1117,11 +1151,15 @@ fn say_what_the_mod_lacks(name: &str, root: &Path, progress: &ProgressReporter) 
     );
 }
 
-/// Which of `wanted` (canonical names) are somewhere under `dir` in a form that takes hooks,
-/// matched the way the pack copies them into `UI/`: at any depth, ignoring case.
-fn ui_files_brought_by(dir: &Path, wanted: &[&'static str]) -> Vec<&'static str> {
+/// Which of `wanted` (canonical names) are somewhere under `dir` (respecting top-level
+/// `selection` and standard exclusions) in a form that takes hooks.
+fn ui_files_brought_by_selected(
+    dir: &Path,
+    selection: &crate::plan::SourceSelection,
+    wanted: &[&'static str],
+) -> Vec<&'static str> {
     let mut found = Vec::new();
-    if find_files_named(dir, wanted, &mut found).is_err() {
+    if find_files_named_selected(dir, selection, wanted, &mut found).is_err() {
         return Vec::new();
     }
     wanted
@@ -1137,6 +1175,12 @@ fn ui_files_brought_by(dir: &Path, wanted: &[&'static str]) -> Vec<&'static str>
             })
         })
         .collect()
+}
+
+/// Which of `wanted` (canonical names) are somewhere under `dir` in a form that takes hooks,
+/// matched the way the pack copies them into `UI/`: at any depth, ignoring case.
+fn ui_files_brought_by(dir: &Path, wanted: &[&'static str]) -> Vec<&'static str> {
+    ui_files_brought_by_selected(dir, &crate::plan::SourceSelection::Everything, wanted)
 }
 
 /// The sentence for a pick the build cannot carry whole. The game is untouched when it is
@@ -1280,46 +1324,19 @@ pub(crate) fn assemble(
 
     cancel_point(progress)?;
     progress.report(Stage::Modpack, "Assembling the Modpack.");
-    let stage = work_dir.join("modpack-stage");
-    tree::remove_if_present(&stage)?;
-    tree::create_dir_all(&stage)?;
-    write_file(&stage.join(CIV5PKG_FILE_NAME), CIV5PKG_CONTENTS)?;
 
-    // The mods, exactly as a Mods-mode Deployment would have deployed them.
-    let mods_dir = stage.join("Mods");
-    let mut staged_mods = Vec::new();
-    // Whose each staged mod root is: `None` for the installed mods, the pick's name for the
-    // player's - what the merge tells two mods' value changes apart by.
-    let mut staged_owners: Vec<Option<String>> = Vec::new();
     let (resolved, modinfos) = source.as_ref().map_or((&[][..], &[][..]), |source| {
         (&source.resolved.folders[..], source.modinfos)
     });
-    for crate::plan::ResolvedFolder { deployment, from } in resolved {
-        if plan.deploys_directly(deployment) {
-            continue;
-        }
-        let destination = mods_dir.join(deployment.claimed.folder_name());
-        tree::copy_selected(from, &destination, &deployment.selection)?;
-        // Before the hooks, the map scripts, the selection's IDs and the database updates are
-        // read from it below: all of them go by the modinfo the game would read.
-        crate::completion::write_completed(modinfos, deployment.claimed, &destination)?;
-        staged_mods.push(destination);
-        staged_owners.push(None);
-    }
+    let packed_managed: Vec<&crate::plan::ResolvedFolder> = resolved
+        .iter()
+        .filter(|folder| !plan.deploys_directly(&folder.deployment))
+        .collect();
 
-    // The player's own picks from MODS, staged after the managed set so their
-    // database changes land on top of Vox Populi's, the way a modmod expects. MODS is only
-    // read - the copies live inside the pack.
-    //
-    // Every pick is checked again here, not only when offered: the mod may have changed
-    // since it was picked, and a pick the pack cannot carry whole must stop the build, not
-    // shrink. First by the per-mod rules, then by the cross-mod ones against the whole
-    // selection - with what the managed set really brings, now that it is staged.
+    // Validate every extra-mod pick before doing any heavy file work or database merging.
     let mut picks = Vec::new();
     for name in &plan.configuration.extra_mods {
         if is_claimed_name(name) {
-            // A hand-edited configuration could name a managed folder; staging it twice
-            // would fight the managed copy, so it is dropped with a word.
             progress.report(
                 Stage::Modpack,
                 format!("Skipped \"{name}\": it is already part of the install."),
@@ -1340,7 +1357,7 @@ pub(crate) fn assemble(
             .map_err(|unbakeable| not_bakeable(name, &from, unbakeable.reason()))?;
         picks.push((name, from, roots, facts));
     }
-    let managed = Selection::staged(&staged_mods, &plan.configuration.flavor)?;
+    let managed = Selection::from_managed_sources(plan, resolved, modinfos)?;
     let candidates: Vec<(&str, &ModFacts)> = picks
         .iter()
         .map(|(name, _, _, facts)| (name.as_str(), facts))
@@ -1353,97 +1370,131 @@ pub(crate) fn assemble(
     }
     // Settled here, while the selection is: which DLL the pack runs decides it.
     let post_processing = pack_post_processing(&plan.configuration, &settled);
-    // Never a reason to stop - mods replace each other's files on purpose - but it should
-    // outlast the run. Against what is really staged, unlike the picker's note.
-    let managed_files: Vec<(String, ShadowingFiles)> = staged_mods
-        .iter()
-        .map(|staged| {
-            let folder = staged.file_name().unwrap_or_default().to_string_lossy();
-            let mut files = ShadowingFiles::new();
-            add_shadowing_files(staged, &mut files);
-            (without_load_order(&folder).to_owned(), files)
-        })
-        .collect();
-    let managed_carriers: Vec<Carrier> = managed_files
-        .iter()
-        .map(|(name, files)| Carrier {
-            name,
-            managed: true,
-            parts: vec![files],
-        })
-        .collect();
+
+    // Check file-name overlaps only when the player actually picked extra mods, and only
+    // open managed XML files whose bare name actually appears in a picked mod.
     let kept_carriers = settled.carriers();
-    for overlap in overlaps(&managed_carriers, &kept_carriers) {
-        progress.heads_up(Stage::Modpack, overlap.log_line());
+    if !kept_carriers.is_empty() {
+        let wanted_names: BTreeSet<&str> = kept_carriers
+            .iter()
+            .flat_map(|c| c.parts.iter())
+            .flat_map(|part| part.keys())
+            .map(String::as_str)
+            .collect();
+        let managed_files: Vec<(String, ShadowingFiles)> = packed_managed
+            .iter()
+            .map(|folder| {
+                let mut files = ShadowingFiles::new();
+                add_shadowing_files_filtered(
+                    &folder.from,
+                    &folder.deployment.selection,
+                    Some(&wanted_names),
+                    &mut files,
+                );
+                (
+                    without_load_order(folder.deployment.claimed.folder_name()).to_owned(),
+                    files,
+                )
+            })
+            .collect();
+        let managed_carriers: Vec<Carrier> = managed_files
+            .iter()
+            .map(|(name, files)| Carrier {
+                name,
+                managed: true,
+                parts: vec![files],
+            })
+            .collect();
+        for overlap in overlaps(&managed_carriers, &kept_carriers) {
+            progress.heads_up(Stage::Modpack, overlap.log_line());
+        }
     }
 
-    let first_pick = staged_mods.len();
-    for (name, from, roots, facts) in picks {
-        let destination = mods_dir.join(name);
-        tree::copy_selected(
-            &from,
-            &destination,
-            &crate::plan::SourceSelection::Everything,
-        )?;
-        // A folder copy leaves every game DLL out, so the one the rules let through is put
-        // back: at the same place, because the mod's own files may expect it there. It goes
-        // and comes with the pack. No fingerprint, because nothing here is a Built DLL.
-        if let Some(dll) = &facts.dll {
-            let packed = destination.join(dll);
-            if let Some(parent) = packed.parent() {
-                tree::create_dir_all(parent)?;
-            }
-            tree::copy_file(&from.join(dll), &packed)?;
-        }
-        progress.report(Stage::Modpack, format!("Added {name} to the modpack."));
-        cancel_point(progress)?;
-        for root in &roots {
-            say_what_the_mod_lacks(name, root, progress);
-        }
-        // Each mod root inside the copy - the folder itself, or a nested one - is where
-        // its modinfo's paths resolve from.
+    // Gather in-memory modinfo texts once for blocked-DLC detection, map-script staging,
+    // and database-update collection directly from the source trees - so the database merge
+    // can start immediately while heavy file staging runs concurrently.
+    struct ModMeta {
+        source_root: PathBuf,
+        staged_root: PathBuf,
+        mod_name: String,
+        owner: Option<String>,
+        selection: crate::plan::SourceSelection,
+        modinfo_text: Option<String>,
+    }
+
+    let stage = work_dir.join("modpack-stage");
+    let mods_dir = stage.join("Mods");
+    let mut all_mods: Vec<ModMeta> = Vec::new();
+    for folder in &packed_managed {
+        let modinfo_text = match modinfos
+            .iter()
+            .find(|m| m.claimed == folder.deployment.claimed)
+        {
+            Some(m) => Some(m.text.clone()),
+            None => match modinfo::find(&folder.from)? {
+                Some(path)
+                    if path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| folder.deployment.selection.admits(n)) =>
+                {
+                    Some(read_file(&path)?)
+                }
+                _ => None,
+            },
+        };
+        let folder_name = folder.deployment.claimed.folder_name();
+        all_mods.push(ModMeta {
+            source_root: folder.from.clone(),
+            staged_root: mods_dir.join(folder_name),
+            mod_name: folder_name.to_owned(),
+            owner: None,
+            selection: folder.deployment.selection.clone(),
+            modinfo_text,
+        });
+    }
+    let first_pick = all_mods.len();
+    for (name, from, roots, _) in &picks {
         for root in roots {
-            let inner = root.strip_prefix(&from).unwrap_or(Path::new(""));
-            staged_mods.push(destination.join(inner));
-            staged_owners.push(Some(name.clone()));
+            say_what_the_mod_lacks(name, root, progress);
+            let inner = root.strip_prefix(from).unwrap_or(Path::new(""));
+            let staged_root = mods_dir.join(name).join(inner);
+            let modinfo_text = match modinfo::find(root)? {
+                Some(path) => Some(read_file(&path)?),
+                None => None,
+            };
+            let mod_name = staged_root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            all_mods.push(ModMeta {
+                source_root: root.clone(),
+                staged_root,
+                mod_name,
+                owner: Some((*name).clone()),
+                selection: crate::plan::SourceSelection::Everything,
+                modinfo_text,
+            });
         }
     }
-    // Staged by folder name, the order the game takes mods' files in - its UI files, its
-    // addins, its map scripts (ADR-0042). Their database updates go in the order the game
-    // activates them instead, below.
 
-    // The DLL, where the game's VFS will find it: in `(1) Community Patch`, which every
-    // Flavor with a DLL stages. A pack without the Community Patch runs the game's own, or the
-    // one a pick brought.
-    if let Some(built_dll) = source.as_ref().map(|source| source.dll) {
-        let dll_home = mods_dir.join(ClaimedFolder::CommunityPatch.folder_name());
-        tree::create_dir_all(&dll_home)?;
-        tree::copy_file(built_dll, &dll_home.join(BUILT_DLL_FILE_NAME))?;
-    }
-
-    stage_ui(&stage, &staged_mods, &plan.folders, progress)?;
-    // The DLC a staged mod blocks: what the game drops before it activates the mods is left
-    // out of the pack, the same for a player with the DLC as for one without (ADR-0039).
-    let mut staged_modinfos = Vec::new();
-    for staged in &staged_mods {
-        if let Some(modinfo) = modinfo::find(staged)? {
-            staged_modinfos.push(read_file(&modinfo)?);
-        }
-    }
     let blocked = crate::blocked_dlc::blocked_by(
-        staged_modinfos.iter().map(String::as_str),
+        all_mods
+            .iter()
+            .filter_map(|m| m.modinfo_text.as_deref()),
         &plan.folders.dlc,
     );
     say_blocked_dlc(&blocked, Stage::Modpack, progress);
-    stage_overrides(&stage, &plan.folders, &blocked.emptied)?;
-    let map_scripts = work_dir.join("modpack-maps");
-    let staged_scripts = stage_map_scripts(&map_scripts, &staged_mods, &plan.folders, progress)?;
 
-    // The in-game Maker sees Documents/Text in its merged localization database. Our
-    // saved base predates this Deployment, so it may lack VPUI's tips and EUI option
-    // labels (or hold an older Version's). Bake the selected source's Claimed Files into
-    // the dump too: distributing the DLC must not depend on the creator's Text folder.
-    // Apply these before mod actions, as the game does, so modmods can override them.
+    let map_scripts = work_dir.join("modpack-maps");
+    let map_sources: Vec<(&Path, Option<&str>, &crate::plan::SourceSelection)> = all_mods
+        .iter()
+        .map(|m| (m.source_root.as_path(), m.modinfo_text.as_deref(), &m.selection))
+        .collect();
+    let staged_scripts =
+        stage_map_scripts_from_sources(&map_scripts, &map_sources, &plan.folders, progress)?;
+
+    // Collect database updates directly from source trees in exact activation order.
     let mut updates: Vec<PathBuf> = match &source {
         Some(source) => source
             .resolved
@@ -1454,21 +1505,47 @@ pub(crate) fn assemble(
         None => Vec::new(),
     };
     let mut owners: Vec<Option<String>> = vec![None; updates.len()];
-    // The managed set first, in its own order (each of its mods names only those before it),
-    // then each of the player's mods after the ones it names, as the game activates them.
-    let mut activated = Vec::new();
-    for root in &staged_mods[first_pick..] {
-        activated.push(activated_at(root)?);
-    }
+    let activated: Vec<modinfo::Activated> = all_mods[first_pick..]
+        .iter()
+        .map(|m| activated_of(m.modinfo_text.as_deref().unwrap_or("")))
+        .collect();
     let applied = (0..first_pick).chain(
         modinfo::activation_order(&activated)
             .into_iter()
             .map(|at| first_pick + at),
     );
     for at in applied {
-        collect_database_updates(&staged_mods[at], &mut updates, progress)?;
-        owners.resize(updates.len(), staged_owners[at].clone());
+        let m = &all_mods[at];
+        if let Some(text) = &m.modinfo_text {
+            let deployed = |relative: &Path| is_deployed(&m.selection, relative);
+            database_updates_of(
+                &m.source_root,
+                text,
+                &m.mod_name,
+                &deployed,
+                Stage::Modpack,
+                &mut updates,
+                progress,
+            );
+        }
+        owners.resize(updates.len(), m.owner.clone());
     }
+
+    // Prepare the stage root and `Override/` directory before spawning concurrent work so
+    // `merge_and_dump` can write its dumps and audio overrides without racing `stage_overrides`.
+    tree::create_dir_all(&stage)?;
+    prune_stage_top_level(&stage)?;
+    write_file_if_changed(&stage.join(CIV5PKG_FILE_NAME), CIV5PKG_CONTENTS.as_bytes())?;
+    let overrides_dir = stage.join("Override");
+    tree::create_dir_all(&overrides_dir)?;
+    for audio_file in [
+        "AudioDefinesExpansion1.xml",
+        "Audio2DScriptsExpansion1.xml",
+        "Audio3DScriptsExpansion1.xml",
+    ] {
+        tree::remove_file_if_present(&overrides_dir.join(audio_file))?;
+    }
+
     progress.report(
         Stage::Modpack,
         format!(
@@ -1480,8 +1557,8 @@ pub(crate) fn assemble(
         gameplay_base,
         text_base,
         updates,
-        gameplay_dump: stage.join("Override").join(GAMEPLAY_DUMP_FILE_NAME),
-        text_dump: stage.join("Override").join(TEXT_DUMP_FILE_NAME),
+        gameplay_dump: overrides_dir.join(GAMEPLAY_DUMP_FILE_NAME),
+        text_dump: overrides_dir.join(TEXT_DUMP_FILE_NAME),
         scratch_dir: work_dir.join("modpack-scratch"),
         kept: Some(work_dir.join("modpack-kept")),
         text_tags: text_tags_in(&staged_scripts)?,
@@ -1491,12 +1568,99 @@ pub(crate) fn assemble(
         stage: Stage::Modpack,
         audio: Some(crate::AudioOverrides {
             game_files: plan.folders.dlc.join("Expansion").join("Sounds").join("XML"),
-            out_dir: stage.join("Override"),
+            out_dir: overrides_dir.clone(),
         }),
     };
-    let merged = assembler
-        .merge_and_dump(&job, progress)
-        .map_err(InstallError::Modpack)?;
+
+    let staged_mods: Vec<PathBuf> = all_mods.iter().map(|m| m.staged_root.clone()).collect();
+    let built_dll = source.as_ref().map(|source| source.dll);
+
+    // Run heavy file staging (syncing Mods/, UI/, and scanning Assets/ for Override/) in
+    // parallel with the database merge + validation + XML dumps.
+    let (merge_result, stage_result) = std::thread::scope(|scope| {
+        let stage_handle = scope.spawn(|| -> Result<(), InstallError> {
+            // Sync Mods/ and scan Assets/ for Override/ concurrently with each other too.
+            let (mods_res, overrides_res) = std::thread::scope(|inner| {
+                let ov_handle = inner.spawn(|| {
+                    stage_overrides_parallel(&stage, &plan.folders, &blocked.emptied)
+                });
+                let mods_res = (|| -> Result<(), InstallError> {
+                    tree::create_dir_all(&mods_dir)?;
+                    let mut keep_folders: BTreeSet<String> = BTreeSet::new();
+                    for folder in &packed_managed {
+                        keep_folders.insert(folder.deployment.claimed.folder_name().to_owned());
+                    }
+                    for (name, _, _, _) in &picks {
+                        keep_folders.insert((*name).clone());
+                    }
+                    prune_stale_children(&mods_dir, &keep_folders)?;
+
+                    for folder in &packed_managed {
+                        let destination = mods_dir.join(folder.deployment.claimed.folder_name());
+                        tree::copy_selected(
+                            &folder.from,
+                            &destination,
+                            &folder.deployment.selection,
+                        )?;
+                        crate::completion::write_completed(
+                            modinfos,
+                            folder.deployment.claimed,
+                            &destination,
+                        )?;
+                    }
+                    for (name, from, _, facts) in &picks {
+                        let destination = mods_dir.join(name);
+                        tree::copy_selected(
+                            from,
+                            &destination,
+                            &crate::plan::SourceSelection::Everything,
+                        )?;
+                        if let Some(dll) = &facts.dll {
+                            let packed = destination.join(dll);
+                            if let Some(parent) = packed.parent() {
+                                tree::create_dir_all(parent)?;
+                            }
+                            tree::copy_file(&from.join(dll), &packed)?;
+                        }
+                        progress.report(Stage::Modpack, format!("Added {name} to the modpack."));
+                        cancel_point(progress)?;
+                    }
+                    if let Some(built_dll) = built_dll {
+                        let dll_home =
+                            mods_dir.join(ClaimedFolder::CommunityPatch.folder_name());
+                        tree::create_dir_all(&dll_home)?;
+                        tree::copy_file(built_dll, &dll_home.join(BUILT_DLL_FILE_NAME))?;
+                    }
+                    stage_ui(&stage, &staged_mods, &plan.folders, progress)
+                })();
+                let ov_res = ov_handle.join().unwrap_or_else(|_| {
+                    Err(InstallError::Deployment {
+                        action: "stage overrides",
+                        path: overrides_dir.clone(),
+                        cause: std::io::Error::other("override staging thread panicked"),
+                    })
+                });
+                (mods_res, ov_res)
+            });
+            mods_res?;
+            overrides_res
+        });
+
+        let merge_result = assembler
+            .merge_and_dump(&job, progress)
+            .map_err(InstallError::Modpack);
+        let stage_result = stage_handle.join().unwrap_or_else(|_| {
+            Err(InstallError::Deployment {
+                action: "stage modpack",
+                path: stage.clone(),
+                cause: std::io::Error::other("file staging thread panicked"),
+            })
+        });
+        (merge_result, stage_result)
+    });
+
+    stage_result?;
+    let merged = merge_result?;
     let causes = crate::validation_causes::causes(
         &merged.validation,
         &merged.written_by,
@@ -1521,6 +1685,48 @@ pub(crate) fn assemble(
         causes,
         overwritten,
     })
+}
+
+fn prune_stage_top_level(stage: &Path) -> Result<(), InstallError> {
+    let keep: BTreeSet<String> = [CIV5PKG_FILE_NAME, "Mods", "UI", "Override"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    prune_stale_children(stage, &keep)
+}
+
+fn prune_stale_children(dir: &Path, keep: &BTreeSet<String>) -> Result<(), InstallError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(cause) => {
+            return Err(InstallError::Deployment {
+                action: "read directory",
+                path: dir.to_path_buf(),
+                cause,
+            });
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let keep_entry = name.to_str().is_some_and(|n| keep.contains(n));
+        if !keep_entry {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                tree::remove_if_present(&path)?;
+            } else {
+                tree::remove_file_if_present(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_file_if_changed(path: &Path, bytes: &[u8]) -> Result<(), InstallError> {
+    if std::fs::read(path).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
+    tree::write_file(path, bytes)
 }
 
 /// The Database Validation of a Mods Deployment from a Local Repo (ticket 23).
@@ -1841,9 +2047,9 @@ fn report_validation(stage: Stage, lines: &[String], causes: &[String], progress
 /// one of the game's own needs nothing: it overrides that file by name (the "... for VP"
 /// entries), and a copy would list it twice. A same-named file in the player's own `Maps`
 /// is theirs and stays the one listed. Later mods win a name, as their files do in the pack.
-fn stage_map_scripts(
+fn stage_map_scripts_from_sources(
     destination: &Path,
-    staged_mods: &[PathBuf],
+    mods: &[(&Path, Option<&str>, &crate::plan::SourceSelection)],
     folders: &GameFolders,
     progress: &ProgressReporter,
 ) -> Result<Vec<PathBuf>, InstallError> {
@@ -1851,18 +2057,18 @@ fn stage_map_scripts(
     tree::create_dir_all(destination)?;
 
     let mut scripts: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for staged in staged_mods {
-        let Some(modinfo) = modinfo::find(staged)? else {
+    for &(root, modinfo_text, selection) in mods {
+        let Some(text) = modinfo_text else {
             continue;
         };
-        let text = read_file(&modinfo)?;
-        for point in modinfo::entry_points(&text) {
+        for point in modinfo::entry_points(text) {
             if !point.addin_type.eq_ignore_ascii_case(MAP_SCRIPT_ADDIN) {
                 continue;
             }
-            // A map script the mod lacks lists nothing, as the game lists nothing for it
-            // (ADR-0013); the bake already said so in the log.
-            if let Some(path) = modinfo::resolve_case_insensitive(staged, &point.file)
+            // Read from the source, so only what the folder deploys: a script its selection
+            // or the standard exclusions leave out is not in the pack.
+            if let Some(path) = modinfo::resolve_case_insensitive(root, &point.file)
+                && path.strip_prefix(root).is_ok_and(|relative| is_deployed(selection, relative))
                 && let Some(name) = path.file_name().and_then(|name| name.to_str())
             {
                 scripts.insert(name.to_lowercase(), path);
@@ -2001,6 +2207,18 @@ fn text_tags_in(files: &[PathBuf]) -> Result<Vec<String>, InstallError> {
 
 /// The Text Folder file carrying the map scripts' scan-time strings: one `Replace` per
 /// string, grouped by language in the order the assembler returned them.
+/// Whether a file at `relative` in a source folder is among what the folder deploys with
+/// `selection`, as `tree::copy_selected` copies it.
+fn is_deployed(selection: &crate::plan::SourceSelection, relative: &Path) -> bool {
+    let mut parts = relative
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy());
+    parts
+        .next()
+        .is_some_and(|top| selection.admits(&top) && !tree::is_excluded(&top))
+        && parts.all(|part| !tree::is_excluded(&part))
+}
+
 fn map_script_text(texts: &[LocalizedText]) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
@@ -2112,6 +2330,7 @@ fn stage_ui(
     progress: &ProgressReporter,
 ) -> Result<(), InstallError> {
     let ui = stage.join("UI");
+    tree::remove_if_present(&ui)?;
     tree::create_dir_all(&ui)?;
 
     for (source, name) in BASE_UI_FILES {
@@ -2129,12 +2348,6 @@ fn stage_ui(
         tree::copy_file(&from, &ui.join(name))?;
     }
 
-    // A mod file named like a UI entry file replaces it, from any depth - the order is the
-    // mods' activation order, matching `CopyModFiles` running per mod. The staged copy is
-    // then deleted: the game's VFS keys files by bare name, so a surviving duplicate would
-    // race the hooked `UI/` copy for the name, and a pack whose `Mods/` copy wins loses
-    // every addin hook. (The in-game Maker leaves the duplicate in; players delete it by
-    // hand. The `UI/` copy is a superset, so deleting here can only remove the ambiguity.)
     for staged in staged_mods {
         let mut found = Vec::new();
         find_files_named(staged, &UI_ENTRY_FILES.map(|(name, _)| name), &mut found)?;
@@ -2148,36 +2361,27 @@ fn stage_ui(
             else {
                 continue;
             };
-            // Windows and the game's VFS ignore case; Linux's filesystem does not.
-            // Replace the canonical base copy so the hooks go onto this override,
-            // rather than leaving both InGame.lua and ingame.lua in the pack.
             tree::copy_file(&file, &ui.join(canonical_name))?;
             tree::remove_file_if_present(&file)?;
         }
     }
 
-    // The hooks: one line per entry point, appended to the UI file its type hooks into, of
-    // the kind that file acts on (`hook_line`). Skipped when the target file does not exist
-    // (the Modpack Maker does the same - an addin type nothing provides a base file for is
-    // dropped with a log line).
+    // Load each UI target file at most once, append hook lines in memory, and write back once.
+    let mut loaded_ui: BTreeMap<&'static str, (PathBuf, String, bool, bool)> = BTreeMap::new();
     for staged in staged_mods {
         let Some(modinfo) = modinfo::find(staged)? else {
             continue;
         };
         let text = read_file(&modinfo)?;
-        // Mod by mod in staged order, each mod's in the order the game lists them.
         for point in modinfo::entry_points_in_game_order(&text) {
             let Some((file, target)) = UI_ENTRY_FILES
                 .iter()
                 .find(|(_, addin_type)| addin_type.eq_ignore_ascii_case(&point.addin_type))
-                .map(|(file, _)| (file, ui.join(file)))
+                .map(|(file, _)| (*file, ui.join(file)))
             else {
                 continue;
             };
             let stem = file_stem_of(&point.file);
-            // An entry point naming a file its mod lacks loads nothing in the game; hooked by
-            // its stem here, it could load another mod's file of that name instead. (A file
-            // named like a UI entry file was moved into `UI/` above, so it counts as there.)
             let moved_to_ui = UI_ENTRY_FILES
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(&file_name_of(&point.file)));
@@ -2192,19 +2396,36 @@ fn stage_ui(
                 );
                 continue;
             }
-            if !target.is_file() {
-                progress.report(
-                    Stage::Modpack,
-                    format!("Skipped the {stem} hook: there is no UI file to hook it into."),
-                );
-                continue;
+            if !loaded_ui.contains_key(file) {
+                if !target.is_file() {
+                    progress.report(
+                        Stage::Modpack,
+                        format!("Skipped the {stem} hook: there is no UI file to hook it into."),
+                    );
+                    continue;
+                }
+                let contents = read_file(&target)?;
+                let uses_addins = file == MAP_GENERATOR_FILE || consumes_hooks(file, &contents);
+                loaded_ui.insert(file, (target, contents, uses_addins, false));
             }
-            let contents = read_file(&target)?;
-            let line = hook_line(file, &stem, &contents);
-            if contents.contains(&line) {
-                continue;
+            if let Some((_, contents, uses_addins, dirty)) = loaded_ui.get_mut(file) {
+                let line = if *uses_addins {
+                    format!("g_uiAddins[#g_uiAddins + 1] = \"{stem}\";")
+                } else {
+                    format!("ContextPtr:LoadNewContext(\"{stem}\");")
+                };
+                if !contents.contains(&line) {
+                    contents.push('\n');
+                    contents.push_str(&line);
+                    contents.push('\n');
+                    *dirty = true;
+                }
             }
-            append_file(&target, &format!("\n{line}\n"))?;
+        }
+    }
+    for (_, (path, contents, _, dirty)) in loaded_ui {
+        if dirty {
+            write_file(&path, &contents)?;
         }
     }
 
@@ -2212,25 +2433,160 @@ fn stage_ui(
 }
 
 /// The `Override/` folder: an empty file for every GameData XML the game would otherwise
-/// load. The dumps land in this folder afterwards and carry the whole database instead.
-/// `blocked` are the data files of the DLC a staged mod blocks, emptied whether or not this
-/// game has them (ADR-0039).
-fn stage_overrides(
+/// load, scanned in parallel across `Assets/` subdirectories and written incrementally.
+/// Skips `CIV5Units.xml` and `CIV5Units_Mongol.xml` (plus audio override files) so this runs
+/// race-free concurrently with `merge_and_dump`.
+fn stage_overrides_parallel(
     stage: &Path,
     folders: &GameFolders,
     blocked: &[String],
 ) -> Result<(), InstallError> {
+    const DUMP_AND_AUDIO_FILES: [&str; 5] = [
+        GAMEPLAY_DUMP_FILE_NAME,
+        TEXT_DUMP_FILE_NAME,
+        "AudioDefinesExpansion1.xml",
+        "Audio2DScriptsExpansion1.xml",
+        "Audio3DScriptsExpansion1.xml",
+    ];
+    let is_reserved = |name: &str| {
+        DUMP_AND_AUDIO_FILES
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(name))
+    };
+
     let overrides = stage.join("Override");
     tree::create_dir_all(&overrides)?;
-    for name in blocked {
-        write_file(&overrides.join(name), "")?;
+
+    let mut desired: BTreeSet<String> = blocked
+        .iter()
+        .filter(|name| !is_reserved(name))
+        .cloned()
+        .collect();
+
+    if let Some(assets) = folders.dlc.parent() {
+        let mut roots = Vec::new();
+        for entry in sorted_dir(assets)? {
+            let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if entry.is_dir() {
+                if name.eq_ignore_ascii_case("VP_MODPACK") {
+                    continue;
+                }
+                if name.eq_ignore_ascii_case("DLC") {
+                    for dlc_entry in sorted_dir(&entry)? {
+                        if let Some(dn) = dlc_entry.file_name().and_then(|n| n.to_str())
+                            && dn.eq_ignore_ascii_case("VP_MODPACK")
+                        {
+                            continue;
+                        }
+                        if dlc_entry.is_dir() {
+                            roots.push(dlc_entry);
+                        } else if dlc_entry
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                            && holds_gamedata(&dlc_entry)
+                            && let Some(dn) = dlc_entry.file_name().and_then(|n| n.to_str())
+                            && !is_reserved(dn)
+                        {
+                            desired.insert(dn.to_owned());
+                        }
+                    }
+                } else {
+                    roots.push(entry);
+                }
+            } else if entry
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                && holds_gamedata(&entry)
+                && !is_reserved(name)
+            {
+                desired.insert(name.to_owned());
+            }
+        }
+
+        // Scan top-level Assets & DLC subtrees in parallel.
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(1)
+            .min(roots.len().max(1));
+        if workers <= 1 {
+            for root in &roots {
+                collect_gamedata_names(root, &is_reserved, &mut desired)?;
+            }
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let collected: std::sync::Mutex<Result<Vec<BTreeSet<String>>, InstallError>> =
+                std::sync::Mutex::new(Ok(Vec::new()));
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        let mut local = BTreeSet::new();
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if idx >= roots.len() {
+                                break;
+                            }
+                            if let Err(err) =
+                                collect_gamedata_names(&roots[idx], &is_reserved, &mut local)
+                            {
+                                if let Ok(mut guard) = collected.lock()
+                                    && guard.is_ok()
+                                {
+                                    *guard = Err(err);
+                                }
+                                return;
+                            }
+                        }
+                        if let Ok(mut guard) = collected.lock()
+                            && let Ok(sets) = guard.as_mut()
+                        {
+                            sets.push(local);
+                        }
+                    });
+                }
+            });
+            let sets = collected
+                .into_inner()
+                .unwrap_or_else(|p| p.into_inner())?;
+            for set in sets {
+                desired.extend(set);
+            }
+        }
     }
-    // The DLC folder's parent is the game's `Assets` - the same tree
-    // `CvGame::OverrideGamePlayFiles` scans from the game's working directory.
-    let Some(assets) = folders.dlc.parent() else {
-        return Ok(());
-    };
-    empty_gamedata_files_under(assets, &overrides)
+
+    // Prune stale files in `Override/` (never touching the 5 dump/audio outputs).
+    let mut already_empty: BTreeSet<String> = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(&overrides) {
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if is_reserved(&name) {
+                continue;
+            }
+            if !desired.contains(&name) {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    tree::remove_if_present(&path)?;
+                } else {
+                    tree::remove_file_if_present(&path)?;
+                }
+            } else if entry
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+            {
+                already_empty.insert(name);
+            }
+        }
+    }
+
+    for name in desired {
+        if !already_empty.contains(&name) {
+            write_file(&overrides.join(name), "")?;
+        }
+    }
+    Ok(())
 }
 
 /// A line for the DLC a selected mod blocks, when there is one: which data files the merge
@@ -2255,23 +2611,43 @@ fn say_blocked_dlc(
     progress.report(stage, line);
 }
 
-fn empty_gamedata_files_under(dir: &Path, overrides: &Path) -> Result<(), InstallError> {
-    for entry in sorted_dir(dir)? {
-        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+fn collect_gamedata_names(
+    dir: &Path,
+    is_reserved: &dyn Fn(&str) -> bool,
+    out: &mut BTreeSet<String>,
+) -> Result<(), InstallError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(cause) => {
+            return Err(InstallError::Deployment {
+                action: "read directory",
+                path: dir.to_path_buf(),
+                cause,
+            });
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|cause| InstallError::Deployment {
+            action: "read directory entry in",
+            path: dir.to_path_buf(),
+            cause,
+        })?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if entry.is_dir() {
-            // The Modpack itself - a previous Deployment's - must not empty its own dumps.
+        if path.is_dir() {
             if name.eq_ignore_ascii_case("VP_MODPACK") {
                 continue;
             }
-            empty_gamedata_files_under(&entry, overrides)?;
-        } else if entry
+            collect_gamedata_names(&path, is_reserved, out)?;
+        } else if path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
-            && holds_gamedata(&entry)
+            && !is_reserved(name)
+            && holds_gamedata(&path)
         {
-            write_file(&overrides.join(name), "")?;
+            out.insert(name.to_owned());
         }
     }
     Ok(())
@@ -2279,16 +2655,46 @@ fn empty_gamedata_files_under(dir: &Path, overrides: &Path) -> Result<(), Instal
 
 /// Does the first stretch of this file contain a `<GameData>` tag?
 ///
-/// Mirrors `OverrideGamePlayFiles`: it checks the first 50 lines. Reading a bounded prefix
-/// keeps the scan of the game's thousands of XML files cheap.
+/// Mirrors `OverrideGamePlayFiles`: it checks the first 50 lines. Reads a 4 KB stack buffer
+/// first (which covers >99% of game XML files with zero heap allocation) and only falls back
+/// to 64 KB if fewer than 50 lines fit in 4 KB.
 fn holds_gamedata(path: &Path) -> bool {
     use std::io::Read as _;
-    // Fifty lines of a game data file are far inside this; the rest is never read.
-    let mut bytes = Vec::new();
-    let Ok(file) = std::fs::File::open(path) else {
+    const NEEDLE: &[u8] = b"<GameData>";
+    let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
-    if file.take(64 * 1024).read_to_end(&mut bytes).is_err() {
+    let mut stack_buf = [0u8; 4096];
+    let mut read_len = 0;
+    while read_len < stack_buf.len() {
+        match file.read(&mut stack_buf[read_len..]) {
+            Ok(0) => break,
+            Ok(n) => read_len += n,
+            Err(_) => return false,
+        }
+    }
+    let prefix = &stack_buf[..read_len];
+    let mut newlines = 0usize;
+    let mut limit = prefix.len();
+    for (i, &b) in prefix.iter().enumerate() {
+        if b == b'\n' {
+            newlines += 1;
+            if newlines == 50 {
+                limit = i;
+                break;
+            }
+        }
+    }
+    if prefix[..limit].windows(NEEDLE.len()).any(|w| w == NEEDLE) {
+        return true;
+    }
+    if newlines >= 50 || read_len < stack_buf.len() {
+        return false;
+    }
+    // Rare case: first 4 KB had fewer than 50 lines and no `<GameData>` yet; read up to 64 KB.
+    let mut bytes = Vec::with_capacity(64 * 1024);
+    bytes.extend_from_slice(prefix);
+    if file.take((64 * 1024 - read_len) as u64).read_to_end(&mut bytes).is_err() {
         return false;
     }
     let prefix_end = bytes
@@ -2297,44 +2703,19 @@ fn holds_gamedata(path: &Path) -> bool {
         .filter(|(_, byte)| **byte == b'\n')
         .nth(49)
         .map_or(bytes.len(), |(index, _)| index);
-    String::from_utf8_lossy(&bytes[..prefix_end]).contains("<GameData>")
+    bytes[..prefix_end]
+        .windows(NEEDLE.len())
+        .any(|w| w == NEEDLE)
 }
 
-/// Every `OnModActivated > UpdateDatabase` file of this staged mod, resolved to real paths,
-/// in the order the modinfo lists them.
+/// Every `OnModActivated > UpdateDatabase` file of a mod whose modinfo is `modinfo`, with
+/// its files under `root`, taking only those `deployed` says the Deployment puts in the game.
 ///
 /// An entry naming a file that is not there is skipped with a progress line, not an error:
 /// the game does the same (a database.log line, then on with the next action), and upstream
 /// really ships such entries - `(1) Community Patch (v 151)` references
 /// `CoreGameOptionTextChanges.xml`, renamed to `.sql` with the modinfo action left behind.
 /// Refusing would make every affected Version un-Modpackable for everyone.
-fn collect_database_updates(
-    staged_mod: &Path,
-    updates: &mut Vec<PathBuf>,
-    progress: &ProgressReporter,
-) -> Result<(), InstallError> {
-    let Some(modinfo) = modinfo::find(staged_mod)? else {
-        return Ok(());
-    };
-    let text = read_file(&modinfo)?;
-    let mod_name = staged_mod
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    database_updates_of(
-        staged_mod,
-        &text,
-        &mod_name,
-        &|_| true,
-        Stage::Modpack,
-        updates,
-        progress,
-    );
-    Ok(())
-}
-
-/// [`collect_database_updates`] for a mod whose modinfo is `modinfo`, with its files under
-/// `root`, taking only those `deployed` says the Deployment puts in the game.
 fn database_updates_of(
     root: &Path,
     modinfo: &str,
@@ -2359,6 +2740,35 @@ fn database_updates_of(
         };
         updates.push(path);
     }
+}
+
+/// Every file under `dir` (recursively, sorted walk, respecting top-level `selection` and
+/// standard exclusions) whose name matches one of `names`.
+fn find_files_named_selected(
+    dir: &Path,
+    selection: &crate::plan::SourceSelection,
+    names: &[&str],
+    found: &mut Vec<PathBuf>,
+) -> Result<(), InstallError> {
+    for entry in sorted_dir(dir)? {
+        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if tree::is_excluded(name) || !selection.admits(name) {
+            continue;
+        }
+        if entry.is_dir() {
+            find_files_named_selected(
+                &entry,
+                &crate::plan::SourceSelection::Everything,
+                names,
+                found,
+            )?;
+        } else if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            found.push(entry);
+        }
+    }
+    Ok(())
 }
 
 /// Every file under `dir` (recursively, sorted walk) whose name matches one of `names`.
@@ -2430,17 +2840,4 @@ fn write_file(path: &Path, contents: &str) -> Result<(), InstallError> {
         path: path.to_path_buf(),
         cause,
     })
-}
-
-fn append_file(path: &Path, contents: &str) -> Result<(), InstallError> {
-    use std::io::Write as _;
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .and_then(|mut file| file.write_all(contents.as_bytes()))
-        .map_err(|cause| InstallError::Deployment {
-            action: "append",
-            path: path.to_path_buf(),
-            cause,
-        })
 }

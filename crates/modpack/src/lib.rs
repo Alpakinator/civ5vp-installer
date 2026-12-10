@@ -4,7 +4,7 @@
 //! mods themselves, two XML dumps of the *merged* databases: every mod's `.sql` and `.xml`
 //! update applied, in activation order, on top of the game's own merged vanilla bases
 //! (`cache/Civ5DebugDatabase.db` and `cache/Localization-Merged.db`). This crate does exactly
-//! that part - copy the bases into scratch, apply the updates, dump both databases - and
+//! that part - load the bases into memory, apply the updates, dump both databases - and
 //! nothing else; the Core stages every plain file of the Modpack itself.
 //!
 //! The dump format is not ours to design. The in-game "Modpack Maker for VP" Lua
@@ -34,7 +34,6 @@
 
 /// The steps that take a new copy of the game's data, said with a failing file of an installed mod.
 pub use apply::FRESH_BASE_STEPS;
-mod alter;
 mod apply;
 mod audio;
 mod cache;
@@ -47,16 +46,20 @@ mod ticks;
 mod validate;
 mod watch;
 
-use std::fs;
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 use civ5vp_core::{
-    BoundaryError, CacheState, LocalizedText, MergeReport, ModRegistration, ModTick,
+    BoundaryError, CacheState, MergeReport, ModRegistration, ModTick,
     ModpackAssembler, ModpackDatabaseJob, ProgressReporter, TicksWritten,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
-/// The real modpack assembler: rusqlite against copies of the game's own databases.
+/// The real modpack assembler: rusqlite in-memory against copies of the game's own databases.
 ///
 /// Stateless - every call carries its paths in. Construct one and hand it to the Core.
 pub struct SqliteModpackAssembler;
@@ -94,130 +97,251 @@ impl ModpackAssembler for SqliteModpackAssembler {
             )
         })?;
 
-        let gameplay_copy = job.scratch_dir.join("gameplay.db");
-        let text_copy = job.scratch_dir.join("localization.db");
-        // The installed mods' updates come first and nobody's; the player's mods after them.
-        let installed = (0..job.updates.len())
-            .take_while(|&at| job.owners.get(at).is_none_or(Option::is_none))
-            .count();
-        let key = job.kept.as_ref().and_then(|_| kept::key(job, installed));
-        let restored = match (&job.kept, &key) {
-            (Some(dir), Some(key)) => kept::restore(dir, key, &gameplay_copy, &text_copy),
-            _ => None,
-        };
-        if restored.is_none() {
-            prepare_scratch_copy(&job.gameplay_base, &gameplay_copy)?;
-            prepare_scratch_copy(&job.text_base, &text_copy)?;
-        }
-
-        let mut gameplay = open_scratch(&gameplay_copy)?;
-        let mut text = open_scratch(&text_copy)?;
-
-        // The game runs mod SQL against a gameplay connection with the localization
-        // database attached, and Vox Populi leans on it: whole .sql files write
-        // `Language_*` tables directly (CoreDiplomacyResponseTextChanges.sql and friends).
-        // An unqualified table name that is not in `main` resolves to the attached
-        // database, so those writes land in the localization copy - while an unqualified
-        // CREATE TABLE still lands in `main`, exactly as it does in the game.
-        attach_text(&gameplay, &text_copy)?;
-
         let reporter = apply::Reporter {
             progress,
             stage: job.stage,
         };
-        let (base_problems, first) = match restored {
-            Some(base_problems) => {
+        let mut table_cache = apply::TableCache::default();
+        let watching = job.owners.iter().any(Option::is_some);
+        let mut watcher = watch::Watcher::new();
+
+        // The installed mods' updates come first and nobody's; the player's mods after them.
+        // While the bases, withdrawn DLCs, installed updates, and launcher binary are unchanged,
+        // restore the serialized post-installed databases straight into memory instead of
+        // re-applying all 400+ files and base validation.
+        let installed = (0..job.updates.len())
+            .take_while(|&at| job.owners.get(at).is_none_or(Option::is_none))
+            .count();
+        let kept_key = job.kept.as_ref().and_then(|_| kept::key(job, installed));
+        let restored = match (&job.kept, &kept_key) {
+            (Some(dir), Some(key)) => kept::restore(dir, key),
+            _ => None,
+        };
+
+        let (conn, base_present_texts, base_problems, pending_save) = match restored {
+            Some((kept_gameplay, kept_text, base_problems)) => {
+                let conn = open_in_memory_bases(&kept_gameplay, &kept_text)?;
                 progress.report(
                     job.stage,
                     "The data of what the launcher installs is as in the last build, so it is \
                      not merged again.",
                 );
-                (base_problems, installed)
+                let base_present_texts =
+                    existing_base_texts_from_file(&job.text_base, &job.text_tags)?;
+                (conn, base_present_texts, base_problems, None)
             }
             None => {
+                // Load both base databases directly into a single in-memory SQLite connection:
+                // `main` holds gameplay, `localization` holds text. Zero scratch file copying,
+                // zero cross-connection page-cache invalidation, and zero journaling/fsync I/O.
+                let conn = open_in_memory_bases(&job.gameplay_base, &job.text_base)?;
+
+                // Record which requested map-script text tags already exist in the pristine base
+                // so `added_texts` never has to re-open the 49 MB `text_base` file at the end.
+                let base_present_texts = existing_base_texts(&conn, &job.text_tags)?;
+
                 // What the game drops before it activates the mods: a DLC one of them blocks.
-                for withdrawn in &job.withdrawn {
-                    apply::withdraw(withdrawn, &gameplay, &text, &reporter)?;
+                let mut withdrew_localization = false;
+                if !job.withdrawn.is_empty() {
+                    conn.execute_batch("BEGIN")
+                        .map_err(|error| open_error(format!("begin withdraw: {error}")))?;
+                    for withdrawn in &job.withdrawn {
+                        if apply::withdraw(withdrawn, &conn, &mut table_cache, &reporter)? {
+                            withdrew_localization = true;
+                        }
+                    }
+                    conn.execute_batch("COMMIT")
+                        .map_err(|error| open_error(format!("commit withdraw: {error}")))?;
                 }
-                // The game's vanilla data already fails its own validation, so the copies are
+
+                // The game's vanilla data already fails its own validation, so the bases are
                 // checked before the first update too, and only the difference is reported.
-                let base_problems = validate::problems(&gameplay).map_err(validation_error)?;
-                for update in &job.updates[..installed] {
-                    apply::apply_update(update, None, &mut gameplay, &mut text, &reporter, None)?;
-                }
-                if let (Some(dir), Some(key)) = (&job.kept, &key) {
-                    kept::keep(dir, key, &gameplay_copy, &text_copy, &base_problems);
-                }
-                (base_problems, installed)
-            }
-        };
+                // When `withdraw` did not modify `localization`, run base validation on a
+                // background thread over an owned (~3 MB) base snapshot + read-only `text_base`
+                // so applying the installed mods starts immediately with zero blocking.
+                let base_problems = if !withdrew_localization {
+                    // Copy serialized base bytes into an owned `Vec<u8>` so they are detached
+                    // from `conn`'s live memdb buffer before updates mutate `conn`.
+                    let base_gameplay_bytes: Vec<u8> = conn
+                        .serialize(MAIN_DB)
+                        .map_err(|error| open_error(format!("serialize base gameplay: {error}")))?
+                        .to_vec();
+                    let text_base_path = &job.text_base;
 
-        // What the player's mods write: the values two of them both change, and whose the rows
-        // are that the validation finds broken. Watched only when the player has a mod in it,
-        // so a merge of the installed mods alone runs as it always did.
-        let watch = if job.owners.iter().any(Option::is_some) {
-            Some(watch::Watch::start(&gameplay).map_err(validation_error)?)
-        } else {
-            None
-        };
-        for (index, update) in job.updates.iter().enumerate().skip(first) {
-            let owner = job.owners.get(index).and_then(Option::as_deref);
-            if let Some(watch) = &watch {
-                watch.set_owner(&gameplay, owner).map_err(validation_error)?;
-            }
-            let watched = watch.as_ref().filter(|_| owner.is_some());
-            apply::apply_update(update, owner, &mut gameplay, &mut text, &reporter, watched)?;
-        }
-        let overwritten = match &watch {
-            Some(watch) => {
-                watch.set_owner(&gameplay, None).map_err(validation_error)?;
-                watch::overwritten(&gameplay).map_err(validation_error)?
-            }
-            None => Vec::new(),
-        };
-        // What the pack's DLL would do at load, so the dump already holds it.
-        if let Some(post) = &job.post_processing {
-            progress.report(job.stage, "Changing the data as the game DLL does when it loads.");
-            postprocess::apply(&gameplay, post).map_err(validation_error)?;
-        }
-
-        // From here both databases are only read: the text is dumped on a thread of its own,
-        // while the gameplay database is checked and dumped.
-        let (gameplay_done, text_done) = std::thread::scope(|scope| {
-            let text_done = scope.spawn(move || {
-                dump::dump_text(&text, &job.text_dump)?;
-                added_texts(&text, &job.text_base, &job.text_tags)
-            });
-            let gameplay_done = (|| {
-                let merged_problems = validate::problems(&gameplay).map_err(validation_error)?;
-                let validation = validate::added(&base_problems, merged_problems);
-                let written_by = if watch.is_some() {
-                    watch::written_by(&gameplay, &validation).map_err(validation_error)?
+                    let (base_res, apply_res) = std::thread::scope(|scope| {
+                        let base_bytes = base_gameplay_bytes.as_slice();
+                        let base_handle = scope
+                            .spawn(move || -> Result<Vec<String>, BoundaryError> {
+                                validate_base_snapshot(base_bytes, text_base_path)
+                            });
+                        let apply_res = apply_updates_range(
+                            job,
+                            0..installed,
+                            &conn,
+                            false,
+                            &mut watcher,
+                            &mut table_cache,
+                            &reporter,
+                        );
+                        let base_res = base_handle.join().unwrap_or_else(|_| {
+                            Err(validation_error(
+                                "base validation thread panicked".to_owned(),
+                            ))
+                        });
+                        (base_res, apply_res)
+                    });
+                    apply_res?;
+                    base_res?
                 } else {
-                    vec![Vec::new(); validation.len()]
+                    let base_problems = validate::problems(&conn).map_err(validation_error)?;
+                    apply_updates_range(
+                        job,
+                        0..installed,
+                        &conn,
+                        false,
+                        &mut watcher,
+                        &mut table_cache,
+                        &reporter,
+                    )?;
+                    base_problems
                 };
-                dump::dump_gameplay(&gameplay, &job.gameplay_dump)?;
-                if let Some(audio) = &job.audio {
-                    audio::write(&gameplay, audio)?;
-                }
-                Ok::<_, BoundaryError>((validation, written_by))
-            })();
-            let text_done = text_done.join().unwrap_or_else(|_| {
-                Err(BoundaryError::new(
-                    "Could not write the modpack data. Try again, and report it if it keeps \
-                     happening.",
-                    "the text dump's thread stopped",
-                ))
+
+                // Snapshot the post-installed databases into owned buffers so persisting the
+                // checkpoint to disk runs asynchronously in the background while extra mods,
+                // post-processing, validation, and XML dumps proceed without waiting.
+                let pending_save = if let (Some(dir), Some(key)) = (&job.kept, &kept_key) {
+                    let kept_gp = conn
+                        .serialize(MAIN_DB)
+                        .map_err(|error| open_error(format!("serialize kept gameplay: {error}")))?
+                        .to_vec();
+                    let kept_loc = conn
+                        .serialize(c"localization")
+                        .map_err(|error| {
+                            open_error(format!("serialize kept localization: {error}"))
+                        })?
+                        .to_vec();
+                    Some((dir.as_path(), key.as_str(), kept_gp, kept_loc))
+                } else {
+                    None
+                };
+
+                (conn, base_present_texts, base_problems, pending_save)
+            }
+        };
+
+        std::thread::scope(|outer| -> Result<MergeReport, BoundaryError> {
+            if let Some((dir, key, kept_gp, kept_loc)) = pending_save {
+                let problems_ref = &base_problems;
+                outer.spawn(move || {
+                    kept::save_bytes(dir, key, &kept_gp, &kept_loc, problems_ref);
+                });
+            }
+
+            apply_updates_range(
+                job,
+                installed..job.updates.len(),
+                &conn,
+                watching,
+                &mut watcher,
+                &mut table_cache,
+                &reporter,
+            )?;
+
+            let overwritten = if watching {
+                watcher.detach(&conn);
+                watcher.overwritten(&conn).map_err(validation_error)?
+            } else {
+                Vec::new()
+            };
+
+            // What the pack's DLL would do at load, so the dump already holds it.
+            if let Some(post) = &job.post_processing {
+                progress.report(
+                    job.stage,
+                    "Changing the data as the game DLL does when it loads.",
+                );
+                postprocess::apply(&conn, post, watching.then_some(&mut watcher))
+                    .map_err(validation_error)?;
+            }
+
+            // `main` and `localization` are now final. Read audio rows on the already-open `conn`
+            // (< 1 ms), serialize both databases zero-copy, and run gameplay XML dumping
+            // (multi-threaded), localization XML dumping (multi-threaded), audio override +
+            // scratch `gameplay.db` writes, and merged validation + `written_by` concurrently.
+            let gameplay_tables = dump::gameplay_table_names(&conn)?;
+            let prepared_audio = match &job.audio {
+                Some(_) => Some(audio::read_entries(&conn)?),
+                None => None,
+            };
+            let gameplay_data = conn
+                .serialize(MAIN_DB)
+                .map_err(|error| open_error(format!("serialize gameplay database: {error}")))?;
+            let gameplay_bytes: &[u8] = &gameplay_data;
+            let text_data = conn
+                .serialize(c"localization")
+                .map_err(|error| open_error(format!("serialize localization database: {error}")))?;
+            let text_bytes: &[u8] = &text_data;
+
+            let gameplay_copy = job.scratch_dir.join("gameplay.db");
+            let (gameplay_res, text_res, side_res, main_res) = std::thread::scope(|scope| {
+                let gameplay_handle = scope.spawn(|| {
+                    dump::dump_gameplay_from_bytes(
+                        gameplay_bytes,
+                        &gameplay_tables,
+                        &job.gameplay_dump,
+                    )
+                });
+                let text_handle = scope.spawn(|| {
+                    dump::dump_text_from_bytes(text_bytes, &job.text_dump, &job.text_tags)
+                });
+                let side_handle = scope.spawn(|| -> Result<(), BoundaryError> {
+                    if let (Some(audio), Some(prepared)) = (&job.audio, &prepared_audio) {
+                        audio::write_prepared(prepared, audio)?;
+                    }
+                    write_scratch_gameplay(&gameplay_copy, gameplay_bytes)
+                });
+                type ValidationPair = (Vec<String>, Vec<Vec<String>>);
+                let main_res = (|| -> Result<ValidationPair, BoundaryError> {
+                    let merged_problems = validate::problems(&conn).map_err(validation_error)?;
+                    let validation = validate::added(&base_problems, merged_problems);
+                    let written_by = if watching {
+                        watcher
+                            .written_by(&conn, &validation)
+                            .map_err(validation_error)?
+                    } else {
+                        vec![Vec::new(); validation.len()]
+                    };
+                    Ok((validation, written_by))
+                })();
+
+                let gameplay_res = gameplay_handle.join().unwrap_or_else(|_| {
+                    Err(open_error("gameplay dump thread panicked".to_owned()))
+                });
+                let text_res = text_handle
+                    .join()
+                    .unwrap_or_else(|_| Err(open_error("text dump thread panicked".to_owned())));
+                let side_res = side_handle.join().unwrap_or_else(|_| {
+                    Err(open_error("audio/scratch thread panicked".to_owned()))
+                });
+                (gameplay_res, text_res, side_res, main_res)
             });
-            (gameplay_done, text_done)
-        });
-        let (validation, written_by) = gameplay_done?;
-        let added_texts = text_done?;
-        Ok(MergeReport {
-            added_texts,
-            validation,
-            written_by,
-            overwritten,
+            gameplay_res?;
+            let candidates = text_res?;
+            side_res?;
+            let (validation, written_by) = main_res?;
+            let added_texts = candidates
+                .into_iter()
+                .filter(|item| {
+                    !base_present_texts.contains(&(item.language.as_str(), item.tag.as_str()))
+                })
+                .collect();
+
+            Ok(MergeReport {
+                added_texts,
+                validation,
+                written_by,
+                overwritten,
+            })
         })
     }
 
@@ -234,14 +358,229 @@ impl ModpackAssembler for SqliteModpackAssembler {
     }
 }
 
-/// Of `tags`, the strings in the merged localization database that its base does not have,
-/// language by language in the dump's order, then by tag. Read through the same
-/// `Language_*` tables the dump reads, so what is returned is what the dump carries.
-fn added_texts(
-    merged: &Connection,
-    base: &Path,
-    tags: &[String],
-) -> Result<Vec<LocalizedText>, BoundaryError> {
+/// Apply `job.updates[range]` in exact activation order while reading and XML-parsing files
+/// ahead on worker threads so disk I/O and XML parsing overlap completely with SQLite execution.
+fn apply_updates_range(
+    job: &ModpackDatabaseJob,
+    range: Range<usize>,
+    conn: &Connection,
+    watching: bool,
+    watcher: &mut watch::Watcher,
+    table_cache: &mut apply::TableCache,
+    reporter: &apply::Reporter<'_>,
+) -> Result<(), BoundaryError> {
+    let start = range.start;
+    let slice = &job.updates[range];
+    let count = slice.len();
+    if count == 0 {
+        return Ok(());
+    }
+    let mut in_tx = false;
+    let mut scratch = apply::SqlScratch::default();
+    let mut pending_alters = apply::PendingAlters::default();
+
+    let result = if count < 8 {
+        let mut res = Ok(());
+        for (offset, update) in slice.iter().enumerate() {
+            let index = start + offset;
+            let owner = job.owners.get(index).and_then(Option::as_deref);
+            let prepared = apply::prepare_update(update);
+            if watching
+                && owner.is_some()
+                && !pending_alters.is_empty()
+                && let Err(err) = pending_alters
+                    .flush(conn, table_cache)
+                    .map_err(validation_error)
+            {
+                res = Err(err);
+                break;
+            }
+            let snapshot = if watching {
+                watcher
+                    .begin_update(conn, &mut in_tx, owner)
+                    .map_err(validation_error)?
+            } else {
+                None
+            };
+            if let Err(err) = apply::apply_prepared(
+                update,
+                prepared,
+                owner,
+                conn,
+                watching.then_some(&*watcher),
+                &mut in_tx,
+                table_cache,
+                &mut pending_alters,
+                &mut scratch,
+                reporter,
+            ) {
+                res = Err(err);
+                break;
+            }
+            if watching
+                && let Err(err) = watcher.end_update(conn, snapshot).map_err(validation_error)
+            {
+                res = Err(err);
+                break;
+            }
+        }
+        res
+    } else {
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get().saturating_sub(1).clamp(1, 6))
+            .unwrap_or(2)
+            .min(count);
+        let slots: Vec<(Mutex<Option<apply::PreparedUpdate>>, Condvar)> = (0..count)
+            .map(|_| (Mutex::new(None), Condvar::new()))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let abort = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    while !abort.load(Ordering::Relaxed) {
+                        let offset = next.fetch_add(1, Ordering::Relaxed);
+                        if offset >= count {
+                            break;
+                        }
+                        // Whatever happens reading a file, its slot is filled: the merge
+                        // waits for each one in turn.
+                        let prepared = std::panic::catch_unwind(|| apply::prepare_update(&slice[offset]))
+                            .unwrap_or_else(|_| apply::PreparedUpdate::Failed {
+                                name: slice[offset].display().to_string(),
+                                detail: "reading it failed unexpectedly".to_owned(),
+                            });
+                        let (lock, cvar) = &slots[offset];
+                        if let Ok(mut guard) = lock.lock() {
+                            *guard = Some(prepared);
+                            cvar.notify_one();
+                        }
+                    }
+                });
+            }
+
+            let mut res = Ok(());
+            for (offset, update) in slice.iter().enumerate() {
+                let prepared = {
+                    let (lock, cvar) = &slots[offset];
+                    let mut guard = match lock.lock() {
+                        Ok(g) => g,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    loop {
+                        if let Some(item) = guard.take() {
+                            break item;
+                        }
+                        guard = match cvar.wait(guard) {
+                            Ok(g) => g,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                    }
+                };
+                let index = start + offset;
+                let owner = job.owners.get(index).and_then(Option::as_deref);
+                    if watching
+                    && owner.is_some()
+                        && !pending_alters.is_empty()
+                    && let Err(err) = pending_alters
+                        .flush(conn, table_cache)
+                        .map_err(validation_error)
+                {
+                    abort.store(true, Ordering::Relaxed);
+                    res = Err(err);
+                    break;
+                }
+                let snapshot = if watching {
+                    match watcher
+                        .begin_update(conn, &mut in_tx, owner)
+                        .map_err(validation_error)
+                    {
+                        Ok(snap) => snap,
+                        Err(err) => {
+                            abort.store(true, Ordering::Relaxed);
+                            res = Err(err);
+                            break;
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Err(err) = apply::apply_prepared(
+                    update,
+                    prepared,
+                    owner,
+                    conn,
+                    watching.then_some(&*watcher),
+                    &mut in_tx,
+                    table_cache,
+                    &mut pending_alters,
+                    &mut scratch,
+                    reporter,
+                ) {
+                    abort.store(true, Ordering::Relaxed);
+                    res = Err(err);
+                    break;
+                }
+                if watching
+                    && let Err(err) = watcher.end_update(conn, snapshot).map_err(validation_error)
+                {
+                    abort.store(true, Ordering::Relaxed);
+                    res = Err(err);
+                    break;
+                }
+            }
+            res
+        })
+    };
+
+    result?;
+    pending_alters
+        .flush(conn, table_cache)
+        .map_err(validation_error)?;
+    if in_tx {
+        conn.execute_batch("COMMIT")
+            .map_err(|error| open_error(format!("commit updates: {error}")))?;
+    }
+    Ok(())
+}
+
+/// Query the already-open in-memory `localization` base for which `(language, tag)` pairs in
+/// `wanted_tags` already exist with a non-NULL `Text`.
+fn existing_base_texts<'a>(
+    conn: &Connection,
+    wanted_tags: &'a [String],
+) -> Result<BTreeSet<(&'static str, &'a str)>, BoundaryError> {
+    existing_texts_in(conn, "localization", wanted_tags)
+}
+
+/// When restoring a post-VP checkpoint, check the pristine `text_base` directly (read-only)
+/// for the small set of map-script `wanted_tags` so tags added by VP are still recognized as
+/// newly added.
+fn existing_base_texts_from_file<'a>(
+    text_base: &Path,
+    wanted_tags: &'a [String],
+) -> Result<BTreeSet<(&'static str, &'a str)>, BoundaryError> {
+    if wanted_tags.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let conn = Connection::open_with_flags(
+        text_base,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| open_error(format!("open {} read-only: {error}", text_base.display())))?;
+    existing_texts_in(&conn, "main", wanted_tags)
+}
+
+fn existing_texts_in<'a>(
+    conn: &Connection,
+    schema: &str,
+    wanted_tags: &'a [String],
+) -> Result<BTreeSet<(&'static str, &'a str)>, BoundaryError> {
+    let mut present = BTreeSet::new();
+    if wanted_tags.is_empty() {
+        return Ok(present);
+    }
     let failure = |detail: String| {
         BoundaryError::new(
             "Could not read the merged text of the modpack. Try again, and report it if it \
@@ -249,69 +588,123 @@ fn added_texts(
             detail,
         )
     };
-    let mut found = Vec::new();
-    if tags.is_empty() {
-        return Ok(found);
-    }
-    let base = Connection::open_with_flags(base, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| failure(format!("open {}: {error}", base.display())))?;
-    for language in dump::LANGUAGES {
+    for &language in &dump::LANGUAGES {
         let table = format!("Language_{language}");
-        if !dump::table_exists(merged, &table).map_err(failure)? {
+        let exists = if schema == "localization" {
+            dump::localization_table_exists(conn, &table).map_err(failure)?
+        } else {
+            dump::table_exists(conn, &table).map_err(failure)?
+        };
+        if !exists {
             continue;
         }
-        let in_base = dump::table_exists(&base, &table).map_err(failure)?;
-        let query = format!("SELECT Text FROM \"{table}\" WHERE Tag = ?1");
-        let mut sorted: Vec<&String> = tags.iter().collect();
-        sorted.sort_unstable();
-        for tag in sorted {
-            let text = |conn: &Connection| -> Result<Option<String>, BoundaryError> {
-                match conn.query_row(&query, [tag], |row| row.get::<_, Option<String>>(0)) {
-                    Ok(text) => Ok(text),
-                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-                    Err(error) => Err(failure(format!("{table} {tag}: {error}"))),
+        let query = format!("SELECT Text FROM {schema}.\"{table}\" WHERE Tag = ?1");
+        let mut stmt = conn
+            .prepare(&query)
+            .map_err(|error| failure(format!("prepare {table}: {error}")))?;
+        for tag in wanted_tags {
+            match stmt.query_row([tag], |row| row.get::<_, Option<String>>(0)) {
+                Ok(Some(_)) => {
+                    present.insert((language, tag.as_str()));
                 }
-            };
-            let Some(merged_text) = text(merged)? else {
-                continue;
-            };
-            if in_base && text(&base)?.is_some() {
-                continue;
+                Ok(None) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(error) => return Err(failure(format!("{table} {tag}: {error}"))),
             }
-            found.push(LocalizedText {
-                language: (*language).to_owned(),
-                tag: tag.clone(),
-                text: merged_text,
-            });
         }
     }
-    Ok(found)
+    Ok(present)
 }
 
-/// Attach the localization scratch copy to the gameplay connection, under the name the
-/// merge uses nowhere else - mods address the tables unqualified, never the schema.
-fn attach_text(gameplay: &Connection, text_copy: &Path) -> Result<(), BoundaryError> {
-    // The attached copy is tuned as the gameplay one is: a pragma names one schema, and left
-    // at the defaults, each of the thousands of text statements a .sql file runs on its own
-    // wrote a journal and waited for the disk - 15 of a 38 s build.
-    gameplay
-        .execute(
-            "ATTACH DATABASE ?1 AS localization",
-            [text_copy.to_string_lossy().as_ref()],
-        )
-        .and_then(|_| {
-            gameplay.execute_batch(
-                "PRAGMA localization.journal_mode = MEMORY; PRAGMA localization.synchronous = OFF; \
-                 PRAGMA localization.cache_size = -262144; PRAGMA localization.mmap_size = 268435456;",
-            )
-        })
-        .map_err(|error| {
-            BoundaryError::new(
-                "Could not open the files the modpack is built in. Check there is free disk \
-                 space, then try again.",
-                format!("attach {}: {error}", text_copy.display()),
-            )
-        })
+/// Open an in-memory connection holding `gameplay_base` in `main` and `text_base` in
+/// `localization`, tuned for maximum merge throughput.
+fn open_in_memory_bases(
+    gameplay_base: &Path,
+    text_base: &Path,
+) -> Result<Connection, BoundaryError> {
+    let mut conn = Connection::open_in_memory()
+        .map_err(|error| open_error(format!("open in-memory merge database: {error}")))?;
+    conn.execute_batch("ATTACH DATABASE ':memory:' AS localization;")
+        .map_err(|error| open_error(format!("attach in-memory localization: {error}")))?;
+
+    load_into_schema(&mut conn, MAIN_DB, gameplay_base)?;
+    load_into_schema(&mut conn, c"localization", text_base)?;
+
+    conn.execute_batch(
+        "PRAGMA main.journal_mode = MEMORY;
+         PRAGMA main.synchronous = OFF;
+         PRAGMA main.temp_store = MEMORY;
+         PRAGMA localization.journal_mode = MEMORY;
+         PRAGMA localization.synchronous = OFF;
+         PRAGMA foreign_keys = OFF;
+         PRAGMA legacy_alter_table = ON;
+         DROP TRIGGER IF EXISTS localization.ModText_Insert;
+         DROP TRIGGER IF EXISTS localization.ModText_Update;
+         DROP TRIGGER IF EXISTS localization.ModText_Delete;
+         DROP INDEX IF EXISTS localization.LocalizedText_ByTag;",
+    )
+    .map_err(|error| open_error(format!("tune merge databases: {error}")))?;
+    conn.set_prepared_statement_cache_capacity(2048);
+    Ok(conn)
+}
+
+/// Run `validate::problems` on the pre-update gameplay bytes with `text_base` attached read-only.
+fn validate_base_snapshot(
+    gameplay_bytes: &[u8],
+    text_base: &Path,
+) -> Result<Vec<String>, BoundaryError> {
+    let conn = dump::open_readonly_memory(gameplay_bytes)?;
+    conn.execute_batch("PRAGMA query_only = ON;")
+        .map_err(|error| validation_error(format!("set query_only on base validator: {error}")))?;
+    let path_str = text_base.to_string_lossy();
+    conn.execute("ATTACH DATABASE ?1 AS localization", [path_str.as_ref()])
+        .map_err(|error| validation_error(format!("attach base localization: {error}")))?;
+    validate::problems(&conn).map_err(validation_error)
+}
+
+fn load_into_schema<N: rusqlite::Name>(
+    conn: &mut Connection,
+    schema: N,
+    source: &Path,
+) -> Result<(), BoundaryError> {
+    let file = File::open(source)
+        .map_err(|error| scratch_error(format!("open {}", source.display()), &error))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| scratch_error(format!("stat {}", source.display()), &error))?;
+    let len = usize::try_from(meta.len())
+        .map_err(|_| open_error(format!("{} is too large to load", source.display())))?;
+    if len == 0 {
+        return Ok(());
+    }
+    conn.deserialize_read_exact(schema, file, len, false)
+        .map_err(|error| open_error(format!("load {}: {error}", source.display())))
+}
+
+/// Persist the merged gameplay database to `dest` (removing any leftover SQLite sidecars).
+fn write_scratch_gameplay(dest: &Path, bytes: &[u8]) -> Result<(), BoundaryError> {
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let mut sidecar = dest.as_os_str().to_owned();
+        sidecar.push(suffix);
+        let sidecar = PathBuf::from(sidecar);
+        if let Err(error) = fs::remove_file(&sidecar)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(scratch_error(
+                format!("remove leftover {}", sidecar.display()),
+                &error,
+            ));
+        }
+    }
+    fs::write(dest, bytes)
+        .map_err(|error| scratch_error(format!("write {}", dest.display()), &error))
+}
+
+fn open_error(detail: String) -> BoundaryError {
+    BoundaryError::new(
+        "Could not open the files the modpack is built in. Check there is free disk space, \
+         then try again.",
+        detail,
+    )
 }
 
 fn validation_error(detail: String) -> BoundaryError {
@@ -328,66 +721,4 @@ fn scratch_error(action: String, error: &std::io::Error) -> BoundaryError {
          then try again.",
         format!("{action}: {error}"),
     )
-}
-
-/// Place a fresh copy of a base database at `dest`, burying any previous failed run.
-///
-/// The main file is simply overwritten, but a stale rollback journal or WAL next to it would
-/// make SQLite "recover" the fresh copy into garbage - those are deleted first.
-pub(crate) fn prepare_scratch_copy(base: &Path, dest: &Path) -> Result<(), BoundaryError> {
-    for suffix in ["-journal", "-wal", "-shm"] {
-        let mut sidecar = dest.as_os_str().to_owned();
-        sidecar.push(suffix);
-        let sidecar = PathBuf::from(sidecar);
-        if let Err(error) = fs::remove_file(&sidecar)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(scratch_error(
-                format!("remove leftover {}", sidecar.display()),
-                &error,
-            ));
-        }
-    }
-    fs::copy(base, dest).map_err(|error| {
-        scratch_error(
-            format!("copy {} to {}", base.display(), dest.display()),
-            &error,
-        )
-    })?;
-    Ok(())
-}
-
-/// Open a scratch copy read-write, tuned for a merge whose durability does not matter: the
-/// copy is thrown away on any failure, so the journal lives in memory and syncs are off.
-fn open_scratch(path: &Path) -> Result<Connection, BoundaryError> {
-    let failure = |detail: String| {
-        BoundaryError::new(
-            "Could not open the files the modpack is built in. Check there is free disk space, \
-             then try again.",
-            detail,
-        )
-    };
-    let conn = Connection::open(path)
-        .map_err(|error| failure(format!("open {}: {error}", path.display())))?;
-    conn.pragma_update(None, "journal_mode", "MEMORY")
-        .and_then(|()| conn.pragma_update(None, "synchronous", "OFF"))
-        // The value watch's bookkeeping and triggers live in `temp`: in memory, not a file.
-        .and_then(|()| conn.pragma_update(None, "temp_store", "MEMORY"))
-        // The whole database in SQLite's own cache - 2 MB by default, against 50 - and read
-        // through a mapping of the file, not a copy per page.
-        .and_then(|()| conn.pragma_update(None, "cache_size", -262_144))
-        .and_then(|()| conn.pragma_update(None, "mmap_size", 268_435_456))
-        // Match the game's 2010-era SQLite, which the Community Patch's SQL is written
-        // against. Its tables carry *dangling* `REFERENCES Language_en_US` clauses by
-        // design - text lives in the other database - and the game neither enforces
-        // foreign keys nor re-validates the schema on ALTER TABLE RENAME. The bundled
-        // modern SQLite does both by default (rusqlite builds with foreign keys ON),
-        // and either one aborts VP's FixTypeConstraints.sql rebuild pattern
-        // (CREATE _FIX / INSERT / DROP / RENAME) with "no such table: Language_en_US".
-        .and_then(|()| conn.pragma_update(None, "foreign_keys", "OFF"))
-        .and_then(|()| conn.pragma_update(None, "legacy_alter_table", "ON"))
-        .map_err(|error| failure(format!("tune {}: {error}", path.display())))?;
-    // Room for every statement shape the merge repeats - one per table and operation.
-    conn.set_prepared_statement_cache_capacity(1024);
-    Ok(conn)
 }

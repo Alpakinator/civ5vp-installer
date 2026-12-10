@@ -13,12 +13,18 @@
 use civ5vp_core::DllPostProcessing;
 use rusqlite::Connection;
 
-pub(crate) fn apply(conn: &Connection, post: &DllPostProcessing) -> Result<(), String> {
+use crate::watch::Watcher;
+
+pub(crate) fn apply(
+    conn: &Connection,
+    post: &DllPostProcessing,
+    watcher: Option<&mut Watcher>,
+) -> Result<(), String> {
     let transaction = conn
         .unchecked_transaction()
         .map_err(|error| format!("begin the post-processing: {error}"))?;
     if post.remap_ids {
-        remap_ids(&transaction);
+        remap_ids(&transaction, watcher);
     }
     post_defines(&transaction);
     // `ResourceUsage`: 1 for a resource a unit - or, in Vox Populi's DLL, a building - needs,
@@ -34,11 +40,12 @@ pub(crate) fn apply(conn: &Connection, post: &DllPostProcessing) -> Result<(), S
     let _ = transaction.execute_batch(strategic);
     let _ = transaction.execute_batch("UPDATE Resources SET ResourceUsage = 2 where Happiness > 0");
     // The DLL's own constants, last, so they hold whatever the data said.
-    for (name, value) in &post.defines {
-        let _ = transaction.execute(
-            "INSERT OR REPLACE INTO Defines(Name, Value) VALUES(?1, ?2)",
-            rusqlite::params![name, value],
-        );
+    if let Ok(mut insert_define) =
+        transaction.prepare_cached("INSERT OR REPLACE INTO Defines(Name, Value) VALUES(?1, ?2)")
+    {
+        for (name, value) in &post.defines {
+            let _ = insert_define.execute(rusqlite::params![name, value]);
+        }
     }
     transaction
         .commit()
@@ -53,21 +60,15 @@ fn quote(name: &str) -> String {
 /// is its primary key's first column, renumbered 0..n-1 in the order of its IDs - unless it
 /// has a negative ID, which leaves the table as it is. Only the `ID` column changes: the DLL
 /// updates nothing that refers to one.
-fn remap_ids(conn: &Connection) {
+fn remap_ids(conn: &Connection, mut watcher: Option<&mut Watcher>) {
     let Ok(tables) = strings(conn, "SELECT name FROM Remapper", []) else {
         return;
     };
+    let mut moves: Vec<(i64, i64)> = Vec::new();
     for table in tables {
-        let has_rows = conn
-            .query_row(&format!("SELECT count(*) FROM {}", quote(&table)), [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .is_ok_and(|count| count > 0);
-        if !has_rows {
-            continue;
-        }
+        let quoted_table = quote(&table);
         let keyed_by_id = conn
-            .prepare(&format!("PRAGMA table_info({})", quote(&table)))
+            .prepare(&format!("PRAGMA table_info({quoted_table})"))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?)))
@@ -78,7 +79,7 @@ fn remap_ids(conn: &Connection) {
             continue;
         }
         let Ok(ids) = conn
-            .prepare(&format!("SELECT ID FROM {} ORDER BY ID", quote(&table)))
+            .prepare(&format!("SELECT ID FROM {quoted_table} ORDER BY ID"))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| row.get::<_, i64>(0))
@@ -87,22 +88,30 @@ fn remap_ids(conn: &Connection) {
         else {
             continue;
         };
-        if ids.first().is_some_and(|first| *first < 0) {
+        if ids.is_empty() || ids.first().is_some_and(|first| *first < 0) {
+            continue;
+        }
+        moves.clear();
+        for (new, old) in (0_i64..).zip(ids) {
+            if new != old {
+                moves.push((old, new));
+            }
+        }
+        if moves.is_empty() {
             continue;
         }
         // Each new ID is at most the old one and the old ones ascend, so renumbering in this
         // order never meets an ID still in use.
-        // One statement for the table, compiled once: compiling it compiles the table's
-        // triggers too, and a watched table has one with a statement for every column.
         let Ok(mut update) =
-            conn.prepare(&format!("UPDATE {} SET ID = ?1 WHERE ID = ?2", quote(&table)))
+            conn.prepare(&format!("UPDATE {quoted_table} SET ID = ?1 WHERE ID = ?2"))
         else {
             continue;
         };
-        for (new, old) in (0_i64..).zip(ids) {
-            if new != old {
-                let _ = update.execute([new, old]);
-            }
+        for &(old, new) in &moves {
+            let _ = update.execute([new, old]);
+        }
+        if let Some(watcher) = watcher.as_deref_mut() {
+            watcher.remap_rowids(&table, &moves);
         }
     }
 }
@@ -110,8 +119,9 @@ fn remap_ids(conn: &Connection) {
 /// Each `PostDefines` row: the define `Name` takes the row number of the row of `Table` whose
 /// `Type` is `Key`, when there is one.
 fn post_defines(conn: &Connection) {
-    let Ok(rows) = conn.prepare("SELECT Name, Key, \"Table\" FROM PostDefines").and_then(
-        |mut statement| {
+    let Ok(rows) = conn
+        .prepare("SELECT Name, Key, \"Table\" FROM PostDefines")
+        .and_then(|mut statement| {
             statement
                 .query_map([], |row| {
                     Ok((
@@ -121,24 +131,27 @@ fn post_defines(conn: &Connection) {
                     ))
                 })
                 .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        },
-    ) else {
+        })
+    else {
+        return;
+    };
+    let Ok(mut insert_define) =
+        conn.prepare_cached("INSERT OR REPLACE INTO Defines(Name, Value) VALUES(?1, ?2)")
+    else {
         return;
     };
     for (name, key, table) in rows {
         let (Some(name), Some(key), Some(table)) = (name, key, table) else {
             continue;
         };
-        let found = conn.query_row(
-            &format!("SELECT ROWID FROM {} WHERE Type = ?1 LIMIT 1", quote(&table)),
-            [&key],
-            |row| row.get::<_, i64>(0),
-        );
+        let found = conn
+            .prepare_cached(&format!(
+                "SELECT ROWID FROM {} WHERE Type = ?1 LIMIT 1",
+                quote(&table)
+            ))
+            .and_then(|mut stmt| stmt.query_row([&key], |row| row.get::<_, i64>(0)));
         if let Ok(value) = found {
-            let _ = conn.execute(
-                "INSERT OR REPLACE INTO Defines(Name, Value) VALUES(?1, ?2)",
-                rusqlite::params![name, value],
-            );
+            let _ = insert_define.execute(rusqlite::params![name, value]);
         }
     }
 }

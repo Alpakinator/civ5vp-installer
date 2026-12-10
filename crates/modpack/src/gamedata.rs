@@ -2,8 +2,7 @@
 //!
 //! The applier in [`crate::apply`] wants to look at a file the way the game does - a root
 //! element whose children are table operations - so this parses the whole file into a plain
-//! tree first and keeps the streaming details of quick-xml out of the semantics code. Mod
-//! update files are at most a few megabytes; holding one as a tree is nothing.
+//! tree first and keeps the streaming details of quick-xml out of the semantics code.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -12,7 +11,7 @@ use quick_xml::events::{BytesStart, Event};
 /// and the concatenated character data directly inside it.
 ///
 /// Leaf value elements (`<Cost>50</Cost>`) carry their value in `text`; container elements
-/// collect only the whitespace between their children there, which nobody reads.
+/// ignore inter-child whitespace.
 pub(crate) struct Element {
     pub(crate) name: String,
     pub(crate) attributes: Vec<(String, String)>,
@@ -40,7 +39,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Element, String> {
         std::str::from_utf8(bytes).map_err(|error| format!("file is not valid UTF-8: {error}"))?;
 
     let mut reader = Reader::from_str(text);
-    let mut stack: Vec<Element> = Vec::new();
+    let mut stack: Vec<Element> = Vec::with_capacity(8);
     let mut root: Option<Element> = None;
 
     loop {
@@ -60,21 +59,40 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Element, String> {
                 attach(element, &mut stack, &mut root)?;
             }
             Event::Text(data) => {
-                // decode, not xml_content: the game keeps a value's CRLF line endings.
-                let value = data
-                    .decode()
-                    .map_err(|error| format!("bad character data: {error}"))?;
+                // Input `text` is already validated UTF-8, and `decode` preserves CRLF line
+                // endings (unlike `xml_content`). Skip pure-whitespace text inside containers
+                // (`<GameData>`, table blocks, `<Row>`, `<Update>`) so indentation doesn't
+                // allocate or grow container buffers.
+                let raw = data.as_ref();
+                let depth = stack.len();
                 match stack.last_mut() {
-                    Some(open) => open.text.push_str(&value),
-                    None if value.trim().is_empty() => {}
-                    None => return Err("character data outside the root element".to_string()),
+                    Some(open) => {
+                        if depth <= 2
+                            || (!open.children.is_empty()
+                                && raw.iter().all(u8::is_ascii_whitespace))
+                        {
+                            continue;
+                        }
+                        if open.text.is_empty() && raw.iter().all(u8::is_ascii_whitespace) {
+                            continue;
+                        }
+                        let value = std::str::from_utf8(raw)
+                            .map_err(|error| format!("bad character data: {error}"))?;
+                        open.text.push_str(value);
+                    }
+                    None => {
+                        if raw.iter().all(u8::is_ascii_whitespace) {
+                            continue;
+                        }
+                        return Err("character data outside the root element".to_string());
+                    }
                 }
             }
             Event::CData(data) => {
-                let value = String::from_utf8(data.into_inner().into_owned())
+                let value = std::str::from_utf8(data.as_ref())
                     .map_err(|error| format!("CDATA is not valid UTF-8: {error}"))?;
                 match stack.last_mut() {
-                    Some(open) => open.text.push_str(&value),
+                    Some(open) => open.text.push_str(value),
                     None => return Err("CDATA outside the root element".to_string()),
                 }
             }

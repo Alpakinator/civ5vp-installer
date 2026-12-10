@@ -4,15 +4,28 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 2.0.0 - 2026-12-10
+
+### Highlights
+
+- **A modpack is built 30 to 50 times faster**: Vox Populi with EUI, 43 civilizations, the
+  64-bit patch and five mods of your own took 49 seconds; now 1.5, and under 1 when you build
+  it again. The pack is the same, byte for byte.
+- **The database check says which of your mods brought a problem**, and names the mod in your
+  MODS folder that would fix it.
+- **The main button's face is the Mausoleum of Halicarnassus**, the next wonder of the tree
+  after the Statue of Zeus.
 
 ### Changed
 
-- **Building a modpack is twenty times faster**: 43 seconds became 2 for Vox Populi with EUI,
-  43 civilizations, the 64-bit patch and two mods of your own - 4 the first time after Vox
-  Populi changes. The pack it builds is the same, byte for byte. A Vox Populi release that is
-  already downloaded is no longer asked of GitHub again, and the files are copied into the game
-  on every core.
+- Building a modpack: both databases are merged in memory, the mods' files are read on every
+  core while the merge runs, Vox Populi's merged data is kept for the next build while Vox
+  Populi stays the same, the text and the gameplay data are written out side by side, and only
+  the files that changed are copied into the game.
+- An install no longer asks GitHub again for a Vox Populi release it has downloaded, nor for
+  the 64-bit patch's releases the page looked up when it opened: it installs the release the
+  page offered. A patch released after that shows up when the page looks again, as a new Vox
+  Populi release does.
 
 ### Added
 

@@ -102,14 +102,30 @@ fn audio_error(detail: String) -> BoundaryError {
     )
 }
 
+/// Pre-read audio table entries from an already-open gameplay database connection so writing
+/// the XML override files can run off-thread without opening a separate SQLite connection.
+pub(crate) struct PreparedAudio {
+    files: Vec<(&'static AudioFile, Vec<Entry>)>,
+}
+
+pub(crate) fn read_entries(conn: &Connection) -> Result<PreparedAudio, BoundaryError> {
+    let mut files = Vec::with_capacity(FILES.len());
+    for file in &FILES {
+        let found = entries(conn, file).map_err(audio_error)?;
+        if !found.is_empty() {
+            files.push((file, found));
+        }
+    }
+    Ok(PreparedAudio { files })
+}
+
 /// Write the pack's copies of the game's audio files into `overrides.out_dir`: one for each
 /// table the merged database holds sounds in, none where it holds none.
-pub(crate) fn write(conn: &Connection, overrides: &AudioOverrides) -> Result<(), BoundaryError> {
-    for file in &FILES {
-        let entries = entries(conn, file).map_err(audio_error)?;
-        if entries.is_empty() {
-            continue;
-        }
+pub(crate) fn write_prepared(
+    prepared: &PreparedAudio,
+    overrides: &AudioOverrides,
+) -> Result<(), BoundaryError> {
+    for (file, entries) in &prepared.files {
         let game_file = overrides.game_files.join(file.name);
         // Gods and Kings' file as the game has it; a game without it gets the sounds alone.
         let own = match std::fs::read(&game_file) {
@@ -122,7 +138,7 @@ pub(crate) fn write(conn: &Connection, overrides: &AudioOverrides) -> Result<(),
                 list = file.list
             ),
         };
-        let text = with_entries(&own, file, &entries).ok_or_else(|| {
+        let text = with_entries(&own, file, entries).ok_or_else(|| {
             audio_error(format!("{} has no </{}>", game_file.display(), file.list))
         })?;
         let out = overrides.out_dir.join(file.name);
@@ -145,6 +161,7 @@ fn with_entries(own: &str, file: &AudioFile, entries: &[Entry]) -> Option<String
     let replaced: BTreeSet<String> = entries.iter().map(|entry| entry.id.to_lowercase()).collect();
     let open = format!("<{}>", file.entry);
     let close = format!("</{}>", file.entry);
+    let open_id = format!("<{}>", file.id);
     let mut kept = String::with_capacity(own.len());
     let mut rest = own;
     while let Some(start) = rest.find(&open) {
@@ -153,7 +170,7 @@ fn with_entries(own: &str, file: &AudioFile, entries: &[Entry]) -> Option<String
         };
         let end = start + length + close.len();
         let block = &rest[start..end];
-        let id = element_text(block, file.id).map(str::to_lowercase);
+        let id = element_text(block, &open_id).map(str::to_lowercase);
         if id.is_some_and(|id| replaced.contains(&id)) {
             // Its line goes with it: what led up to it, back to the line's start.
             let before = rest[..start].trim_end_matches([' ', '\t']);
@@ -178,10 +195,9 @@ fn with_entries(own: &str, file: &AudioFile, entries: &[Entry]) -> Option<String
     Some(text)
 }
 
-/// The text of `<name>` in `block`, trimmed.
-fn element_text<'a>(block: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{name}>");
-    let start = block.find(&open)? + open.len();
+/// The text after `open_tag` (e.g. `<SoundID>`) in `block`, trimmed.
+fn element_text<'a>(block: &'a str, open_tag: &str) -> Option<&'a str> {
+    let start = block.find(open_tag)? + open_tag.len();
     let length = block[start..].find('<')?;
     Some(block[start..start + length].trim())
 }

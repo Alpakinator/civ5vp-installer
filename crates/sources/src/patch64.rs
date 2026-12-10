@@ -52,10 +52,6 @@ pub struct Patch64Cache {
     fork_url: String,
 }
 
-/// How long an answer of GitHub's about the patch's releases is taken as current: a release
-/// published since shows up this much later at most.
-const FRESH_LOOKUP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 impl Patch64Cache {
     pub fn new(root: PathBuf) -> Self {
         Self::with_url_bases(root, API_BASE, RAW_BASE)
@@ -91,21 +87,9 @@ impl Patch64Cache {
     /// GitHub's answers are kept, and read again when GitHub cannot be reached: offline, the
     /// releases last seen - so the patch downloaded already installs without it (owner,
     /// 2026-12-07: offline, not even a mod could be added to a pack).
-    ///
-    /// An answer kept less than [`FRESH_LOOKUP`] ago is used as it is: the page asked when it
-    /// opened, and an install asking again waited up to 2.6 s on GitHub for the same answer.
     pub fn releases(&self, progress: &ProgressReporter) -> Result<Patch64Catalog, BoundaryError> {
         let kept = self.root.join(LOOKUPS_FOLDER);
         let online = |url: &str| {
-            let file = kept.join(lookup_file_name(url));
-            let fresh = fs::metadata(&file)
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age < FRESH_LOOKUP);
-            if fresh && let Ok(text) = fs::read_to_string(&file) {
-                return Ok(text);
-            }
             let text = get_text(url)?;
             let _ = fs::create_dir_all(&kept);
             let _ = fs::write(kept.join(lookup_file_name(url)), &text);

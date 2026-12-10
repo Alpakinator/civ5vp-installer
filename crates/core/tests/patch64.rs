@@ -759,3 +759,27 @@ fn a_patch_whose_settings_are_not_in_yet_is_not_on() {
         Patch64Status::On { .. }
     ));
 }
+
+/// An install takes the patch's releases the page looked up this session: it puts in the
+/// release the page offered without asking GitHub again, which takes seconds. Here GitHub would
+/// now answer with no release at all, and an install asking it would refuse.
+#[test]
+fn an_install_takes_the_releases_the_page_looked_up() {
+    let configuration = release_2_0(Patch64Choice::newest());
+    let page = catalog();
+
+    let asked_again = setup_with(Patch64Catalog::new(Vec::new()), None);
+    assert!(install(&asked_again, &configuration).unwrap_err().contains("no 64-bit patch"));
+
+    let setup = setup_with(Patch64Catalog::new(Vec::new()), None);
+    let folders = setup.game.folders();
+    let plan = setup.core.plan(&configuration, &folders).unwrap();
+    setup
+        .core
+        .execute_with(&plan, Some(page.clone()), &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(
+        setup.core.deployment_state_with(&configuration, &folders, Some(&page)),
+        DeploymentState::Current
+    );
+}

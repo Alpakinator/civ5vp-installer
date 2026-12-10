@@ -6046,9 +6046,11 @@ impl InstallerApp {
         let core = Arc::clone(&self.core);
         let cancel = civ5vp_core::CancelToken::new();
         let token = cancel.clone();
+        // The patch's releases as the page has them: the install puts in what it offered.
+        let patch64_releases = self.patch64_catalog().cloned();
         std::thread::spawn(move || {
             let reporter = ProgressReporter::to_channel(progress_sender).cancellable(token);
-            let finished = core.execute(&plan, &reporter).map(|outcome| {
+            let finished = core.execute_with(&plan, patch64_releases, &reporter).map(|outcome| {
                 let names: Vec<_> = outcome
                     .deployed
                     .iter()

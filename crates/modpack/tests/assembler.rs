@@ -1769,3 +1769,159 @@ fn a_row_the_dll_renumbers_is_still_its_writers() {
         ]
     );
 }
+
+// ---------------------------------------------------------------- what the watch must not miss
+
+/// A gameplay base whose `Log` table has a trigger that changes a unit, as Vox Populi's own
+/// triggers do, and a table of rows that point at units.
+const TRIGGERED_GAMEPLAY: &str = "\
+    CREATE TABLE Units (ID integer PRIMARY KEY, Type text UNIQUE, Moves integer); \
+    INSERT INTO Units (Type, Moves) VALUES ('UNIT_A', 1); \
+    CREATE TABLE Log (Type text); \
+    CREATE TRIGGER LogMoves AFTER INSERT ON Log BEGIN UPDATE Units SET Moves = 3 WHERE Type = NEW.Type; END; \
+    CREATE TABLE Unit_Things (ID integer PRIMARY KEY, UnitType text REFERENCES Units (Type));";
+
+/// The merge of `updates` on [`TRIGGERED_GAMEPLAY`]: the values one mod changed after another
+/// had, and each validation line with the mods it says wrote it.
+fn watched(updates: &[(&str, Option<&str>, &str)]) -> (Vec<String>, Vec<(String, Vec<String>)>) {
+    let dir = tempfile::tempdir().unwrap();
+    let named: Vec<(&str, &str)> = updates.iter().map(|(name, _, text)| (*name, *text)).collect();
+    let mut job = job_in(dir.path(), &named);
+    job.owners = updates.iter().map(|(_, owner, _)| owner.map(str::to_owned)).collect();
+    create_db(&job.gameplay_base, TRIGGERED_GAMEPLAY);
+    create_db(&job.text_base, "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);");
+    for ((_, content), path) in named.iter().zip(job.updates.iter()) {
+        fs::write(path, content).unwrap();
+    }
+    let report = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap();
+    let overwritten = report
+        .overwritten
+        .iter()
+        .map(|value| format!("{} then {}: {}.{} of {}", value.earlier, value.later, value.table, value.column, value.row))
+        .collect();
+    (overwritten, report.validation.into_iter().zip(report.written_by).collect())
+}
+
+/// A mod whose file only adds rows still changes a value when a trigger of the game's data
+/// does it for those rows, in SQL and in XML alike.
+#[test]
+fn a_value_a_trigger_changes_for_a_mods_rows_is_that_mods() {
+    for beta in [
+        ("b.sql", Some("Beta"), "INSERT INTO Log VALUES ('UNIT_A');"),
+        ("b.xml", Some("Beta"), "<GameData><Log><Row Type=\"UNIT_A\"/></Log></GameData>"),
+    ] {
+        let (overwritten, _) = watched(&[
+            ("a.sql", Some("Alpha"), "UPDATE Units SET Moves = 2 WHERE Type = 'UNIT_A';"),
+            beta,
+        ]);
+        assert_eq!(overwritten, ["Alpha then Beta: Units.Moves of UNIT_A"], "{}", beta.0);
+    }
+}
+
+/// A row another mod renumbers, by SQL or by XML, is still the row of the mod that wrote it,
+/// and a row added later in its old place is not.
+#[test]
+fn a_row_a_mod_renumbers_is_still_its_writers() {
+    for beta in [
+        ("b.sql", Some("Beta"), "UPDATE Unit_Things SET ID = 7 WHERE ID = 5;"),
+        ("b.xml", Some("Beta"), "<GameData><Unit_Things><Update><Where ID=\"5\"/><Set ID=\"7\"/></Update></Unit_Things></GameData>"),
+    ] {
+        let (_, found) = watched(&[
+            ("a.sql", Some("Alpha"), "INSERT INTO Unit_Things (ID, UnitType) VALUES (5, 'UNIT_GONE');"),
+            beta,
+            ("c.sql", None, "INSERT INTO Unit_Things (ID, UnitType) VALUES (5, 'UNIT_LOST');"),
+        ]);
+        assert_eq!(
+            found,
+            [
+                (
+                    "Invalid Reference on Unit_Things.UnitType - \"UNIT_LOST\" does not exist in Units".to_owned(),
+                    Vec::new()
+                ),
+                (
+                    "Invalid Reference on Unit_Things.UnitType - \"UNIT_GONE\" does not exist in Units".to_owned(),
+                    vec!["Alpha".to_owned()]
+                ),
+            ],
+            "{}",
+            beta.0
+        );
+    }
+}
+
+/// A table a mod empties at once holds none of its earlier rows' writers: what is added there
+/// afterwards is not theirs.
+#[test]
+fn a_table_emptied_at_once_forgets_its_writers() {
+    let (_, found) = watched(&[
+        ("a.sql", Some("Alpha"), "INSERT INTO Unit_Things (ID, UnitType) VALUES (1, 'UNIT_A');"),
+        ("b.sql", Some("Beta"), "DELETE FROM Unit_Things;"),
+        ("c.sql", None, "INSERT INTO Unit_Things (ID, UnitType) VALUES (1, 'UNIT_LOST');"),
+    ]);
+    assert_eq!(
+        found,
+        [("Invalid Reference on Unit_Things.UnitType - \"UNIT_LOST\" does not exist in Units".to_owned(), Vec::new())]
+    );
+}
+
+/// A row skipped as a duplicate leaves nothing behind, not even what a trigger of its table
+/// did before the row was refused: the game undoes the whole statement.
+#[test]
+fn a_duplicate_row_leaves_nothing_of_its_triggers() {
+    let merged = run_merge(
+        "CREATE TABLE Units (Type text UNIQUE); INSERT INTO Units VALUES ('UNIT_A');\
+         CREATE TABLE Seen (Type text);\
+         CREATE TRIGGER Count BEFORE INSERT ON Units BEGIN INSERT INTO Seen VALUES (NEW.Type); END;",
+        "",
+        &[("units.xml", "<GameData><Units><Row Type=\"UNIT_A\"/><Row Type=\"UNIT_B\"/></Units></GameData>")],
+    )
+    .unwrap();
+    assert!(merged.gameplay.contains("<Type>UNIT_B</Type>"), "{}", merged.gameplay);
+    let seen = merged.gameplay.split("<Seen>").nth(1).and_then(|rest| rest.split("</Seen>").next()).unwrap_or_default();
+    assert!(!seen.contains("UNIT_A"), "{}", merged.gameplay);
+}
+
+/// What a watched mod drops is gone: the watch's way of seeing a table emptied at once does
+/// not stop a table, an index or a trigger being dropped, nor rows being deleted.
+#[test]
+fn what_a_watched_mod_drops_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let updates = [
+        ("a.sql", "CREATE TABLE Extra (Type text); INSERT INTO Extra VALUES ('X'); CREATE INDEX ExtraByType ON Extra (Type);"),
+        ("b.sql", "DROP INDEX ExtraByType; DROP TABLE Extra; DROP TRIGGER LogMoves; DELETE FROM Units WHERE Type = 'UNIT_A';"),
+        ("c.sql", "INSERT INTO Log VALUES ('UNIT_A'); CREATE TABLE Extra (Type text);"),
+    ];
+    let mut job = job_in(dir.path(), &updates);
+    job.owners = vec![Some("Alpha".to_owned()), Some("Beta".to_owned()), Some("Gamma".to_owned())];
+    create_db(&job.gameplay_base, TRIGGERED_GAMEPLAY);
+    create_db(&job.text_base, "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);");
+    for ((_, content), path) in updates.iter().zip(job.updates.iter()) {
+        fs::write(path, content).unwrap();
+    }
+    SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap();
+    let dumped = fs::read_to_string(&job.gameplay_dump).unwrap();
+    // Recreating the table succeeds only if the drop did; the unit is deleted, and Log's row
+    // finds no trigger to run.
+    let units = dumped.split("<Units>").nth(1).and_then(|rest| rest.split("</Units>").next()).unwrap_or_default();
+    assert!(!units.contains("UNIT_A"), "{dumped}");
+    assert!(!dumped.contains("<Type>X</Type>"), "{dumped}");
+}
+
+/// A table whose rows a watched mod renumbered can still be renamed by a later mod, and the
+/// rows keep their writers under the new name.
+#[test]
+fn a_renumbered_table_renamed_later_keeps_its_writers() {
+    let (_, found) = watched(&[
+        ("a.sql", Some("Alpha"), "INSERT INTO Unit_Things (ID, UnitType) VALUES (5, 'UNIT_GONE');"),
+        ("b.sql", Some("Beta"), "UPDATE Unit_Things SET ID = 7 WHERE ID = 5;"),
+        ("c.sql", Some("Gamma"), "ALTER TABLE Unit_Things RENAME TO Unit_Stuff; UPDATE Unit_Stuff SET ID = 8 WHERE ID = 7;"),
+    ]);
+    assert_eq!(
+        found,
+        [("Invalid Reference on Unit_Stuff.UnitType - \"UNIT_GONE\" does not exist in Units".to_owned(), Vec::<String>::new())]
+    );
+}

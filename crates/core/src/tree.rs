@@ -1,8 +1,12 @@
 //! File-tree operations used by Sync. Every destination path here is derived from a
 //! Claimed Folder root by the caller; nothing in this module invents one.
 
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::BUILT_DLL_FILE_NAME;
 use crate::error::InstallError;
@@ -13,12 +17,6 @@ use crate::plan::SourceSelection;
 const EXCLUDED_EXTENSIONS: &[&str] = &["civ5proj", "civ5proj.user", "civ5sln", "civ5suo", "xcf"];
 
 /// Developer-facing text files that sit inside the mod folders in the repository.
-///
-/// The official installer never ships these, though it gets there a different way: it copies
-/// from a `Build/` staging tree containing only the files listed in each mod's `.civ5proj`,
-/// so anything unlisted is invisible to it. We copy from the repository itself and so need
-/// the names. Reading the `.civ5proj` allowlist would be the faithful version; until then
-/// this denylist covers the documents that are actually there.
 const EXCLUDED_NAMES: &[&str] = &[
     "MANUAL INSTALL.txt",
     "INSTRUCTIONS.txt",
@@ -29,17 +27,6 @@ const EXCLUDED_NAMES: &[&str] = &[
 ];
 
 /// Should this entry of the Installation Source be left out of every Deployment?
-///
-/// These are the spec's "standard exclusions" - project files, source art, docs, checked-in
-/// DLLs - and they apply at every depth, unlike a [`SourceSelection`], which is one
-/// configuration's choice about one folder's top level.
-///
-/// The checked-in DLL is the load-bearing one, and it stays excluded even now that a Release
-/// commit's Shipped DLL may be deployed (ADR-0001's correction): which DLL a configuration
-/// installs is the Core's decision - `(3b)`'s for a 43-civ install, `(1)`'s otherwise, and a
-/// compiled one when neither is current - and it is placed by Sync, once, at the end. A folder
-/// copy that carried its own DLL along would install a second, unasked-for answer. The Modpack
-/// puts back the one DLL that is an answer: a player's mod's, where the selection leaves room.
 pub(crate) fn is_excluded(name: &str) -> bool {
     if name.eq_ignore_ascii_case(BUILT_DLL_FILE_NAME) {
         return true;
@@ -56,121 +43,270 @@ pub(crate) fn is_excluded(name: &str) -> bool {
         .any(|extension| lowercase.ends_with(&format!(".{extension}")))
 }
 
-/// Copy the part of `from` that `selection` admits into `to`.
-///
-/// The selection applies to the top level only - nested folders are copied whole. That is the
-/// official installer's meaning too: its `\LUA` exclusion is anchored to the source root, so a
-/// `LUA` folder deeper in the tree survives.
-pub(crate) fn copy_selected(
-    from: &Path,
-    to: &Path,
-    selection: &SourceSelection,
-) -> Result<(), InstallError> {
-    let mut files = Vec::new();
-    folders_of_selected(from, to, selection, &mut files)?;
-    copy_files(&files)
+/// Collected tree plan: relative directories (in parent-before-child sorted order) and
+/// `(relative_path, source_file_path)` pairs.
+struct TreePlan {
+    dirs: BTreeSet<PathBuf>,
+    files: BTreeMap<PathBuf, PathBuf>,
 }
 
-/// The folders of [`copy_selected`] made, its files gathered to copy.
-fn folders_of_selected(
-    from: &Path,
-    to: &Path,
+fn collect_selected_plan(
+    dir: &Path,
+    rel_prefix: &Path,
     selection: &SourceSelection,
-    files: &mut Vec<(PathBuf, PathBuf)>,
+    plan: &mut TreePlan,
 ) -> Result<(), InstallError> {
-    create_dir_all(to)?;
-
-    for source in sorted_entries(from)? {
+    for source in sorted_entries(dir)? {
         let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
-            // A non-UTF-8 name cannot be one of ours; skipping is safer than guessing.
             continue;
         };
         if is_excluded(name) || !selection.admits(name) {
             continue;
         }
-        let destination = to.join(name);
+        let rel = rel_prefix.join(name);
         if source.is_dir() {
-            // Below the top level the selection no longer applies, only the standard
-            // exclusions - which is what anchors an entry like `LUA` to the source root.
-            folders_of_selected(&source, &destination, &SourceSelection::Everything, files)?;
+            plan.dirs.insert(rel.clone());
+            collect_selected_plan(&source, &rel, &SourceSelection::Everything, plan)?;
         } else {
-            files.push((source, destination));
+            plan.files.insert(rel, source);
         }
     }
-
     Ok(())
 }
 
-/// Copy each `(from, to)`, on every core: a pack is thousands of files, and one at a time
-/// the disk waited on each. The first failure in the list's order is the one returned.
-fn copy_files(files: &[(PathBuf, PathBuf)]) -> Result<(), InstallError> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+fn collect_all_plan(
+    dir: &Path,
+    rel_prefix: &Path,
+    plan: &mut TreePlan,
+) -> Result<(), InstallError> {
+    for source in sorted_entries(dir)? {
+        let Some(name) = source.file_name() else {
+            continue;
+        };
+        let rel = rel_prefix.join(name);
+        if source.is_dir() {
+            plan.dirs.insert(rel.clone());
+            collect_all_plan(&source, &rel, plan)?;
+        } else {
+            plan.files.insert(rel, source);
+        }
+    }
+    Ok(())
+}
+
+/// Remove any entries under `to` that are not in `plan` (or have mismatched file/dir type,
+/// or are symlinks), then create missing directories and copy only new or byte-differing files
+/// in parallel. Produces the exact same tree as `remove_if_present(to)` + full copy, while
+/// skipping unchanged files on warm re-runs and utilizing all CPU/IO queues on cold runs.
+fn execute_sync_plan(to: &Path, plan: TreePlan) -> Result<(), InstallError> {
+    // If `to` exists as a file or symlink, remove it first.
+    if let Ok(meta) = fs::symlink_metadata(to)
+        && (!meta.is_dir() || meta.file_type().is_symlink())
+    {
+        remove_file_if_present(to)?;
+    }
+    create_dir_all(to)?;
+
+    // Prune stale files/dirs/symlinks under `to`.
+    prune_stale(to, Path::new(""), &plan)?;
+
+    // Create all desired subdirectories (BTreeSet is lexicographically ordered -> parents first).
+    for rel_dir in &plan.dirs {
+        let dst = to.join(rel_dir);
+        if !dst.is_dir() {
+            create_dir_all(&dst)?;
+        }
+    }
+
+    // Copy new or changed files in parallel.
+    let files: Vec<(PathBuf, PathBuf)> = plan
+        .files
+        .into_iter()
+        .map(|(rel, src)| (src, to.join(rel)))
+        .collect();
+    sync_file_pairs(&files)
+}
+
+fn check_dir_writable(dir: &Path) -> Result<(), InstallError> {
+    if crate::detect::platform::directory_is_readonly(dir) {
+        return Err(InstallError::Deployment {
+            action: "write into",
+            path: dir.to_path_buf(),
+            cause: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        });
+    }
+    Ok(())
+}
+
+fn prune_stale(
+    dir: &Path,
+    rel_prefix: &Path,
+    plan: &TreePlan,
+) -> Result<(), InstallError> {
+    check_dir_writable(dir)?;
+    let entries = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(cause) => {
+            return Err(InstallError::Deployment {
+                action: "read directory",
+                path: dir.to_path_buf(),
+                cause,
+            });
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|cause| InstallError::Deployment {
+            action: "read directory entry in",
+            path: dir.to_path_buf(),
+            cause,
+        })?;
+        let path = entry.path();
+        let rel = rel_prefix.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|cause| InstallError::Deployment {
+            action: "stat",
+            path: path.clone(),
+            cause,
+        })?;
+        if file_type.is_symlink() {
+            remove_file_if_present(&path)?;
+        } else if file_type.is_dir() {
+            if plan.dirs.contains(&rel) {
+                prune_stale(&path, &rel, plan)?;
+            } else {
+                remove_if_present(&path)?;
+            }
+        } else if !plan.files.contains_key(&rel) {
+            remove_file_if_present(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copy each `(src, dst)` pair where `dst` does not exist or differs in size or content,
+/// parallelized across worker threads.
+fn sync_file_pairs(pairs: &[(PathBuf, PathBuf)]) -> Result<(), InstallError> {
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let workers = if pairs.len() < 16 {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(1)
+            .min(pairs.len())
+    };
+    if workers == 1 {
+        for (src, dst) in pairs {
+            sync_one_file(src, dst)?;
+        }
+        return Ok(());
+    }
 
     let next = AtomicUsize::new(0);
-    let failed: Mutex<Option<(usize, InstallError)>> = Mutex::new(None);
-    let workers = std::thread::available_parallelism()
-        .map_or(4, usize::from)
-        .min(files.len());
+    let first_error: Mutex<Option<InstallError>> = Mutex::new(None);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((from, to)) = files.get(at) else {
-                        return;
-                    };
-                    if let Err(error) = copy_file(from, to) {
-                        let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if failed.as_ref().is_none_or(|(first, _)| at < *first) {
-                            *failed = Some((at, error));
+                    if first_error.lock().is_ok_and(|g| g.is_some()) {
+                        break;
+                    }
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= pairs.len() {
+                        break;
+                    }
+                    let (src, dst) = &pairs[idx];
+                    if let Err(err) = sync_one_file(src, dst) {
+                        if let Ok(mut slot) = first_error.lock()
+                            && slot.is_none()
+                        {
+                            *slot = Some(err);
                         }
+                        break;
                     }
                 }
             });
         }
     });
-    match failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        Some((_, error)) => Err(error),
-        None => Ok(()),
-    }
-}
-
-/// Copy `from` into `to` verbatim - no selection, no standard exclusions.
-///
-/// For trees the Core assembled itself (the Modpack stage): the exclusions exist
-/// to keep repository clutter out of the game, and everything in an assembled tree is there
-/// because the Core put it there - including the Built DLL, which `is_excluded` would strip.
-pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<(), InstallError> {
-    let mut files = Vec::new();
-    folders_of_all(from, to, &mut files)?;
-    copy_files(&files)
-}
-
-/// The folders of [`copy_all`] made, its files gathered to copy.
-fn folders_of_all(from: &Path, to: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), InstallError> {
-    create_dir_all(to)?;
-    for source in sorted_entries(from)? {
-        let Some(name) = source.file_name() else {
-            continue;
-        };
-        let destination = to.join(name);
-        if source.is_dir() {
-            folders_of_all(&source, &destination, files)?;
-        } else {
-            files.push((source, destination));
-        }
+    if let Ok(mut guard) = first_error.lock()
+        && let Some(err) = guard.take()
+    {
+        return Err(err);
     }
     Ok(())
 }
 
+fn sync_one_file(src: &Path, dst: &Path) -> Result<(), InstallError> {
+    if let Ok(dst_meta) = fs::symlink_metadata(dst) {
+        if dst_meta.file_type().is_symlink() {
+            remove_file_if_present(dst)?;
+        } else if dst_meta.is_file()
+            && let Ok(src_meta) = fs::metadata(src)
+            && src_meta.len() == dst_meta.len()
+            && files_identical(src, dst)
+        {
+            return Ok(());
+        }
+    }
+    copy_file(src, dst)
+}
+
+/// Byte-for-byte equality check on two files known to have the same length.
+fn files_identical(a: &Path, b: &Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (File::open(a), File::open(b)) else {
+        return false;
+    };
+    let mut buf_a = [0u8; 64 * 1024];
+    let mut buf_b = [0u8; 64 * 1024];
+    loop {
+        let Ok(na) = fa.read(&mut buf_a) else {
+            return false;
+        };
+        if na == 0 {
+            return matches!(fb.read(&mut buf_b), Ok(0));
+        }
+        let mut filled = 0;
+        while filled < na {
+            match fb.read(&mut buf_b[filled..na]) {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => filled += n,
+            }
+        }
+        if buf_a[..na] != buf_b[..na] {
+            return false;
+        }
+    }
+}
+
+/// Copy the part of `from` that `selection` admits into `to`, syncing incrementally and in
+/// parallel so unchanged files are preserved and stale files are removed.
+pub(crate) fn copy_selected(
+    from: &Path,
+    to: &Path,
+    selection: &SourceSelection,
+) -> Result<(), InstallError> {
+    let mut plan = TreePlan {
+        dirs: BTreeSet::new(),
+        files: BTreeMap::new(),
+    };
+    collect_selected_plan(from, Path::new(""), selection, &mut plan)?;
+    execute_sync_plan(to, plan)
+}
+
+/// Copy `from` into `to` verbatim - no selection, no standard exclusions - syncing
+/// incrementally and in parallel so unchanged files are not rewritten and stale files are removed.
+pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<(), InstallError> {
+    let mut plan = TreePlan {
+        dirs: BTreeSet::new(),
+        files: BTreeMap::new(),
+    };
+    collect_all_plan(from, Path::new(""), &mut plan)?;
+    execute_sync_plan(to, plan)
+}
+
 /// Does this source folder hold anything `selection` would take?
-///
-/// A named-entries selection matching nothing means the source is not shaped the way this
-/// installer expects - a file renamed upstream, most likely. Deploying the empty folder that
-/// would result looks like success and leaves the player with a mod that silently does
-/// nothing, so it is reported instead. Asked before the Deployment starts, never during it -
-/// the game must stay untouched while anything can still be wrong.
 pub(crate) fn holds_anything_selected(
     from: &Path,
     selection: &SourceSelection,
@@ -221,10 +357,6 @@ pub(crate) fn remove_file_if_present(path: &Path) -> Result<(), InstallError> {
 }
 
 /// Empty a directory without removing the directory itself, if it is there at all.
-///
-/// This exists for the game's `cache` folder and nothing else. The folder is kept because the
-/// game expects to find it; its contents go because a stale cache is the classic cause of a
-/// corrupt-looking install.
 pub(crate) fn clear_directory_contents(path: &Path) -> Result<(), InstallError> {
     let dir = match fs::read_dir(path) {
         Ok(dir) => dir,
@@ -291,9 +423,6 @@ pub(crate) fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, Inst
 }
 
 /// Write `bytes` to `to`, replacing whatever is there.
-///
-/// For a Replaced File the installer generates rather than copies - the silent menu theme is
-/// a run of zeros, so there is no source file to copy from.
 pub(crate) fn write_file(to: &Path, bytes: &[u8]) -> Result<(), InstallError> {
     fs::write(to, bytes).map_err(|cause| InstallError::Deployment {
         action: "write",

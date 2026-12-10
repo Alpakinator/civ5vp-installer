@@ -23,11 +23,18 @@
 //! - **Unit 2D scripts**: every unit has a `UnitGameplay2DScripts` row.
 //!
 //! Each problem is one line, in the game's words, standing alone: a tag line names its table
-//! (the game says it on a line before), a missing 2D script the table it is missing from. The game's vanilla data already fails
-//! (nine `ArtDefine_Landmarks.LayoutHandler` references, one barbarian unit without a 2D
-//! script), so [`added`] keeps only what the mods brought.
+//! (the game says it on a line before), a missing 2D script the table it is missing from. The
+//! game's vanilla data already fails (nine `ArtDefine_Landmarks.LayoutHandler` references, one
+//! barbarian unit without a 2D script), so [`added`] keeps only what the mods brought.
+//!
+//! Performance: instead of executing ~700 separate `NOT IN (SELECT ...)` subqueries (which
+//! re-scan `Language_en_US` / `LocalizedText` 68+ times and scan multi-FK tables once per FK),
+//! each referenced `(parent, to)` column is loaded once into a compact in-memory lookup table,
+//! and each child table is scanned once across all its FK columns in a single `SELECT`,
+//! preserving exact output order and falling back to the exact SQLite query for any non-trivial
+//! collation or mixed-type column.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
@@ -44,185 +51,392 @@ pub(crate) fn problems(gameplay: &Connection) -> Result<Vec<String>, String> {
 /// `after`'s lines that `before` does not account for, in `after`'s order. Counted, not
 /// merely matched: a mod adding a second copy of a broken row adds a problem.
 pub(crate) fn added(before: &[String], after: Vec<String>) -> Vec<String> {
-    let mut unmatched: Vec<&String> = before.iter().collect();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in before {
+        *counts.entry(line.as_str()).or_insert(0) += 1;
+    }
     after
         .into_iter()
-        .filter(
-            |line| match unmatched.iter().position(|seen| *seen == line) {
-                Some(index) => {
-                    unmatched.swap_remove(index);
-                    false
-                }
-                None => true,
-            },
-        )
+        .filter(|line| {
+            if let Some(count) = counts.get_mut(line.as_str())
+                && *count > 0
+            {
+                *count -= 1;
+                false
+            } else {
+                true
+            }
+        })
         .collect()
 }
 
+/// Compact open-addressed set of byte slices stored in a single arena, using FNV-1a.
+/// Membership-only (never iterated), so hash order can never affect output determinism.
+struct TextSet {
+    arena: Vec<u8>,
+    entries: Vec<(u32, u32)>,
+    /// Table of `entry_index + 1` (0 = empty slot), power-of-two length.
+    slots: Vec<u32>,
+    mask: usize,
+}
+
+impl TextSet {
+    fn from_arena(arena: Vec<u8>, entries: Vec<(u32, u32)>) -> Self {
+        let cap = (entries.len().saturating_mul(2).max(16)).next_power_of_two();
+        let mask = cap - 1;
+        let mut slots = vec![0u32; cap];
+        for (idx, &(start, len)) in entries.iter().enumerate() {
+            let slice = &arena[start as usize..(start + len) as usize];
+            let mut pos = (fnv1a64(slice) as usize) & mask;
+            loop {
+                let slot = slots[pos];
+                if slot == 0 {
+                    slots[pos] = (idx as u32) + 1;
+                    break;
+                }
+                let (es, el) = entries[(slot - 1) as usize];
+                if &arena[es as usize..(es + el) as usize] == slice {
+                    break;
+                }
+                pos = (pos + 1) & mask;
+            }
+        }
+        Self {
+            arena,
+            entries,
+            slots,
+            mask,
+        }
+    }
+
+    #[inline]
+    fn contains(&self, needle: &[u8]) -> bool {
+        let mut pos = (fnv1a64(needle) as usize) & self.mask;
+        loop {
+            let slot = self.slots[pos];
+            if slot == 0 {
+                return false;
+            }
+            let (start, len) = self.entries[(slot - 1) as usize];
+            if &self.arena[start as usize..(start + len) as usize] == needle {
+                return true;
+            }
+            pos = (pos + 1) & self.mask;
+        }
+    }
+}
+
+#[inline]
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+enum ParentValues {
+    /// Reading `SELECT "{to}" FROM {parent}` failed.
+    Failed,
+    /// Parent column contained at least one NULL, so SQLite `NOT IN` never matches any row.
+    ContainsNull,
+    /// Parent column is empty (and has no NULL): every non-null child value is invalid.
+    Empty,
+    /// All rows in parent column are TEXT.
+    TextOnly(TextSet),
+    /// All rows in parent column are INTEGER (sorted & deduplicated).
+    IntOnly(Vec<i64>),
+    /// Mixed types or non-binary collation: fall back to SQLite's exact `NOT IN` query.
+    Fallback,
+}
+
+fn load_parent(conn: &Connection, parent: &str, to: &str, has_nocase: bool) -> ParentValues {
+    if has_nocase {
+        return ParentValues::Fallback;
+    }
+    let query = format!("select \"{to}\" from {parent};");
+    let Ok(mut stmt) = conn.prepare(&query) else {
+        return ParentValues::Failed;
+    };
+    let Ok(mut rows) = stmt.query([]) else {
+        return ParentValues::Failed;
+    };
+
+    enum Mode {
+        Empty,
+        Text {
+            arena: Vec<u8>,
+            entries: Vec<(u32, u32)>,
+        },
+        Int(Vec<i64>),
+        Mixed,
+    }
+    let mut mode = Mode::Empty;
+
+    loop {
+        match rows.next() {
+            Ok(Some(row)) => {
+                let Ok(val) = row.get_ref(0) else {
+                    return ParentValues::Fallback;
+                };
+                match val {
+                    ValueRef::Null => return ParentValues::ContainsNull,
+                    ValueRef::Text(bytes) => match &mut mode {
+                        Mode::Empty => {
+                            let mut arena = Vec::with_capacity(bytes.len().max(256));
+                            arena.extend_from_slice(bytes);
+                            let entries = vec![(0u32, bytes.len() as u32)];
+                            mode = Mode::Text { arena, entries };
+                        }
+                        Mode::Text { arena, entries } => {
+                            let Some(start) = u32::try_from(arena.len()).ok() else {
+                                return ParentValues::Fallback;
+                            };
+                            let Some(len) = u32::try_from(bytes.len()).ok() else {
+                                return ParentValues::Fallback;
+                            };
+                            arena.extend_from_slice(bytes);
+                            entries.push((start, len));
+                        }
+                        Mode::Int(_) | Mode::Mixed => mode = Mode::Mixed,
+                    },
+                    ValueRef::Integer(n) => match &mut mode {
+                        Mode::Empty => mode = Mode::Int(vec![n]),
+                        Mode::Int(ints) => ints.push(n),
+                        Mode::Text { .. } | Mode::Mixed => mode = Mode::Mixed,
+                    },
+                    ValueRef::Real(_) | ValueRef::Blob(_) => mode = Mode::Mixed,
+                }
+            }
+            Ok(None) => break,
+            Err(_) => return ParentValues::Failed,
+        }
+    }
+
+    match mode {
+        Mode::Empty => ParentValues::Empty,
+        Mode::Text { arena, entries } => ParentValues::TextOnly(TextSet::from_arena(arena, entries)),
+        Mode::Int(mut ints) => {
+            ints.sort_unstable();
+            ints.dedup();
+            ParentValues::IntOnly(ints)
+        }
+        Mode::Mixed => ParentValues::Fallback,
+    }
+}
+
 fn foreign_key_problems(conn: &Connection) -> Result<Vec<String>, String> {
-    let mut parents = Parents::default();
+    // Read every table in `main` together with whether its DDL mentions NOCASE.
+    let tables: Vec<(String, bool)> = {
+        let mut stmt = conn
+            .prepare("select name, coalesce(sql, '') from sqlite_master where type = 'table'")
+            .map_err(|error| format!("listing tables: {error}"))?;
+        stmt.query_map([], |row| {
+            let name: String = row.get(0)?;
+            let sql: String = row.get(1)?;
+            Ok((name, contains_ascii_nocase(&sql)))
+        })
+        .and_then(Iterator::collect)
+        .map_err(|error| format!("listing tables: {error}"))?
+    };
+
+    // Map lowercase table/view name -> whether its DDL mentions NOCASE (including localization).
+    let mut nocase_tables: BTreeMap<String, bool> = BTreeMap::new();
+    for (name, has_nocase) in &tables {
+        nocase_tables.insert(name.to_ascii_lowercase(), *has_nocase);
+    }
+    if let Ok(mut stmt) = conn.prepare(
+        "select name, coalesce(sql, '') from localization.sqlite_master where type in ('table', 'view')",
+    ) && let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) {
+        for row in rows.flatten() {
+            nocase_tables
+                .entry(row.0.to_ascii_lowercase())
+                .or_insert_with(|| contains_ascii_nocase(&row.1));
+        }
+    }
+
+    let mut parents: BTreeMap<(String, String), ParentValues> = BTreeMap::new();
     let mut found = Vec::new();
-    for table in strings(conn, "select name from sqlite_master where type = 'table'")? {
-        for (parent, from, to) in foreign_keys(conn, &table)? {
-            let known = parents.known(conn, &table, &parent, &from, &to);
-            found.extend(match known {
-                Some(lines) => lines,
-                None => key_problems(conn, &table, &parent, &from, &to),
+
+    for (table, child_nocase) in &tables {
+        let fks = foreign_keys(conn, table)?;
+        if fks.is_empty() {
+            continue;
+        }
+
+        // Ensure every referenced parent column is loaded once.
+        for (parent, _, to) in &fks {
+            let key = (parent.clone(), to.clone());
+            parents.entry(key).or_insert_with(|| {
+                let parent_nocase = nocase_tables
+                    .get(&parent.to_ascii_lowercase())
+                    .copied()
+                    .unwrap_or(false);
+                load_parent(conn, parent, to, parent_nocase)
             });
+        }
+
+        // Fast path: scan the child table ONCE for all FKs whose parent loaded cleanly and
+        // neither table uses NOCASE.
+        let mut fast_indices: Vec<usize> = Vec::new();
+        if !child_nocase {
+            for (idx, (parent, _, to)) in fks.iter().enumerate() {
+                let key = (parent.clone(), to.clone());
+                if matches!(
+                    parents.get(&key),
+                    Some(
+                        ParentValues::Empty
+                            | ParentValues::TextOnly(_)
+                            | ParentValues::IntOnly(_)
+                    )
+                ) {
+                    fast_indices.push(idx);
+                }
+            }
+        }
+
+        // Per-FK collected invalid values (for fast-scanned FKs) and fallback flags.
+        let mut per_fk_invalid: Vec<Vec<String>> = vec![Vec::new(); fks.len()];
+        let mut needs_fallback: Vec<bool> = vec![false; fks.len()];
+        for (idx, (parent, _, to)) in fks.iter().enumerate() {
+            if *child_nocase {
+                needs_fallback[idx] = true;
+                continue;
+            }
+            match parents.get(&(parent.clone(), to.clone())) {
+                Some(ParentValues::Fallback) => needs_fallback[idx] = true,
+                Some(ParentValues::ContainsNull | ParentValues::Failed) => {}
+                Some(
+                    ParentValues::Empty | ParentValues::TextOnly(_) | ParentValues::IntOnly(_),
+                ) => {}
+                None => needs_fallback[idx] = true,
+            }
+        }
+
+        if !fast_indices.is_empty() {
+            let fast_parents: Vec<&ParentValues> = fast_indices
+                .iter()
+                .map(|&fk_idx| {
+                    let (parent, _, to) = &fks[fk_idx];
+                    &parents[&(parent.clone(), to.clone())]
+                })
+                .collect();
+            let select_cols: String = fast_indices
+                .iter()
+                .map(|&idx| format!("\"{}\"", fks[idx].1))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let query = format!("select {select_cols} from {table};");
+            match conn.prepare(&query).and_then(|mut stmt| {
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    for (col_pos, (&fk_idx, &parent_vals)) in
+                        fast_indices.iter().zip(fast_parents.iter()).enumerate()
+                    {
+                        if needs_fallback[fk_idx] {
+                            continue;
+                        }
+                        let val = row.get_ref(col_pos)?;
+                        if matches!(val, ValueRef::Null) {
+                            continue;
+                        }
+                        match (parent_vals, val) {
+                            (ParentValues::Empty, other) => {
+                                if let Some(s) = value_as_game_text(other) {
+                                    per_fk_invalid[fk_idx].push(s);
+                                }
+                            }
+                            (ParentValues::TextOnly(set), ValueRef::Text(bytes)) => {
+                                if !set.contains(bytes) {
+                                    per_fk_invalid[fk_idx]
+                                        .push(String::from_utf8_lossy(bytes).into_owned());
+                                }
+                            }
+                            (ParentValues::IntOnly(ints), ValueRef::Integer(n)) => {
+                                if ints.binary_search(&n).is_err() {
+                                    per_fk_invalid[fk_idx].push(n.to_string());
+                                }
+                            }
+                            _ => {
+                                // Type mismatch between child cell and parent column: let SQLite
+                                // apply its exact affinity rules for this FK.
+                                per_fk_invalid[fk_idx].clear();
+                                needs_fallback[fk_idx] = true;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }) {
+                Ok(()) => {}
+                Err(_) => {
+                    // One of the child columns failed to read: fall back per FK so each reports
+                    // accurately.
+                    for &fk_idx in &fast_indices {
+                        per_fk_invalid[fk_idx].clear();
+                        needs_fallback[fk_idx] = true;
+                    }
+                }
+            }
+        }
+
+        // Emit findings in exact FK order.
+        for (idx, (parent, from, to)) in fks.iter().enumerate() {
+            if needs_fallback[idx] {
+                let query = format!(
+                    "select \"{from}\" from {table} where {from} not null and {from} not in \
+                     (select \"{to}\" from {parent});"
+                );
+                match values(conn, &query) {
+                    Ok(invalid) => found.extend(invalid.into_iter().map(|value| {
+                        format!(
+                            "Invalid Reference on {table}.{from} - \"{value}\" does not exist in {parent}"
+                        )
+                    })),
+                    Err(_) => found.push(format!(
+                        "Failure to check references for foreign key {parent}({to})."
+                    )),
+                }
+                continue;
+            }
+            match parents.get(&(parent.clone(), to.clone())) {
+                Some(ParentValues::Failed) => {
+                    found.push(format!(
+                        "Failure to check references for foreign key {parent}({to})."
+                    ));
+                }
+                Some(ParentValues::ContainsNull) => {}
+                _ => {
+                    for value in std::mem::take(&mut per_fk_invalid[idx]) {
+                        found.push(format!(
+                            "Invalid Reference on {table}.{from} - \"{value}\" does not exist in {parent}"
+                        ));
+                    }
+                }
+            }
         }
     }
     Ok(found)
 }
 
-/// The lines of one foreign key, by the game's own query: `table.from` referring to
-/// `parent.to`.
-fn key_problems(conn: &Connection, table: &str, parent: &str, from: &str, to: &str) -> Vec<String> {
-    // The game's query, character for character: the child column unquoted in the WHERE
-    // clause, quoted in the selects.
-    let query = format!(
-        "select \"{from}\" from {table} where {from} not null and {from} not in \
-         (select \"{to}\" from {parent});"
-    );
-    match values(conn, &query) {
-        Ok(invalid) => invalid
-            .into_iter()
-            .map(|value| invalid_reference(table, from, &value, parent))
-            .collect(),
-        Err(_) => vec![format!("Failure to check references for foreign key {parent}({to}).")],
-    }
+fn contains_ascii_nocase(sql: &str) -> bool {
+    sql.as_bytes()
+        .windows(6)
+        .any(|w| w.eq_ignore_ascii_case(b"nocase"))
 }
 
-fn invalid_reference(table: &str, from: &str, value: &str, parent: &str) -> String {
-    format!("Invalid Reference on {table}.{from} - \"{value}\" does not exist in {parent}")
-}
-
-/// The game's query gathers its parent's keys anew for every key that names them, and over a
-/// hundred keys name the text through the `Language_en_US` view - 85 ms each, most of the
-/// check. Where its `NOT IN` is plainly text against text, it is the same as looking each
-/// value up among the parent's keys gathered once, which is done here.
-#[derive(Default)]
-struct Parents {
-    /// Each parent's keys, `None` where they are not all text.
-    keys: BTreeMap<(String, String), Option<Keys>>,
-    /// The declared types of each table's or view's columns, `None` where a collation may
-    /// take part in the comparison.
-    columns: BTreeMap<String, Option<BTreeMap<String, String>>>,
-}
-
-struct Keys {
-    text: BTreeSet<Vec<u8>>,
-    /// A NULL among them: `NOT IN` is then never true, and no value is reported.
-    null: bool,
-}
-
-/// SQLite's TEXT affinity, by the rules of its declared type.
-fn text_affinity(declared: &str) -> bool {
-    let declared = declared.to_ascii_uppercase();
-    !declared.contains("INT") && ["CHAR", "CLOB", "TEXT"].iter().any(|word| declared.contains(word))
-}
-
-impl Parents {
-    /// The lines of a key the way [`key_problems`] finds them, where that is certain to be
-    /// the same; `None` where only the game's query will do.
-    fn known(&mut self, conn: &Connection, table: &str, parent: &str, from: &str, to: &str) -> Option<Vec<String>> {
-        let child_type = self.column_type(conn, table, from)?;
-        let parent_type = self.column_type(conn, parent, to)?;
-        if !text_affinity(&child_type) || !text_affinity(&parent_type) {
-            return None;
-        }
-        let keys = self
-            .keys
-            .entry((parent.to_owned(), to.to_owned()))
-            .or_insert_with(|| gather(conn, parent, to))
-            .as_ref()?;
-        // The rows as the game's query reads them, before its NOT IN.
-        let query = format!("select \"{from}\" from {table} where {from} not null;");
-        let mut statement = conn.prepare(&query).ok()?;
-        let mut rows = statement.query([]).ok()?;
-        let mut found = Vec::new();
-        while let Some(row) = rows.next().ok()? {
-            let ValueRef::Text(value) = row.get_ref(0).ok()? else {
-                return None;
-            };
-            if !keys.null && !keys.text.contains(value) {
-                found.push(invalid_reference(table, from, &String::from_utf8_lossy(value), parent));
-            }
-        }
-        Some(found)
-    }
-
-    fn column_type(&mut self, conn: &Connection, table: &str, column: &str) -> Option<String> {
-        self.columns
-            .entry(table.to_owned())
-            .or_insert_with(|| declared_types(conn, table))
-            .as_ref()?
-            .get(column)
-            .cloned()
-    }
-}
-
-/// The declared types of `table`'s columns - a table or view, wherever the name resolves -
-/// or `None` where a collation could be part of comparing them: the object names one, or is
-/// a view in a database where anything does.
-fn declared_types(conn: &Connection, table: &str) -> Option<BTreeMap<String, String>> {
-    let mut found = None;
-    for schema in ["temp", "main", "localization"] {
-        let object: Option<(String, String)> = conn
-            .query_row(
-                &format!("SELECT type, COALESCE(sql, '') FROM {schema}.sqlite_master WHERE name = ?1 COLLATE NOCASE"),
-                [table],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok();
-        if let Some((kind, sql)) = object {
-            found = Some((schema, kind, sql));
-            break;
+fn value_as_game_text(val: ValueRef<'_>) -> Option<String> {
+    match val {
+        ValueRef::Null => None,
+        ValueRef::Integer(value) => Some(value.to_string()),
+        ValueRef::Real(value) => Some(value.to_string()),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            Some(String::from_utf8_lossy(bytes).into_owned())
         }
     }
-    let (schema, kind, sql) = found?;
-    if kind != "table" && kind != "view" {
-        return None;
-    }
-    let collated = |text: &str| text.to_ascii_uppercase().contains("COLLATE");
-    if collated(&sql) {
-        return None;
-    }
-    if kind == "view" {
-        let any: i64 = conn
-            .query_row(
-                &format!("SELECT count(*) FROM {schema}.sqlite_master WHERE upper(sql) LIKE '%COLLATE%'"),
-                [],
-                |row| row.get(0),
-            )
-            .ok()?;
-        if any > 0 {
-            return None;
-        }
-    }
-    let mut statement = conn.prepare(&format!("PRAGMA {schema}.table_info(\"{table}\")")).ok()?;
-    let columns = statement
-        .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?.unwrap_or_default())))
-        .ok()?
-        .collect::<Result<BTreeMap<_, _>, _>>()
-        .ok()?;
-    Some(columns)
-}
-
-/// The parent's keys, as the game's subquery reads them; `None` if any is not text or NULL.
-fn gather(conn: &Connection, parent: &str, to: &str) -> Option<Keys> {
-    let mut statement = conn.prepare(&format!("select \"{to}\" from {parent}")).ok()?;
-    let mut rows = statement.query([]).ok()?;
-    let mut keys = Keys { text: BTreeSet::new(), null: false };
-    while let Some(row) = rows.next().ok()? {
-        match row.get_ref(0).ok()? {
-            ValueRef::Text(value) => {
-                keys.text.insert(value.to_vec());
-            }
-            ValueRef::Null => keys.null = true,
-            _ => return None,
-        }
-    }
-    Some(keys)
 }
 
 /// `(parent table, child column, parent column)` of each of `table`'s foreign keys.
@@ -252,33 +466,65 @@ fn tag_problems(conn: &Connection) -> Result<Vec<String>, String> {
     for (column, table) in languages {
         let query = format!("SELECT DISTINCT {column} from {table}");
         // The game skips a table it cannot read, saying nothing.
-        let Ok(tags) = values(conn, &query) else {
+        let Ok(mut stmt) = conn.prepare(&query) else {
             continue;
         };
-        for tag in tags {
-            if tag.len() > 128 {
-                found.push(format!(
-                    "In table {table}: Tag ({tag}) has size greater than 127 characters."
-                ));
+        let Ok(mut rows) = stmt.query([]) else {
+            continue;
+        };
+        while let Ok(Some(row)) = rows.next() {
+            let Ok(val) = row.get_ref(0) else {
+                break;
+            };
+            // Fast path: check raw UTF-8 text bytes without allocating any String for valid tags.
+            let bytes: &[u8] = match val {
+                ValueRef::Null => continue,
+                ValueRef::Text(b) | ValueRef::Blob(b) => b,
+                ValueRef::Integer(n) => {
+                    check_tag_str(&table, &n.to_string(), &mut found);
+                    continue;
+                }
+                ValueRef::Real(n) => {
+                    check_tag_str(&table, &n.to_string(), &mut found);
+                    continue;
+                }
+            };
+            if bytes.len() <= 128
+                && bytes.starts_with(b"TXT_KEY_")
+                && bytes[8..]
+                    .iter()
+                    .all(|&b| b == b'_' || b.is_ascii_uppercase() || b.is_ascii_digit())
+            {
                 continue;
             }
-            if !tag.starts_with("TXT_KEY_") {
-                found.push(format!(
-                    "In table {table}: Tag ({tag}) does not start with 'TXT_KEY_'"
-                ));
-            }
-            // The game reports each offending byte; a character is clearer and the same
-            // for ASCII, which is what tags are written in.
-            for ch in tag.chars() {
-                if !(ch == '_' || ch.is_ascii_uppercase() || ch.is_ascii_digit()) {
-                    found.push(format!(
-                        "In table {table}: Tag ({tag}) contains invalid character ({ch})"
-                    ));
-                }
-            }
+            let tag = String::from_utf8_lossy(bytes);
+            check_tag_str(&table, &tag, &mut found);
         }
     }
     Ok(found)
+}
+
+fn check_tag_str(table: &str, tag: &str, found: &mut Vec<String>) {
+    if tag.len() > 128 {
+        found.push(format!(
+            "In table {table}: Tag ({tag}) has size greater than 127 characters."
+        ));
+        return;
+    }
+    if !tag.starts_with("TXT_KEY_") {
+        found.push(format!(
+            "In table {table}: Tag ({tag}) does not start with 'TXT_KEY_'"
+        ));
+    }
+    // The game reports each offending byte; a character is clearer and the same
+    // for ASCII, which is what tags are written in.
+    for ch in tag.chars() {
+        if !(ch == '_' || ch.is_ascii_uppercase() || ch.is_ascii_digit()) {
+            found.push(format!(
+                "In table {table}: Tag ({tag}) contains invalid character ({ch})"
+            ));
+        }
+    }
 }
 
 fn unit_script_problems(conn: &Connection) -> Result<Vec<String>, String> {
@@ -315,25 +561,12 @@ pub(crate) fn subject(line: &str) -> Option<(String, String, String)> {
 /// dropped: the game would crash on one, and its queries exclude them where they can occur.
 fn values(conn: &Connection, query: &str) -> Result<Vec<String>, rusqlite::Error> {
     let mut statement = conn.prepare(query)?;
-    let rows = statement.query_map([], |row| {
-        Ok(match row.get_ref(0)? {
-            rusqlite::types::ValueRef::Null => None,
-            rusqlite::types::ValueRef::Integer(value) => Some(value.to_string()),
-            rusqlite::types::ValueRef::Real(value) => Some(value.to_string()),
-            rusqlite::types::ValueRef::Text(bytes) | rusqlite::types::ValueRef::Blob(bytes) => {
-                Some(String::from_utf8_lossy(bytes).into_owned())
-            }
-        })
-    })?;
+    let rows = statement.query_map([], |row| Ok(value_as_game_text(row.get_ref(0)?)))?;
     let mut found = Vec::new();
     for row in rows {
         found.extend(row?);
     }
     Ok(found)
-}
-
-fn strings(conn: &Connection, query: &str) -> Result<Vec<String>, String> {
-    values(conn, query).map_err(|error| format!("{query}: {error}"))
 }
 
 /// Pairs of text; a missing `Languages` table (not a game database) gives none.

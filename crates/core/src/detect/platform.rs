@@ -195,3 +195,16 @@ pub(crate) fn vc_runtime_x64_dlls() -> Option<Vec<PathBuf>> {
 pub(crate) fn vc_runtime_x64_dlls() -> Option<Vec<PathBuf>> {
     None
 }
+
+/// Whether `dir` is marked read-only in a way that forbids creating or removing entries inside
+/// it. Checked on Unix where directory write bits are enforced; on Windows the folder read-only
+/// attribute is used for shell customizations (`Desktop.ini`) and does not restrict writes.
+#[cfg(unix)]
+pub(crate) fn directory_is_readonly(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir).is_ok_and(|meta| meta.permissions().readonly())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn directory_is_readonly(_dir: &std::path::Path) -> bool {
+    false
+}
