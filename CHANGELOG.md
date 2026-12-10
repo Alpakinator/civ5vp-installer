@@ -15,6 +15,10 @@ publishes binaries for.
   name - after which nothing said the patch had come.
 - A release picked by name, with the 64-bit patch, is told under the 64-bit choice when a
   newer Vox Populi release has the patch, and how to get it.
+- On Windows with Intel Iris Xe graphics, the corner ornaments and the frames of the round
+  icons no longer show red squares. The graphics driver showed old memory in the fully
+  transparent parts of a new picture; the library the launcher draws with now asks for cleared
+  memory on Iris Xe (wgpu issue 10651), and nothing drawn changes.
 
 ## 2.0.0 - 2026-12-10
 

@@ -8,6 +8,9 @@ members = [
     "crates/standards",
     "crates/toolchain",
 ]
+# A crate carried here for a fix wgpu has not released yet (vendor/README.md): wgpu's code, not
+# held to this workspace's rules.
+exclude = ["vendor/wgpu-hal"]
 # All of them, so a bare `cargo test` at the root really is the whole suite. `cargo run`
 # still resolves without `-p` because the installer holds the workspace's only binary.
 default-members = [
@@ -39,3 +42,9 @@ strip = true
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# wgpu-hal 30.0.1 with one line changed: on Intel Iris Xe, Direct3D 12 textures are created
+# zeroed, or the driver shows stale memory in their fully transparent parts (wgpu issue 10651;
+# vendor/README.md says what changed and when to drop it).
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }

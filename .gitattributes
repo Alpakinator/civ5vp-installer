@@ -21,3 +21,7 @@ crates/core/tests/fixtures/** -text
 *.ttf binary
 *.dll binary
 *.wmv binary
+
+# A crate carried as crates.io publishes it (vendor/README.md), byte for byte, so a diff against
+# the published crate shows only the change made to it.
+vendor/** -text
