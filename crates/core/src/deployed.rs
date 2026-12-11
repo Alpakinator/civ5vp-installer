@@ -306,8 +306,48 @@ fn older_luajit(
     // Asked every two seconds, so half a megabyte read each time - from the disk cache, and
     // less than a frame's work.
     std::fs::read(crate::replaced::ReplacedFile::LuaEngine.path_in(folders)).is_ok_and(|in_game| {
-        in_game != ready_made && crate::replaced::looks_like_luajit(&in_game)
+        !same_build(&in_game, ready_made) && crate::replaced::looks_like_luajit(&in_game)
     })
+}
+
+/// Whether two DLLs are one build: byte for byte the same but for what the linker stamps on
+/// each link - the time in the PE header, and the checksum over the file that holds it. Every
+/// release links the engine again from the same source, so without this every launcher update
+/// would offer the engine already in the game as a newer one.
+fn same_build(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let stamped = pe_link_stamps(a);
+    if stamped != pe_link_stamps(b) {
+        return a == b;
+    }
+    a.iter()
+        .zip(b)
+        .enumerate()
+        .all(|(at, (x, y))| x == y || stamped.iter().any(|field| field.contains(&at)))
+}
+
+/// Where a PE file's link time and checksum are, when it is one.
+fn pe_link_stamps(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let Some(header) = bytes
+        .get(0x3c..0x40)
+        .and_then(|field| field.try_into().ok())
+        .map(|field: [u8; 4]| u32::from_le_bytes(field) as usize)
+    else {
+        return Vec::new();
+    };
+    if bytes.get(header..header + 4) != Some(b"PE\0\0".as_slice()) {
+        return Vec::new();
+    }
+    // The COFF header follows the signature: its time is 4 bytes in. The optional header
+    // follows the 20-byte COFF header, its checksum 64 bytes in.
+    let time = header + 8;
+    let checksum = header + 24 + 64;
+    if bytes.len() < checksum + 4 {
+        return Vec::new();
+    }
+    vec![time..time + 4, checksum..checksum + 4]
 }
 
 /// The newer 64-bit patch out for what is installed, if it is the newest by choice and one is.

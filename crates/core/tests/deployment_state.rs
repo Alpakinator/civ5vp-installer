@@ -329,3 +329,39 @@ fn only_a_luajit_from_another_launcher_is_offered_for_an_update() {
         DeploymentState::Current
     );
 }
+
+/// A LuaJIT engine as a linker writes one: a PE header, its link time `time`, and `code`.
+fn linked_engine(time: u32, code: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0u8; 0x200];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+    bytes[0x88..0x8c].copy_from_slice(&time.to_le_bytes());
+    // The checksum over the file, which changes with the time.
+    bytes[0xd8..0xdc].copy_from_slice(&time.wrapping_mul(7).to_le_bytes());
+    bytes.extend_from_slice(b"luaJIT_version ");
+    bytes.extend_from_slice(code);
+    bytes
+}
+
+/// Every release links the engine again from the same source, which changes only the time
+/// and checksum in its header: that is the engine already in the game, not a newer one.
+#[test]
+fn the_same_engine_linked_again_is_not_offered_as_newer() {
+    let game = GameFixture::new();
+    let mut chosen = community_patch();
+    chosen.luajit = LuaJitEngine::LuaJit;
+    let older = launcher_carrying(&game, &linked_engine(1_700_000_000, b"the engine of 2.1.2"));
+    install(&older, &game, &chosen);
+
+    let relinked = launcher_carrying(&game, &linked_engine(1_800_000_000, b"the engine of 2.1.2"));
+    assert_eq!(
+        relinked.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+    let rebuilt = launcher_carrying(&game, &linked_engine(1_800_000_000, b"the engine of 2.1.3"));
+    assert_eq!(
+        rebuilt.deployment_state(&chosen, &game.folders()),
+        DeploymentState::NewerLuaJit
+    );
+}
