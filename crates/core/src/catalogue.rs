@@ -381,6 +381,10 @@ pub enum CatalogueUpdate {
     Newest,
     /// The mark where it is kept is another.
     Available,
+    /// The mark where it is kept is the mark of the version kept beside the one in MODS -
+    /// the one in MODS was taken back from it. An update puts that one back, with no
+    /// download, so it is the only way there: "Update", not a second button.
+    AvailableKept,
     /// The place gives no mark that can be relied on, or could not be reached, or the
     /// version in MODS was downloaded before marks were kept: only a download can say.
     Unknown,
@@ -515,6 +519,15 @@ fn parse_record(text: &str) -> Vec<Kept> {
         }
     }
     kept
+}
+
+/// What an update from `old` to `new` means for saved games made with `old`.
+fn save_verdict(old: &Read, new: &Read) -> SaveVerdict {
+    match (old.affects_saves || new.affects_saves, old.version == new.version) {
+        (false, _) => SaveVerdict::Unaffected,
+        (true, false) => SaveVerdict::Breaks,
+        (true, true) => SaveVerdict::MayBreak,
+    }
 }
 
 /// What a mod's `.modinfo` says that an update turns on.
@@ -711,19 +724,20 @@ impl Core {
     /// at once. By key. Not for a thread that draws.
     pub fn catalogue_updates(&self, folders: &GameFolders) -> Vec<(String, CatalogueUpdate)> {
         let listed = self.offered_mods();
-        let kept: Vec<(CatalogueMod, Option<String>)> = self
+        let kept: Vec<(CatalogueMod, Option<String>, Option<String>)> = self
             .catalogue_kept()
             .into_iter()
             .filter(|mod_kept| folders.mods.join(&mod_kept.folder).is_dir())
             .filter_map(|mod_kept| {
                 let listed = listed.iter().find(|listed| listed.key == mod_kept.key)?;
-                Some((listed.clone(), mod_kept.mark))
+                let beside = self.kept_beside(&mod_kept).then_some(mod_kept.previous_mark).flatten();
+                Some((listed.clone(), mod_kept.mark, beside))
             })
             .collect();
         std::thread::scope(|scope| {
             let asked: Vec<_> = kept
                 .iter()
-                .map(|(listed, mark)| {
+                .map(|(listed, mark, beside)| {
                     scope.spawn(move || {
                         // A version without a mark cannot be compared: not asked at all.
                         let there = mark
@@ -731,6 +745,9 @@ impl Core {
                             .and_then(|_| self.source_provider.catalogue_mod_mark(listed));
                         match (mark, there) {
                             (Some(here), Some(there)) if *here == there => CatalogueUpdate::Newest,
+                            (Some(_), Some(there)) if beside.as_ref() == Some(&there) => {
+                                CatalogueUpdate::AvailableKept
+                            }
                             (Some(_), Some(_)) => CatalogueUpdate::Available,
                             _ => CatalogueUpdate::Unknown,
                         }
@@ -739,7 +756,7 @@ impl Core {
                 .collect();
             kept.iter()
                 .zip(asked)
-                .map(|((listed, _), answer)| {
+                .map(|((listed, _, _), answer)| {
                     (
                         listed.key.clone(),
                         answer.join().unwrap_or(CatalogueUpdate::Unknown),
@@ -790,6 +807,45 @@ impl Core {
                 ),
                 format!("catalogue: {key} is the player's own, in {}", theirs.folder),
             ));
+        }
+
+        // The newest where it is kept is the version kept beside the one in MODS, which was
+        // taken back from it: that is put back, with no download, and the update is the same
+        // as one downloaded (owner, 2026-12-11: "Update" and "Revert" were two buttons for
+        // one thing).
+        if let Some(at) = ours
+            && self.kept_beside(&kept[at])
+            && let Some((_, beside_folder)) = kept[at].previous.clone()
+            && let Some(beside) = kept[at].previous_mark.clone()
+            && kept[at].mark.as_ref() != Some(&beside)
+            && self.source_provider.catalogue_mod_mark(&listed).as_ref() == Some(&beside)
+        {
+            let current = folders.mods.join(&kept[at].folder);
+            let old = read_mod(&current)?;
+            let new = read_mod(&self.previous_of(key, &beside_folder))?;
+            let name = if new.name.is_empty() {
+                listed.name.clone()
+            } else {
+                new.name.clone()
+            };
+            if !progress.commit() {
+                return Err(InstallError::Cancelled);
+            }
+            progress.report(
+                Stage::Sync,
+                format!("Putting the newest {name} back into the MODS folder and keeping this one."),
+            );
+            // The parts left out of the one there are left out of the new one too, as in a
+            // download.
+            let left_out = crate::parts::left_out(&current);
+            let (to, from) = self.swap_kept(key, folders, &mut kept, at)?;
+            crate::parts::leave_out(&folders.mods.join(&kept[at].folder), &left_out)?;
+            return Ok(CatalogueOutcome::Updated {
+                name,
+                from,
+                to,
+                saves: save_verdict(&old, &new),
+            });
         }
 
         let (unpacked, mark) = match self.source_provider.fetch_catalogue_mod(&listed, progress) {
@@ -907,16 +963,11 @@ impl Core {
             previous_mark: kept[at].mark.take(),
         };
         self.write_catalogue_kept(&kept)?;
-        let saves = match (old.affects_saves || new.affects_saves, old.version == new.version) {
-            (false, _) => SaveVerdict::Unaffected,
-            (true, false) => SaveVerdict::Breaks,
-            (true, true) => SaveVerdict::MayBreak,
-        };
         Ok(CatalogueOutcome::Updated {
             name,
             from: old.version,
             to: new.version,
-            saves,
+            saves: save_verdict(&old, &new),
         })
     }
 
@@ -1048,12 +1099,35 @@ impl Core {
         let at = kept
             .iter()
             .position(|mod_kept| mod_kept.key == key)
+            .filter(|at| self.kept_beside(&kept[*at]))
             .ok_or_else(nothing_kept)?;
-        let (back_to, back_folder) = kept[at].previous.clone().ok_or_else(nothing_kept)?;
+        self.swap_kept(key, folders, &mut kept, at)
+    }
+
+    /// Whether the version an update replaced is still kept beside `mod_kept`.
+    fn kept_beside(&self, mod_kept: &Kept) -> bool {
+        mod_kept
+            .previous
+            .as_ref()
+            .is_some_and(|(_, folder)| self.previous_of(&mod_kept.key, folder).is_dir())
+    }
+
+    /// The version kept beside `kept[at]` into MODS, and the one there kept in its stead: the
+    /// versions now in MODS and taken out. The record is written.
+    fn swap_kept(
+        &self,
+        key: &str,
+        folders: &GameFolders,
+        kept: &mut [Kept],
+        at: usize,
+    ) -> Result<(u32, u32), InstallError> {
+        let Some((back_to, back_folder)) = kept[at].previous.clone() else {
+            return Err(refusal(
+                "There is no other version of that mod kept.".to_owned(),
+                format!("catalogue: nothing kept for {key:?}"),
+            ));
+        };
         let stored = self.previous_of(key, &back_folder);
-        if !stored.is_dir() {
-            return Err(nothing_kept());
-        }
         let (now, now_folder) = (kept[at].version, kept[at].folder.clone());
         let current = folders.mods.join(&now_folder);
         let destination = folders.mods.join(&back_folder);
@@ -1074,12 +1148,11 @@ impl Core {
             folder: back_folder,
             version: back_to,
             previous: Some((now, now_folder)),
-            // Each version keeps its mark: the one put back is not the newest any more, and
-            // the next look says so.
+            // Each version keeps its mark, and the next look says which is the newest.
             mark: kept[at].previous_mark.take(),
             previous_mark: kept[at].mark.take(),
         };
-        self.write_catalogue_kept(&kept)?;
+        self.write_catalogue_kept(kept)?;
         Ok((back_to, now))
     }
 }

@@ -12,6 +12,9 @@ publishes binaries for.
   changes - are right under the 64-bit choice, with "All 64-bit options" beside them, so they
   are seen without scrolling. Each one's tip names the extras it turns on. Choosing 64-bit no
   longer opens the full list at the foot of the page, out of sight.
+- A downloaded mod taken back to its version before has one button to go forward again,
+  "Update", not "Update" and "Revert to version" both, which did the same. When the newest
+  version is the one kept from before, Update puts it back without downloading it.
 
 ### Fixed
 

@@ -4158,9 +4158,21 @@ fn a_mod_of_the_catalogue_is_downloaded_updated_and_taken_back() {
     wait_for_label(&mut harness, "is back at version 1.");
     assert_eq!(fs::read_to_string(folder(1).join("version.txt")).unwrap(), "1");
     assert!(!folder(2).exists());
-    wait_for_exact_label(&mut harness, &format!("{} 2", civ5vp_installer::REVERT_MOD));
-    // And the version put back is not the newest: "Update" is there again.
+    // The version put back is not the newest, and the newest is the one kept beside it:
+    // "Update" puts it back, the one button for it - no "Revert to version 2" beside it, which
+    // did the same (owner, 2026-12-11).
     wait_for_exact_label(&mut harness, civ5vp_installer::UPDATE_MOD);
+    let forward = format!("{} 2", civ5vp_installer::REVERT_MOD);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(25));
+        harness.step();
+        assert!(harness.query_by_label(&forward).is_none(), "one button, not two");
+    }
+    harness.get_by_label(civ5vp_installer::UPDATE_MOD).click_accesskit();
+    wait_for_label(&mut harness, "is updated from version 1 to 2");
+    assert_eq!(fs::read_to_string(folder(2).join("version.txt")).unwrap(), "2");
+    assert!(!folder(1).exists());
+    wait_for_exact_label(&mut harness, &revert);
     version.store(1, Ordering::SeqCst);
 }
 

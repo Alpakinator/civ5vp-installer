@@ -449,9 +449,13 @@ fn another_version_is_seen_from_its_mark_without_a_download() {
     bench.download(&key).unwrap();
     assert_eq!(update(), [(key.clone(), CatalogueUpdate::Newest)]);
 
-    // The version before, put back, is not the newest - and is again once taken forward.
+    // The version before, put back, is not the newest: the one kept beside it is - and is
+    // again once taken forward.
     bench.core.revert_catalogue_mod(&key, &bench.game.folders()).unwrap();
-    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Available)]);
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::AvailableKept)]);
+    bench.author_has(&listed().id, "More Wonders", 26, true, "wonders of 26");
+    assert_eq!(update(), [(key.clone(), CatalogueUpdate::Available)], "newer than both");
+    bench.author_has(&listed().id, "More Wonders", 25, true, "wonders of 25");
     bench.core.revert_catalogue_mod(&key, &bench.game.folders()).unwrap();
     assert_eq!(update(), [(key.clone(), CatalogueUpdate::Newest)]);
 
@@ -473,6 +477,51 @@ fn another_version_is_seen_from_its_mark_without_a_download() {
     assert_eq!(
         other.core.catalogue_updates(&other.game.folders()),
         [(key, CatalogueUpdate::Newest)]
+    );
+}
+
+/// After a version is taken back, the newest is the one kept beside it: an update puts that
+/// back with no download, and says what it means for saved games as any update does - so the
+/// card has one button for it, not "Update" and "Revert" both (owner, 2026-12-11).
+#[test]
+fn an_update_to_the_version_kept_beside_puts_it_back_without_a_download() {
+    use civ5vp_core::{CatalogueUpdate, SaveVerdict};
+    let bench = Bench::new();
+    let key = listed().key;
+    let folders = bench.game.folders();
+    let in_mods = |version: u32| {
+        bench.game.game_root().join(format!("MODS/More Wonders (v {version})/SQL/Data.sql"))
+    };
+    bench.author_has(&listed().id, "More Wonders", 24, true, "wonders of 24");
+    bench.download(&key).unwrap();
+    bench.author_has(&listed().id, "More Wonders", 25, true, "wonders of 25");
+    bench.download(&key).unwrap();
+    assert_eq!(bench.core.revert_catalogue_mod(&key, &folders).unwrap(), (24, 25));
+    assert_eq!(
+        bench.core.catalogue_updates(&folders),
+        [(key.clone(), CatalogueUpdate::AvailableKept)]
+    );
+
+    // The author's files under the same mark are not looked at: what was kept goes back.
+    let authors = bench.offered.lock().unwrap().clone();
+    fs::write(authors.join("SQL/Data.sql"), "downloaded").unwrap();
+    assert!(matches!(
+        bench.download(&key).unwrap(),
+        CatalogueOutcome::Updated { from: 24, to: 25, saves: SaveVerdict::Breaks, .. }
+    ));
+    assert_eq!(fs::read_to_string(in_mods(25)).unwrap(), "wonders of 25");
+    assert!(!in_mods(24).exists(), "never both in MODS");
+    assert_eq!(
+        bench.standing(&key),
+        CatalogueStanding::Downloaded { version: 25, previous: Some(24) }
+    );
+    assert_eq!(bench.core.catalogue_updates(&folders), [(key.clone(), CatalogueUpdate::Newest)]);
+
+    // And the version before goes back as it did.
+    assert_eq!(bench.core.revert_catalogue_mod(&key, &folders).unwrap(), (24, 25));
+    assert_eq!(
+        fs::read_to_string(in_mods(24)).unwrap(),
+        "wonders of 24"
     );
 }
 

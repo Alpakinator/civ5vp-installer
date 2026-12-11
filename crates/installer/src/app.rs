@@ -2703,9 +2703,13 @@ impl InstallerApp {
                         // "Update" only where its author is known to have another version;
                         // nothing where the one here is known to be the newest; and where the
                         // place it is kept cannot say, a button that says what it does.
-                        let offer = match self.mod_updates.get(key) {
+                        let answer = self.mod_updates.get(key);
+                        let offer = match answer {
                             Some(civ5vp_core::CatalogueUpdate::Available) => {
                                 Some((UPDATE_MOD, UPDATE_MOD_TIP))
+                            }
+                            Some(civ5vp_core::CatalogueUpdate::AvailableKept) => {
+                                Some((UPDATE_MOD, UPDATE_MOD_KEPT_TIP))
                             }
                             Some(civ5vp_core::CatalogueUpdate::Newest) => None,
                             Some(civ5vp_core::CatalogueUpdate::Unknown) => {
@@ -2738,7 +2742,14 @@ impl InstallerApp {
                                 .tip(MOD_CHANGES_TIP);
                             }
                         }
-                        if let Some(previous) = previous {
+                        // The version kept beside it, back - unless that is the newest, which
+                        // "Update" puts back (owner, 2026-12-11: two buttons for one thing). Not
+                        // before the author is asked, so it never stands for a moment and goes.
+                        let revertible = match answer {
+                            None | Some(civ5vp_core::CatalogueUpdate::AvailableKept) => None,
+                            Some(_) => *previous,
+                        };
+                        if let Some(previous) = revertible {
                             let revert = deco::blocking_rays(ui, |ui| {
                                 deco::button(
                                     ui,
@@ -7041,6 +7052,9 @@ const UPDATE_MOD_TIP: &str = "A newer version is out. This downloads it and repl
                               which is kept. A new version can stop saved games from loading: \
                               after the download you are told whether it does, and Revert \
                               brings this one back.";
+const UPDATE_MOD_KEPT_TIP: &str = "A newer version is out, and it is the one kept from before: \
+                                   this puts it back, without a download, and keeps this one. \
+                                   After it you are told whether saved games still load.";
 const REVERT_MOD_TIP: &str = "Brings back the version the last update replaced. The current one \
                               is kept, so this can be undone too.";
 /// In the developers' section: the game's cache, its last start against the start before.

@@ -102,6 +102,14 @@ follows the click.
 **Revert** swaps the version in MODS with the kept one. The one taken out is kept in its
 stead, so Revert is undone by Revert, and Update brings the newest again.
 
+**One button for one thing (2026-12-11).** After a Revert the version kept is the newer one,
+and the card had both "Update" and "Revert to version N" for it, which did the same (owner).
+Now when the mark where the mod is kept is the kept version's, the check says so, the card
+shows Update alone, and Update swaps the kept version back in with no download - telling what
+it means for saved games, as any update does, and carrying over the parts left out. A newer
+version than both is downloaded as before, with Revert beside it. Revert waits for the check
+too, so it never stands for a moment and goes.
+
 **Not under a running game**, which has its mods open; and not while an install runs. A
 download runs as an install does - the bar, the steps under Details, Cancel until MODS is
 written.
