@@ -169,8 +169,38 @@ const PUC_REHASH_ORDER: SourcePatch = SourcePatch {
     marker: "Civ 5 VP Installer: last node first, as PUC-Lua 5.1's resize() does",
 };
 
+/// Every Lua state takes LuaJIT's own allocator, whatever allocator the game passes.
+///
+/// The game makes its Lua states with `lua_newstate` and its own allocator, so stock LuaJIT
+/// puts every allocation of every script through it. In the game under Wine that allocator is
+/// many times slower than LuaJIT's, and slower the more the heap holds (measured 2026-12-11 in
+/// game, Vox Populi 5.5.1 with the 64-bit patch: a million small tables 0.26 s against 0.05 s,
+/// two million array writes with the collector stopped 0.19 s against 0.02 s, the main call of
+/// a Lua script that builds large tables, on a Huge map, 7.0 s against 5.8 s). Lua code that
+/// allocates - most of it - runs at a fraction of LuaJIT's speed, compiler or not.
+///
+/// The game cannot tell: it never reads the allocator back (`lua_getallocf` is not among its
+/// imports), Lua frees what Lua allocated, and `lua_close` destroys the arena with the state
+/// (`close_state`). Every state, and every thread of one, keeps to the arena its state made,
+/// exactly as with `luaL_newstate`, which is what LuaJIT does for its own standalone states.
+const INTERNAL_ALLOCATOR: SourcePatch = SourcePatch {
+    file: "lj_state.c",
+    what: "every Lua state takes LuaJIT's own allocator",
+    anchor: "#ifndef LUAJIT_USE_SYSMALLOC
+  if (allocf == LJ_ALLOCF_INTERNAL) {
+",
+    replacement: "#ifndef LUAJIT_USE_SYSMALLOC
+  /* Civ 5 VP Installer: LuaJIT's allocator, not the game's, which is far slower.
+  ** See patches.rs. */
+  allocf = LJ_ALLOCF_INTERNAL;
+  if (allocf == LJ_ALLOCF_INTERNAL) {
+",
+    marker: "Civ 5 VP Installer: LuaJIT's allocator, not the game's",
+};
+
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 3] = [PREFIX_RELATIVE_INSERT, PUC_STRING_SLOTS, PUC_REHASH_ORDER];
+const PATCHES: [SourcePatch; 4] =
+    [PREFIX_RELATIVE_INSERT, PUC_STRING_SLOTS, PUC_REHASH_ORDER, INTERNAL_ALLOCATOR];
 
 /// What one run of [`apply`] did, for the log.
 #[derive(Debug, Default, PartialEq, Eq)]

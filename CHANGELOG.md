@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **Lua scripts run far faster with LuaJIT.** The game gives every Lua state its own memory
+  allocator, which under Proton is 5 to 10 times slower than LuaJIT's and slows down further as
+  the heap grows, so scripts that build tables ran at a fraction of LuaJIT's speed. The engine
+  now always uses LuaJIT's own allocator; the game never reads the allocator back, so nothing
+  else changes.
+
 ## 2.1.1 - 2026-12-11
 
 ### Highlights
