@@ -291,7 +291,7 @@ pub fn missing_for(dll: &[u8], consumers: &[&[u8]]) -> Option<Vec<String>> {
     clippy::panic,
     clippy::unreachable
 )]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Where the one section of a fixture image lives, in memory and on disk. The values are
@@ -343,7 +343,7 @@ mod tests {
     }
 
     /// A DLL exporting exactly `names`, by name.
-    fn exports_fixture(names: &[&str]) -> Vec<u8> {
+    pub(crate) fn exports_fixture(names: &[&str]) -> Vec<u8> {
         // Export directory, then the array of name pointers, then the names themselves.
         let directory = 40usize;
         let pointers = directory + 40;
@@ -366,7 +366,7 @@ mod tests {
 
     /// A binary importing exactly `names` from a Lua DLL, plus one symbol from a DLL that has
     /// nothing to do with Lua so the name filter is actually exercised.
-    fn imports_fixture(names: &[&str]) -> Vec<u8> {
+    pub(crate) fn imports_fixture(names: &[&str]) -> Vec<u8> {
         let descriptors = 0usize;
         let thunks = 60usize;
         let other_thunks = thunks + (names.len() + 1) * 4;

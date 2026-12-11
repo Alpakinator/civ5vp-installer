@@ -289,6 +289,11 @@ pub struct LuaJitBuildRequest {
     /// of those symbols is the single failure that would leave a player unable to start the
     /// game, and it is checkable before the game is touched.
     pub game_root: PathBuf,
+    /// The DLLs this Deployment puts into the game that call the Lua engine too, checked with
+    /// the game's own: the Community Patch's DLL, and the 64-bit patch's proxy that takes its
+    /// place (2026-12-11, asked whether LuaJIT and the patch fit: the proxy imports 56 Lua
+    /// functions, none of which the game's own binaries vouch for). Empty without either.
+    pub also_loaded: Vec<PathBuf>,
     /// Exactly where the built engine must be written.
     ///
     /// Always inside the Core's own build directory, never a game folder - the game is not

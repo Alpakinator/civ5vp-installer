@@ -31,7 +31,7 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    fn pack(&self) -> Option<&super::Patch64Pack> {
+    pub(crate) fn pack(&self) -> Option<&super::Patch64Pack> {
         self.payload.packs.get(self.pack)
     }
 }

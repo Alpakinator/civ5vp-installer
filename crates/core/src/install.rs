@@ -370,11 +370,25 @@ impl Core {
             let build_dir = self.work_dir.join("build");
             tree::create_dir_all(&build_dir)?;
             let output_path = build_dir.join(LUA_ENGINE_FILE_NAME);
+            // What else this Deployment puts in that calls the engine: the DLL it installs,
+            // and the 64-bit patch's proxy in that DLL's place.
+            let also_loaded = from_source
+                .as_ref()
+                .map(|from| from.dll.clone())
+                .into_iter()
+                .chain(
+                    patch64
+                        .as_ref()
+                        .and_then(|prepared| prepared.pack())
+                        .map(|pack| pack.root.join(BUILT_DLL_FILE_NAME)),
+                )
+                .collect();
             self.toolchain_runner
                 .build_luajit(
                     &LuaJitBuildRequest {
                         source_root: luajit_source,
                         game_root: plan.folders.game_root.clone(),
+                        also_loaded,
                         output_path: output_path.clone(),
                     },
                     progress,

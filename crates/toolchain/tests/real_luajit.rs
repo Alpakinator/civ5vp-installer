@@ -63,6 +63,7 @@ fn luajit_builds_into_an_engine_the_game_can_load() {
         &LuaJitBuildRequest {
             source_root: source,
             game_root: game,
+            also_loaded: Vec::new(),
             output_path: output_path.clone(),
         },
         &progress,

@@ -23,9 +23,10 @@ use host::HostRunner;
 
 /// The game binaries whose Lua imports the built engine has to satisfy.
 ///
-/// The two stock DLLs and the executable are always there. Vox Populi's own gamecore DLL is
-/// not - it lives in the MODS Folder and is checked separately when it can be found - so this
-/// is the set that exists in any Game Installation.
+/// The two stock DLLs and the executable are always there. The gamecore DLL the Deployment
+/// installs - the Community Patch's, or the 64-bit patch's proxy in its place - is not in the
+/// game yet when the engine is checked, and comes in the request
+/// ([`LuaJitBuildRequest::also_loaded`]).
 const GAME_CONSUMERS: [&str; 3] = [
     "CivilizationV_DX11.exe",
     "CvGameCoreDLLFinal Release.dll",
@@ -130,7 +131,7 @@ pub fn build_engine(
 /// over having been measured against the binaries actually in the Game Installation, which is
 /// not the same set every time.
 pub fn deliver(engine: &Path, request: &LuaJitBuildRequest) -> Result<(), ToolchainError> {
-    check_the_game_can_use_it(engine, &request.game_root)?;
+    check_the_game_can_use_it(engine, &request.game_root, &request.also_loaded)?;
 
     if let Some(parent) = request.output_path.parent() {
         std::fs::create_dir_all(parent)
@@ -147,7 +148,11 @@ pub fn deliver(engine: &Path, request: &LuaJitBuildRequest) -> Result<(), Toolch
 /// A `lua51_Win32.dll` missing even one imported symbol leaves the player unable to start
 /// Civilization V at all, and unlike most build faults it is entirely checkable beforehand. So
 /// it is checked, on every build, before the file goes anywhere near the Game Installation.
-fn check_the_game_can_use_it(built: &Path, game_root: &Path) -> Result<(), ToolchainError> {
+fn check_the_game_can_use_it(
+    built: &Path,
+    game_root: &Path,
+    also_loaded: &[PathBuf],
+) -> Result<(), ToolchainError> {
     let engine = std::fs::read(built).map_err(|error| {
         crate::error::io_error("read the engine that was just built", built, &error)
     })?;
@@ -163,7 +168,16 @@ fn check_the_game_can_use_it(built: &Path, game_root: &Path) -> Result<(), Toolc
         };
         consumers.push(bytes);
     }
-    if consumers.is_empty() {
+    let from_the_game = consumers.len();
+    // What the Deployment brings is read, not skipped: it was just downloaded or built, and a
+    // DLL of it that cannot be read is a fault to stop at.
+    for path in also_loaded {
+        let bytes = std::fs::read(path).map_err(|error| {
+            crate::error::io_error("read a DLL that calls the Lua engine", path, &error)
+        })?;
+        consumers.push(bytes);
+    }
+    if from_the_game == 0 {
         return Err(ToolchainError::new(
             "Could not check the LuaJIT engine against the game, so it was not installed.",
             format!(
@@ -189,4 +203,44 @@ fn check_the_game_can_use_it(built: &Path, game_root: &Path) -> Result<(), Toolc
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use exports::tests::{exports_fixture, imports_fixture};
+
+    /// The DLLs a Deployment brings are held to the engine as the game's own binaries are: the
+    /// 64-bit patch's proxy calls Lua functions the game itself never imports (2026-12-11).
+    #[test]
+    fn the_engine_is_checked_against_what_the_deployment_brings_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join(GAME_CONSUMERS[0]), imports_fixture(&["lua_pushstring"])).unwrap();
+        let proxy = dir.path().join("CvGameCore_Expansion2.dll");
+        std::fs::write(&proxy, imports_fixture(&["lua_pushstring", "lua_tocfunction"])).unwrap();
+        let engine = dir.path().join("engine.dll");
+        let request = |also_loaded: Vec<PathBuf>| LuaJitBuildRequest {
+            source_root: PathBuf::new(),
+            game_root: game.clone(),
+            also_loaded,
+            output_path: dir.path().join("out/lua51_Win32.dll"),
+        };
+
+        std::fs::write(&engine, exports_fixture(&["lua_pushstring"])).unwrap();
+        assert!(deliver(&engine, &request(Vec::new())).is_ok(), "the game alone is satisfied");
+        let refused = civ5vp_core::BoundaryError::from(
+            deliver(&engine, &request(vec![proxy.clone()])).unwrap_err(),
+        );
+        assert!(refused.detail().contains("lua_tocfunction"), "{}", refused.detail());
+
+        std::fs::write(&engine, exports_fixture(&["lua_pushstring", "lua_tocfunction"])).unwrap();
+        assert!(deliver(&engine, &request(vec![proxy])).is_ok());
+        assert!(
+            deliver(&engine, &request(vec![dir.path().join("gone.dll")])).is_err(),
+            "a DLL of the Deployment that cannot be read is a fault, not skipped"
+        );
+    }
 }
