@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## 2.1.3 - 2026-12-11
+
+### Fixed
+
+- **The 64-bit patch's main switches show what they turn on.** Bugfixes, Visual additions and
+  Gameplay changes each only let the parts under them work, and the patch ships every part of
+  Visual additions and Gameplay changes off - so ticking one of those two changed nothing in the
+  game, and the parts were far down in "All 64-bit options". Now ticking a switch opens its parts
+  right under it, and says so when none of them is on yet. Under each ticked switch, a small
+  button says how many of its parts are on ("Visual additions: 2 of 13 on") and opens or folds
+  them.
+
 ## 2.1.2 - 2026-12-11
 
 ### Highlights
