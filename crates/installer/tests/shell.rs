@@ -1351,7 +1351,8 @@ fn a_flavor_chosen_before_anything_else_is_remembered() {
     );
 }
 
-/// The engine choice reaches the Core, and the default leaves the game's engine alone.
+/// The engine choice reaches the Core: ticked on a first run (owner, 2026-12-11), unticked by
+/// the player, and remembered either way.
 ///
 /// The configuration is read back out of the App Data Store rather than out of the app,
 /// because that is the same `InstallConfiguration` the shell hands to a Deployment - the
@@ -1364,22 +1365,22 @@ fn the_luajit_checkbox_reaches_the_configuration() {
 
     assert_eq!(
         remembered_configuration(&game).luajit,
-        LuaJitEngine::Stock,
-        "replacing a game file must never be the default",
+        LuaJitEngine::LuaJit,
+        "a first run asks for LuaJIT",
     );
 
     harness.get_by_label("Use the LuaJIT engine").click_accesskit();
     harness.step();
     assert_eq!(
         remembered_configuration(&game).luajit,
-        LuaJitEngine::LuaJit,
-        "a ticked checkbox should ask the Core for the LuaJIT engine",
+        LuaJitEngine::Stock,
+        "an unticked checkbox leaves the game's engine alone",
     );
 
     // And like every other part of the configuration, the choice survives the session.
     let mut next = harness_over(game.launch(&game.nowhere()));
     next.step();
-    assert!(is_ticked(&mut next, "Use the LuaJIT engine"));
+    assert!(!is_ticked(&mut next, "Use the LuaJIT engine"));
 }
 
 /// LuaJIT in a modpack with the Community Patch has failed in the past, so that one combination
@@ -1391,11 +1392,8 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
                 loading. If you see this, untick LuaJIT and install again.";
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
-    assert!(harness.query_by_label(note).is_none());
-
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
-    harness.step();
-    harness.step();
+    // Ticked on a first run, installing as mods.
+    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"));
     assert!(harness.query_by_label(note).is_none(), "installing as mods");
 
     harness.get_by_label(MODPACK).click_accesskit();
@@ -1419,19 +1417,28 @@ fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
     assert!(harness.query_by_label(note).is_none(), "LuaJIT cleared");
 }
 
-/// Nobody is opted into overwriting a file the game owns.
-///
-/// ADR-0006's third Replaced-File rule, drawn: a launch that has never seen a settings file
-/// offers the engine option unticked, and the configuration it remembers says so.
+/// Nobody who installed before is opted into overwriting a file the game owns by an update of
+/// the launcher: LuaJIT is ticked on a first run (owner, 2026-12-11), and a player whose
+/// settings say the game's own engine - as every settings file from before did by default -
+/// keeps it (ADR-0006's third Replaced-File rule).
 #[test]
 fn the_game_engine_is_left_alone_unless_a_player_asks_for_it() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
+    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"), "a first run");
 
+    // The settings a launcher before 2.0.1 wrote: LuaJIT off, which was its default.
+    let mut settings = game.store().load().unwrap();
+    if let Some(configuration) = settings.configuration.as_mut() {
+        configuration.luajit = LuaJitEngine::Stock;
+    }
+    game.store().save(&settings).unwrap();
+    let mut next = harness_over(game.launch(&game.locations()));
+    next.step();
     assert!(
-        !is_ticked(&mut harness, "Use the LuaJIT engine"),
-        "the engine checkbox should open unticked",
+        !is_ticked(&mut next, "Use the LuaJIT engine"),
+        "a player who has run the launcher before keeps the game's engine",
     );
     assert_eq!(remembered_configuration(&game).luajit, LuaJitEngine::Stock);
 }

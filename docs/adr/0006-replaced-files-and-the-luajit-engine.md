@@ -84,3 +84,28 @@ compile. The pin is in `docs/pinned-artifacts.md`.
   language leaves undefined *and* a case where the shipped engine's answer is the one mods
   depend on. Anything where LuaJIT is simply stricter than a mod expected - the `arg` table
   above - is the mod's bug and stays the mod's bug.
+
+## Amended 2026-12-11: on by default, built by the release
+
+The owner wants LuaJIT ticked by default. Built on the player's machine, that would have cost
+every first install the build tools - about 1.1 GB and a question about Microsoft's terms -
+where a Release install otherwise downloads none. So each release of the launcher builds the
+engine once, in the release workflow, from the same pinned source and patches with the same
+bootstrapped compiler (`crates/sources/examples/build-luajit.rs`), attaches it to the release
+as `lua51_Win32.dll` with LuaJIT's `COPYRIGHT` beside it, and builds both binaries with its
+SHA-256 (`CIV5VP_LUAJIT_SHA256`). The launcher downloads that file by its own version's tag,
+uses nothing that does not hash to it, and checks it against the player's game exactly as a
+built one is checked (`crates/toolchain/src/luajit/released.rs`).
+
+This relaxes "the installer does not deploy binaries it did not compile" as far as it must and
+no further: the binary is compiled by this project's own build, from this project's pinned
+inputs, and is pinned by checksum into the binary that uses it - not a community build.
+
+- A launcher built without the checksum - a developer's own - compiles the engine as before.
+- A released engine that cannot be downloaded is built locally only where the build tools are
+  already installed; otherwise the install stops before the game is touched and says to try
+  again or untick LuaJIT. A failure never sends a 1.1 GB download nobody agreed to.
+- Ticked by default on a **first run** only. A settings file from before says what its player
+  had - off, for nearly everyone, since that was the default - and it is kept: an update of the
+  launcher still never opts anyone into replacing a file of the game. The arg-table breakage
+  above is why the note "Some older Lua mods do not work with it" stands under the tick.

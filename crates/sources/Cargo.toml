@@ -46,6 +46,8 @@ gix = { version = "0.74", default-features = false, features = [
 gix-transport = { version = "0.49", features = ["http-client"] }
 
 [dev-dependencies]
+# For `examples/build-luajit.rs`, which the release workflow runs.
+civ5vp-toolchain = { path = "../toolchain" }
 # The Windows-1252 decoder `inno` reads the setup's compiled code with, to show that every
 # byte comes back (`patch64.rs`). Already in the tree through `inno`.
 encoding_rs = "0.8"

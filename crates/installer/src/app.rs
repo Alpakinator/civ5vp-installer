@@ -899,7 +899,10 @@ impl InstallerApp {
             None => (
                 Flavor::suggested(),
                 FortyThreeCivs::Disabled,
-                false,
+                // LuaJIT on for a first run (owner, 2026-12-11). A player who has installed
+                // before keeps what their settings say: an update of the installer never
+                // replaces a file of the game they did not choose to.
+                true,
                 false,
                 BuildConfiguration::Release,
                 false,
@@ -1127,8 +1130,8 @@ impl InstallerApp {
             }),
             flavor: Flavor::suggested(),
             forty_three_civs: FortyThreeCivs::Disabled,
-            // A picture of a first run, and a first run never replaces the game's engine.
-            luajit: false,
+            // A picture of a first run, and a first run has LuaJIT ticked (owner, 2026-12-11).
+            luajit: true,
             silent_menu: false,
             build_configuration: BuildConfiguration::Release,
             // A picture of the ordinary case: a Release install takes the DLL it ships.
@@ -2422,7 +2425,7 @@ impl InstallerApp {
         self.build_tools_question(ui);
         // The Core's up-front cost warning: the 1.1 GB first-run bootstrap must be known
         // before the click, and the sentence disappears once it is untrue.
-        if self.configuration().needs_the_toolchain()
+        if self.core.needs_the_toolchain(&self.configuration())
             && !matches!(self.status, Status::Installing | Status::Installed { .. })
             && let Some(note) = &self.first_run_note
         {

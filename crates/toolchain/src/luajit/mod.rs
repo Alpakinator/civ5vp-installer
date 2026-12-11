@@ -9,6 +9,7 @@ pub mod cache;
 pub mod exports;
 pub mod host;
 pub mod patches;
+pub mod released;
 
 use std::path::{Path, PathBuf};
 
@@ -39,11 +40,25 @@ pub fn run(
     request: &LuaJitBuildRequest,
     progress: &ProgressReporter,
 ) -> Result<(), ToolchainError> {
-    let src = request.source_root.join("src");
+    let engine = build_engine(toolchain, invoker, steam_roots, &request.source_root, progress)?;
+    deliver(&engine, request)
+}
+
+/// Build LuaJIT from `source_root` - or find it built already from the same inputs - and
+/// return where the engine is, not yet checked against any game: what the release workflow
+/// builds for every launcher to download ([`released`]), and what [`run`] checks and delivers.
+pub fn build_engine(
+    toolchain: &Toolchain,
+    invoker: &dyn ToolInvoker,
+    steam_roots: &[PathBuf],
+    source_root: &Path,
+    progress: &ProgressReporter,
+) -> Result<PathBuf, ToolchainError> {
+    let src = source_root.join("src");
     if !src.is_dir() {
         return Err(ToolchainError::new(
             "The downloaded LuaJIT source is incomplete.",
-            format!("no src directory under {}", request.source_root.display()),
+            format!("no src directory under {}", source_root.display()),
         ));
     }
 
@@ -66,10 +81,10 @@ pub fn run(
     // the bootstrapped compiler. A player who installs a new Version would spend a minute
     // producing a byte-identical DLL, so an engine already built from these inputs is used as
     // it is - and still checked against the game before it goes anywhere.
-    let fingerprint = cache::fingerprint(&request.source_root, toolchain.identity())?;
+    let fingerprint = cache::fingerprint(source_root, toolchain.identity())?;
     if let Some(engine) = cache::look_up(toolchain.engines_dir(), &fingerprint) {
         progress.report(Stage::Build, "The LuaJIT engine is already built.");
-        return deliver(&engine, request);
+        return Ok(engine);
     }
 
     // `genversion.lua` reads this rather than being told; upstream's own script writes it the
@@ -105,8 +120,7 @@ pub fn run(
     // Kept before it is delivered, so the next install skips the minute this one spent. A
     // cache that could not be written is a slower next install and nothing worse, which is
     // why this cannot fail the build.
-    let engine = cache::keep(toolchain.engines_dir(), &fingerprint, &built).unwrap_or(built);
-    deliver(&engine, request)
+    Ok(cache::keep(toolchain.engines_dir(), &fingerprint, &built).unwrap_or(built))
 }
 
 /// Check the engine against the game that is going to load it, then put it where the Core
@@ -115,7 +129,7 @@ pub fn run(
 /// The check is on this side of the cache as well as the build: an engine is only ever handed
 /// over having been measured against the binaries actually in the Game Installation, which is
 /// not the same set every time.
-fn deliver(engine: &Path, request: &LuaJitBuildRequest) -> Result<(), ToolchainError> {
+pub fn deliver(engine: &Path, request: &LuaJitBuildRequest) -> Result<(), ToolchainError> {
     check_the_game_can_use_it(engine, &request.game_root)?;
 
     if let Some(parent) = request.output_path.parent() {

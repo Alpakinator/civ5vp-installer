@@ -407,6 +407,13 @@ pub trait ToolchainRunner: Send + Sync {
     /// the ones whose answer is `None`.
     fn dll_flag_override(&self) -> Option<String>;
 
+    /// Whether this runner has LuaJIT ready-made, so that an install with it compiles nothing
+    /// for it: a launcher the release workflow built carries the engine it built (owner,
+    /// 2026-12-11). `false` by default - the engine is then compiled.
+    fn luajit_ready_made(&self) -> bool {
+        false
+    }
+
     /// A sentence to show *before* the first Deployment, while getting the toolchain still
     /// costs a download - `None` once it is set up (the multi-GB download must not be a
     /// surprise, and the warning must stop being said the moment it stops being true). The

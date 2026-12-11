@@ -138,7 +138,7 @@ impl InstallerApp {
     pub(super) fn build_tools_need_agreeing(&self) -> bool {
         !self.notices.build_tools_agreed
             && self.first_run_note.is_some()
-            && self.configuration().needs_the_toolchain()
+            && self.core.needs_the_toolchain(&self.configuration())
     }
 
     /// The question about the build tools, under the main button, once an install was asked
@@ -251,8 +251,9 @@ impl InstallerApp {
                  are downloaded from their repository when you install.",
                 "The 64-bit patch (VP64) is GPL-3.0-or-later, by its author. It is downloaded \
                  from its repository when you install it.",
-                "LuaJIT, if you tick it, is MIT, by Mike Pall. It is downloaded and compiled \
-                 here.",
+                "LuaJIT is MIT, by Mike Pall. Each release of the launcher builds its engine \
+                 from LuaJIT's source and carries it, with LuaJIT's licence, on its download \
+                 page; the launcher downloads it when you install with LuaJIT ticked.",
                 "Build tools are downloaded only for an install that compiles, and you are \
                  asked first. LLVM comes under Apache-2.0 with LLVM exceptions, and the SDK \
                  files from Microsoft under the Microsoft terms.",

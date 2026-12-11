@@ -744,6 +744,7 @@ name = "civ5vp-sources"
 version = "2.0.0"
 dependencies = [
  "civ5vp-core",
+ "civ5vp-toolchain",
  "encoding_rs",
  "flate2",
  "gix",

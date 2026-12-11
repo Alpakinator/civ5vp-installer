@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use civ5vp_core::{
     BoundaryError, BuildRequest, LuaJitBuildRequest, Patch64BuildRequest, ProgressReporter,
-    SearchLocations, ToolchainRunner,
+    SearchLocations, Stage, ToolchainRunner,
 };
 
 use crate::bootstrap::ToolchainBootstrap;
@@ -76,6 +76,24 @@ impl BootstrappedToolchain {
         x64::first_run_expectation(&X64Cache::inside(self.cache.root()))
     }
 
+    /// Make the Toolchain exist and build the LuaJIT engine from `source_root`, checked against
+    /// no game: the engine the release workflow attaches to each launcher's release
+    /// ([`luajit::released`]), whose launchers check it against the player's game.
+    pub fn build_luajit_engine(
+        &self,
+        source_root: &std::path::Path,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, BoundaryError> {
+        let toolchain = self.bootstrap(progress)?;
+        Ok(luajit::build_engine(
+            &toolchain,
+            &ProcessInvoker,
+            &self.steam_roots,
+            source_root,
+            progress,
+        )?)
+    }
+
     /// Acquire the Toolchain, downloading and extracting it if the cache is empty.
     ///
     /// The first step of every build; every later build finds the cache populated and gets
@@ -99,12 +117,33 @@ impl ToolchainRunner for BootstrappedToolchain {
             .map_err(Into::into)
     }
 
-    /// Make the Toolchain exist, then compile LuaJIT into the game's Lua engine.
+    /// The engine this launcher's release carries, checked against the game - or, without
+    /// one, make the Toolchain exist and compile LuaJIT into the game's Lua engine. A released
+    /// engine that cannot be had is built here only where the build tools are already: a
+    /// player who was never asked about them is not sent a 1.1 GB download by a failure.
     fn build_luajit(
         &self,
         request: &LuaJitBuildRequest,
         progress: &ProgressReporter,
     ) -> Result<(), BoundaryError> {
+        match luajit::released::fetch(&self.cache.engines_dir(), progress) {
+            Some(Ok(engine)) => return Ok(luajit::deliver(&engine, request)?),
+            Some(Err(error)) if self.cache.installed().is_none() => {
+                return Err(BoundaryError::new(
+                    "The LuaJIT engine could not be downloaded, so the game was not changed. \
+                     Try again, or untick LuaJIT to install without it.",
+                    format!("released LuaJIT engine: {}", BoundaryError::from(error).detail()),
+                ));
+            }
+            Some(Err(error)) => progress.report(
+                Stage::Build,
+                format!(
+                    "The LuaJIT engine could not be downloaded ({}); building it here.",
+                    BoundaryError::from(error).message()
+                ),
+            ),
+            None => {}
+        }
         let toolchain = self.bootstrap(progress)?;
         let invoker = ProcessInvoker;
         Ok(luajit::run(
@@ -152,6 +191,11 @@ impl ToolchainRunner for BootstrappedToolchain {
     /// previous run's DLL is redeployed in its place.
     fn dll_flag_override(&self) -> Option<String> {
         flags::read_optimisation_override().map(|found| found.flags.summary())
+    }
+
+    /// A launcher built by the release workflow carries LuaJIT ready-made.
+    fn luajit_ready_made(&self) -> bool {
+        luajit::released::available()
     }
 
     fn first_run_expectation(&self) -> Option<String> {

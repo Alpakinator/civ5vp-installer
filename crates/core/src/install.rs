@@ -249,6 +249,13 @@ impl Core {
         crate::fingerprint::label_in_sidecar(&contents).map(str::to_owned)
     }
 
+    /// Whether installing `configuration` compiles something here, and so needs the build
+    /// tools: [`InstallConfiguration::needs_the_toolchain`], knowing whether this launcher
+    /// has LuaJIT ready-made.
+    pub fn needs_the_toolchain(&self, configuration: &InstallConfiguration) -> bool {
+        configuration.needs_the_toolchain_when(self.toolchain_runner.luajit_ready_made())
+    }
+
     pub fn first_run_expectation(&self) -> Option<String> {
         self.toolchain_runner.first_run_expectation()
     }

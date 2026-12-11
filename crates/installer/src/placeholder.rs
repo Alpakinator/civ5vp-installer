@@ -499,6 +499,12 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
         "placeholder-toolchain-0".to_owned()
     }
 
+    /// As a launcher the release workflow built: LuaJIT comes ready-made, and only a DLL that
+    /// is compiled needs the build tools.
+    fn luajit_ready_made(&self) -> bool {
+        true
+    }
+
     fn first_run_expectation(&self) -> Option<String> {
         if self
             .build_dir

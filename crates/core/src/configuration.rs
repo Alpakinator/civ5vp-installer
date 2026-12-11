@@ -314,9 +314,16 @@ impl InstallConfiguration {
     /// commit, but that is only known once it is resolved, and a warning that failed to
     /// appear costs far more than one that turned out to be unnecessary.
     pub fn needs_the_toolchain(&self) -> bool {
-        // The Replaced File is compiled every time it is asked for - no repository ships a
-        // LuaJIT build of the game's engine.
-        if self.luajit == LuaJitEngine::LuaJit {
+        self.needs_the_toolchain_when(false)
+    }
+
+    /// [`Self::needs_the_toolchain`], with LuaJIT `luajit_ready_made` - downloaded as the
+    /// launcher's release built it, and not compiled here
+    /// ([`crate::ToolchainRunner::luajit_ready_made`]).
+    pub fn needs_the_toolchain_when(&self, luajit_ready_made: bool) -> bool {
+        // Otherwise the Replaced File is compiled every time it is asked for - no repository
+        // ships a LuaJIT build of the game's engine.
+        if self.luajit == LuaJitEngine::LuaJit && !luajit_ready_made {
             return true;
         }
         // No Community Patch, nothing to compile: a picked mod's DLL comes as it is.

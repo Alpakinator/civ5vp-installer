@@ -16,6 +16,10 @@ publishes binaries for.
 
 ### Changed
 
+- LuaJIT is ticked by default for new players. Each launcher release now carries the LuaJIT
+  engine, built from LuaJIT's source by the release itself, so installing with it downloads
+  half a megabyte instead of 1.1 GB of build tools. Players who installed before keep what
+  they had chosen.
 - With 64-bit chosen, the patch's three main switches - Bugfixes, Visual additions and Gameplay
   changes - are right under the 64-bit choice, with "All 64-bit options" beside them, so they
   are seen without scrolling. Each one's tip names the extras it turns on. Choosing 64-bit no
