@@ -8,12 +8,12 @@ publishes binaries for.
 
 ### Highlights
 
-- **A faster LuaJIT.** Lua that makes many tables or fills large ones runs several times
-  faster: in a game with Vox Populi and the 64-bit patch under Proton, a million small tables
-  took 0.05 s instead of 0.26 s, and two million writes to a table 0.02 s instead of 0.19 s. The
-  game gives LuaJIT its own memory allocator, which is far slower than LuaJIT's and gets slower
-  as Lua's memory grows; LuaJIT now uses its own, as it does everywhere else. The game never
-  reads the allocator back, so nothing else changes.
+- **A faster LuaJIT.** Lua that makes many tables or fills large ones runs faster, from about
+  a third to several times, depending on how much the game's Lua already holds: in games with
+  Vox Populi and the 64-bit patch under Proton, a million small tables took 0.05 to 0.07 s
+  instead of 0.09 to 0.26 s. The game gives LuaJIT its own memory allocator, which is slower
+  than LuaJIT's; LuaJIT now uses its own, as it does everywhere else. The game never reads the
+  allocator back, so nothing else changes.
 - **Updating the launcher brings the new LuaJIT into your game.** Where LuaJIT is installed,
   the launcher says it brings a newer LuaJIT, and an "Update LuaJIT" button under Play puts it
   in, with what you selected installed again as it is.
