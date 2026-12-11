@@ -173,11 +173,13 @@ impl Core {
     /// has no patch yet ([`Self::newest_release_for`]), or a Release picked by name while a
     /// newer one has the patch - the page never moves a pick made by name, so without this
     /// line nothing said the patch had come (a player's report, 2026-12-10). `picked` is the
-    /// Release picked by name; `None` when the player follows "Latest release".
+    /// Release picked by name; `None` when the player follows "Latest release". `in_game` is
+    /// the label of the patch in the game, if one is.
     pub fn patch64_release_news(
         &self,
         configuration: &crate::InstallConfiguration,
         picked: Option<&str>,
+        in_game: Option<&str>,
         releases: &[String],
         lookup: super::Patch64Lookup<'_>,
     ) -> Option<String> {
@@ -220,6 +222,19 @@ impl Core {
                 } else {
                     with_the_patch.clone()
                 };
+                // That patch is in the game already, put there by its own installer after
+                // Vox Populi was updated by hand: not news, but a pick that no longer matches
+                // the game (a player's report, 2026-12-11).
+                if in_game == Some(release.label.as_str()) {
+                    return Some(format!(
+                        "The 64-bit patch {} in the game is made for Vox Populi {}, not {}. To \
+                         install the two together, open More options and pick {latest} as the \
+                         Version.",
+                        release.label,
+                        vp_version(&with_the_patch),
+                        vp_version(picked),
+                    ));
+                }
                 Some(format!(
                     "The 64-bit patch {} is out for Vox Populi {}. To get it, open More options \
                      and pick {latest} as the Version.",

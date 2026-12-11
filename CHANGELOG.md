@@ -33,6 +33,10 @@ publishes binaries for.
   name - after which nothing said the patch had come.
 - A release picked by name, with the 64-bit patch, is told under the 64-bit choice when a
   newer Vox Populi release has the patch, and how to get it.
+- With a 64-bit patch in the game that is newer than any made for the chosen Vox Populi
+  release - 0.1b8, made for 5.5.1, with the page still set to 5.5 - the button no longer
+  offers to "update" the patch to the older one. The line under the 64-bit choice says the
+  patch in the game is made for 5.5.1, and how to install the two together.
 - On Windows with Intel Iris Xe graphics, the corner ornaments and the frames of the round
   icons no longer show red squares. The graphics driver showed old memory in the fully
   transparent parts of a new picture; the library the launcher draws with now asks for cleared

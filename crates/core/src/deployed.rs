@@ -284,8 +284,10 @@ pub(crate) fn state(
         return base;
     }
     match crate::patch64::offer::offer(chosen, Some(catalog)) {
+        // Newer, not merely another: the newest for the chosen Release can be older than the
+        // patch on the disk, made for a later Release.
         crate::Patch64Offer::Offered(newest)
-            if newest.label != installed && !installed.is_empty() =>
+            if !installed.is_empty() && catalog.is_newer(&newest.label, &installed) =>
         {
             DeploymentState::NewerPatch64 {
                 installed,

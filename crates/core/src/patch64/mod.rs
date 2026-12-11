@@ -83,6 +83,37 @@ pub struct Patch64Release {
     pub profile: Option<Box<Patch64Profile>>,
 }
 
+/// Two labels of the patch by the numbers in them, each run of digits as a number and the text
+/// between as text: `0.1b10` after `0.1b9`, and a hotfix (`0.1b7h1`) after what it fixes.
+fn label_order(a: &str, b: &str) -> std::cmp::Ordering {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Part {
+        Number(u64),
+        Text(String),
+    }
+    fn parts(label: &str) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let mut chars = label.chars().peekable();
+        while let Some(&first) = chars.peek() {
+            let digit = first.is_ascii_digit();
+            let mut run = String::new();
+            while let Some(&c) = chars.peek() {
+                if c.is_ascii_digit() != digit {
+                    break;
+                }
+                run.push(c);
+                chars.next();
+            }
+            parts.push(match run.parse() {
+                Ok(number) if digit => Part::Number(number),
+                _ => Part::Text(run.to_ascii_lowercase()),
+            });
+        }
+        parts
+    }
+    parts(a).cmp(&parts(b))
+}
+
 /// A release's optimisation profile (`vp64-<commit>.profdata`): what the patch's training games
 /// ran most, which its compiler - LLVM 19.1.7, and only that one in full - optimises the DLL by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +187,24 @@ impl Patch64Catalog {
         self.for_vp_release(vp_release)
             .into_iter()
             .find(|release| release.forty_three_civs || !forty_three_civs)
+    }
+
+    /// Whether the patch `label` came after the patch `than`: by publication where the catalog
+    /// lists both - whatever Vox Populi each is made for - and by the numbers in their labels
+    /// otherwise (`0.1b8` after `0.1b7h1`, after `0.1b7`). A player with 0.1b8, made for Vox
+    /// Populi 5.5.1, on a page set to 5.5 was offered 0.1b7h1 - the newest for 5.5 - as an
+    /// update (a player's report, 2026-12-11).
+    pub fn is_newer(&self, label: &str, than: &str) -> bool {
+        let published = |label: &str| {
+            self.releases
+                .iter()
+                .find(|release| release.label == label)
+                .map(|release| release.published.as_str())
+        };
+        match (published(label), published(than)) {
+            (Some(a), Some(b)) if a != b => a > b,
+            _ => label_order(label, than) == std::cmp::Ordering::Greater,
+        }
     }
 
     /// The installer named `label` for `vp_release`.

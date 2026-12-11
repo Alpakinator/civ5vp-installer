@@ -6055,7 +6055,7 @@ impl InstallerApp {
 
     /// The line under the version list about a newer Release and the 64-bit patch, when there
     /// is one to say.
-    fn patch64_release_news(&self) -> Option<String> {
+    fn patch64_release_news(&mut self) -> Option<String> {
         let VersionsState::Ready(catalog) = &self.versions else {
             return None;
         };
@@ -6067,13 +6067,17 @@ impl InstallerApp {
             PickedVersion::Release(tag) => Some(tag.as_str()),
             _ => return None,
         };
+        let picked = picked.map(str::to_owned);
+        let releases = catalog.releases().to_vec();
+        let in_game = self.installed_patch64_label().filter(|label| !label.is_empty());
         let choices = self.choices_from(InstallationSource::UpstreamCache {
             version: Version::Release(String::new()),
         });
         self.core.patch64_release_news(
             &choices,
-            picked,
-            catalog.releases(),
+            picked.as_deref(),
+            in_game.as_deref(),
+            &releases,
             self.patch64_lookup(),
         )
     }
