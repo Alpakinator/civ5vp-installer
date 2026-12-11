@@ -6,6 +6,20 @@ publishes binaries for.
 
 ## 2.1.1 - 2026-12-11
 
+### Highlights
+
+2.1.1 is 2.1 with a simpler download page. What 2.1 brought:
+
+- **Mod groups**: save the mods you play together under a name, and tick them all at once.
+- **LuaJIT is on by default** for new players, and comes ready-made inside the launcher: no
+  build tools to download for it.
+- **The 64-bit patch's main switches** - Bugfixes, Visual additions, Gameplay changes - sit
+  right under the 64-bit choice.
+- **The 64-bit patch is never "updated" to an older one**, and "Latest release" waits for the
+  patch when a Vox Populi release comes out before it.
+- **The main button's face is the Temple of Artemis**, the next wonder of the tree after the
+  Mausoleum of Halicarnassus.
+
 ### Changed
 
 - The download page holds the two launchers and nothing else: the Windows `.exe` and the Linux
