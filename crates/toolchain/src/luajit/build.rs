@@ -258,6 +258,38 @@ impl LuaJitBuild {
     }
 }
 
+/// The whole build with nothing of this machine in it: every program by its bare name, then
+/// every argument, one invocation a line, in order.
+///
+/// The engine cache names an engine by it (`cache::fingerprint`), because a flag here is as
+/// much an input as a line of source: without it, a `/D` added to [`LuaJitBuild::compile_flags`]
+/// or a DynASM flag changed in [`DASM_FLAGS`] rebuilt nothing - the old engine came back from
+/// the cache, byte for byte, until the cache was deleted (found 2026-12-11). The compiler's
+/// and the SDK's paths are left out - the toolchain's identity already names them, and a
+/// moved data folder should not cost a rebuild - and so is the list of library sources, which
+/// is the source checkout's file list, hashed with the checkout.
+pub fn invocation() -> String {
+    let canonical = LuaJitBuild {
+        clang: PathBuf::from("clang-cl"),
+        lld_link: PathBuf::from("lld-link"),
+        include_dirs: Vec::new(),
+        lib_dirs: Vec::new(),
+        host: HostRunner::Native,
+        wine_prefix: PathBuf::new(),
+    };
+    canonical
+        .commands(Path::new("src"), &[])
+        .iter()
+        .map(|command| {
+            format!(
+                "{} {}\n",
+                command.program.to_string_lossy().replace('\\', "/"),
+                command.args.join(" ")
+            )
+        })
+        .collect()
+}
+
 /// Every `lj_*.c` and `lib_*.c` in `src`, sorted.
 ///
 /// Read from disk rather than hardcoded: the list changes between LuaJIT versions, and a
@@ -426,6 +458,23 @@ mod tests {
         for command in plan() {
             assert_eq!(command.current_dir, PathBuf::from("/lj/src"));
         }
+    }
+
+    /// The invocation the engine cache is keyed by holds every flag the build passes, and no
+    /// path of the machine it ran on.
+    #[test]
+    fn the_invocation_holds_every_flag_and_no_machine_path() {
+        let invocation = invocation();
+
+        for flag in ["/O2", "/arch:SSE2", "/DLUA_BUILD_AS_DLL", "/MD", "/OPT:ICF", "FPU"] {
+            assert!(invocation.contains(flag), "{flag} missing from:\n{invocation}");
+        }
+        assert!(invocation.starts_with("clang-cl "), "{invocation}");
+        for path in ["/llvm", "/sdk", "-imsvc", "/LIBPATH", "wineprefix"] {
+            assert!(!invocation.contains(path), "{path} in:\n{invocation}");
+        }
+        assert_eq!(invocation.lines().count(), plan().len());
+        assert_eq!(invocation, super::invocation(), "the same build, the same text");
     }
 
     /// A directory with no LuaJIT in it is a broken download, and saying so beats a link error.

@@ -5,9 +5,10 @@
 //! a new Version gets a byte-identical engine out of a minute of compiling - so the engine is
 //! kept under a name made of exactly those inputs, and the minute is spent once.
 //!
-//! The name is a hash of the source the build reads and of the installer that builds it, so it
+//! The name is a hash of the source the build reads, of how it is built and of the installer
+//! that builds it, so it
 //! cannot go stale by accident: edit a patch, bump the pinned commit, change the compiler, or
-//! change how this code invokes it in a new installer, and the name changes with it. The
+//! change a flag this code invokes it with, and the name changes with it. The
 //! opposite mistake - a cache that is *not* used when it could be - costs a rebuild and
 //! nothing else, which is the right way round for something the game loads.
 
@@ -16,10 +17,10 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{ToolchainError, io_error};
-use crate::luajit::build::{ENGINE_FILE_NAME, LUAJIT_RELVER};
+use crate::luajit::build::{ENGINE_FILE_NAME, LUAJIT_RELVER, invocation};
 
-/// The name's own format. `v2` added the installer version.
-const CACHE_VERSION: u32 = 2;
+/// The name's own format. `v2` added the installer version, `v3` the build's invocations.
+const CACHE_VERSION: u32 = 3;
 
 /// Files under `src/` that the build writes rather than reads.
 ///
@@ -46,25 +47,31 @@ const SOURCE_EXTENSIONS: [&str; 4] = ["c", "h", "dasc", "lua"];
 /// patches are already in the files by the time this runs, so a change to one of them shows
 /// up here without needing to be listed.
 ///
-/// The installer's version is in it because the invocation - the flags, the build plan, the
-/// exports - is this code, and nothing else would notice a new installer changing it. That
-/// used to rest on a number bumped by hand. Like the Build Fingerprint's `installer` line, it
-/// costs one rebuild per installer upgrade, about a minute.
+/// The build's invocations are in it - every program and flag, as
+/// [`crate::luajit::build::invocation`] writes them - so a changed flag builds a new engine
+/// even within one installer version, as a developer's build does (an added `/D` once came
+/// back from the cache as the old engine). The installer's version is in it as well, for what
+/// the invocations do not show - the exports this code checks, say - and it costs one rebuild
+/// per installer upgrade, about a minute, like the Build Fingerprint's `installer` line.
 pub fn fingerprint(source_root: &Path, toolchain_identity: &str) -> Result<String, ToolchainError> {
-    fingerprint_by(source_root, toolchain_identity, env!("CARGO_PKG_VERSION"))
+    fingerprint_by(source_root, toolchain_identity, env!("CARGO_PKG_VERSION"), &invocation())
 }
 
-/// [`fingerprint`], as the installer of version `installer` would name it.
+/// [`fingerprint`], as the installer of version `installer`, building with `invocation`, would
+/// name it.
 fn fingerprint_by(
     source_root: &Path,
     toolchain_identity: &str,
     installer: &str,
+    invocation: &str,
 ) -> Result<String, ToolchainError> {
     let mut hasher = Sha256::new();
     hasher.update(format!(
         "civ5vp-luajit-cache v{CACHE_VERSION}\ninstaller {installer}\n{toolchain_identity}\n\
          {LUAJIT_RELVER}\n"
     ));
+    hasher.update(invocation.len().to_le_bytes());
+    hasher.update(invocation.as_bytes());
 
     let mut files = Vec::new();
     for directory in ["src", "dynasm"] {
@@ -207,9 +214,24 @@ mod tests {
         );
 
         assert_ne!(
-            fingerprint_by(dir.path(), "clang-18.1.8", "0.0.0-another-installer").unwrap(),
+            fingerprint_by(dir.path(), "clang-18.1.8", "0.0.0-another-installer", &invocation())
+                .unwrap(),
             original,
             "another installer may build it another way"
+        );
+
+        assert_eq!(
+            fingerprint_by(dir.path(), "clang-18.1.8", env!("CARGO_PKG_VERSION"), &invocation())
+                .unwrap(),
+            original,
+            "the name is made of this installer's own invocations"
+        );
+        let with_a_define = invocation().replacen("/O2", "/O2 /DLUAJIT_ENABLE_SOMETHING", 1);
+        assert_ne!(
+            fingerprint_by(dir.path(), "clang-18.1.8", env!("CARGO_PKG_VERSION"), &with_a_define)
+                .unwrap(),
+            original,
+            "a flag added to the build builds a different engine"
         );
 
         std::fs::write(dir.path().join("src/lib_table.c"), "int patched(void);\n").unwrap();
