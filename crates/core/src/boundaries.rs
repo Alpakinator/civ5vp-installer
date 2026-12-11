@@ -419,6 +419,13 @@ pub trait ToolchainRunner: Send + Sync {
         false
     }
 
+    /// The LuaJIT engine this runner has ready-made, byte for byte, when it has one. An install
+    /// puts exactly these bytes in the game, so a LuaJIT there that differs is one an older
+    /// launcher put there ([`crate::DeploymentState::NewerLuaJit`]). `None` by default.
+    fn ready_made_luajit(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// A sentence to show *before* the first Deployment, while getting the toolchain still
     /// costs a download - `None` once it is set up (the multi-GB download must not be a
     /// surprise, and the warning must stop being said the moment it stops being true). The

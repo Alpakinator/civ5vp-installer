@@ -437,6 +437,9 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
     ]
 }
 
+/// What [`PlaceholderToolchainRunner`] puts in the game for LuaJIT.
+pub const PLACEHOLDER_LUAJIT: &str = "fake luajit engine";
+
 /// Writes a marker where the Built DLL belongs, so the rest of the pipeline can be exercised
 /// without a 580 MB toolchain download and a multi-minute compile.
 pub struct PlaceholderToolchainRunner {
@@ -487,7 +490,7 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
         if let Some(parent) = request.output_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        fs::write(&request.output_path, "fake luajit engine").map_err(|err| {
+        fs::write(&request.output_path, PLACEHOLDER_LUAJIT).map_err(|err| {
             BoundaryError::new(
                 "The LuaJIT engine could not be built.",
                 format!("fake runner: {err}"),
@@ -503,6 +506,11 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
     /// is compiled needs the build tools.
     fn luajit_ready_made(&self) -> bool {
         true
+    }
+
+    /// The engine its install puts in the game, as a release launcher's would.
+    fn ready_made_luajit(&self) -> Option<&[u8]> {
+        Some(PLACEHOLDER_LUAJIT.as_bytes())
     }
 
     fn first_run_expectation(&self) -> Option<String> {

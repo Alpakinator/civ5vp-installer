@@ -211,3 +211,121 @@ fn a_checkout_changed_after_its_install_is_said() {
     std::fs::remove_file(&mod_file).unwrap();
     assert_eq!(state(), DeploymentState::CheckoutChanged, "a deletion is a change too");
 }
+
+/// A runner with LuaJIT ready-made, as a launcher the release workflow built: an install puts
+/// exactly `engine` in the game.
+struct ReadyMadeLuaJit {
+    engine: Vec<u8>,
+}
+
+impl civ5vp_core::ToolchainRunner for ReadyMadeLuaJit {
+    fn build_dll(
+        &self,
+        request: &civ5vp_core::BuildRequest,
+        progress: &ProgressReporter,
+    ) -> Result<(), civ5vp_core::BoundaryError> {
+        MarkerToolchainRunner.build_dll(request, progress)
+    }
+
+    fn build_luajit(
+        &self,
+        request: &civ5vp_core::LuaJitBuildRequest,
+        _progress: &ProgressReporter,
+    ) -> Result<(), civ5vp_core::BoundaryError> {
+        if let Some(parent) = request.output_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&request.output_path, &self.engine).unwrap();
+        Ok(())
+    }
+
+    fn toolchain_identity(&self) -> String {
+        MarkerToolchainRunner.toolchain_identity()
+    }
+
+    fn dll_flag_override(&self) -> Option<String> {
+        None
+    }
+
+    fn luajit_ready_made(&self) -> bool {
+        true
+    }
+
+    fn ready_made_luajit(&self) -> Option<&[u8]> {
+        Some(&self.engine)
+    }
+}
+
+/// A launcher with LuaJIT ready-made, `engine` its bytes, over `game`.
+fn launcher_carrying(game: &GameFixture, engine: &[u8]) -> Core {
+    Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(ReadyMadeLuaJit {
+            engine: engine.to_vec(),
+        }),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    )
+}
+
+/// A player who updates the launcher gets its LuaJIT: the engine an older launcher put in the
+/// game is offered for an update until an install puts this one's there (owner, 2026-12-11:
+/// 2.1.2's engine is several times faster at Lua that builds tables).
+#[test]
+fn a_luajit_an_older_launcher_put_in_the_game_is_offered_for_an_update() {
+    let game = GameFixture::new();
+    let mut chosen = community_patch();
+    chosen.luajit = LuaJitEngine::LuaJit;
+    let older = launcher_carrying(&game, b"MZ luaJIT_version, the engine of 2.1.1");
+    install(&older, &game, &chosen);
+    assert_eq!(
+        older.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "the engine a launcher put in is its own"
+    );
+
+    let newer = launcher_carrying(&game, b"MZ luaJIT_version, the engine of 2.1.2");
+    assert_eq!(
+        newer.deployment_state(&chosen, &game.folders()),
+        DeploymentState::NewerLuaJit
+    );
+    let mut stock = chosen.clone();
+    stock.luajit = LuaJitEngine::Stock;
+    assert_eq!(
+        newer.deployment_state(&stock, &game.folders()),
+        DeploymentState::OtherChoices,
+        "LuaJIT unticked is a change of choice, not a newer engine"
+    );
+
+    install(&newer, &game, &chosen);
+    assert_eq!(
+        newer.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+}
+
+/// Only a LuaJIT is replaced by a newer one: the game's own engine back in its place (Steam's
+/// file check puts it back) is not an older LuaJIT. And a launcher with no engine ready-made
+/// cannot know what its install would put there, so it offers nothing.
+#[test]
+fn only_a_luajit_from_another_launcher_is_offered_for_an_update() {
+    let game = GameFixture::new();
+    let mut chosen = community_patch();
+    chosen.luajit = LuaJitEngine::LuaJit;
+    let older = launcher_carrying(&game, b"MZ luaJIT_version, the engine of 2.1.1");
+    install(&older, &game, &chosen);
+
+    assert_eq!(
+        core_over(&game).deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "a launcher that builds its engine has nothing to compare with"
+    );
+
+    let engine = game.folders().game_root.join("lua51_Win32.dll");
+    std::fs::write(&engine, b"MZ the game's own Lua 5.1").unwrap();
+    let newer = launcher_carrying(&game, b"MZ luaJIT_version, the engine of 2.1.2");
+    assert_eq!(
+        newer.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+}

@@ -516,6 +516,7 @@ impl Core {
             folders,
             &|mode| self.installed_version_label(folders, mode),
             patch64_catalog,
+            self.toolchain_runner.ready_made_luajit(),
         )
     }
 

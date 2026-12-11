@@ -1409,6 +1409,44 @@ fn the_game_engine_is_left_alone_unless_a_player_asks_for_it() {
     assert_eq!(remembered_configuration(&game).luajit, LuaJitEngine::Stock);
 }
 
+/// A player who updates the launcher gets the LuaJIT it brings (owner, 2026-12-11): an older
+/// launcher's LuaJIT in the game is said, and the smaller button under Play puts this one's
+/// in, after which Play is all there is.
+#[test]
+fn a_luajit_an_older_launcher_put_in_is_updated_from_the_smaller_button() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"));
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    let engine = game.game_folder().join("lua51_Win32.dll");
+    assert_eq!(fs::read_to_string(&engine).unwrap(), placeholder::PLACEHOLDER_LUAJIT);
+    assert!(harness.query_by_label(civ5vp_installer::app::UPDATE_LUAJIT).is_none());
+
+    // The engine 2.1.1 put in: a LuaJIT, and not this launcher's.
+    fs::write(&engine, "MZ luaJIT_version, an older launcher's engine").unwrap();
+    let mut next = harness_over(game.launch(&game.locations()));
+    next.step();
+    wait_for_label(&mut next, civ5vp_installer::app::UPDATE_LUAJIT);
+    assert!(
+        next.query_all_by_label_contains(civ5vp_installer::app::NEWER_LUAJIT)
+            .next()
+            .is_some(),
+        "the line over the button says why: {:?}",
+        visible_labels(&mut next)
+    );
+    assert!(next.query_by_label("Play").is_some(), "the big button still plays");
+
+    next.get_by_label(civ5vp_installer::app::UPDATE_LUAJIT).click_accesskit();
+    wait_for_the_install_to_finish(&mut next);
+    assert_eq!(fs::read_to_string(&engine).unwrap(), placeholder::PLACEHOLDER_LUAJIT);
+    settle(&mut next);
+    assert!(next.query_by_label(civ5vp_installer::app::UPDATE_LUAJIT).is_none());
+}
+
 /// The Install Configuration a launch left in the App Data Store.
 fn remembered_configuration(game: &TempGame) -> civ5vp_core::InstallConfiguration {
     let Ok(settings) = game.store().load() else {

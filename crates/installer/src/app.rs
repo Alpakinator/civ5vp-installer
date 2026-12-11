@@ -1878,6 +1878,9 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { installed, newest } => {
                 format!("{chosen} with the 64-bit patch {installed} is installed; {newest} is out.")
             }
+            DeploymentState::NewerLuaJit => {
+                format!("{chosen}{patch} is installed; {NEWER_LUAJIT}")
+            }
             // A Local Repo is "Local" to the Core: to the player, a checkout. Said as what is
             // in the game, not as two labels side by side (owner, 2026-12-06: "Local is
             // installed; Your checkout is chosen." was clumsy).
@@ -1931,6 +1934,7 @@ impl InstallerApp {
             DeploymentState::OtherVersion { .. }
                 | DeploymentState::OtherChoices
                 | DeploymentState::NewerPatch64 { .. }
+                | DeploymentState::NewerLuaJit
                 | DeploymentState::CheckoutChanged
         );
         // The game started with what is installed - from the quieter button below, or from
@@ -1974,6 +1978,8 @@ impl InstallerApp {
                 Some(format!("Update to {}", self.chosen_label()))
             }
             DeploymentState::NewerPatch64 { .. } => Some("Update the 64-bit patch".to_owned()),
+            // An engine the launcher brought, not the player: the smaller button too.
+            DeploymentState::NewerLuaJit => Some(UPDATE_LUAJIT.to_owned()),
             _ => None,
         };
         let play = (matches!(state, DeploymentState::Current) && !shared_unbuilt)
@@ -2002,6 +2008,7 @@ impl InstallerApp {
             DeploymentState::CheckoutChanged => "Install the changes".to_owned(),
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
+            DeploymentState::NewerLuaJit => UPDATE_LUAJIT.to_owned(),
         };
         let label = match state {
             _ if self.busy() => match self.status {
@@ -2145,28 +2152,36 @@ impl InstallerApp {
                 } else {
                     None
                 };
+                // Only the engine is new: what is selected goes in again as it is.
+                let engine_only = matches!(state, DeploymentState::NewerLuaJit);
                 let button = deco::button(
                     ui,
                     why_not.is_none(),
                     egui::Button::new(egui::RichText::new(update.as_str()).small()),
                 )
                 .tip(why_not.unwrap_or_else(|| {
-                    "Replaces what is installed now. A game in progress may not load with the \
-                     new version: finish it first, or press 'Play' to go on with what is \
-                     installed."
-                        .to_owned()
+                    if engine_only {
+                        UPDATE_LUAJIT_TIP.to_owned()
+                    } else {
+                        "Replaces what is installed now. A game in progress may not load with \
+                         the new version: finish it first, or press 'Play' to go on with what \
+                         is installed."
+                            .to_owned()
+                    }
                 }));
                 if button.clicked() {
                     self.start_install();
                 }
                 // What it costs, in sight before the click.
-                let _ = ui
-                    .label(
-                        egui::RichText::new(AFTER_AN_UPDATE)
-                            .small()
-                            .color(theme::PARCHMENT_DIM),
-                    )
-                    .blocks_rays(ui);
+                if !engine_only {
+                    let _ = ui
+                        .label(
+                            egui::RichText::new(AFTER_AN_UPDATE)
+                                .small()
+                                .color(theme::PARCHMENT_DIM),
+                        )
+                        .blocks_rays(ui);
+                }
             } else if something_installed && !stands_in && self.resolved.is_ok() && !self.busy() {
                 ui.add_space(2.0);
                 let quiet = deco::button(
@@ -6849,6 +6864,12 @@ pub const IN_THE_GAME_MODS: &str = "In the game, press 'Mods', then 'Next': pres
                                     multiplayer needs a modpack.";
 /// Under the quieter Update button.
 pub const AFTER_AN_UPDATE: &str = "A game in progress may not load after the update.";
+/// The smaller button, when this installer brings a newer LuaJIT than the one in the game.
+pub const UPDATE_LUAJIT: &str = "Update LuaJIT";
+/// Said after what is installed, when this installer brings a newer LuaJIT than the game has.
+pub const NEWER_LUAJIT: &str = "this installer brings a newer LuaJIT.";
+const UPDATE_LUAJIT_TIP: &str = "Puts this installer's LuaJIT in the game, with what is \
+                                 selected installed again as it is.";
 /// Under the LuaJIT box, while it is ticked.
 const LUAJIT_OLD_MODS: &str = "Some older Lua mods do not work with LuaJIT.";
 const ONLY_A_MODPACK: &str = "Only a modpack can hold other mods without Vox Populi.";

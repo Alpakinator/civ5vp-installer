@@ -31,6 +31,12 @@ pub fn available() -> bool {
     !ENGINE.is_empty()
 }
 
+/// The engine itself, when this launcher carries one: what an install puts in the game, byte
+/// for byte.
+pub fn engine() -> Option<&'static [u8]> {
+    available().then_some(ENGINE)
+}
+
 /// The carried engine as a file in `engines_dir`, which [`super::deliver`] checks and copies
 /// from. `None` from a build without one.
 pub fn fetch(engines_dir: &Path) -> Option<Result<PathBuf, ToolchainError>> {

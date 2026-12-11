@@ -202,6 +202,10 @@ impl ToolchainRunner for BootstrappedToolchain {
         luajit::released::available()
     }
 
+    fn ready_made_luajit(&self) -> Option<&[u8]> {
+        luajit::released::engine()
+    }
+
     fn first_run_expectation(&self) -> Option<String> {
         if self.cache.installed().is_some() {
             return None;

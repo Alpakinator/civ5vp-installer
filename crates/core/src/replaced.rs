@@ -197,7 +197,7 @@ const LUAJIT_MARKERS: [&[u8]; 3] = [
 /// names are in the file either way, and this cannot be broken by a malformed or unexpected PE
 /// the way a parser can. The question being asked is "might this be our replacement", and the
 /// safe answer when unsure is yes - so a cheap, hard-to-break test is the right one.
-fn looks_like_luajit(bytes: &[u8]) -> bool {
+pub(crate) fn looks_like_luajit(bytes: &[u8]) -> bool {
     LUAJIT_MARKERS
         .iter()
         .any(|marker| bytes.windows(marker.len()).any(|window| window == *marker))

@@ -32,6 +32,11 @@ pub enum DeploymentState {
     /// changed since the install read it (owner, 2026-12-06): what is installed may not be
     /// what the checkout now holds.
     CheckoutChanged,
+    /// Everything as chosen, LuaJIT among it, but the LuaJIT in the game is not the one this
+    /// launcher brings: an older launcher put it there (owner, 2026-12-11: 2.1.2's engine runs
+    /// Lua that builds tables several times faster, and players who update the launcher must
+    /// get it, not only those who change something).
+    NewerLuaJit,
 }
 
 pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
@@ -268,20 +273,57 @@ pub(crate) fn state(
     folders: &GameFolders,
     sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
     patch64_catalog: Option<&crate::Patch64Catalog>,
+    ready_made_luajit: Option<&[u8]>,
 ) -> DeploymentState {
     let base = state_without_newer_patch(work_dir, chosen, folders, sidecar_label);
     if base != DeploymentState::Current {
         return base;
     }
-    // Current - unless the patch is the newest one by choice, and a newer one is out.
+    // A newer 64-bit patch first: its install puts this launcher's LuaJIT in as well.
+    match newer_patch64(chosen, folders, patch64_catalog) {
+        Some(newer) => newer,
+        None if older_luajit(chosen, folders, ready_made_luajit) => DeploymentState::NewerLuaJit,
+        None => base,
+    }
+}
+
+/// Whether the game's LuaJIT is not the one `ready_made` holds, though LuaJIT is chosen: a
+/// LuaJIT that differs from it byte for byte, which an older launcher put there. Only a
+/// LuaJIT - the game's own engine back where LuaJIT was is not something a newer engine
+/// explains - and only from a launcher with the engine ready-made, the one kind that knows,
+/// without building, what its install would put in the game.
+fn older_luajit(
+    chosen: &InstallConfiguration,
+    folders: &GameFolders,
+    ready_made: Option<&[u8]>,
+) -> bool {
+    let Some(ready_made) = ready_made else {
+        return false;
+    };
+    if chosen.luajit != crate::LuaJitEngine::LuaJit {
+        return false;
+    }
+    // Asked every two seconds, so half a megabyte read each time - from the disk cache, and
+    // less than a frame's work.
+    std::fs::read(crate::replaced::ReplacedFile::LuaEngine.path_in(folders)).is_ok_and(|in_game| {
+        in_game != ready_made && crate::replaced::looks_like_luajit(&in_game)
+    })
+}
+
+/// The newer 64-bit patch out for what is installed, if it is the newest by choice and one is.
+fn newer_patch64(
+    chosen: &InstallConfiguration,
+    folders: &GameFolders,
+    patch64_catalog: Option<&crate::Patch64Catalog>,
+) -> Option<DeploymentState> {
     let (crate::Patch64Choice::SixtyFourBit { release: installed }, Some(catalog)) =
         (patch64_on_disk(folders), patch64_catalog)
     else {
-        return base;
+        return None;
     };
     if !matches!(&chosen.patch64, crate::Patch64Choice::SixtyFourBit { release } if release.is_empty())
     {
-        return base;
+        return None;
     }
     match crate::patch64::offer::offer(chosen, Some(catalog)) {
         // Newer, not merely another: the newest for the chosen Release can be older than the
@@ -289,12 +331,12 @@ pub(crate) fn state(
         crate::Patch64Offer::Offered(newest)
             if !installed.is_empty() && catalog.is_newer(&newest.label, &installed) =>
         {
-            DeploymentState::NewerPatch64 {
+            Some(DeploymentState::NewerPatch64 {
                 installed,
                 newest: newest.label,
-            }
+            })
         }
-        _ => base,
+        _ => None,
     }
 }
 
