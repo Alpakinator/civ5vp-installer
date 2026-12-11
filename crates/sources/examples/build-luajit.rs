@@ -1,9 +1,9 @@
 //! Builds the LuaJIT engine a release of the launcher carries, and writes it where asked:
 //! `build-luajit <output file> <work folder>`, with LuaJIT's copyright notice beside it as
-//! `LuaJIT-COPYRIGHT.txt` - its MIT licence goes with every copy. Run by the release workflow, which attaches the
-//! engine to the release and builds the launcher with its SHA-256
-//! (`crates/toolchain/src/luajit/released.rs`). The pinned source and patches, the pinned
-//! compiler: the engine a player's launcher would build, built once.
+//! `LuaJIT-COPYRIGHT.txt` - its MIT licence goes with every copy. Run by the release workflow,
+//! which builds both launchers with the two inside (`CIV5VP_LUAJIT_ENGINE`,
+//! `crates/toolchain/build.rs`). The pinned source and patches, the pinned compiler: the engine
+//! a player's launcher would build, built once.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

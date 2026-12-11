@@ -26,6 +26,9 @@ pub const ABOUT_CAPTION: &str = "About and licences";
 /// The installer's own repository, first in About.
 pub const INSTALLER_GITHUB_LABEL: &str = "Vox Populi Launcher on GitHub";
 pub const LIBRARIES_CAPTION: &str = "Library licences";
+pub const LUAJIT_LICENCE_CAPTION: &str = "LuaJIT's licence";
+/// LuaJIT's licence, when this build carries its engine (`civ5vp_toolchain::luajit::released`).
+const CARRIED_LUAJIT: &str = civ5vp_toolchain::luajit::released::NOTICE;
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
 pub const BUILD_TOOLS_DECLINE: &str = "Not now";
 
@@ -77,6 +80,7 @@ pub(super) struct Notices {
     pub asking_about_build_tools: bool,
     about_open: bool,
     libraries_open: bool,
+    luajit_licence_open: bool,
 }
 
 impl Notices {
@@ -183,6 +187,7 @@ impl InstallerApp {
     pub(super) fn about_section(&mut self, ui: &mut egui::Ui) {
         let mut open = self.notices.about_open;
         let mut libraries_open = self.notices.libraries_open;
+        let mut luajit_licence_open = self.notices.luajit_licence_open;
         deco::fold(ui, ABOUT_CAPTION, &mut open, |ui| {
             let small = |text: &str| egui::RichText::new(text).small();
             // First, as the community's places are in the top bar: the installer's own.
@@ -251,17 +256,28 @@ impl InstallerApp {
                  are downloaded from their repository when you install.",
                 "The 64-bit patch (VP64) is GPL-3.0-or-later, by its author. It is downloaded \
                  from its repository when you install it.",
-                "LuaJIT is MIT, by Mike Pall. Each release of the launcher builds its engine \
-                 from LuaJIT's source and carries it, with LuaJIT's licence, on its download \
-                 page; the launcher downloads it when you install with LuaJIT ticked.",
                 "Build tools are downloaded only for an install that compiles, and you are \
                  asked first. LLVM comes under Apache-2.0 with LLVM exceptions, and the SDK \
                  files from Microsoft under the Microsoft terms.",
             ] {
                 ui.label(small(line));
             }
+            if CARRIED_LUAJIT.is_empty() {
+                ui.label(small(
+                    "LuaJIT is MIT, by Mike Pall. Its source is downloaded and built into the \
+                     game's Lua engine when you install with LuaJIT ticked.",
+                ));
+            }
             ui.add_space(6.0);
             ui.label(egui::RichText::new("What comes with it").color(theme::GOLD_BRIGHT));
+            if !CARRIED_LUAJIT.is_empty() {
+                ui.label(small(
+                    "The LuaJIT engine is part of the installer: LuaJIT is MIT, by Mike Pall, and \
+                     each release of the installer builds it from LuaJIT's source. It goes into \
+                     the game only when you install with LuaJIT ticked. Its licence is in the \
+                     last fold below.",
+                ));
+            }
             for line in [
                 "The typeface, Populi, is based on Jost and comes under the SIL Open Font \
                  License 1.1.",
@@ -274,9 +290,16 @@ impl InstallerApp {
             }
             ui.add_space(6.0);
             deco::fold(ui, LIBRARIES_CAPTION, &mut libraries_open, libraries);
+            if !CARRIED_LUAJIT.is_empty() {
+                ui.add_space(6.0);
+                deco::fold(ui, LUAJIT_LICENCE_CAPTION, &mut luajit_licence_open, |ui| {
+                    ui.label(small(CARRIED_LUAJIT.trim()));
+                });
+            }
         });
         self.notices.about_open = open;
         self.notices.libraries_open = libraries_open;
+        self.notices.luajit_licence_open = luajit_licence_open;
     }
 }
 

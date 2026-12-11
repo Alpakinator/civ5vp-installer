@@ -1383,40 +1383,6 @@ fn the_luajit_checkbox_reaches_the_configuration() {
     assert!(!is_ticked(&mut next, "Use the LuaJIT engine"));
 }
 
-/// LuaJIT in a modpack with the Community Patch has failed in the past, so that one combination
-/// says so, and says what to do. Mods installs and packs of only your own mods have not.
-#[test]
-fn luajit_in_a_modpack_with_the_community_patch_says_what_to_do_if_it_fails() {
-    let game = TempGame::new();
-    let note = "LuaJIT caused Lua errors in some modpack games, such as the tech panel not \
-                loading. If you see this, untick LuaJIT and install again.";
-    let mut harness = harness_over(game.launch(&game.locations()));
-    harness.step();
-    // Ticked on a first run, installing as mods.
-    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"));
-    assert!(harness.query_by_label(note).is_none(), "installing as mods");
-
-    harness.get_by_label(MODPACK).click_accesskit();
-    harness.step();
-    harness.step();
-    harness.get_by_label(note);
-
-    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
-    harness.step();
-    harness.step();
-    assert!(harness.query_by_label(note).is_none(), "own mods only");
-
-    pick_flavor(&mut harness, "Community Patch only");
-    harness.step();
-    harness.step();
-    harness.get_by_label(note);
-
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
-    harness.step();
-    harness.step();
-    assert!(harness.query_by_label(note).is_none(), "LuaJIT cleared");
-}
-
 /// Nobody who installed before is opted into overwriting a file the game owns by an update of
 /// the launcher: LuaJIT is ticked on a first run (owner, 2026-12-11), and a player whose
 /// settings say the game's own engine - as every settings file from before did by default -
@@ -2642,6 +2608,15 @@ fn about_says_the_licences() {
     assert!(harness.query_by_label_contains("under the Apache-2.0 licence").is_some());
     assert!(harness.query_by_label_contains("GPL-3.0-or-later").is_some());
     assert!(harness.query_by_label_contains("SIL Open Font License").is_some());
+    assert!(harness.query_by_label_contains("LuaJIT is MIT, by Mike Pall").is_some());
+    // A launcher built by the release carries the LuaJIT engine, and shows its licence whole.
+    if civ5vp_toolchain::luajit::released::available() {
+        harness.get_by_label("LuaJIT's licence").click_accesskit();
+        settle(&mut harness);
+        assert!(harness.query_by_label_contains("Permission is hereby granted").is_some());
+    } else {
+        assert!(harness.query_by_label("LuaJIT's licence").is_none());
+    }
 
     harness
         .get_by_label("Library licences")

@@ -34,7 +34,7 @@ cat <<NOTES
 > [!IMPORTANT]
 > **Download:** [Windows](${download}/civ5vp-installer-windows-x86_64.exe) · [Linux](${download}/civ5vp-installer-linux-x86_64.tar.gz)
 >
-> **Linux:** extract the \`.tar.gz\` and open the file inside. The plain \`civ5vp-installer-linux-x86_64\` below won't start on a click, because a browser saves it without permission to run; to use it anyway, run \`chmod +x\` on it once, then start it from a terminal.
+> **Linux:** extract the \`.tar.gz\` and open the file inside.
 
 NOTES
 

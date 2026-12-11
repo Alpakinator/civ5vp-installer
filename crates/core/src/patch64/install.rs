@@ -600,13 +600,6 @@ impl Core {
         if let Some(shortfall) = runtime_shortfall(payload.runtime_minimum.as_deref()) {
             progress.heads_up(Stage::Fetch, shortfall);
         }
-        if configuration.luajit == crate::LuaJitEngine::LuaJit {
-            progress.heads_up(
-                Stage::Fetch,
-                "The 64-bit patch has not been tested with LuaJIT. If the game misbehaves, try \
-                 it with the original Lua engine.",
-            );
-        }
         let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
             match self.compile_patch64(plan, &payload.release, pack, progress) {
                 Ok(built) => Some(built),

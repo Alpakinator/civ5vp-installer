@@ -117,28 +117,32 @@ impl ToolchainRunner for BootstrappedToolchain {
             .map_err(Into::into)
     }
 
-    /// The engine this launcher's release carries, checked against the game - or, without
-    /// one, make the Toolchain exist and compile LuaJIT into the game's Lua engine. A released
-    /// engine that cannot be had is built here only where the build tools are already: a
+    /// The engine this launcher carries, checked against the game - or, without one, make
+    /// the Toolchain exist and compile LuaJIT into the game's Lua engine. A carried engine
+    /// that cannot be written out is built here only where the build tools are already: a
     /// player who was never asked about them is not sent a 1.1 GB download by a failure.
     fn build_luajit(
         &self,
         request: &LuaJitBuildRequest,
         progress: &ProgressReporter,
     ) -> Result<(), BoundaryError> {
-        match luajit::released::fetch(&self.cache.engines_dir(), progress) {
+        match luajit::released::fetch(&self.cache.engines_dir()) {
             Some(Ok(engine)) => return Ok(luajit::deliver(&engine, request)?),
             Some(Err(error)) if self.cache.installed().is_none() => {
+                let error = BoundaryError::from(error);
                 return Err(BoundaryError::new(
-                    "The LuaJIT engine could not be downloaded, so the game was not changed. \
-                     Try again, or untick LuaJIT to install without it.",
-                    format!("released LuaJIT engine: {}", BoundaryError::from(error).detail()),
+                    format!(
+                        "{} The game was not changed. Try again, or untick LuaJIT to install \
+                         without it.",
+                        error.message()
+                    ),
+                    format!("carried LuaJIT engine: {}", error.detail()),
                 ));
             }
             Some(Err(error)) => progress.report(
                 Stage::Build,
                 format!(
-                    "The LuaJIT engine could not be downloaded ({}); building it here.",
+                    "The LuaJIT engine could not be written out ({}); building it here.",
                     BoundaryError::from(error).message()
                 ),
             ),

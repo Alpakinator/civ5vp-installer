@@ -52,13 +52,10 @@ that's the whole process.
    guesses wrong).
 3. Click **Install**.
 
-**Starting it on Linux.** A browser saves a download without the permission to run it, so
-the bare file does not start on a click. Take `civ5vp-installer-linux-x86_64.tar.gz`
-instead and extract it: the file inside runs. GNOME Files does not start programs on a
-click at all; there, or with the bare file, run it from a terminal:
+**Starting it on Linux.** Extract `civ5vp-installer-linux-x86_64.tar.gz`: the file inside
+runs. GNOME Files does not start programs on a click at all; there, run it from a terminal:
 
 ```
-chmod +x ~/Downloads/civ5vp-installer-linux-x86_64
 ~/Downloads/civ5vp-installer-linux-x86_64
 ```
 

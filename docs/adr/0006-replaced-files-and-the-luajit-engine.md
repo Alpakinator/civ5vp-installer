@@ -109,3 +109,20 @@ inputs, and is pinned by checksum into the binary that uses it - not a community
   had - off, for nearly everyone, since that was the default - and it is kept: an update of the
   launcher still never opts anyone into replacing a file of the game. The arg-table breakage
   above is why the note "Some older Lua mods do not work with it" stands under the tick.
+
+## Amended again 2026-12-11 (2.1.1): carried inside the launcher
+
+2.1.0 attached the engine and LuaJIT's `COPYRIGHT` to its release page, and the owner found
+the page confusing: it is to hold the two launchers and nothing else. So the engine is no
+longer downloaded at all. The release workflow still builds it once, as above, and both
+binaries are built with it inside (`crates/toolchain/build.rs`, from the folder
+`CIV5VP_LUAJIT_ENGINE` names), with LuaJIT's licence shown in full under "About and licences".
+The launcher writes the engine out to its data folder and checks it against the game as
+before. About half a megabyte on each launcher, and no download that can fail.
+
+- The checksum (`CIV5VP_LUAJIT_SHA256`) is gone with the download: the engine comes from the
+  same workflow run as the binary that carries it.
+- 2.1.0's release keeps its `lua51_Win32.dll`: the launchers of 2.1.0 download it from there by
+  their own tag.
+- A carried engine that cannot be written out is built locally only where the build tools are
+  already installed, as a failed download was.

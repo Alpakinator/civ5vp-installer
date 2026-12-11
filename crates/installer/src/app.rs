@@ -4116,21 +4116,6 @@ impl InstallerApp {
         if engine.changed() {
             chosen = true;
         }
-        // Not a refusal: this combination failed in October and has not failed since, and
-        // nobody has found out why. So it says what to do, for a player who meets it.
-        let warned = self.luajit
-            && self.install_mode == InstallMode::Modpack
-            && self.flavor.includes_community_patch();
-        crate::motion::reveal(ui, "luajit-note", warned, |ui| {
-            ui.label(
-                egui::RichText::new(
-                    "LuaJIT caused Lua errors in some modpack games, such as the tech panel \
-                     not loading. If you see this, untick LuaJIT and install again.",
-                )
-                .small()
-                .color(theme::PARCHMENT_DIM),
-            );
-        });
         // What ticking it can cost, in sight while it is ticked.
         crate::motion::reveal(ui, "luajit-mods", self.luajit, |ui| {
             ui.label(

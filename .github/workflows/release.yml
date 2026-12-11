@@ -80,8 +80,7 @@ jobs:
             # Each name on its own: one space separates them, so a pattern naming both in a
             # row would need two (it did, and 1.2.0 was built again for nothing).
             if [[ " ${names} " == *" civ5vp-installer-linux-x86_64 "* &&
-                  " ${names} " == *" civ5vp-installer-windows-x86_64 "* &&
-                  " ${names} " == *" civ5vp-luajit-engine "* ]]; then
+                  " ${names} " == *" civ5vp-installer-windows-x86_64 "* ]]; then
               echo "Publishing the binaries of main's run ${run}, of this same commit."
               echo "run=${run}" >> "${GITHUB_OUTPUT}"
             else
@@ -190,18 +189,17 @@ jobs:
           name: mods-catalogue
           path: assets/mods-catalogue.txt
 
-  # The LuaJIT engine this commit's launchers download (crates/toolchain/src/luajit/released.rs):
-  # built once here from the pinned source and patches with the pinned compiler, attached to
-  # the release, and its SHA-256 built into both binaries - so a player's LuaJIT, on by
-  # default (owner, 2026-12-11), needs no build tools. On Windows, where LuaJIT's own build
-  # programs run without wine.
+  # The LuaJIT engine this commit's launchers carry inside them
+  # (crates/toolchain/src/luajit/released.rs, crates/toolchain/build.rs): built once here from
+  # the pinned source and patches with the pinned compiler, with LuaJIT's licence - so a
+  # player's LuaJIT, on by default (owner, 2026-12-11), needs no build tools and no download.
+  # Never attached to the release: its page holds the two launchers and nothing else (owner,
+  # 2026-12-11). On Windows, where LuaJIT's own build programs run without wine.
   luajit:
     needs: reuse
     if: needs.reuse.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 45
-    outputs:
-      sha256: ${{ steps.engine.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (pinned by rust-toolchain.toml)
@@ -217,14 +215,9 @@ jobs:
           key: build-tools-${{ hashFiles('crates/toolchain/src/pinned.rs', 'crates/toolchain/src/pinned/**') }}
       - name: Build the engine
         run: cargo run --release --locked -p civ5vp-sources --example build-luajit -- luajit-engine/lua51_Win32.dll luajit-work
-      - name: Its checksum
-        id: engine
+      - name: Its checksum, for the log
         shell: bash
-        run: |
-          set -euo pipefail
-          sha=$(sha256sum luajit-engine/lua51_Win32.dll | cut -d' ' -f1)
-          echo "LuaJIT engine: ${sha}"
-          echo "sha256=${sha}" >> "${GITHUB_OUTPUT}"
+        run: sha256sum luajit-engine/lua51_Win32.dll
       - uses: actions/upload-artifact@v4
         with:
           name: civ5vp-luajit-engine
@@ -251,15 +244,19 @@ jobs:
       - name: The mods list it carries
         shell: bash
         run: mv catalogue-online/mods-catalogue.txt assets/mods-catalogue.txt
-      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`). With the
-      # SHA-256 of this commit's LuaJIT engine, the one file of it the binary downloads.
+      - uses: actions/download-artifact@v4
+        with:
+          name: civ5vp-luajit-engine
+          path: luajit-engine
+      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`). With this
+      # commit's LuaJIT engine and its licence inside.
       - name: Build
-        env:
-          CIV5VP_LUAJIT_SHA256: ${{ needs.luajit.outputs.sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${CIV5VP_LUAJIT_SHA256}"
+          export CIV5VP_LUAJIT_ENGINE="${PWD}/luajit-engine"
+          test -s "${CIV5VP_LUAJIT_ENGINE}/lua51_Win32.dll"
+          test -s "${CIV5VP_LUAJIT_ENGINE}/LuaJIT-COPYRIGHT.txt"
           cargo build --profile dist --locked -p civ5vp-installer
       - uses: actions/upload-artifact@v4
         with:
@@ -312,15 +309,19 @@ jobs:
       - name: The mods list it carries
         shell: bash
         run: mv catalogue-online/mods-catalogue.txt assets/mods-catalogue.txt
-      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`). With the
-      # SHA-256 of this commit's LuaJIT engine, the one file of it the binary downloads.
+      - uses: actions/download-artifact@v4
+        with:
+          name: civ5vp-luajit-engine
+          path: luajit-engine
+      # The `dist` profile: the release one plus whole-program LTO (`Cargo.toml`). With this
+      # commit's LuaJIT engine and its licence inside.
       - name: Build
-        env:
-          CIV5VP_LUAJIT_SHA256: ${{ needs.luajit.outputs.sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${CIV5VP_LUAJIT_SHA256}"
+          export CIV5VP_LUAJIT_ENGINE="${PWD}/luajit-engine"
+          test -s "${CIV5VP_LUAJIT_ENGINE}/lua51_Win32.dll"
+          test -s "${CIV5VP_LUAJIT_ENGINE}/LuaJIT-COPYRIGHT.txt"
           cargo build --profile dist --locked -p civ5vp-installer
       - uses: actions/upload-artifact@v4
         with:
@@ -355,7 +356,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: civ5vp-*
+          pattern: civ5vp-installer-*
           run-id: ${{ needs.reuse.outputs.run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Publish both binaries
@@ -372,12 +373,12 @@ jobs:
              civ5vp-installer-linux-x86_64
           mv artifacts/civ5vp-installer-windows-x86_64/civ5vp-installer.exe \
              civ5vp-installer-windows-x86_64.exe
-          # A browser saves a download without the permission to run it, so the bare Linux
-          # file cannot be started as it arrives. A tar archive keeps that permission: once
-          # extracted the file runs. The bare file stays for now only because 1.0 and 1.1
-          # update from it by that name; from 1.2 the update takes the archive first
-          # (crates/installer/src/update.rs, files_for_this_system). Drop it once few enough
-          # players are left on 1.1 or older: they would stop hearing of updates.
+          # A browser saves a download without the permission to run it, so the Linux binary
+          # goes out in a tar archive, which keeps that permission: once extracted the file
+          # runs. The bare file is not published since 2.1.1 (owner, 2026-12-11: the page holds
+          # the two launchers and nothing else). Launchers from 1.2 update from the archive
+          # (crates/installer/src/update.rs, files_for_this_system); Linux 1.0 and 1.1, which
+          # knew only the bare file, no longer hear of updates.
           # `download-artifact` drops the permission as well, hence the chmod first.
           chmod +x civ5vp-installer-linux-x86_64
           tar --owner=0 --group=0 --numeric-owner \
@@ -404,10 +405,7 @@ jobs:
             --title "${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes \
             || gh release edit "${GITHUB_REF_NAME}" --draft=false
           # `--clobber`: the binaries of a superseded build are not kept alongside the new
-          # ones, they are replaced by them.
-          # And the LuaJIT engine the binaries download by this release's tag, with its notice.
-          mv artifacts/civ5vp-luajit-engine/lua51_Win32.dll lua51_Win32.dll
-          mv artifacts/civ5vp-luajit-engine/LuaJIT-COPYRIGHT.txt LuaJIT-COPYRIGHT.txt
+          # ones, they are replaced by them. These two and nothing else: the LuaJIT engine is
+          # inside them.
           gh release upload "${GITHUB_REF_NAME}" \
-            civ5vp-installer-linux-x86_64.tar.gz civ5vp-installer-linux-x86_64 \
-            civ5vp-installer-windows-x86_64.exe lua51_Win32.dll LuaJIT-COPYRIGHT.txt --clobber
+            civ5vp-installer-linux-x86_64.tar.gz civ5vp-installer-windows-x86_64.exe --clobber

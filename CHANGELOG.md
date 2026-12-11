@@ -4,6 +4,19 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Changed
+
+- The download page holds the two launchers and nothing else: the Windows `.exe` and the Linux
+  `.tar.gz`. The LuaJIT engine is inside the launcher now, with its licence under "About and
+  licences", so nothing is downloaded for it at all. The bare Linux file is gone: launchers from
+  1.2 update from the `.tar.gz`, and Linux players still on 1.0 or 1.1 download the new one by
+  hand once.
+- No more warnings that LuaJIT may cause Lua errors in modpack games, or that the 64-bit patch
+  was not tested with it: four 30-turn games with LuaJIT and the 64-bit patch in a modpack ran
+  as cleanly as four without. The note that some older Lua mods do not work with LuaJIT stays.
+
 ## 2.1.0 - 2026-12-11
 
 ### Highlights
