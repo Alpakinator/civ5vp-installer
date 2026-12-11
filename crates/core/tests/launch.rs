@@ -725,3 +725,81 @@ fn a_modinfo_that_is_no_mod_is_left_out_and_said() {
     );
     assert!(list.mods().iter().any(|listed| listed.id == VP), "the rest is listed as before");
 }
+
+/// A Mod Group ticks its mods at once, each with what it needs, by the Mods menu's rules; one
+/// that cannot be ticked is named with why. Unticking it leaves another ticked group whole,
+/// what that one needs included (owner, 2026-12-11).
+#[test]
+fn a_mod_group_ticks_its_mods_and_unticking_it_leaves_the_others() {
+    use civ5vp_core::{ModGroup, ModGroupMember};
+    let game = game_with_mods();
+    let list = LaunchList::of(&game.folders());
+    let member = |id: &str| ModGroupMember {
+        id: id.to_owned(),
+        name: format!("name of {id}"),
+    };
+    let group = |name: &str, members: &[&str]| ModGroup {
+        name: name.to_owned(),
+        members: members.iter().map(|id| member(id)).collect(),
+    };
+
+    // Saved from the ticks: the player's own mods only, in the list's order.
+    let picks = list.tick(&list.tick(&[], ADDON), QUEST_LOG);
+    let saved = ModGroup::of_ticked("  Big | games ", &list, &picks);
+    assert_eq!(saved.name, "Big games");
+    assert_eq!(
+        saved.members.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().len(),
+        3
+    );
+    assert!(saved.is_on(&list, &picks));
+
+    let quests = group("Quests", &[QUEST_LOG]);
+    let addon = group("Addon", &[ADDON]);
+    let (picks, refused) = addon.tick(&list, &[], false);
+    assert_eq!(picks, ids(&[BASE, ADDON]), "what it needs comes with it");
+    assert!(refused.is_empty());
+    assert!(addon.is_on(&list, &picks));
+    assert!(!quests.is_on(&list, &picks));
+
+    // Two groups ticked, and one unticked: the other stays whole.
+    let base = group("Base", &[BASE, QUEST_LOG]);
+    let (picks, _) = quests.tick(&list, &picks, false);
+    let groups = [quests.clone(), addon.clone(), base.clone()];
+    assert!(base.is_on(&list, &picks));
+    assert_eq!(
+        base.untick(&list, &picks, &groups),
+        ids(&[BASE, ADDON, QUEST_LOG]),
+        "Base is what Addon needs, Quest Log is in Quests: both ticked groups stay whole"
+    );
+    assert_eq!(addon.untick(&list, &picks, &groups), ids(&[BASE, QUEST_LOG]));
+    let alone = [base.clone()];
+    assert_eq!(
+        base.untick(&list, &picks, &alone),
+        Vec::<String>::new(),
+        "alone, it unticks its mods and what needs them"
+    );
+
+    // A member that cannot run beside what is ticked is named, the rest ticked.
+    let rival = group("Rival", &[BASE_RIVAL, QUEST_LOG]);
+    let (picks, refused) = rival.tick(&list, &ids(&[BASE]), false);
+    assert_eq!(picks, ids(&[BASE, QUEST_LOG]));
+    assert_eq!(
+        refused,
+        [(
+            "Base Rival".to_owned(),
+            "it cannot run beside Base Mod, which is ticked".to_owned()
+        )]
+    );
+    assert!(!rival.is_on(&list, &picks));
+    // For a Modpack, the pack's rules decide: everything is ticked.
+    let (picks, refused) = rival.tick(&list, &ids(&[BASE]), true);
+    assert_eq!(picks, ids(&[BASE, BASE_RIVAL, QUEST_LOG]));
+    assert!(refused.is_empty());
+
+    // A member not in the MODS folder is named, and does not keep the group unticked.
+    let gone = group("Gone", &[QUEST_LOG, "99999999-0000-0000-0000-000000000009"]);
+    assert_eq!(gone.missing(&list).len(), 1);
+    assert!(gone.is_on(&list, &ids(&[QUEST_LOG])));
+    let nothing = group("Nothing", &["99999999-0000-0000-0000-000000000009"]);
+    assert!(!nothing.is_on(&list, &[]), "a group with nothing here is not ticked");
+}

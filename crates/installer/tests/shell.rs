@@ -1873,11 +1873,13 @@ fn clear_stored_data_empties_the_app_data_store() {
     harness.get_by_label("Clear stored data").click_accesskit();
     harness.step();
 
-    assert_eq!(
-        std::fs::read_dir(&store_root).unwrap().count(),
-        0,
-        "the store is emptied"
-    );
+    // Emptied of everything but the settings, which are not what the button clears: written
+    // back at once, the player's Mod Groups with them (2026-12-11).
+    let left: Vec<String> = std::fs::read_dir(&store_root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["settings.txt"], "the store is emptied");
     assert!(
         game.game_folder().join("CivilizationV.exe").exists(),
         "the game is untouched"
@@ -5814,4 +5816,85 @@ fn a_choice_moves_the_page_one_way_in_whole_pixels() {
             before = now;
         }
     }
+}
+
+const QUESTS: &str = "aaaaaaaa-0000-0000-0000-000000000003";
+
+/// Mod Groups (owner, 2026-12-11, asked for by a player): the ticked mods saved under a name
+/// become a tick above the list that ticks them all at once, and unticks them; the groups are
+/// there at the next start; one is replaced by the mods ticked now, or deleted after a question
+/// with its mods left as they are.
+#[test]
+fn ticked_mods_saved_as_a_group_are_ticked_at_once() {
+    use egui_kittest::kittest::NodeT as _;
+    use civ5vp_installer::{DELETE_MOD_GROUP, DELETE_MOD_GROUP_YES, MOD_GROUP_NAME, REPLACE_MOD_GROUP, SAVE_MOD_GROUP};
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    plant_mod(&game, "Addon Mod", ADDON, Some(BASE));
+    plant_mod(&game, "Quests", QUESTS, None);
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_exact_label(&mut harness, "Addon Mod");
+    let disabled = |harness: &mut Harness<'_, InstallerApp>, label: &str| {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    };
+    assert!(disabled(&mut harness, SAVE_MOD_GROUP), "nothing ticked, nothing to save");
+
+    harness.get_by_label("Addon Mod").click_accesskit();
+    harness.step();
+    assert!(disabled(&mut harness, SAVE_MOD_GROUP), "no name yet");
+    set_text(&mut harness, MOD_GROUP_NAME, "Big games");
+    assert!(!disabled(&mut harness, SAVE_MOD_GROUP));
+    harness.get_by_label(SAVE_MOD_GROUP).click_accesskit();
+    wait_for_exact_label(&mut harness, "Big games");
+    assert!(is_ticked(&mut harness, "Big games"), "its mods are ticked");
+
+    // Unticked, its mods go; ticked, they come back - and a mod outside it is left alone.
+    harness.get_by_label("Quests").click_accesskit();
+    harness.step();
+    harness.get_by_label("Big games").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(!is_ticked(&mut harness, "Base Mod"));
+    assert!(!is_ticked(&mut harness, "Addon Mod"));
+    assert!(is_ticked(&mut harness, "Quests"));
+    assert!(!is_ticked(&mut harness, "Big games"));
+    harness.get_by_label("Big games").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(is_ticked(&mut harness, "Base Mod"));
+    assert!(is_ticked(&mut harness, "Addon Mod"));
+
+    // Replaced by what is ticked now: Quests joins it.
+    harness
+        .get_by_label(&format!("{REPLACE_MOD_GROUP}: Big games"))
+        .click_accesskit();
+    harness.step();
+    harness.get_by_label("Big games").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(!is_ticked(&mut harness, "Quests"), "it is in the group now");
+
+    // Remembered: the next start has it.
+    let mut next = harness_over(game.launch(&game.locations()));
+    wait_for_exact_label(&mut next, "Big games");
+    next.get_by_label("Big games").click_accesskit();
+    next.step();
+    next.step();
+    for name in ["Base Mod", "Addon Mod", "Quests"] {
+        assert!(is_ticked(&mut next, name), "{name}");
+    }
+
+    // Deleted after a question; the mods stay ticked.
+    next.get_by_label(&format!("{DELETE_MOD_GROUP} Big games")).click_accesskit();
+    wait_for_label(&mut next, "Its mods stay ticked or unticked as they are.");
+    if let Some(shot) = std::env::var_os("CIV5VP_GROUPS_SHOT") {
+        next.get_by_label(MOD_GROUP_NAME).scroll_to_me();
+        settle(&mut next);
+        next.render().unwrap().save(shot).unwrap();
+    }
+    next.get_by_label(DELETE_MOD_GROUP_YES).click_accesskit();
+    next.step();
+    next.step();
+    assert!(next.query_by_label("Big games").is_none());
+    assert!(is_ticked(&mut next, "Quests"));
 }

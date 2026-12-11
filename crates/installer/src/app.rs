@@ -30,9 +30,13 @@ mod installed;
 pub use about::INSTALLER_GITHUB_LABEL;
 pub mod links;
 pub mod menu;
+mod mod_groups;
 mod mod_tip;
 mod patch64;
 mod proton;
+pub use mod_groups::{
+    DELETE_MOD_GROUP, DELETE_MOD_GROUP_YES, MOD_GROUP_NAME, REPLACE_MOD_GROUP, SAVE_MOD_GROUP,
+};
 pub use patch64::{
     PATCH64_OPTIONS_CAPTION, PATCH64_REPORT_LINK, PATCH64_RESET_OPTIONS,
     ALL_PATCH64_OPTIONS, SIXTY_FOUR_BIT_CHOICE, THIRTY_TWO_BIT_CHOICE,
@@ -573,6 +577,16 @@ pub struct InstallerApp {
     catalogue_open: bool,
     /// The kinds of mod folded away under it, as the player left them: remembered.
     folded_mod_kinds: Vec<String>,
+    /// The player's Mod Groups, remembered (`Settings::mod_groups`).
+    mod_groups: Vec<civ5vp_core::ModGroup>,
+    /// What is typed in the name field beside "Save the ticked mods as a group".
+    mod_group_name: String,
+    /// The group whose deletion is asked under it.
+    mod_group_deleting: Option<String>,
+    /// The group last ticked, and its mods that could not be ticked, each with why.
+    mod_group_refused: Option<(String, Vec<(String, String)>)>,
+    /// A group was saved, replaced or deleted: to remember.
+    mod_groups_changed: bool,
     /// Play starts the game's EXE itself, not through Steam: remembered, off until the player
     /// turns it on (`Settings::start_directly`).
     start_directly: bool,
@@ -1007,6 +1021,11 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             folded_mod_kinds: startup.folded_mod_kinds.clone(),
+            mod_groups: startup.mod_groups.clone(),
+            mod_group_name: String::new(),
+            mod_group_deleting: None,
+            mod_group_refused: None,
+            mod_groups_changed: false,
             start_directly: startup.start_directly,
             catalogue_query: String::new(),
             report_open: false,
@@ -1180,6 +1199,11 @@ impl InstallerApp {
             catalogue: Vec::new(),
             catalogue_open: false,
             folded_mod_kinds: Vec::new(),
+            mod_groups: Vec::new(),
+            mod_group_name: String::new(),
+            mod_group_deleting: None,
+            mod_group_refused: None,
+            mod_groups_changed: false,
             start_directly: false,
             catalogue_query: String::new(),
             report_open: false,
@@ -2637,7 +2661,8 @@ impl InstallerApp {
             return false;
         }
         let picks = self.launch_picks.clone().unwrap_or_default();
-        let mut changed = None;
+        // The groups first: one tick for several mods (owner, 2026-12-11).
+        let mut changed = self.mod_groups_block(ui, &picks);
         let mut mod_asked: Option<(String, ModAsk)> = None;
         let mut removal_asked: Option<String> = None;
         let mut removal_answer: Option<bool> = None;
@@ -2810,6 +2835,7 @@ impl InstallerApp {
                 self.mod_parts_open.insert(listed.id.clone());
             }
             if response.changed() {
+                self.mod_group_refused = None;
                 changed = Some(match (ticked, modpack) {
                     // In a pack, what the pack can carry is the pack's to say: the offer above.
                     (true, true) => self.launch_list.tick_regardless(&picks, &listed.id),
@@ -2889,8 +2915,10 @@ impl InstallerApp {
             }
             None => {}
         }
+        self.save_mod_group_row(ui, &picks);
+        let groups_changed = std::mem::take(&mut self.mod_groups_changed);
         let Some(picks) = changed else {
-            return false;
+            return groups_changed;
         };
         self.launch_picks = Some(picks);
         self.launch_note = None;
@@ -5104,6 +5132,7 @@ impl InstallerApp {
             build_tools_agreed: self.notices.build_tools_agreed,
             menu_offer_declined: self.notices.menu_offer_declined,
             folded_mod_kinds: self.folded_mod_kinds.clone(),
+            mod_groups: self.mod_groups.clone(),
             start_directly: self.start_directly,
             follows_newest_release: self.source_choice == SourceChoice::GitHub
                 && match &self.picked_version {
@@ -5836,6 +5865,10 @@ impl InstallerApp {
                 {
                     match self.store.clear() {
                         Ok(()) => {
+                            // The settings are not what the button clears: written back at
+                            // once, the player's Mod Groups with them - not left to the next
+                            // change, which may never come.
+                            self.remember();
                             self.store_size = None;
                             self.store_note = Some(
                                 "Cleared. The next install downloads and sets up everything \

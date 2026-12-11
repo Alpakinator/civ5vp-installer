@@ -216,6 +216,22 @@ impl LaunchList {
         self.mods.iter().find(|listed| listed.id == id)
     }
 
+    /// `id` and everything it needs that the list holds, transitively, by ID.
+    pub fn needs_of(&self, id: &str) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let mut queue = vec![id.to_owned()];
+        while let Some(next) = queue.pop() {
+            if found.contains(&next) {
+                continue;
+            }
+            if let Some(listed) = self.find(&next) {
+                queue.extend(listed.needs.iter().map(|(need, _)| need.clone()));
+            }
+            found.push(next);
+        }
+        found
+    }
+
     /// `id` and everything it needs, transitively: the mods ticking it ticks. `Err` names a
     /// need the list does not hold.
     fn with_needs(&self, id: &str) -> Result<Vec<&LaunchMod>, String> {

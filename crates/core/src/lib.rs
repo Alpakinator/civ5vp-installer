@@ -51,6 +51,7 @@ mod launch;
 mod layout;
 mod md5;
 mod menu_entry;
+mod mod_groups;
 mod modinfo;
 mod parts;
 mod modpack;
@@ -132,6 +133,7 @@ pub use patch64::{
     Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64OptionSection, Patch64OptionState,
     Patch64Pack, Patch64Payload, Patch64Profile, Patch64Release, Patch64Status, Patch64ValueChoice,
 };
+pub use mod_groups::{ModGroup, ModGroupMember, clean_name as clean_mod_group_name};
 pub use plan::Plan;
 pub use proton::{
     GameProcess, PICK_PROTON_IN_STEAM, ProtonChoice, ProtonRun, ProtonSetup, ProtonSetupError,

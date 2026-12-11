@@ -768,13 +768,28 @@ fn every_remembered_choice_can_change_again() {
         folded_mod_kinds: vec!["UI".into()],
         follows_newest_release: true,
         start_directly: true,
+        mod_groups: vec![
+            civ5vp_core::ModGroup {
+                name: "Big games".into(),
+                members: vec![civ5vp_core::ModGroupMember {
+                    id: "a".into(),
+                    name: "A: the mod".into(),
+                }],
+            },
+            civ5vp_core::ModGroup {
+                name: "Small".into(),
+                members: Vec::new(),
+            },
+        ],
         ..Settings::default()
     };
     store.save(&first).unwrap();
+    assert_eq!(store.load().unwrap(), first, "every group, in order");
     for second in [
         Settings {
             launch_picks: Some(vec!["b".into()]),
             folded_mod_kinds: vec!["UI".into(), "Custom Civ".into()],
+            mod_groups: first.mod_groups[1..].to_vec(),
             ..first.clone()
         },
         Settings::default(),

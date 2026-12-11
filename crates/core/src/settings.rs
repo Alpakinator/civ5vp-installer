@@ -18,6 +18,7 @@ use crate::configuration::{
     InstallationSource, LuaJitEngine, MenuTheme, Version,
 };
 use crate::detect::{self, Detection, FolderRejected, SearchLocations};
+use crate::mod_groups::{self, ModGroup};
 
 /// The settings file's name inside the App Data Store.
 const SETTINGS_FILE_NAME: &str = "settings.txt";
@@ -261,6 +262,9 @@ pub struct Settings {
     /// on Windows, without the player's launch options. Off until the player turns it on
     /// (owner, 2026-12-09).
     pub start_directly: bool,
+    /// The player's Mod Groups, in the order they made them: named sets of their own mods,
+    /// ticked at once.
+    pub mod_groups: Vec<ModGroup>,
 }
 
 impl Settings {
@@ -299,6 +303,10 @@ impl Settings {
         }
         if self.start_directly {
             write_line(&mut text, "start-directly", on_off(true));
+        }
+        // A line a group: the one setting that is read more than once.
+        for group in &self.mod_groups {
+            write_line(&mut text, "mod-group", &mod_groups::group_line(group));
         }
 
         let Some(configuration) = &self.configuration else {
@@ -387,6 +395,10 @@ impl Settings {
             menu_offer_declined: values.get("menu-offer-declined") == Some("on"),
             follows_newest_release: values.get("follow-newest-release") == Some("on"),
             start_directly: values.get("start-directly") == Some("on"),
+            mod_groups: values
+                .all("mod-group")
+                .filter_map(mod_groups::read_group_line)
+                .collect(),
             folded_mod_kinds: values
                 .get("folded-mod-kinds")
                 .map(|line| {
@@ -446,6 +458,8 @@ pub struct Startup {
     pub follows_newest_release: bool,
     /// See [`Settings::start_directly`].
     pub start_directly: bool,
+    /// See [`Settings::mod_groups`].
+    pub mod_groups: Vec<ModGroup>,
 }
 
 impl Startup {
@@ -484,6 +498,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
     let folded_mod_kinds = settings.folded_mod_kinds.clone();
     let follows_newest_release = settings.follows_newest_release;
     let start_directly = settings.start_directly;
+    let mod_groups = settings.mod_groups.clone();
     let mut remembered_problem = None;
     if let (Some(game), Some(documents)) = (&settings.game_installation, &settings.documents_folder)
     {
@@ -508,6 +523,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
                     folded_mod_kinds: folded_mod_kinds.clone(),
                     follows_newest_release,
                     start_directly,
+                    mod_groups: mod_groups.clone(),
                 };
             }
             Err(rejected) => {
@@ -535,6 +551,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
             start_directly,
+            mod_groups: mod_groups.clone(),
         },
         Detection::DocumentsNotFound {
             ref game_installation,
@@ -553,6 +570,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
             start_directly,
+            mod_groups: mod_groups.clone(),
         },
         Detection::Refused(_) | Detection::NotFound { .. } => Startup {
             // Whatever was remembered is shown even though it did not check out, so that a
@@ -574,6 +592,7 @@ pub fn start_up(store: &AppDataStore, locations: &SearchLocations) -> Startup {
             folded_mod_kinds: folded_mod_kinds.clone(),
             follows_newest_release,
             start_directly,
+            mod_groups: mod_groups.clone(),
         },
     }
 }
@@ -797,6 +816,7 @@ const KNOWN_KEYS: &[&str] = &[
     "folded-mod-kinds",
     "follow-newest-release",
     "start-directly",
+    "mod-group",
 ];
 
 /// The lines of an existing settings file whose keys this build never writes, ready to be
@@ -848,6 +868,14 @@ impl Values {
             pairs.push((key.trim().to_owned(), value.trim().to_owned()));
         }
         Self { pairs }
+    }
+
+    /// Every value given for `key`, in the file's order.
+    fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        self.pairs
+            .iter()
+            .filter(move |(candidate, _)| candidate == key)
+            .map(|(_, value)| value.as_str())
     }
 
     /// The last value given for `key`, so a file that somehow names one twice reads the way it

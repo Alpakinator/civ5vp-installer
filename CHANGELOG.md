@@ -6,6 +6,14 @@ publishes binaries for.
 
 ## Unreleased
 
+### Added
+
+- Mod groups: tick the mods you play together, type a name under the list and save them as a
+  group. The group is a tick above your mods that ticks them all at once, and unticks them
+  again, leaving any other ticked group whole. Groups combine, single mods still tick beside
+  them, and they work the same for a modpack. A group can be replaced by the mods ticked now,
+  or deleted. Suggested by Jarcast.
+
 ### Changed
 
 - With 64-bit chosen, the patch's three main switches - Bugfixes, Visual additions and Gameplay
