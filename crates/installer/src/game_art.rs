@@ -63,7 +63,7 @@ pub struct WonderPainting {
 /// 2. Stonehenge - `WonderConceptStonehedge.dds` (1.1.0; the druids with their torch, at 0.56)
 /// 3. the Statue of Zeus - `WonderConceptTempleZues.dds` (1.2.0; Zeus on his throne, at 0.62)
 /// 4. the Mausoleum of Halicarnassus - `WonderMosuleumHalicarnassus.dds` (2.0.0; its colonnade, at 0.5)
-/// 5. the Temple of Artemis - `WonderTempleArtemis.dds` (2.1.0, this release)
+/// 5. the Temple of Artemis - `WonderTempleArtemis.dds` (2.1.0 and 2.1.1, this release)
 /// 6. Petra - `WonderConceptPetra.dds`
 /// 7. the Colossus - `WonderConceptColossus.dds`
 /// 8. the Terracotta Army - `WonderConceptTerracottaArmy.dds`
