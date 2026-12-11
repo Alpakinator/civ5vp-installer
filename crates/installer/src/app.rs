@@ -686,6 +686,10 @@ pub struct InstallerApp {
     /// The installed patch's options, read when their fold opens.
     patch64_options: Patch64Options,
     patch64_options_open: bool,
+    /// The keys of the patch's main switches whose parts are open under them (owner,
+    /// 2026-12-11: a main switch ticked with every part off did nothing, and the parts were a
+    /// scroll away).
+    patch64_parts_open: BTreeSet<String>,
     /// The page is to scroll to the 64-bit options at the next frame: they were just opened for
     /// the player to look through before the patch goes in.
     patch64_options_scroll: bool,
@@ -1077,6 +1081,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::NotAsked,
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            patch64_parts_open: BTreeSet::new(),
             patch64_options_scroll: false,
             proton: proton::ProtonState::default(),
             patch64_status: None,
@@ -1256,6 +1261,7 @@ impl InstallerApp {
             patch64_releases: Patch64Releases::Ready(placeholder::fixture_patch64_catalog()),
             patch64_options: Patch64Options::NotAsked,
             patch64_options_open: false,
+            patch64_parts_open: BTreeSet::new(),
             patch64_options_scroll: false,
             proton: proton::ProtonState::default(),
             patch64_status: Some((
@@ -1316,8 +1322,11 @@ impl InstallerApp {
                 app.developer_open = true;
             }
             Screen::Patch64Options => {
-                // A player who chose the patch: it is never there unasked (ADR-0022).
+                // A player who chose the patch: it is never there unasked (ADR-0022). Visual
+                // additions just ticked, none of its parts yet: they open under the main
+                // switches, saying the switch alone changes nothing.
                 app.patch64 = Patch64Choice::newest();
+                app.patch64_parts_open.insert("EnableVisualAdditions".to_owned());
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 let catalog = placeholder::fixture_patch64_catalog();
                 let installed = catalog.releases().first().cloned();
@@ -1328,10 +1337,18 @@ impl InstallerApp {
                     Instant::now() + Duration::from_secs(3600),
                 ));
                 let tree = placeholder::fixture_patch64_options();
-                let values = match &app.resolved {
+                let mut values = match &app.resolved {
                     Ok(folders) => app.core.patch64_option_values(folders, &tree),
                     Err(_) => Vec::new(),
                 };
+                for state in values.iter_mut().flat_map(|section| &mut section.options) {
+                    if state.option.key == "EnableVisualAdditions" {
+                        state.value = 1;
+                    }
+                    if state.option.needs.as_deref() == Some("EnableVisualAdditions") {
+                        state.in_effect = true;
+                    }
+                }
                 app.patch64_options = Patch64Options::Ready {
                     label: installed
                         .as_ref()

@@ -25,6 +25,9 @@ pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
 /// Under the patch's options: every one back to what the release ships it with.
 pub const PATCH64_RESET_OPTIONS: &str = "Reset to defaults";
 pub const PATCH64_REPORT_LINK: &str = "Report it to the patch developers";
+/// On the toggle under a ticked main switch of the patch.
+const PATCH64_PARTS_TIP: &str = "The switch turns these on and off together. Each one is also \
+                                 turned on and off on its own, and only the ones ticked are used.";
 
 /// Where the lookup of the patch's releases is.
 pub(super) enum Patch64Releases {
@@ -542,7 +545,83 @@ impl InstallerApp {
             )
             .clicked()
         });
-        if let (Some((option, value)), Ok(folders)) = (set, &self.resolved) {
+        // What each ticked switch turns on, one toggle each under the row, saying how many of
+        // its parts are on: a switch is only a gate, and the parts are what the game uses
+        // (owner, 2026-12-11: Visual additions ticked, every part off, and nothing happened).
+        let groups: Vec<(&Patch64OptionState, Vec<&Patch64OptionState>)> = main
+            .iter()
+            .map(|state| (*state, parts_of(&extras, &state.option.key)))
+            .filter(|(_, parts)| !parts.is_empty())
+            .collect();
+        let ticked: Vec<&(&Patch64OptionState, Vec<&Patch64OptionState>)> =
+            groups.iter().filter(|(state, _)| state.value != 0).collect();
+        let mut toggled = None;
+        crate::motion::reveal(ui, "patch64-parts-toggles", !ticked.is_empty(), |ui| {
+            ui.add_space(2.0);
+            deco::centered_row(ui, "patch64-parts-toggles", |ui| {
+                for (state, parts) in &ticked {
+                    let caption = parts_caption(&state.option.title, parts);
+                    let open = self.patch64_parts_open.contains(&state.option.key);
+                    if deco::detail_toggle(ui, &caption, open)
+                        .tip(PATCH64_PARTS_TIP)
+                        .clicked()
+                    {
+                        toggled = Some(state.option.key.clone());
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+        if let Some(key) = toggled
+            && !self.patch64_parts_open.remove(&key)
+        {
+            self.patch64_parts_open.insert(key);
+        }
+        let mut part_set = None;
+        for (state, parts) in &groups {
+            let key = &state.option.key;
+            let shown = state.value != 0 && self.patch64_parts_open.contains(key);
+            crate::motion::reveal(ui, &format!("patch64-parts-{key}"), shown, |ui| {
+                ui.add_space(4.0);
+                // A column on the centre line, under the toggle that opened it, its rows
+                // aligned on their left as in the full list.
+                deco::centered_row(ui, &format!("patch64-parts-{key}"), |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Parts of {}", state.option.title))
+                                .small()
+                                .color(theme::GOLD_BRIGHT),
+                        );
+                        if parts.iter().all(|part| part.value == 0) {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "None of these is on yet, so {} changes nothing. Tick the \
+                                     ones you want.",
+                                    state.option.title
+                                ))
+                                .small()
+                                .color(theme::PARCHMENT),
+                            );
+                        }
+                        for part in parts {
+                            if let Some(value) = option_row(ui, part, editable) {
+                                part_set = Some(((*part).clone(), value));
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        // Ticked, its parts open under it at once; unticked, they go, keeping their values.
+        if let Some((option, value)) = &set {
+            if *value != 0 {
+                self.patch64_parts_open.insert(option.key.clone());
+            } else {
+                self.patch64_parts_open.remove(&option.key);
+            }
+        }
+        let written = set.or(part_set.map(|(state, value)| (state.option, value)));
+        if let (Some((option, value)), Ok(folders)) = (written, &self.resolved) {
             let written = self
                 .core
                 .set_patch64_option(folders, &option, value)
@@ -815,6 +894,36 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
         });
     });
     changed
+}
+
+/// The options under the main switch `key`: every option whose chain of needs reaches it.
+fn parts_of<'a>(extras: &'a [Patch64OptionState], key: &str) -> Vec<&'a Patch64OptionState> {
+    extras
+        .iter()
+        .filter(|state| {
+            let mut needs = state.option.needs.as_deref();
+            // At most as deep as there are options: a loop in the patch's tree cannot hang it.
+            for _ in 0..extras.len() {
+                match needs {
+                    Some(needed) if needed == key => return true,
+                    Some(needed) => {
+                        needs = extras
+                            .iter()
+                            .find(|other| other.option.key == needed)
+                            .and_then(|other| other.option.needs.as_deref());
+                    }
+                    None => return false,
+                }
+            }
+            false
+        })
+        .collect()
+}
+
+/// A main switch's toggle: its name and how many of its parts are on.
+fn parts_caption(title: &str, parts: &[&Patch64OptionState]) -> String {
+    let on = parts.iter().filter(|part| part.value != 0).count();
+    format!("{title}: {on} of {} on", parts.len())
 }
 
 fn truncate(text: &str, at: usize) -> String {

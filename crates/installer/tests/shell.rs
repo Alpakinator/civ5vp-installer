@@ -5305,6 +5305,71 @@ fn choosing_64_bit_shows_the_patchs_main_switches_under_it() {
     assert!(harness.query_by_label("Visual additions").is_none());
 }
 
+/// A main switch of the patch is a gate: only the parts under it that are ticked are used, and
+/// the patch ships Visual additions' parts off - so a tick on the switch alone changed nothing,
+/// with the parts a scroll away (owner, 2026-12-11). Ticked, its parts open right under the
+/// row, said to be off while they are; each tick there is written as the full list writes it;
+/// the toggle says how many are on and folds them; unticked, they go and keep their values.
+#[test]
+fn a_main_switch_of_the_patch_opens_its_parts_under_it() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
+    wait_for_exact_label(&mut harness, "Visual additions");
+    // Bugfixes ships on, its parts on: said, and folded.
+    wait_for_exact_label(&mut harness, "Bugfixes: 1 of 1 on");
+    assert!(harness.query_by_label("Aircraft shown at their base after a move").is_none());
+    assert!(harness.query_by_label("Quick combat animations").is_none());
+
+    harness.get_by_label("Visual additions").click_accesskit();
+    wait_for_exact_label(&mut harness, "Quick combat animations");
+    wait_for_exact_label(&mut harness, "Visual additions: 0 of 1 on");
+    assert!(
+        harness
+            .query_all_by_label_contains("so Visual additions changes nothing")
+            .next()
+            .is_some(),
+        "a switch with every part off says so: {:?}",
+        visible_labels(&mut harness)
+    );
+
+    harness.get_by_label("Quick combat animations").click_accesskit();
+    wait_for_exact_label(&mut harness, "Visual additions: 1 of 1 on");
+    let options = game.documents_folder().join("VP64Options.ini");
+    let written = fs::read_to_string(&options).unwrap();
+    assert!(written.contains("QuickCombatAnimations = 1"), "{written}");
+    assert!(written.contains("EnableVisualAdditions = 1"), "{written}");
+    assert!(
+        harness
+            .query_all_by_label_contains("so Visual additions changes nothing")
+            .next()
+            .is_none()
+    );
+
+    // The toggle folds them, and opens them again.
+    harness.get_by_label("Visual additions: 1 of 1 on").click_accesskit();
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(harness.query_by_label("Quick combat animations").is_none());
+    harness.get_by_label("Visual additions: 1 of 1 on").click_accesskit();
+    wait_for_exact_label(&mut harness, "Quick combat animations");
+
+    // Unticked: the parts go, and keep what they were set to.
+    harness.get_by_label("Visual additions").click_accesskit();
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(harness.query_by_label("Quick combat animations").is_none());
+    assert!(harness.query_by_label("Visual additions: 1 of 1 on").is_none());
+    let written = fs::read_to_string(&options).unwrap();
+    assert!(written.contains("EnableVisualAdditions = 0"), "{written}");
+    assert!(written.contains("QuickCombatAnimations = 1"), "{written}");
+}
+
 /// A modpack build stopped by a file of Vox Populi's own says so, and hovering the message
 /// shows the steps that take a new copy of the game's data (owner, 2026-12-02).
 #[test]
