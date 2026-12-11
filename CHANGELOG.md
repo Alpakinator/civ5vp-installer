@@ -4,7 +4,19 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 2.1.0 - 2026-12-11
+
+### Highlights
+
+- **Mod groups**: save the mods you play together under a name, and tick them all at once.
+- **LuaJIT is on by default** for new players, and comes ready-made with the launcher: no build
+  tools to download for it.
+- **The 64-bit patch's main switches** - Bugfixes, Visual additions, Gameplay changes - sit
+  right under the 64-bit choice.
+- **The 64-bit patch is never "updated" to an older one**, and "Latest release" waits for the
+  patch when a Vox Populi release comes out before it.
+- **The main button's face is the Temple of Artemis**, the next wonder of the tree after the
+  Mausoleum of Halicarnassus.
 
 ### Added
 
@@ -19,7 +31,8 @@ publishes binaries for.
 - LuaJIT is ticked by default for new players. Each launcher release now carries the LuaJIT
   engine, built from LuaJIT's source by the release itself, so installing with it downloads
   half a megabyte instead of 1.1 GB of build tools. Players who installed before keep what
-  they had chosen.
+  they had chosen. The engine is checked against the 64-bit patch's DLL as well as the game's
+  own before it goes in.
 - With 64-bit chosen, the patch's three main switches - Bugfixes, Visual additions and Gameplay
   changes - are right under the 64-bit choice, with "All 64-bit options" beside them, so they
   are seen without scrolling. Each one's tip names the extras it turns on. Choosing 64-bit no
@@ -45,6 +58,8 @@ publishes binaries for.
   icons no longer show red squares. The graphics driver showed old memory in the fully
   transparent parts of a new picture; the library the launcher draws with now asks for cleared
   memory on Iris Xe (wgpu issue 10651), and nothing drawn changes.
+- "Clear stored data" keeps your settings, as it says: they were deleted with the rest and
+  written back only at your next change.
 
 ## 2.0.0 - 2026-12-10
 

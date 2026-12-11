@@ -62,8 +62,8 @@ pub struct WonderPainting {
 /// 1. the Pyramids - `WonderConceptPyramids.dds` (1.0.0)
 /// 2. Stonehenge - `WonderConceptStonehedge.dds` (1.1.0; the druids with their torch, at 0.56)
 /// 3. the Statue of Zeus - `WonderConceptTempleZues.dds` (1.2.0; Zeus on his throne, at 0.62)
-/// 4. the Mausoleum of Halicarnassus - `WonderMosuleumHalicarnassus.dds` (2.0.0, this release)
-/// 5. the Temple of Artemis - `WonderTempleArtemis.dds`
+/// 4. the Mausoleum of Halicarnassus - `WonderMosuleumHalicarnassus.dds` (2.0.0; its colonnade, at 0.5)
+/// 5. the Temple of Artemis - `WonderTempleArtemis.dds` (2.1.0, this release)
 /// 6. Petra - `WonderConceptPetra.dds`
 /// 7. the Colossus - `WonderConceptColossus.dds`
 /// 8. the Terracotta Army - `WonderConceptTerracottaArmy.dds`
@@ -119,9 +119,9 @@ pub struct WonderPainting {
 /// Like the rest of the game's art it is read from the player's game and never shipped
 /// (ADR-0012) - so a face with the painting on it also says the game folder was found.
 pub const RELEASE_WONDER: WonderPainting = WonderPainting {
-    texture: "WonderMosuleumHalicarnassus.dds",
-    // The mausoleum's colonnade in the middle (owner, 2026-12-10: "a good focus").
-    focus: 0.5,
+    texture: "WonderTempleArtemis.dds",
+    // The temple in the middle of the top, the priests before it.
+    focus: 0.66,
 };
 
 /// The archives the wonders' paintings are in, latest layer first: the two expansions', the
