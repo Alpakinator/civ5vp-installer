@@ -8,17 +8,17 @@ publishes binaries for.
 
 ### Fixed
 
-- **LuaJIT gives the same results on Windows and Linux.** Functions such as `math.sin`,
-  `math.cos` and `math.exp` came from the system, and Windows and Linux (Proton) gave slightly
-  different answers - enough for the maps or Lua mods of two players to differ in multiplayer.
-  LuaJIT now carries these functions itself, from musl, the same on every computer. On Linux
-  nothing changes; on Windows the results now match Linux. The original Lua engine of the game
-  still differs between the two, so play multiplayer with LuaJIT.
+- **LuaJIT gives the same maths results on Windows and Linux.** Functions such as `math.sin`,
+  `math.cos` and `math.exp` came from the system, and Windows and Linux (Proton) gave answers
+  that differ in the last digit - a map script or Lua mod that leans on them could make the
+  games of two players drift apart. LuaJIT now carries these functions, from musl, the same on
+  every computer. On Linux nothing changes; on Windows the results now match Linux. Test games
+  on Communitu and Climatic already played the same on both; this closes the gap for the rest.
 
 ### Changed
 
-- **Multiplayer is played with LuaJIT.** With the original Lua engine, games on Windows and on
-  Linux compute differently and can desync. Sharing a modpack recipe now needs LuaJIT
+- **Multiplayer is played with LuaJIT.** Players on different Lua engines desync: from the
+  same settings, the original engine and LuaJIT make different maps. Sharing a modpack recipe now needs LuaJIT
   in your game, and opening one selects it. Under Multiplayer, your engine is shown beside the
   modpack code ("LuaJIT 1a2b3c4d"), so everyone can check they have the same one, and you are
   told if yours differs from the one in the recipe.

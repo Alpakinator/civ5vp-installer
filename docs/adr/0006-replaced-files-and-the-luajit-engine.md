@@ -141,6 +141,16 @@ Wine 11.23 and Proton 11:
   hyperbolics, `exp` and `log10` of the C runtime differ in the last bit for up to a fifth of
   arguments. Arithmetic, `sqrt`, `pow`, `log` and `fmod` agreed.
 
+Then in real games, Linux (Proton 11) against Windows 11 in the VM with the same files, settings
+and seeds, a digest of every plot and player each turn (Vox Populi 32-bit, four civilizations on a
+small map): Communitu for 40 turns and Climatic for 5 played the same on both systems with the
+original engine, LuaJIT 2.1.3 and this build alike. Between the original engine and LuaJIT the map
+already differed. So the desync shown is players on different engines; the last-bit differences
+did not reach these two map scripts, and the musl functions close them for scripts and mods that
+they would reach. A first Climatic pair differed for another reason: a map option the setup leaves
+at what that machine last saved (option 16, override AssignStartingPlots, unsaved on one of them)
+- in a real multiplayer game the host sends its options.
+
 A multiplayer game runs the Lua that decides what happens - the `GameEvents` handlers of mods, and
 the map script if each machine generates the map - on every machine. So the engine carries the maths
 functions of musl, compiled from source like the rest of it, and every caller in LuaJIT reaches them

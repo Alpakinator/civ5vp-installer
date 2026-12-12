@@ -314,11 +314,11 @@ fn a_pack_run_in_64_bit_has_another_code_and_says_so() {
     assert_ne!(failed.code, sixty_four.code);
 }
 
-/// Multiplayer is played with LuaJIT (owner, 2026-12-12): with the original engine, Windows
-/// and Linux compute differently and desync. A recipe is not shared from a game without it; a
-/// shared one names the LuaJIT by its build; and a friend who opens one is set to LuaJIT,
-/// whatever the choices in the recipe say - one from an older launcher can say off - and expects
-/// the sender's build.
+/// Multiplayer is played with LuaJIT (owner, 2026-12-12): the original engine and LuaJIT make
+/// different maps from the same settings, so players on different engines desync. A recipe is
+/// not shared from a game without it; a shared one names the LuaJIT by its build; and a friend
+/// who opens one is set to LuaJIT, whatever the choices in the recipe say - one from an older
+/// launcher can say off - and expects the sender's build.
 #[test]
 fn multiplayer_is_played_with_luajit() {
     let game = a_machine();

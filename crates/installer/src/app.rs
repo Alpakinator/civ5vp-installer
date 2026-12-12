@@ -6946,9 +6946,10 @@ fn lua_words(lua: Option<&civ5vp_core::GameLua>) -> String {
 
 /// Under the code when the game has the original Lua engine: multiplayer is played with LuaJIT,
 /// and what to do.
-const STOCK_LUA_IN_MULTIPLAYER: &str = "Your game has the original Lua engine. With it, \
-    Windows and Linux compute differently and desync. For multiplayer, tick 'Use the LuaJIT \
-    engine' under 'More options' and press the main button.";
+const STOCK_LUA_IN_MULTIPLAYER: &str = "Your game has the original Lua engine. It makes \
+    different maps than LuaJIT from the same settings, so players on different engines desync. \
+    For multiplayer, tick 'Use the LuaJIT engine' under 'More options' and press the main \
+    button.";
 
 /// What to say when the Lua engines of the recipe and the game differ; nothing when they do not
 /// or one is not known.

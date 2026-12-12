@@ -91,8 +91,9 @@ players of different languages to play together, so the code told a difference t
 
 ## Amended 2026-12-12: everyone plays with LuaJIT, and the engine is said beside the code
 
-With the original Lua engine, Windows and Linux compute differently, and two engines differ
-from each other (ADR-0006, amended the same day). The engine is outside the pack, so it is not in
+The original Lua engine and LuaJIT make different maps from the same settings, so players on
+different engines desync, and only LuaJIT gives the same maths on Windows and Linux (ADR-0006,
+amended the same day). The engine is outside the pack, so it is not in
 the code; it is said beside it instead.
 
 - **Beside the code**, the engine: " · LuaJIT 1a2b3c4d", by its build - eight hexadecimal
