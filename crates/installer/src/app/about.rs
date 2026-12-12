@@ -26,9 +26,14 @@ pub const ABOUT_CAPTION: &str = "About and licences";
 /// The installer's own repository, first in About.
 pub const INSTALLER_GITHUB_LABEL: &str = "Vox Populi Launcher on GitHub";
 pub const LIBRARIES_CAPTION: &str = "Library licences";
-pub const LUAJIT_LICENCE_CAPTION: &str = "LuaJIT's licence";
+pub const LUAJIT_LICENCE_CAPTION: &str = "Licences of LuaJIT and musl";
 /// LuaJIT's licence, when this build carries its engine (`civ5vp_toolchain::luajit::released`).
 const CARRIED_LUAJIT: &str = civ5vp_toolchain::luajit::released::NOTICE;
+/// The licence of musl, whose maths functions are in the engine
+/// (`civ5vp_toolchain::luajit::detmath`).
+const MUSL_LICENCE: &str = civ5vp_toolchain::luajit::detmath::MUSL_COPYRIGHT;
+const MUSL_INTRODUCTION: &str = "The maths functions in the engine come from musl, under this \
+                                 licence:";
 pub const BUILD_TOOLS_AGREE: &str = "Download the tools and install";
 pub const BUILD_TOOLS_DECLINE: &str = "Not now";
 
@@ -264,8 +269,9 @@ impl InstallerApp {
             }
             if CARRIED_LUAJIT.is_empty() {
                 ui.label(small(
-                    "LuaJIT is MIT, by Mike Pall. Its source is downloaded and built into the \
-                     game's Lua engine when you install with LuaJIT ticked.",
+                    "LuaJIT is MIT, by Mike Pall. Its source is downloaded and built into the Lua \
+                     engine of the game when you install with LuaJIT ticked, with maths \
+                     functions from musl, which is MIT too.",
                 ));
             }
             ui.add_space(6.0);
@@ -273,9 +279,9 @@ impl InstallerApp {
             if !CARRIED_LUAJIT.is_empty() {
                 ui.label(small(
                     "The LuaJIT engine is part of the installer: LuaJIT is MIT, by Mike Pall, and \
-                     each release of the installer builds it from LuaJIT's source. It goes into \
-                     the game only when you install with LuaJIT ticked. Its licence is in the \
-                     last fold below.",
+                     each release of the installer builds it from LuaJIT's source, with maths \
+                     functions from musl, which is MIT too. It goes into the game only when you \
+                     install with LuaJIT ticked. Both licences are in the last fold below.",
                 ));
             }
             for line in [
@@ -294,6 +300,9 @@ impl InstallerApp {
                 ui.add_space(6.0);
                 deco::fold(ui, LUAJIT_LICENCE_CAPTION, &mut luajit_licence_open, |ui| {
                     ui.label(small(CARRIED_LUAJIT.trim()));
+                    ui.add_space(6.0);
+                    ui.label(small(MUSL_INTRODUCTION));
+                    ui.label(small(MUSL_LICENCE.trim()));
                 });
             }
         });

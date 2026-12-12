@@ -4,6 +4,25 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **LuaJIT gives the same results on Windows and Linux.** Functions such as `math.sin`,
+  `math.cos` and `math.exp` came from the system, and Windows and Linux (Proton) gave slightly
+  different answers - enough for the maps or Lua mods of two players to differ in multiplayer.
+  LuaJIT now carries these functions itself, from musl, the same on every computer. On Linux
+  nothing changes; on Windows the results now match Linux. The original Lua engine of the game
+  still differs between the two, so play multiplayer with LuaJIT.
+
+### Changed
+
+- **Multiplayer is played with LuaJIT.** With the original Lua engine, games on Windows and on
+  Linux compute differently and can desync. Sharing a modpack recipe now needs LuaJIT
+  in your game, and opening one selects it. Under Multiplayer, your engine is shown beside the
+  modpack code ("LuaJIT 1a2b3c4d"), so everyone can check they have the same one, and you are
+  told if yours differs from the one in the recipe.
+
 ## 2.1.3 - 2026-12-11
 
 ### Fixed

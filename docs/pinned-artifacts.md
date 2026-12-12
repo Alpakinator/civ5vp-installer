@@ -341,6 +341,31 @@ access and table-heavy loops are unchanged within noise. Tables keyed by long st
 only in characters PUC's hash skips are about twice as slow, as they are in PUC, and still about
 nine times faster than PUC itself.
 
+### The maths functions are musl's, compiled in
+
+| | |
+| --- | --- |
+| **Source** | musl 1.2.5, `https://musl.libc.org/releases/musl-1.2.5.tar.gz` |
+| **SHA-256** | `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4` |
+| **Files** | 33 of `src/math` and 4 headers of musl, unchanged, in `luajit/detmath/musl/` |
+| **Licence** | MIT (`detmath/musl/COPYRIGHT`), shown under "About and licences" with LuaJIT |
+
+`math.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `log`,
+`log10`, `fmod` and `^` call these, not those of the C runtime: in C (the JIT's call table, constant
+folding, `math.log` with a base), through `lj_detmath.h`, which `lj_def.h` includes; and in the
+interpreter, whose assembly calls them by name. The reasoning is in
+`crates/toolchain/src/luajit/detmath.rs`.
+
+The functions of the C runtime differ in the last bit between machines. The same Lua probe, run by
+the original engine and by LuaJIT on Windows 11 and under Wine 11.23 and Proton 11 (2026-12-12),
+with 963 arguments per function: `sin` differed between Windows and Wine in 158, `cos` 160, `tan`
+172, `sinh` 206, `cosh` 148, `tanh` 72, `acos` 72, `asin` 49, `atan` 42, `log10` 6, `exp` 4, and
+`atan2` in 50 of 300 - for both engines alike. With the functions of musl compiled in, the 19,462
+results of the probe are the same bits on Windows (JIT on and off), Wine and Proton, and the same as
+LuaJIT gave under Wine before (the C runtime of Wine uses the code of musl), so nothing changes for
+Linux players. The original engine still differs between the two systems, and nothing can change
+that.
+
 ## 8. The Vox Populi intro - removed
 
 No longer downloaded, nor anywhere in this project (ADR-0032).

@@ -314,6 +314,54 @@ fn a_pack_run_in_64_bit_has_another_code_and_says_so() {
     assert_ne!(failed.code, sixty_four.code);
 }
 
+/// Multiplayer is played with LuaJIT (owner, 2026-12-12): with the original engine, Windows
+/// and Linux compute differently and desync. A recipe is not shared from a game without it; a
+/// shared one names the LuaJIT by its build; and a friend who opens one is set to LuaJIT,
+/// whatever the choices in the recipe say - one from an older launcher can say off - and expects
+/// the sender's build.
+#[test]
+fn multiplayer_is_played_with_luajit() {
+    let game = a_machine();
+    plant_own_mod(&game, 2);
+    let core = core_on(&game);
+    build(&core, &game, &shared_choices());
+
+    game.plant("lua51_Win32.dll", "the original Lua 5.1");
+    let code = civ5vp_core::modpack_code(&game.folders()).unwrap();
+    assert_eq!(code.lua, Some(civ5vp_core::GameLua::Stock));
+    let Err(refused) = core.share_modpack(&game.folders()) else {
+        panic!("a recipe was shared from a game without LuaJIT");
+    };
+    assert_eq!(refused, civ5vp_core::MULTIPLAYER_NEEDS_LUAJIT);
+
+    game.plant("lua51_Win32.dll", "a LuaJIT build, exporting luaJIT_version");
+    let Some(civ5vp_core::GameLua::LuaJit { build: tag }) =
+        civ5vp_core::modpack_code(&game.folders()).unwrap().lua
+    else {
+        panic!("LuaJIT not recognised in the game");
+    };
+    assert_eq!(tag.len(), 8);
+    let unpacked = tempfile::tempdir().unwrap();
+    for part in core.share_modpack(&game.folders()).unwrap() {
+        let to = unpacked.path().join(part.name());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        match part {
+            civ5vp_core::ReportPart::Text { text, .. } => std::fs::write(&to, text).unwrap(),
+            civ5vp_core::ReportPart::File { path, .. } => {
+                std::fs::copy(&path, &to).unwrap();
+            }
+        }
+    }
+    let recipe = std::fs::read_to_string(unpacked.path().join(civ5vp_core::SHARED_RECIPE)).unwrap();
+    assert!(recipe.contains(&format!("\nlua = luajit {tag}\n")), "{recipe}");
+    assert!(recipe.contains("\nluajit = off\n"), "the sender's choice stays in the recipe");
+
+    let friend = a_machine();
+    let opened = core_on(&friend).take_shared_modpack(unpacked.path(), &friend.folders()).unwrap();
+    assert_eq!(opened.configuration.luajit, LuaJitEngine::LuaJit);
+    assert_eq!(opened.expected.lua, Some(civ5vp_core::GameLua::LuaJit { build: tag }));
+}
+
 /// A modpack shared from one machine and opened on another: the friend's MODS folder gets the
 /// mod, the choices are the sharer's, and the pack built from them has the sharer's code. A mod
 /// of the same name but other contents already there is refused, not overwritten.
@@ -353,7 +401,14 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
         .take_shared_modpack(unpacked.path(), &friend.folders())
         .unwrap();
     assert_eq!(taken.mods_added, ["Own Mod (v 2)"]);
-    assert_eq!(taken.configuration, shared_choices());
+    // The choices of the sender, but LuaJIT, which multiplayer is played with.
+    assert_eq!(
+        taken.configuration,
+        InstallConfiguration {
+            luajit: LuaJitEngine::LuaJit,
+            ..shared_choices()
+        }
+    );
     assert_eq!(taken.expected.code, code.code);
     assert_eq!(taken.expected.sixty_four, Some(false), "the shared file says 32-bit");
     build(&friends_core, &friend, &taken.configuration);

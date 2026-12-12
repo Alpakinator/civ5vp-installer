@@ -3506,11 +3506,11 @@ impl InstallerApp {
         deco::fold(ui, MULTIPLAYER, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "To play together, everyone needs the same modpack. Press 'Share this \
-                     modpack's recipe' to save how it is built as one file, your mods \
-                     included. Friends press 'Open a modpack recipe' (or drop the file on \
+                    "To play together, everyone needs the same modpack, and LuaJIT. Press \
+                     'Share this modpack's recipe' to save how it is built as one file, your \
+                     mods included. Friends press 'Open a modpack recipe' (or drop the file on \
                      this window), then 'Build the modpack'. When everyone sees the same code \
-                     below, everyone has the same modpack.",
+                     and the same LuaJIT below, everyone has the same game.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3519,9 +3519,10 @@ impl InstallerApp {
             let (line, colour) = match &self.pack_code {
                 Some(code) => (
                     format!(
-                        "Modpack code: {}{}{}",
+                        "Modpack code: {}{}{}{}",
                         code.code,
                         bits_words(code.sixty_four),
+                        lua_words(code.lua.as_ref()),
                         language_words(code.language.as_deref())
                     ),
                     theme::GOLD_BRIGHT,
@@ -3534,6 +3535,21 @@ impl InstallerApp {
             let _ = ui
                 .label(egui::RichText::new(line).color(colour))
                 .blocks_rays(ui);
+            // Multiplayer is played with LuaJIT (owner, 2026-12-12), said where the code is.
+            if let Some(code) = &self.pack_code
+                && code.lua == Some(civ5vp_core::GameLua::Stock)
+            {
+                let _ = ui
+                    .label(egui::RichText::new(STOCK_LUA_IN_MULTIPLAYER).color(theme::EMBER))
+                    .blocks_rays(ui);
+            }
+            if let (Some((expected, _)), Some(code)) = (&self.shared_expected, &self.pack_code)
+                && let Some(words) = lua_difference_words(expected.lua.as_ref(), code.lua.as_ref())
+            {
+                let _ = ui
+                    .label(egui::RichText::new(words).color(theme::EMBER))
+                    .blocks_rays(ui);
+            }
             if let (Some((expected, built)), Some(code)) =
                 (&self.shared_expected, &self.pack_code)
             {
@@ -6915,6 +6931,50 @@ fn bits_words(sixty_four: Option<bool>) -> &'static str {
         Some(true) => " · 64-bit",
         Some(false) => " · 32-bit",
         None => "",
+    }
+}
+
+/// The Lua engine after the code: " · LuaJIT 1a2b3c4d", with its build, or " · original Lua".
+/// Nothing when it is not known.
+fn lua_words(lua: Option<&civ5vp_core::GameLua>) -> String {
+    match lua {
+        Some(civ5vp_core::GameLua::LuaJit { build }) => format!(" · LuaJIT {build}"),
+        Some(civ5vp_core::GameLua::Stock) => " · original Lua".to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Under the code when the game has the original Lua engine: multiplayer is played with LuaJIT,
+/// and what to do.
+const STOCK_LUA_IN_MULTIPLAYER: &str = "Your game has the original Lua engine. With it, \
+    Windows and Linux compute differently and desync. For multiplayer, tick 'Use the LuaJIT \
+    engine' under 'More options' and press the main button.";
+
+/// What to say when the Lua engines of the recipe and the game differ; nothing when they do not
+/// or one is not known.
+fn lua_difference_words(
+    theirs: Option<&civ5vp_core::GameLua>,
+    ours: Option<&civ5vp_core::GameLua>,
+) -> Option<String> {
+    use civ5vp_core::GameLua;
+    let (Some(theirs), Some(ours)) = (theirs, ours) else {
+        return None;
+    };
+    match (theirs, ours) {
+        _ if theirs == ours => None,
+        // Said above, under the code, with what to do.
+        (_, GameLua::Stock) => None,
+        (GameLua::LuaJit { build: theirs }, GameLua::LuaJit { build: ours }) => Some(format!(
+            "Your LuaJIT is build {ours}, the recipe has build {theirs}, and two builds can \
+             compute differently. Everyone needs the same launcher version: update the \
+             launcher if it offers an update, then press 'Update LuaJIT' if it shows."
+        )),
+        (GameLua::Stock, GameLua::LuaJit { .. }) => Some(
+            "The recipe comes from a game with the original Lua engine. Ask the sender to \
+             tick 'Use the LuaJIT engine' under 'More options' and press the main button: \
+             everyone plays with LuaJIT."
+                .to_owned(),
+        ),
     }
 }
 

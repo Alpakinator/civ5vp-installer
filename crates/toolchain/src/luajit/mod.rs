@@ -6,6 +6,7 @@
 
 pub mod build;
 pub mod cache;
+pub mod detmath;
 pub mod exports;
 pub mod host;
 pub mod patches;
@@ -75,7 +76,9 @@ pub fn build_engine(
     };
 
     // Where LuaJIT and the engine it replaces disagree about behaviour Lua leaves undefined,
-    // the game's mods were written against the other answer. This is where that is closed.
+    // the game's mods were written against the other answer. This is where that is closed -
+    // and where the maths functions come in that answer alike on every machine (`detmath`).
+    detmath::write(&src)?;
     patches::apply(&src)?;
 
     // Nothing about this engine depends on the mod: it is the pinned source, the patches, and

@@ -32,6 +32,13 @@ const BITS_LINE: &str = "bits";
 /// The recipe's line naming the language of the game the pack was built in, as the game's
 /// `config.ini` says it: `en_US`.
 const LANGUAGE_LINE: &str = "language";
+/// The line of a recipe naming the Lua engine in the game the pack was built in: `luajit` and its
+/// build ([`GameLua`]), or `stock`.
+const LUA_LINE: &str = "lua";
+/// Said when a recipe is shared from a game without LuaJIT.
+pub const MULTIPLAYER_NEEDS_LUAJIT: &str = "Multiplayer needs LuaJIT for every player: with \
+    the original Lua engine, Windows and Linux compute differently and desync. Tick 'Use the \
+    LuaJIT engine' under 'More options', press the main button, then share the recipe.";
 /// The SHA-256 of an empty file.
 const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -51,6 +58,57 @@ pub struct ModpackCode {
     /// since the code leaves the game's text out. `None` when unknown, or from a launcher
     /// before it was recorded.
     pub language: Option<String>,
+    /// The Lua engine in the game, said beside the code: it is outside the pack, so not in the
+    /// code, and players whose engines differ desync. `None` when it cannot be read, or from a
+    /// launcher before it was recorded.
+    pub lua: Option<GameLua>,
+}
+
+/// Which Lua engine runs a game. Only LuaJIT computes the same on every machine (its maths
+/// functions are compiled in, `civ5vp_toolchain::luajit::detmath`); the original engine of the
+/// game takes them from the system, and Windows and Linux answer differently. Two LuaJIT builds
+/// can differ too, so a LuaJIT is named by its build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameLua {
+    /// The original engine of the game, Lua 5.1.
+    Stock,
+    /// LuaJIT; `build` is eight hexadecimal digits that are the same for one build however
+    /// often it was linked.
+    LuaJit { build: String },
+}
+
+impl GameLua {
+    /// As the line of a recipe says it.
+    fn line(&self) -> String {
+        match self {
+            Self::Stock => "stock".to_owned(),
+            Self::LuaJit { build } => format!("luajit {build}"),
+        }
+    }
+
+    fn from_line(line: &str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        match (words.next()?, words.next()) {
+            ("stock", None) => Some(Self::Stock),
+            ("luajit", Some(build)) => Some(Self::LuaJit {
+                build: build.to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The Lua engine in the game; `None` when it cannot be read.
+pub fn game_lua(folders: &GameFolders) -> Option<GameLua> {
+    let bytes =
+        std::fs::read(crate::replaced::ReplacedFile::LuaEngine.path_in(folders)).ok()?;
+    Some(if crate::replaced::looks_like_luajit(&bytes) {
+        GameLua::LuaJit {
+            build: crate::deployed::build_tag(&bytes),
+        }
+    } else {
+        GameLua::Stock
+    })
 }
 
 /// A shared modpack, taken in: what to choose to build the same pack, and what it will be.
@@ -173,6 +231,7 @@ pub fn modpack_code(folders: &GameFolders) -> Option<ModpackCode> {
     Some(ModpackCode {
         sixty_four: Some(crate::patch64::install::runs_in_the_pack(folders)),
         language: game_language(folders),
+        lua: game_lua(folders),
         ..code_of(files)
     })
 }
@@ -184,6 +243,7 @@ fn code_of(files: Vec<(String, String)>) -> ModpackCode {
         files,
         sixty_four: None,
         language: None,
+        lua: None,
     }
 }
 
@@ -265,6 +325,11 @@ impl Core {
         }
         let code = modpack_code(folders)
             .ok_or("Press 'Build the modpack' first: there is none to share.")?;
+        // Multiplayer is played with LuaJIT (owner, 2026-12-12): the original engine computes
+        // differently on Windows and Linux. An engine that cannot be read is not refused for.
+        if code.lua == Some(GameLua::Stock) {
+            return Err(MULTIPLAYER_NEEDS_LUAJIT.to_owned());
+        }
         // The code over every file, the game's text too, as launchers up to 1.2.0 work it out:
         // one of them compares its own with this line. A later launcher works out the code from
         // the files' list instead, leaving out what [`counts_in_code`] does.
@@ -288,6 +353,9 @@ impl Core {
         ));
         if let Some(language) = &code.language {
             recipe.push_str(&format!("{LANGUAGE_LINE} = {language}\n"));
+        }
+        if let Some(lua) = &code.lua {
+            recipe.push_str(&format!("{LUA_LINE} = {}\n", lua.line()));
         }
         let mut listing = String::new();
         for (path, hash) in &code.files {
@@ -344,9 +412,13 @@ impl Core {
                         installer' at the top of the page first."
                 .to_owned());
         }
-        let configuration = crate::settings::configuration_from_text(&recipe)
+        let mut configuration = crate::settings::configuration_from_text(&recipe)
             .filter(|configuration| configuration.install_mode == InstallMode::Modpack)
             .ok_or(not_one)?;
+        // Multiplayer is played with LuaJIT, whatever the sender had: a recipe from a launcher
+        // before this rule can say `off`. The engine is outside the pack, so the code is the
+        // same either way.
+        configuration.luajit = crate::LuaJitEngine::LuaJit;
         let files: Vec<(String, String)> = std::fs::read_to_string(unpacked.join(SHARED_FILES))
             .unwrap_or_default()
             .lines()
@@ -371,6 +443,7 @@ impl Core {
                 _ => None,
             },
             language: value_of(&recipe, LANGUAGE_LINE).filter(|language| !language.is_empty()),
+            lua: value_of(&recipe, LUA_LINE).and_then(|line| GameLua::from_line(&line)),
         };
         let language_difference = match (&expected.language, game_language(folders)) {
             (Some(theirs), Some(ours)) if !theirs.eq_ignore_ascii_case(&ours) => {

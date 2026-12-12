@@ -438,7 +438,7 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
 }
 
 /// What [`PlaceholderToolchainRunner`] puts in the game for LuaJIT.
-pub const PLACEHOLDER_LUAJIT: &str = "fake luajit engine";
+pub const PLACEHOLDER_LUAJIT: &str = "fake luajit engine, exporting luaJIT_version";
 
 /// Writes a marker where the Built DLL belongs, so the rest of the pipeline can be exercised
 /// without a 580 MB toolchain download and a multi-minute compile.

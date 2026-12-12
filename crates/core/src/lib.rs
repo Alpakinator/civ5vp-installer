@@ -72,8 +72,9 @@ mod versions;
 mod xml_scan;
 
 pub use share::{
-    DlcDifference, ModpackCode, SHARED_RECIPE, SharedModpack, archive_is_a_recipe,
-    differing_files, dlc_name, game_dlc, game_language, language_name, modpack_code,
+    DlcDifference, GameLua, MULTIPLAYER_NEEDS_LUAJIT, ModpackCode, SHARED_RECIPE, SharedModpack,
+    archive_is_a_recipe, differing_files, dlc_name, game_dlc, game_language, game_lua,
+    language_name, modpack_code,
 };
 pub use bug_report::{
     Crash, ReportPart, VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,

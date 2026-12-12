@@ -2647,13 +2647,16 @@ fn about_says_the_licences() {
     assert!(harness.query_by_label_contains("GPL-3.0-or-later").is_some());
     assert!(harness.query_by_label_contains("SIL Open Font License").is_some());
     assert!(harness.query_by_label_contains("LuaJIT is MIT, by Mike Pall").is_some());
-    // A launcher built by the release carries the LuaJIT engine, and shows its licence whole.
+    assert!(harness.query_by_label_contains("maths functions from musl").is_some());
+    // A launcher built by the release carries the LuaJIT engine, and shows its licence whole,
+    // and musl's, whose maths functions are in it.
     if civ5vp_toolchain::luajit::released::available() {
-        harness.get_by_label("LuaJIT's licence").click_accesskit();
+        harness.get_by_label("Licences of LuaJIT and musl").click_accesskit();
         settle(&mut harness);
         assert!(harness.query_by_label_contains("Permission is hereby granted").is_some());
+        assert!(harness.query_by_label_contains("Rich Felker").is_some());
     } else {
-        assert!(harness.query_by_label("LuaJIT's licence").is_none());
+        assert!(harness.query_by_label("Licences of LuaJIT and musl").is_none());
     }
 
     harness

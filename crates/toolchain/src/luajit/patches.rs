@@ -198,9 +198,99 @@ const INTERNAL_ALLOCATOR: SourcePatch = SourcePatch {
     marker: "Civ 5 VP Installer: LuaJIT's allocator, not the game's",
 };
 
+/// Every LuaJIT C source takes the maths functions compiled into the engine, not the C
+/// runtime's: `lj_def.h`, which every one includes, includes the header that renames them.
+/// Why, and the rest of the change, in [`crate::luajit::detmath`].
+const DETMATH_INCLUDE: SourcePatch = SourcePatch {
+    file: "lj_def.h",
+    what: "the C sources call the maths functions compiled into the engine",
+    anchor: "#include \"lua.h\"\n\n#if defined(_MSC_VER) && (_MSC_VER < 1700)\n",
+    replacement: "#include \"lua.h\"\n\
+/* Civ 5 VP Installer: sin, cos, exp... are musl's, compiled in, the same bits on every\n\
+** machine. See crates/toolchain/src/luajit/detmath.rs. */\n\
+#include \"lj_detmath.h\"\n\n#if defined(_MSC_VER) && (_MSC_VER < 1700)\n",
+    marker: "Civ 5 VP Installer: sin, cos, exp... are musl's, compiled in",
+};
+
+/// The interpreter's `math.log` and `math.sin`-like fast functions call the maths functions
+/// compiled into the engine: DynASM pastes `lj_det_` to the C runtime's name, as it pastes
+/// `math_` to the fast function's.
+const DETMATH_VM_CALLS: SourcePatch = SourcePatch {
+    file: "vm_x86.dasc",
+    what: "the interpreter's maths functions are the ones compiled into the engine",
+    anchor: "  |  call extern log
+  |  mov BASE, RB
+  |  jmp ->fff_resfp
+  |
+  |.macro math_extern, func
+  |  .ffunc_nsse math_ .. func
+  |.if not X64
+  |  movsd FPARG1, xmm0
+  |.endif
+  |  mov RB, BASE
+  |  call extern func
+  |  mov BASE, RB
+  |  jmp ->fff_resfp
+  |.endmacro
+  |
+  |.macro math_extern2, func
+  |  .ffunc_nnsse math_ .. func
+  |.if not X64
+  |  movsd FPARG1, xmm0
+  |  movsd FPARG3, xmm1
+  |.endif
+  |  mov RB, BASE
+  |  call extern func
+",
+    replacement: "  /* Civ 5 VP Installer: the maths functions compiled into the engine,
+  ** the same bits on every machine. See crates/toolchain/src/luajit/detmath.rs. */
+  |  call extern lj_det_log
+  |  mov BASE, RB
+  |  jmp ->fff_resfp
+  |
+  |.macro math_extern, func
+  |  .ffunc_nsse math_ .. func
+  |.if not X64
+  |  movsd FPARG1, xmm0
+  |.endif
+  |  mov RB, BASE
+  |  call extern lj_det_ .. func
+  |  mov BASE, RB
+  |  jmp ->fff_resfp
+  |.endmacro
+  |
+  |.macro math_extern2, func
+  |  .ffunc_nnsse math_ .. func
+  |.if not X64
+  |  movsd FPARG1, xmm0
+  |  movsd FPARG3, xmm1
+  |.endif
+  |  mov RB, BASE
+  |  call extern lj_det_ .. func
+",
+    marker: "Civ 5 VP Installer: the maths functions compiled into the engine,\n",
+};
+
+/// The interpreter's `^` calls the `pow` compiled into the engine.
+const DETMATH_VM_POW: SourcePatch = SourcePatch {
+    file: "vm_x86.dasc",
+    what: "the interpreter's ^ is the pow compiled into the engine",
+    anchor: "    |  call extern pow\n",
+    replacement: "    /* Civ 5 VP Installer: the pow compiled into the engine. See detmath.rs. */
+    |  call extern lj_det_pow\n",
+    marker: "Civ 5 VP Installer: the pow compiled into the engine",
+};
+
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 4] =
-    [PREFIX_RELATIVE_INSERT, PUC_STRING_SLOTS, PUC_REHASH_ORDER, INTERNAL_ALLOCATOR];
+const PATCHES: [SourcePatch; 7] = [
+    PREFIX_RELATIVE_INSERT,
+    PUC_STRING_SLOTS,
+    PUC_REHASH_ORDER,
+    INTERNAL_ALLOCATOR,
+    DETMATH_INCLUDE,
+    DETMATH_VM_CALLS,
+    DETMATH_VM_POW,
+];
 
 /// What one run of [`apply`] did, for the log.
 #[derive(Debug, Default, PartialEq, Eq)]

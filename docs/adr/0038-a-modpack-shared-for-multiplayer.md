@@ -89,6 +89,23 @@ players of different languages to play together, so the code told a difference t
   recipe from 1.2.0 matches too. The recipe's `code` line keeps the code over every file, which
   1.2.0 compares with its own.
 
+## Amended 2026-12-12: everyone plays with LuaJIT, and the engine is said beside the code
+
+With the original Lua engine, Windows and Linux compute differently, and two engines differ
+from each other (ADR-0006, amended the same day). The engine is outside the pack, so it is not in
+the code; it is said beside it instead.
+
+- **Beside the code**, the engine: " · LuaJIT 1a2b3c4d", by its build - eight hexadecimal
+  digits of the SHA-256 of the DLL with its link time and checksum cleared, so one build has one
+  name however often it is linked - or " · original Lua", with a line under it saying what to
+  tick.
+- **A recipe is not shared from a game with the original engine.** One shared has a `lua` line
+  (`luajit 1a2b3c4d`); a launcher before it ignores the line.
+- **A recipe opened selects LuaJIT**, whatever its `luajit` choice says: one from an older
+  launcher can say off, and the pack is the same either way.
+- **A friend whose engine is not the one in the recipe is told**: another LuaJIT build means another
+  launcher version, so the same launcher for everyone and "Update LuaJIT".
+
 ## Consequences
 
 - Two builds of the same choices give the same pack on two machines (a test builds one twice,

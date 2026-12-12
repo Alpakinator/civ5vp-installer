@@ -126,3 +126,30 @@ before. About half a megabyte on each launcher, and no download that can fail.
   their own tag.
 - A carried engine that cannot be written out is built locally only where the build tools are
   already installed, as a failed download was.
+
+## Amended 2026-12-12: the maths functions are compiled in; multiplayer is played with LuaJIT
+
+The owner heard of desyncs in multiplayer with LuaJIT (one public report: a player with LuaJIT and
+one without desynced on turn 2). Measured with one Lua probe run by both engines on Windows 11,
+Wine 11.23 and Proton 11:
+
+- **Between the two engines**, on any one system: `math.random` after the same seed, the order
+  `pairs` visits number keys in, `#` of a table with holes, `math.deg` in the last bit, and how
+  numbers are written (`1e+15` against `1e+015`, `-0`, `%d` past 2^31). Each engine is the same
+  on every system, so these desync only players on different engines.
+- **Between Windows and Linux**, for both engines alike: `sin`, `cos`, `tan`, their inverses and
+  hyperbolics, `exp` and `log10` of the C runtime differ in the last bit for up to a fifth of
+  arguments. Arithmetic, `sqrt`, `pow`, `log` and `fmod` agreed.
+
+A multiplayer game runs the Lua that decides what happens - the `GameEvents` handlers of mods, and
+the map script if each machine generates the map - on every machine. So the engine carries the maths
+functions of musl, compiled from source like the rest of it, and every caller in LuaJIT reaches them
+(`crates/toolchain/src/luajit/detmath.rs`; the pin and the measurement in `docs/pinned-artifacts.md`
+§7). The same Lua now gives the same bits on every machine, which the original engine cannot - so
+multiplayer is played with LuaJIT (owner: "I am fine with enforcing LuaJIT for players playing
+multiplayer"). A modpack recipe is not shared from a game without it, a recipe opened selects it,
+and the Multiplayer fold names the engine beside the code (ADR-0038).
+
+This is not the rule above for patches - the original engine is no better here - but the reason the
+engine is patched at all: a replacement that makes the game of one player differ from that of a
+friend is broken, whatever the standard says.

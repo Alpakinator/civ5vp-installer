@@ -328,6 +328,16 @@ fn same_build(a: &[u8], b: &[u8]) -> bool {
         .all(|(at, (x, y))| x == y || stamped.iter().any(|field| field.contains(&at)))
 }
 
+/// The first eight hexadecimal digits of a DLL's SHA-256 with what each link stamps on it
+/// cleared: one name for one build however often it is linked again ([`same_build`]).
+pub(crate) fn build_tag(bytes: &[u8]) -> String {
+    let mut cleared = bytes.to_vec();
+    for field in pe_link_stamps(bytes) {
+        cleared[field].fill(0);
+    }
+    crate::sha256::sha256_hex(&cleared)[..8].to_owned()
+}
+
 /// Where a PE file's link time and checksum are, when it is one.
 fn pe_link_stamps(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
     let Some(header) = bytes

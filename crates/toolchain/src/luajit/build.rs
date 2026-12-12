@@ -228,6 +228,8 @@ impl LuaJitBuild {
         // exports the Lua C API rather than a static library.
         let mut compile_library = common;
         compile_library.push("/arch:SSE2".to_owned());
+        // The data headers of musl include `<features.h>`; they get the one in that folder.
+        compile_library.push(format!("/I{}", crate::luajit::detmath::FOLDER));
         compile_library.push("/D_CRT_STDIO_INLINE=__declspec(dllexport)__inline".to_owned());
         compile_library.push("/DLUA_BUILD_AS_DLL".to_owned());
         compile_library.push("/MD".to_owned());
