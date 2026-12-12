@@ -337,8 +337,131 @@ LUALIB_API int luaopen_table(lua_State *L)
     marker: "Civ 5 VP Installer: table.setn, as Lua 5.1 has it",
 };
 
+/// Errors name the file as the game gave it, as the game's Lua 5.1 writes them.
+///
+/// Firaxis changed their Lua 5.1 so that an error, `error(msg, level)`, a syntax error and a
+/// traceback line print the chunk name exactly as given, `Assets\UI\InGame\CityView.lua:2963:`,
+/// where LuaJIT, like plain Lua, wraps it as `[string "..."]` and cuts it after about 45
+/// characters: under LuaJIT the paths of mod files, `Assets\DLC\VP_MODPACK\Mods\(2) Vox
+/// Populi\...`, lost their file names in `Lua.log` (asked for by a Vox Populi developer,
+/// 2026-12-13). `debug.getinfo` gives the short form in both engines ([`PUC_SHORT_SRC`]). This
+/// patch is the one place every runtime error and `error(msg, level)` get their position from.
+const CHUNKNAME_IN_ERRORS: SourcePatch = SourcePatch {
+    file: "lj_debug.c",
+    what: "errors name the file as the game gave it",
+    anchor: "\tchar buf[LUA_IDSIZE];
+\tlj_debug_shortname(buf, proto_chunkname(pt), pt->firstline);
+\tlj_strfmt_pushf(L, \"%s:%d: %s\", buf, line, msg);\n",
+    replacement: "\t/* Civ 5 VP Installer: the chunk name as given. See patches.rs. */
+\tlj_strfmt_pushf(L, \"%s:%d: %s\", strdata(proto_chunkname(pt)), line, msg);\n",
+    marker: "Civ 5 VP Installer: the chunk name as given.",
+};
+
+/// Syntax errors name the file as the game gave it (see [`CHUNKNAME_IN_ERRORS`]).
+const CHUNKNAME_IN_SYNTAX_ERRORS: SourcePatch = SourcePatch {
+    file: "lj_err.c",
+    what: "syntax errors name the file as the game gave it",
+    anchor: "  char buff[LUA_IDSIZE];
+  const char *msg;
+  lj_debug_shortname(buff, src, line);
+  msg = lj_strfmt_pushvf(L, err2msg(em), argp);
+  msg = lj_strfmt_pushf(L, \"%s:%d: %s\", buff, line, msg);\n",
+    replacement: "  const char *msg;
+  /* Civ 5 VP Installer: syntax errors with the chunk name as given. See patches.rs. */
+  msg = lj_strfmt_pushvf(L, err2msg(em), argp);
+  msg = lj_strfmt_pushf(L, \"%s:%d: %s\", strdata(src), line, msg);\n",
+    marker: "Civ 5 VP Installer: syntax errors with the chunk name as given.",
+};
+
+/// Traceback lines name the file as the game gave it (see [`CHUNKNAME_IN_ERRORS`]), the
+/// line of a C function included: `=[C]: in function 'pcall'`, as the original engine has it.
+const CHUNKNAME_IN_TRACEBACKS: SourcePatch = SourcePatch {
+    file: "lj_debug.c",
+    what: "tracebacks name the file as the game gave it",
+    anchor: "      lua_pushfstring(L, \"\\n\\t%s:\", ar.short_src);\n",
+    replacement: "      /* Civ 5 VP Installer: tracebacks with the chunk name as given. */
+      lua_pushfstring(L, \"\\n\\t%s:\", ar.source);\n",
+    marker: "Civ 5 VP Installer: tracebacks with the chunk name as given.",
+};
+
+/// A function in a traceback is named by its file as the game gave it, too.
+const CHUNKNAME_IN_TRACEBACK_FUNCTIONS: SourcePatch = SourcePatch {
+    file: "lj_debug.c",
+    what: "functions in tracebacks name the file as the game gave it",
+    anchor: "\t\t\tar.short_src, ar.linedefined);\n",
+    replacement: "\t\t\tar.source, ar.linedefined);  /* Civ 5 VP Installer: as given. */\n",
+    marker: "ar.source, ar.linedefined);  /* Civ 5 VP Installer: as given. */",
+};
+
+/// `debug.getinfo` shortens a chunk name by the rule of Lua 5.1 (`luaO_chunkid`): a file
+/// name kept to its last 52 characters, a string to its first 43 and its first line - LuaJIT
+/// keeps 56 and 45 and stops at any control character, a tab too. The game's Lua 5.1 shortens
+/// as plain 5.1 does (see [`CHUNKNAME_IN_ERRORS`]). The `[builtin:` form, for code compiled
+/// into LuaJIT, stays.
+const PUC_SHORT_SRC: SourcePatch = SourcePatch {
+    file: "lj_debug.c",
+    what: "debug.getinfo shortens a chunk name as Lua 5.1 does",
+    anchor: "  } else if (*src == '@') {  /* Output \"source\", or \"...source\". */
+    size_t len = str->len-1;
+    src++;  /* Skip the `@' */
+    if (len >= LUA_IDSIZE) {
+      src += len-(LUA_IDSIZE-4);  /* Get last part of file name. */
+      *out++ = '.'; *out++ = '.'; *out++ = '.';
+    }
+    strcpy(out, src);
+  } else {  /* Output [string \"string\"] or [builtin:name]. */
+    size_t len;  /* Length, up to first control char. */
+    for (len = 0; len < LUA_IDSIZE-12; len++)
+      if (((const unsigned char *)src)[len] < ' ') break;
+    strcpy(out, line == ~(BCLine)0 ? \"[builtin:\" : \"[string \\\"\"); out += 9;
+    if (src[len] != '\\0') {  /* Must truncate? */
+      if (len > LUA_IDSIZE-15) len = LUA_IDSIZE-15;
+      strncpy(out, src, len); out += len;
+      strcpy(out, \"...\"); out += 3;
+    } else {
+      strcpy(out, src); out += len;
+    }
+    strcpy(out, line == ~(BCLine)0 ? \"]\" : \"\\\"]\");
+  }\n",
+    replacement: "  } else if (*src == '@') {
+    /* Civ 5 VP Installer: shortened as Lua 5.1 shortens it. See patches.rs. */
+    size_t len = str->len-1, keep = LUA_IDSIZE - sizeof(\" '...' \");
+    src++;
+    if (len > keep) {
+      src += len-keep;
+      *out++ = '.'; *out++ = '.'; *out++ = '.';
+    }
+    strcpy(out, src);
+  } else if (line != ~(BCLine)0) {
+    size_t len = strcspn(src, \"\\n\\r\"), keep = LUA_IDSIZE - sizeof(\" [string \\\"...\\\"] \");
+    if (len > keep) len = keep;
+    strcpy(out, \"[string \\\"\"); out += 9;
+    if (src[len] != '\\0') {
+      strncpy(out, src, len); out += len;
+      strcpy(out, \"...\"); out += 3;
+    } else {
+      strcpy(out, src); out += len;
+    }
+    strcpy(out, \"\\\"]\");
+  } else {  /* Output [builtin:name]. */
+    size_t len;  /* Length, up to first control char. */
+    for (len = 0; len < LUA_IDSIZE-12; len++)
+      if (((const unsigned char *)src)[len] < ' ') break;
+    strcpy(out, \"[builtin:\"); out += 9;
+    if (src[len] != '\\0') {  /* Must truncate? */
+      if (len > LUA_IDSIZE-15) len = LUA_IDSIZE-15;
+      strncpy(out, src, len); out += len;
+      strcpy(out, \"...\"); out += 3;
+    } else {
+      strcpy(out, src); out += len;
+    }
+    strcpy(out, \"]\");
+  }\n",
+    marker: "Civ 5 VP Installer: shortened as Lua 5.1 shortens it.",
+};
+
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 10] = [
+const PATCHES: [SourcePatch; 15] = [
     PREFIX_RELATIVE_INSERT,
     PUC_STRING_SLOTS,
     PUC_REHASH_ORDER,
@@ -349,6 +472,11 @@ const PATCHES: [SourcePatch; 10] = [
     COMPAT_MATH_MOD,
     COMPAT_STRING_GFIND,
     COMPAT_TABLE_SETN,
+    CHUNKNAME_IN_ERRORS,
+    CHUNKNAME_IN_SYNTAX_ERRORS,
+    CHUNKNAME_IN_TRACEBACKS,
+    CHUNKNAME_IN_TRACEBACK_FUNCTIONS,
+    PUC_SHORT_SRC,
 ];
 
 /// What one run of [`apply`] did, for the log.

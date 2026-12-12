@@ -26,6 +26,11 @@ publishes binaries for.
   `math.mod`, `string.gfind` and `table.setn` - so a mod calling them worked with the original
   engine and broke with LuaJIT. They now behave as in the original engine.
 
+- **Lua errors under LuaJIT name the whole file, as the original engine does.** LuaJIT wrote
+  `[string "Assets\DLC\VP_MODPACK\Mods\(2) Vox Populi\Cor..."]:12:` in `Lua.log`, cutting
+  off the name of the file with the error; it now writes the full path, exactly as the original
+  engine: in errors, in tracebacks and in syntax errors.
+
 ### Changed
 
 - **Multiplayer is played with LuaJIT.** Players on different Lua engines desync: from the
