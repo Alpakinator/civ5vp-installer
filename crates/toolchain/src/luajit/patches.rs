@@ -281,8 +281,64 @@ const DETMATH_VM_POW: SourcePatch = SourcePatch {
     marker: "Civ 5 VP Installer: the pow compiled into the engine",
 };
 
+/// `math.mod`, as Lua 5.1 has it: another name for `math.fmod`.
+///
+/// The game's Lua 5.1 is built with the compatibility of Lua 5.0 (`LUA_COMPAT_MOD`,
+/// `LUA_COMPAT_GFIND`), LuaJIT without it, and these three were all the difference between the
+/// two libraries (2026-12-12). No mod installed here calls them, but a mod written against the
+/// original engine that does would fail under LuaJIT only - so LuaJIT gets them back.
+const COMPAT_MATH_MOD: SourcePatch = SourcePatch {
+    file: "lib_math.c",
+    what: "math.mod is math.fmod, as in Lua 5.1",
+    anchor: "  LJ_LIB_REG(L, LUA_MATHLIBNAME, math);\n  return 1;\n",
+    replacement: "  LJ_LIB_REG(L, LUA_MATHLIBNAME, math);
+  /* Civ 5 VP Installer: math.mod, as Lua 5.1 has it. See patches.rs. */
+  lua_getfield(L, -1, \"fmod\");
+  lua_setfield(L, -2, \"mod\");
+  return 1;\n",
+    marker: "Civ 5 VP Installer: math.mod, as Lua 5.1 has it",
+};
+
+/// `string.gfind`, as Lua 5.1 has it: another name for `string.gmatch` (see
+/// [`COMPAT_MATH_MOD`]). Strings reach it as a method too, through the string library.
+const COMPAT_STRING_GFIND: SourcePatch = SourcePatch {
+    file: "lib_string.c",
+    what: "string.gfind is string.gmatch, as in Lua 5.1",
+    anchor: "  LJ_LIB_REG(L, LUA_STRLIBNAME, string);\n",
+    replacement: "  LJ_LIB_REG(L, LUA_STRLIBNAME, string);
+  /* Civ 5 VP Installer: string.gfind, as Lua 5.1 has it. See patches.rs. */
+  lua_getfield(L, -1, \"gmatch\");
+  lua_setfield(L, -2, \"gfind\");\n",
+    marker: "Civ 5 VP Installer: string.gfind, as Lua 5.1 has it",
+};
+
+/// `table.setn`, as Lua 5.1 has it: it checks for a table and then fails with "'setn' is
+/// obsolete" (see [`COMPAT_MATH_MOD`]) - a mod that calls it gets the error it got before, not
+/// one about calling nil.
+const COMPAT_TABLE_SETN: SourcePatch = SourcePatch {
+    file: "lib_table.c",
+    what: "table.setn fails as in Lua 5.1",
+    anchor: "LUALIB_API int luaopen_table(lua_State *L)
+{
+  LJ_LIB_REG(L, LUA_TABLIBNAME, table);\n",
+    replacement: "/* Civ 5 VP Installer: table.setn, as Lua 5.1 has it. See patches.rs. */
+static int vp_table_setn(lua_State *L)
+{
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_error(L, LUA_QL(\"setn\") \" is obsolete\");
+  return 0;
+}
+
+LUALIB_API int luaopen_table(lua_State *L)
+{
+  LJ_LIB_REG(L, LUA_TABLIBNAME, table);
+  lua_pushcfunction(L, vp_table_setn);
+  lua_setfield(L, -2, \"setn\");\n",
+    marker: "Civ 5 VP Installer: table.setn, as Lua 5.1 has it",
+};
+
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 7] = [
+const PATCHES: [SourcePatch; 10] = [
     PREFIX_RELATIVE_INSERT,
     PUC_STRING_SLOTS,
     PUC_REHASH_ORDER,
@@ -290,6 +346,9 @@ const PATCHES: [SourcePatch; 7] = [
     DETMATH_INCLUDE,
     DETMATH_VM_CALLS,
     DETMATH_VM_POW,
+    COMPAT_MATH_MOD,
+    COMPAT_STRING_GFIND,
+    COMPAT_TABLE_SETN,
 ];
 
 /// What one run of [`apply`] did, for the log.

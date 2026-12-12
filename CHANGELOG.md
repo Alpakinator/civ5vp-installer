@@ -22,6 +22,10 @@ publishes binaries for.
   model took 20 s on Linux and now takes under 4. Errors are now handled as cheaply as in the original
   engine, with the same results.
 
+- **LuaJIT has every function of the original Lua.** Three old ones were missing in LuaJIT -
+  `math.mod`, `string.gfind` and `table.setn` - so a mod calling them worked with the original
+  engine and broke with LuaJIT. They now behave as in the original engine.
+
 ### Changed
 
 - **Multiplayer is played with LuaJIT.** Players on different Lua engines desync: from the
