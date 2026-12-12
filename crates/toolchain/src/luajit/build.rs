@@ -232,6 +232,10 @@ impl LuaJitBuild {
         compile_library.push(format!("/I{}", crate::luajit::detmath::FOLDER));
         compile_library.push("/D_CRT_STDIO_INLINE=__declspec(dllexport)__inline".to_owned());
         compile_library.push("/DLUA_BUILD_AS_DLL".to_owned());
+        // Errors unwind inside LuaJIT, as `longjmp` does in the original engine, instead of
+        // through a Windows exception each: one cost 40-100 times a caught error of the
+        // original engine, and LuaJIT throws one for every aborted trace too.
+        compile_library.push("/DLUAJIT_UNWIND_INTERNAL".to_owned());
         compile_library.push("/MD".to_owned());
         compile_library.extend(library_sources.iter().cloned());
         plan.push(self.compile(src, compile_library));
@@ -398,6 +402,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// On Windows LuaJIT throws every error as a Windows exception unless told otherwise: a
+    /// caught error then cost 11-14 us against 0.1 us in the original engine, and LuaJIT throws
+    /// one for every aborted trace too - Climatic's climate model spent 16.5 of its 20 s in
+    /// them under Proton (2026-12-12). Unwinding inside LuaJIT costs what `longjmp` does.
+    #[test]
+    fn errors_unwind_inside_the_engine() {
+        let plan = plan();
+        let compile_library = plan
+            .iter()
+            .find(|c| c.args.iter().any(|a| a == "lj_api.c"))
+            .expect("the library is compiled");
+        assert!(compile_library.args.iter().any(|a| a == "/DLUAJIT_UNWIND_INTERNAL"));
     }
 
     /// A 64-bit DLL would not load into a 32-bit game at all, and the file has to carry the

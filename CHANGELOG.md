@@ -15,6 +15,13 @@ publishes binaries for.
   every computer. On Linux nothing changes; on Windows the results now match Linux. Test games
   on Communitu and Climatic already played the same on both; this closes the gap for the rest.
 
+- **LuaJIT no longer slows down on Lua errors.** Every error, even one a mod catches on
+  purpose, cost LuaJIT a Windows exception - about 100 times what the original engine pays - and
+  LuaJIT raises one each time it gives up compiling a piece of code. Map scripts with heavy
+  maths were slower for it, and so could be mods that catch errors often: Climatic's climate
+  model took 20 s on Linux and now takes under 4. Errors are now handled as cheaply as in the original
+  engine, with the same results.
+
 ### Changed
 
 - **Multiplayer is played with LuaJIT.** Players on different Lua engines desync: from the

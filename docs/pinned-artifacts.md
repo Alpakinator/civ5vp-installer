@@ -250,6 +250,7 @@ touches it. Reasoning in **ADR-0006**.
 | **Commit** | `1edc3e52b67eaf6ce5f809be8e17d6862594b8bc` (branch `v2.1`) |
 | **Built as** | a 32-bit `i386-pc-windows-msvc` DLL, deployed as `lua51_Win32.dll` |
 | **Never built with** | `LUAJIT_ENABLE_LUA52COMPAT` |
+| **Built with** | `LUAJIT_UNWIND_INTERNAL` |
 | **Licence** | MIT - redistributable |
 
 Pinned by commit rather than by tag or tarball, which is a stronger pin than anything above:
@@ -260,6 +261,19 @@ check.
 `LUAJIT_ENABLE_LUA52COMPAT` is listed here rather than left to the build code because it is a pin
 in the same sense the others are: Civilization V and Vox Populi are written against Lua 5.1, and
 5.2 semantics would only add divergence from the engine the scripts were tested on.
+
+`LUAJIT_UNWIND_INTERNAL` is a pin for the opposite reason - speed, with the semantics unchanged.
+On Windows LuaJIT otherwise throws each error as a Windows exception (`RaiseException`), and it
+throws one for every trace it gives up on as well. Measured 2026-12-12: a caught error cost
+14.2 us under Wine and 11.5 us on Windows 11, against 0.1-0.3 us in the original engine, whose
+`longjmp` this matches; built with the flag, 0.1 us on both. In the game, the climate model of
+Climatic on a small map, with about 31,000 aborted traces, went from 20.0 s to 3.55 s under
+Proton (16.5 s of trace work to 0.57 s), giving the same map and turns. The maths probe gives the
+same bits, and 25 error cases (errors in C functions, through `table.sort` and `gsub` callbacks,
+coroutines, `xpcall`, stack overflow) give the same results on Windows and Wine as before. The
+interpreter still restores the Windows exception chain (`fs:[0]`) when it unwinds, and C++
+frames of the game that an error passes are skipped without their destructors - as with the
+original engine, which is C and uses `longjmp`.
 
 ### The engine is kept, not rebuilt
 
