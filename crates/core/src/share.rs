@@ -38,8 +38,8 @@ const LUA_LINE: &str = "lua";
 /// Said when a recipe is shared from a game without LuaJIT.
 pub const MULTIPLAYER_NEEDS_LUAJIT: &str = "Multiplayer needs LuaJIT for every player: the \
     original Lua engine and LuaJIT make different maps from the same settings, so players on \
-    different engines desync. Tick 'Use the LuaJIT engine' under 'More options', press the main \
-    button, then share the recipe.";
+    different engines desync. Untick 'Use the original Lua engine' under 'More options', press \
+    the main button, then share the recipe.";
 /// The SHA-256 of an empty file.
 const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 

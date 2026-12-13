@@ -1362,37 +1362,58 @@ fn the_luajit_checkbox_reaches_the_configuration() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
+    let original = civ5vp_installer::app::ORIGINAL_LUA;
 
     assert_eq!(
         remembered_configuration(&game).luajit,
         LuaJitEngine::LuaJit,
         "a first run asks for LuaJIT",
     );
+    assert!(!is_ticked(&mut harness, original));
 
-    harness.get_by_label("Use the LuaJIT engine").click_accesskit();
+    harness.get_by_label(original).click_accesskit();
     harness.step();
     assert_eq!(
         remembered_configuration(&game).luajit,
         LuaJitEngine::Stock,
-        "an unticked checkbox leaves the game's engine alone",
+        "the original engine, ticked, leaves the engine of the game alone",
     );
 
     // And like every other part of the configuration, the choice survives the session.
     let mut next = harness_over(game.launch(&game.nowhere()));
     next.step();
-    assert!(!is_ticked(&mut next, "Use the LuaJIT engine"));
+    assert!(is_ticked(&mut next, original));
+}
+
+/// LuaJIT is the default and the original engine a choice for troubleshooting (owner,
+/// 2026-12-13), and the page says what that choice costs in multiplayer in visible text, not
+/// only on hover.
+#[test]
+fn the_original_engine_is_offered_for_troubleshooting_with_its_multiplayer_cost_in_sight() {
+    let game = TempGame::new();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    assert!(!is_ticked(&mut harness, civ5vp_installer::app::ORIGINAL_LUA));
+    let words = civ5vp_installer::app::ORIGINAL_LUA_FOR_TROUBLESHOOTING;
+    assert!(words.contains("troubleshooting") && words.contains("desyncs"));
+    assert!(
+        harness.query_by_label(words).is_some(),
+        "the troubleshooting line is in sight; visible: {:?}",
+        visible_labels(&mut harness),
+    );
 }
 
 /// Nobody who installed before is opted into overwriting a file the game owns by an update of
-/// the launcher: LuaJIT is ticked on a first run (owner, 2026-12-11), and a player whose
-/// settings say the game's own engine - as every settings file from before did by default -
-/// keeps it (ADR-0006's third Replaced-File rule).
+/// the launcher: LuaJIT is the default on a first run (owner, 2026-12-11), and a player whose
+/// settings say the original engine - as every settings file from before did by default -
+/// keeps it, with the original engine ticked (ADR-0006's third Replaced-File rule).
 #[test]
 fn the_game_engine_is_left_alone_unless_a_player_asks_for_it() {
     let game = TempGame::new();
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
-    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"), "a first run");
+    let original = civ5vp_installer::app::ORIGINAL_LUA;
+    assert!(!is_ticked(&mut harness, original), "a first run");
 
     // The settings a launcher before 2.0.1 wrote: LuaJIT off, which was its default.
     let mut settings = game.store().load().unwrap();
@@ -1403,8 +1424,8 @@ fn the_game_engine_is_left_alone_unless_a_player_asks_for_it() {
     let mut next = harness_over(game.launch(&game.locations()));
     next.step();
     assert!(
-        !is_ticked(&mut next, "Use the LuaJIT engine"),
-        "a player who has run the launcher before keeps the game's engine",
+        is_ticked(&mut next, original),
+        "a player who has run the launcher before keeps the engine of the game",
     );
     assert_eq!(remembered_configuration(&game).luajit, LuaJitEngine::Stock);
 }
@@ -1419,7 +1440,7 @@ fn a_luajit_an_older_launcher_put_in_is_updated_from_the_smaller_button() {
     harness.step();
     enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
     pick_flavor(&mut harness, "Community Patch only");
-    assert!(is_ticked(&mut harness, "Use the LuaJIT engine"));
+    assert!(!is_ticked(&mut harness, civ5vp_installer::app::ORIGINAL_LUA));
     click_install(&mut harness);
     wait_for_the_install_to_finish(&mut harness);
     let engine = game.game_folder().join("lua51_Win32.dll");
@@ -1944,7 +1965,7 @@ fn the_two_game_file_choices_are_both_offered() {
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();
 
-    for label in ["Use the LuaJIT engine", "Silence the main menu music"] {
+    for label in [civ5vp_installer::app::ORIGINAL_LUA, "Silence the main menu music"] {
         assert!(
             harness.query_by_label(label).is_some(),
             "{label} should be on the page; visible: {:?}",

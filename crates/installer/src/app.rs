@@ -4150,28 +4150,28 @@ impl InstallerApp {
             };
             chosen = true;
         }
-        // The one choice that touches a file the game owns, so the hover text says what
-        // gets replaced and what happens on uninstall. It also says what LuaJIT does
-        // *not* do: ADR-0006 measured the claim, and Vox Populi's AI turn time is native
-        // C++ that no Lua engine can speed up. Promising faster turns here would be a lie
-        // the player only finds out about after a two-hour game.
-        let engine = deco::checkbox(ui, &mut self.luajit, "Use the LuaJIT engine").tip(
-            "Replaces the Lua engine of the game with LuaJIT. Map generation and the \
-                 interface get faster; AI turns do not, as they run in C++. The original \
-                 file is kept, and put back if you untick this or uninstall. Some older Lua \
-                 mods do not work with it.",
+        // The Lua engine. LuaJIT is the default and the original engine of the game is for
+        // troubleshooting (owner, 2026-12-13): it tells whether a problem comes from LuaJIT,
+        // and a player on it desyncs with players on LuaJIT - said in sight under the box,
+        // brighter while it is ticked. The hover text also says what LuaJIT does *not* do:
+        // ADR-0006 measured the claim, and Vox Populi's AI turn time is native C++ that no
+        // Lua engine can speed up.
+        let mut original = !self.luajit;
+        let engine = deco::checkbox(ui, &mut original, ORIGINAL_LUA).tip(
+            "Puts back the Lua engine the game came with, in place of LuaJIT. LuaJIT makes \
+                 map generation and the interface faster and computes the same on Windows \
+                 and Linux; AI turns run in C++ and are the same with both. LuaJIT is put \
+                 back if you untick this. Uninstalling puts the original engine back.",
         );
         if engine.changed() {
+            self.luajit = !original;
             chosen = true;
         }
-        // What ticking it can cost, in sight while it is ticked.
-        crate::motion::reveal(ui, "luajit-mods", self.luajit, |ui| {
-            ui.label(
-                egui::RichText::new(LUAJIT_OLD_MODS)
-                    .small()
-                    .color(theme::PARCHMENT_DIM),
-            );
-        });
+        ui.label(
+            egui::RichText::new(ORIGINAL_LUA_FOR_TROUBLESHOOTING)
+                .small()
+                .color(if original { theme::EMBER } else { theme::PARCHMENT_DIM }),
+        );
         // The second file the game owns. Same promise as the engine above - saved, and put
         // back when the box is cleared - and the hover text names the one theme it touches,
         // because "the main menu music" is four different files in this game and silencing
@@ -6903,8 +6903,12 @@ pub const UPDATE_LUAJIT: &str = "Update LuaJIT";
 pub const NEWER_LUAJIT: &str = "this installer brings a newer LuaJIT.";
 const UPDATE_LUAJIT_TIP: &str = "Puts this installer's LuaJIT in the game, with what is \
                                  selected installed again as it is.";
-/// Under the LuaJIT box, while it is ticked.
-const LUAJIT_OLD_MODS: &str = "Some older Lua mods do not work with LuaJIT.";
+/// The box that puts the original Lua engine of the game back in place of LuaJIT.
+pub const ORIGINAL_LUA: &str = "Use the original Lua engine";
+/// Under [`ORIGINAL_LUA`], always in sight.
+pub const ORIGINAL_LUA_FOR_TROUBLESHOOTING: &str = "For troubleshooting: it shows whether a \
+    problem comes from LuaJIT. In multiplayer, a player on the original engine desyncs with \
+    players on LuaJIT.";
 const ONLY_A_MODPACK: &str = "Only a modpack can hold other mods without Vox Populi.";
 const OPEN_THE_MODPACK: &str = "Open the modpack folder";
 pub const CANCEL: &str = "Cancel";
@@ -6948,8 +6952,8 @@ fn lua_words(lua: Option<&civ5vp_core::GameLua>) -> String {
 /// and what to do.
 const STOCK_LUA_IN_MULTIPLAYER: &str = "Your game has the original Lua engine. It makes \
     different maps than LuaJIT from the same settings, so players on different engines desync. \
-    For multiplayer, tick 'Use the LuaJIT engine' under 'More options' and press the main \
-    button.";
+    For multiplayer, untick 'Use the original Lua engine' under 'More options' and press the \
+    main button.";
 
 /// What to say when the Lua engines of the recipe and the game differ; nothing when they do not
 /// or one is not known.
@@ -6972,8 +6976,8 @@ fn lua_difference_words(
         )),
         (GameLua::Stock, GameLua::LuaJit { .. }) => Some(
             "The recipe comes from a game with the original Lua engine. Ask the sender to \
-             tick 'Use the LuaJIT engine' under 'More options' and press the main button: \
-             everyone plays with LuaJIT."
+             untick 'Use the original Lua engine' under 'More options' and press the main \
+             button: everyone plays with LuaJIT."
                 .to_owned(),
         ),
     }
