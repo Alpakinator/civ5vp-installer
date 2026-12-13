@@ -611,6 +611,9 @@ pub struct InstallerApp {
     /// The languages of the shared modpack's game and of this one, when they differ: said
     /// beside the codes, which leave the game's text out.
     shared_language: Option<(String, String)>,
+    /// The map packs this game does not share with the shared modpack's: the codes match all
+    /// the same (ADR-0045), only a map from one of them cannot be played together.
+    shared_map_packs: Option<civ5vp_core::DlcDifference>,
     /// A shared modpack being packed or opened, off the thread that draws.
     sharing: Background<Result<PathBuf, String>>,
     share_result: Option<Result<PathBuf, String>>,
@@ -1043,6 +1046,7 @@ impl InstallerApp {
             shared_expected: None,
             shared_dlc: None,
             shared_language: None,
+            shared_map_packs: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -1222,6 +1226,7 @@ impl InstallerApp {
             shared_expected: None,
             shared_dlc: None,
             shared_language: None,
+            shared_map_packs: None,
             sharing: Background::default(),
             share_result: None,
             opening_shared: Background::default(),
@@ -3481,6 +3486,7 @@ impl InstallerApp {
                     self.shared_expected = Some((shared.expected, false));
                     self.shared_dlc = shared.dlc_difference;
                     self.shared_language = shared.language_difference;
+                    self.shared_map_packs = shared.map_pack_difference;
                 }
                 Err(error) => {
                     crate::log_detail(&format!("shared modpack not opened: {error}"));
@@ -3614,6 +3620,19 @@ impl InstallerApp {
                         )
                         .blocks_rays(ui);
                 }
+            }
+            if let Some(map_packs) = &self.shared_map_packs {
+                let _ = ui
+                    .label(
+                        egui::RichText::new(format!(
+                            "The map packs differ: {} The code does not depend on them, but \
+                             pick a map all of you have.",
+                            dlc_difference_words(map_packs)
+                        ))
+                        .small()
+                        .color(theme::PARCHMENT_DIM),
+                    )
+                    .blocks_rays(ui);
             }
             if let Some((theirs, ours)) = &self.shared_language {
                 let _ = ui
@@ -6990,8 +7009,8 @@ fn language_words(language: Option<&str>) -> String {
     })
 }
 
-/// Which DLC two games do not share, in player words: "Yours lacks Korea. Yours also has a map
-/// pack (DLC_SP_Maps)."
+/// Which DLC two games do not share, in player words: "Yours lacks Korea. Yours also has
+/// Babylon."
 fn dlc_difference_words(dlc: &civ5vp_core::DlcDifference) -> String {
     let names = |folders: &[String]| {
         folders

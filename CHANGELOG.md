@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **Map packs no longer keep a shared modpack's codes apart.** A friend without the map packs
+  you have (or with ones you lack) was told the codes could never match. Map packs only add
+  ready-made maps to the game setup's lists, so the modpack now leaves them out and is the
+  same for everyone; owners still see their maps. The launcher still says when the map packs
+  differ: pick a map all of you have.
+
 ## 2.1.5 - 2026-12-13
 
 ### Fixed

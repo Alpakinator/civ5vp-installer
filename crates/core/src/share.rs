@@ -123,11 +123,39 @@ pub struct SharedModpack {
     /// The DLC this game has that the shared pack's game did not, or the other way round:
     /// a pack carries the game's database, which every DLC adds to, so with any of these the
     /// codes cannot match. `None` from a launcher that did not record its DLC yet, and when
-    /// the two games have the same.
+    /// the two games have the same. Not the map packs, which the pack leaves out (ADR-0045).
     pub dlc_difference: Option<DlcDifference>,
+    /// The map packs one game has and the other not. The codes can match all the same; only a
+    /// map from one of them cannot be played together.
+    pub map_pack_difference: Option<DlcDifference>,
     /// The languages of the two games, the shared pack's first, when they differ. The codes
     /// can match all the same: the code leaves the game's text out.
     pub language_difference: Option<(String, String)>,
+}
+
+/// The DLC of `theirs` (the recipe's line) and `ours` that one game has and the other not,
+/// of those `counts`; `None` when they have the same.
+fn dlc_difference(
+    theirs: &str,
+    mut ours: Vec<String>,
+    counts: impl Fn(&str) -> bool,
+) -> Option<DlcDifference> {
+    let theirs: Vec<&str> = theirs
+        .split('|')
+        .filter(|name| !name.is_empty() && counts(name))
+        .collect();
+    ours.retain(|name| counts(name));
+    let missing: Vec<String> = theirs
+        .iter()
+        .filter(|name| !ours.iter().any(|own| own.eq_ignore_ascii_case(name)))
+        .map(|name| (*name).to_owned())
+        .collect();
+    let extra: Vec<String> = ours
+        .iter()
+        .filter(|own| !theirs.iter().any(|name| own.eq_ignore_ascii_case(name)))
+        .cloned()
+        .collect();
+    (!missing.is_empty() || !extra.is_empty()).then_some(DlcDifference { missing, extra })
 }
 
 /// The DLC two games do not share, each by its folder in `Assets/DLC`.
@@ -499,33 +527,22 @@ impl Core {
                 .map_err(|error| format!("Could not put \"{folder}\" into MODS: {error}"))?;
             mods_added.push(folder);
         }
-        // A DLC the pack leaves out (ADR-0039) makes no difference to it, had or not.
-        let left_out = crate::blocked_dlc::left_out_by(&configuration.flavor);
-        let counts = |name: &str| !left_out.iter().any(|out| out.eq_ignore_ascii_case(name));
-        let dlc_difference = value_of(&recipe, DLC_LINE).and_then(|theirs| {
-            let theirs: Vec<&str> = theirs
-                .split('|')
-                .filter(|name| !name.is_empty() && counts(name))
-                .collect();
-            let mut ours = game_dlc(folders);
-            ours.retain(|name| counts(name));
-            let missing: Vec<String> = theirs
-                .iter()
-                .filter(|name| !ours.iter().any(|own| own.eq_ignore_ascii_case(name)))
-                .map(|name| (*name).to_owned())
-                .collect();
-            let extra: Vec<String> = ours
-                .iter()
-                .filter(|own| !theirs.iter().any(|name| own.eq_ignore_ascii_case(name)))
-                .cloned()
-                .collect();
-            (!missing.is_empty() || !extra.is_empty()).then_some(DlcDifference { missing, extra })
-        });
+        // The map packs make no difference to the pack (ADR-0045), had or not; they are said
+        // apart, for the maps only some players have.
+        let theirs = value_of(&recipe, DLC_LINE);
+        let difference = |map_packs: bool| {
+            theirs.as_deref().and_then(|theirs| {
+                dlc_difference(theirs, game_dlc(folders), |name| {
+                    crate::blocked_dlc::is_map_pack(name) == map_packs
+                })
+            })
+        };
         Ok(SharedModpack {
             configuration,
             expected,
             mods_added,
-            dlc_difference,
+            dlc_difference: difference(false),
+            map_pack_difference: difference(true),
             language_difference,
         })
     }

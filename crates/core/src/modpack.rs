@@ -1484,6 +1484,14 @@ pub(crate) fn assemble(
         &plan.folders.dlc,
     );
     say_blocked_dlc(&blocked, Stage::Modpack, progress);
+    let map_packs = crate::blocked_dlc::map_pack_data(&plan.folders.dlc, &blocked);
+    if !map_packs.is_empty() {
+        progress.report(
+            Stage::Modpack,
+            "The map packs stay beside the modpack as they are, and their maps are left out \
+             of its data, so players with other map packs build the same modpack.",
+        );
+    }
 
     let map_scripts = work_dir.join("modpack-maps");
     let map_sources: Vec<(&Path, Option<&str>, &crate::plan::SourceSelection)> = all_mods
@@ -1562,7 +1570,7 @@ pub(crate) fn assemble(
         kept: Some(work_dir.join("modpack-kept")),
         text_tags: text_tags_in(&staged_scripts)?,
         owners,
-        withdrawn: blocked.withdrawn,
+        withdrawn: blocked.withdrawn.iter().chain(&map_packs).cloned().collect(),
         post_processing,
         stage: Stage::Modpack,
         audio: Some(crate::AudioOverrides {
@@ -2540,6 +2548,15 @@ fn stage_overrides_parallel(
                         if let Some(dn) = dlc_entry.file_name().and_then(|n| n.to_str())
                             && dn.eq_ignore_ascii_case("VP_MODPACK")
                         {
+                            continue;
+                        }
+                        let map_pack = dlc_entry
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(crate::blocked_dlc::is_map_pack);
+                        if dlc_entry.is_dir() && map_pack {
+                            // Loaded beside the pack, its maps with it (ADR-0045); a blocked
+                            // one is emptied by name in `blocked`.
                             continue;
                         }
                         if dlc_entry.is_dir() {

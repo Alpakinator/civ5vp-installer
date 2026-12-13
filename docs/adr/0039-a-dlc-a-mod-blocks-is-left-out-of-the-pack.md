@@ -38,6 +38,6 @@ same bytes as on that base with the map pack's rows deleted by hand; before, it 
 
 - **Amazon stays in game setup** in a pack, for a player who owns the map pack: a pack cannot
   switch a DLC off, and the game lists a registered DLC's map scripts.
-- The other two map packs are not blocked by anyone and still count: a pack holds their rows,
-  so players who differ in them still build different packs.
+- ~~The other two map packs are not blocked by anyone and still count.~~ Since ADR-0045 no map
+  pack counts: their rows are left out of every pack, and their files stay loaded beside it.
 - A blocked DLC whose data does more than insert rows is said in the log and left as it is.

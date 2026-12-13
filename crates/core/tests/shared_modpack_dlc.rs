@@ -1,6 +1,5 @@
 //! A shared modpack names the DLC of the game it was built in, and a friend's launcher says
-//! which DLC differ (ADR-0038). A DLC the pack leaves out makes no difference to it (ADR-0039):
-//! the Explorer's Map Pack, which Vox Populi blocks.
+//! which DLC differ (ADR-0038). The map packs make no difference to it (ADR-0045).
 
 mod support;
 
@@ -14,7 +13,7 @@ use support::{
 
 /// Open a shared modpack of `flavor` lines, built in a game with only `DLC_SP_Maps_2`, in a game
 /// with all three map packs; what the launcher says differs.
-fn opened_in_a_game_with_three_map_packs(flavor: &str) -> Option<DlcDifference> {
+fn opened_in_a_game_with_three_map_packs(flavor: &str) -> civ5vp_core::SharedModpack {
     let game = GameFixture::new();
     for map_pack in ["DLC_SP_Maps", "DLC_SP_Maps_2", "DLC_SP_Maps_3"] {
         game.plant(&format!("DLC/{map_pack}/{map_pack}.Civ5Pkg"), "<Civ5Package/>");
@@ -37,31 +36,25 @@ fn opened_in_a_game_with_three_map_packs(flavor: &str) -> Option<DlcDifference> 
         Box::new(FixtureModpackAssembler::ignored()),
         game.work_dir(),
     );
-    core.take_shared_modpack(&shared, &game.folders())
-        .unwrap()
-        .dlc_difference
+    core.take_shared_modpack(&shared, &game.folders()).unwrap()
 }
 
+/// No map pack makes a difference to the code, Vox Populi or not (ADR-0045): they are said
+/// apart, for the maps only some players have.
 #[test]
-fn the_map_pack_vox_populi_blocks_is_no_difference_to_a_vox_populi_pack() {
-    assert_eq!(
-        opened_in_a_game_with_three_map_packs("flavor = vox-populi\neui = on\n"),
-        Some(DlcDifference {
-            missing: Vec::new(),
-            extra: vec!["DLC_SP_Maps_3".to_owned()],
-        })
-    );
-}
-
-#[test]
-fn without_vox_populi_every_map_pack_is_a_difference() {
-    assert_eq!(
-        opened_in_a_game_with_three_map_packs("flavor = own-mods-only\n"),
-        Some(DlcDifference {
-            missing: Vec::new(),
-            extra: vec!["DLC_SP_Maps".to_owned(), "DLC_SP_Maps_3".to_owned()],
-        })
-    );
+fn no_map_pack_is_a_dlc_difference() {
+    for flavor in ["flavor = vox-populi\neui = on\n", "flavor = own-mods-only\n"] {
+        let shared = opened_in_a_game_with_three_map_packs(flavor);
+        assert_eq!(shared.dlc_difference, None, "{flavor}");
+        assert_eq!(
+            shared.map_pack_difference,
+            Some(DlcDifference {
+                missing: Vec::new(),
+                extra: vec!["DLC_SP_Maps".to_owned(), "DLC_SP_Maps_3".to_owned()],
+            }),
+            "{flavor}"
+        );
+    }
 }
 
 fn a_modinfo(id: &str) -> String {

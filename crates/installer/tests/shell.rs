@@ -5129,9 +5129,9 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         game_root: friend.game_folder(),
     };
     let pack = civ5vp_core::ClaimedFolder::Modpack.path_in(&folders);
-    // What a map pack does to the friend's pack: its maps in the database dump.
+    // What a civilization DLC does to the friend's pack: its rows in the database dump.
     fs::write(pack.join("otherwise.txt"), "built otherwise").unwrap();
-    fs::create_dir_all(friend.game_folder().join("Assets/DLC/DLC_SP_Maps")).unwrap();
+    fs::create_dir_all(friend.game_folder().join("Assets/DLC/DLC_05")).unwrap();
     let mut harness = harness_over(friend.launch(&friend.locations()));
     wait_for_exact_label(&mut harness, "Play");
     harness
@@ -5140,7 +5140,7 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         .push(std::sync::Arc::new(Dropped(shared)));
     wait_for_label(&mut harness, "Opened: the recipe's settings are now selected");
     wait_for_label(&mut harness, "It was built with other DLC.");
-    wait_for_label(&mut harness, "Yours also has a map pack (DLC_SP_Maps).");
+    wait_for_label(&mut harness, "Yours also has Korea.");
     wait_for_label(&mut harness, "the DLC differ");
     // No build can make the codes match: the big button stays Play.
     wait_for_exact_label(&mut harness, "Play");
@@ -5148,6 +5148,72 @@ fn a_shared_modpack_from_a_game_with_other_dlc_says_so_and_keeps_play() {
         harness.query_by_label("Build the modpack").is_none(),
         "a build offered that cannot help"
     );
+}
+
+/// A shared modpack from a game with other map packs (a group's packs, 2026-12-13: one player
+/// had bought the DLC bit by bit and lacked two map packs): the pack is the same with them or
+/// without (ADR-0045), so the codes match, and the page says only to pick a map all have.
+#[test]
+fn a_shared_modpack_from_a_game_with_other_map_packs_matches_and_says_which_maps() {
+    let plant = |game: &TempGame| {
+        fs::create_dir_all(game.mods_folder().join("Common Mod")).unwrap();
+        fs::write(
+            game.mods_folder().join("Common Mod/Common Mod.modinfo"),
+            "<Mod id=\"11111111-2222-3333-4444-555555555555\" version=\"1\"/>",
+        )
+        .unwrap();
+        fs::write(game.mods_folder().join("Common Mod/tweak.lua"), "-- common").unwrap();
+    };
+    let build = |game: &TempGame| {
+        let mut harness = harness_over(game.launch(&game.locations()));
+        harness.step();
+        harness.get_by_label(MODPACK).click_accesskit();
+        harness.step();
+        pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
+        harness.step();
+        harness.get_by_label("Common Mod").click_accesskit();
+        harness.step();
+        click_install(&mut harness);
+        wait_for_label(&mut harness, "Done: the modpack is built.");
+        harness
+    };
+    let sharer = TempGame::new();
+    plant_what_a_modpack_build_needs(&sharer);
+    plant(&sharer);
+    let mut harness = build(&sharer);
+    harness
+        .get_by_label(civ5vp_installer::MULTIPLAYER)
+        .click_accesskit();
+    wait_for_label(&mut harness, "Modpack code: ");
+    harness
+        .get_by_label(civ5vp_installer::SHARE_MODPACK)
+        .click_accesskit();
+    wait_for_label(&mut harness, "The recipe is saved as ");
+    let shared = fs::read_dir(sharer.temp_path().join("app-data/shared-modpacks"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .unwrap();
+
+    let friend = TempGame::new();
+    plant_what_a_modpack_build_needs(&friend);
+    plant(&friend);
+    fs::create_dir_all(friend.game_folder().join("Assets/DLC/DLC_SP_Maps_2")).unwrap();
+    drop(build(&friend));
+    let mut harness = harness_over(friend.launch(&friend.locations()));
+    wait_for_exact_label(&mut harness, "Play");
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(shared)));
+    wait_for_label(
+        &mut harness,
+        "The map packs differ: Yours also has a map pack (DLC_SP_Maps_2). The code does not \
+         depend on them, but pick a map all of you have.",
+    );
+    wait_for_label(&mut harness, "It matches the recipe's code.");
+    assert!(harness.query_by_label_contains("the DLC differ").is_none());
 }
 
 /// A shared modpack from a game in another language (owner, 2026-12-08): the code leaves the

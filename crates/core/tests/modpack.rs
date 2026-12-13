@@ -134,6 +134,54 @@ fn a_dlc_vox_populi_blocks_is_left_out_of_the_pack_whether_owned_or_not() {
     assert_eq!(overrides, owner_overrides);
 }
 
+/// A map pack no mod blocks (ADR-0045): its rows go to the merge to be taken out, so the
+/// database is the same with it or without, and its data file is not emptied in `Override`,
+/// so an owner's game still loads it beside the pack and keeps the maps.
+#[test]
+fn a_map_pack_is_left_out_of_the_pack_data_and_left_loaded() {
+    let build = |owned: bool| {
+        let game = modpack_game();
+        plant_explorers_map_pack(&game);
+        if owned {
+            game.plant(
+                "DLC/DLC_SP_Maps_2/DLC_SP_Maps_2.Civ5Pkg",
+                "<Civ5Package>\n\t<GUID>{A6E5E3F8-6C3B-4D3F-9C5B-1F0E2D3C4B5A}</GUID>\n\t\
+                 <GameData>Civ5Maps_DLC_SP_Maps_2.xml</GameData>\n</Civ5Package>\n",
+            );
+            game.plant(
+                "DLC/DLC_SP_Maps_2/Civ5Maps_DLC_SP_Maps_2.xml",
+                "<GameData>\n  <Maps/>\n</GameData>\n",
+            );
+        }
+        let (assembler, jobs) = FixtureModpackAssembler::new();
+        let core = core_over(&game, assembler);
+        let plan = core.plan(&vox_populi_modpack(), &game.folders()).unwrap();
+        core.execute(&plan, &ProgressReporter::silent()).unwrap();
+        let withdrawn = jobs.lock().unwrap()[0].withdrawn.clone();
+        let overrides = override_names(&game);
+        (game, overrides, withdrawn)
+    };
+
+    let (owner, owner_overrides, owner_withdrawn) = build(true);
+    assert_eq!(
+        owner_withdrawn,
+        [
+            owner.game_root().join("DLC/DLC_SP_Maps/Civ5Maps_DLC_SP_Maps.xml"),
+            owner.game_root().join("DLC/DLC_SP_Maps_2/Civ5Maps_DLC_SP_Maps_2.xml"),
+        ]
+    );
+    assert!(
+        !owner_overrides.iter().any(|name| name == "Civ5Maps_DLC_SP_Maps_2.xml"),
+        "the owner's game loads the map pack's maps beside the pack"
+    );
+    assert!(
+        owner_overrides.iter().any(|name| name == "Civ5Maps_DLC_SP_Maps.xml"),
+        "the one Vox Populi blocks is still emptied"
+    );
+    let (_, overrides, _) = build(false);
+    assert_eq!(overrides, owner_overrides);
+}
+
 /// Assembling the pack is reported as its own stage, after the DLL's and before the game is
 /// touched. Never under the DLL's: a Modpack built on a Release compiles nothing, and its
 /// lines must not read as a DLL build.

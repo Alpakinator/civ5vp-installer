@@ -39,13 +39,39 @@ const KNOWN_DATA_FILES: [(&str, &[&str]); 1] = [
     (EXPLORERS_MAP_PACK.0, &["Civ5Maps_DLC_SP_Maps.xml"]),
 ];
 
-/// The DLC folders a pack of `flavor` leaves out whatever the game has, so that having them or
-/// not makes no difference to it: the Explorer's Map Pack, which Vox Populi blocks.
-pub(crate) fn left_out_by(flavor: &crate::Flavor) -> &'static [&'static str] {
-    match flavor {
-        crate::Flavor::VoxPopuli { .. } => &[EXPLORERS_MAP_PACK.1],
-        crate::Flavor::CommunityPatch | crate::Flavor::OwnModsOnly => &[],
+/// Is this DLC folder one of Firaxis's map packs: `DLC_SP_Maps`, `DLC_SP_Maps_2`,
+/// `DLC_SP_Maps_3`? A pack is the same whether a game has them or not (ADR-0045), so having
+/// them or not makes no difference to a shared pack's code.
+pub fn is_map_pack(folder: &str) -> bool {
+    folder.to_ascii_uppercase().starts_with(&EXPLORERS_MAP_PACK.1.to_ascii_uppercase())
+}
+
+/// The data files of the map packs in the game's `dlc_folder` that no selected mod blocks
+/// (ADR-0045). Each adds only the maps it brings to the game setup's lists (`Maps`,
+/// `Map_Folders`), which nothing in a game reads; their rows are left out of the pack's
+/// database, and the files themselves are not emptied in `Override`, so the game still loads
+/// them beside the pack and an owner keeps the maps. A blocked one is in `blocked` already.
+pub(crate) fn map_pack_data(dlc_folder: &Path, blocked: &BlockedDlc) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for package in packages_in(dlc_folder) {
+        let is_map_pack = package
+            .folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_map_pack);
+        if !is_map_pack {
+            continue;
+        }
+        for name in &package.data_files {
+            if blocked.emptied.iter().any(|out| out.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            if let Some(file) = find_file(&package.folder, name) {
+                files.push(file);
+            }
+        }
     }
+    files
 }
 
 /// The DLC `modinfos` block, found in the game's `dlc_folder`. The modpack's own folder is not
