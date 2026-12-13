@@ -4,7 +4,20 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 2.1.4 - 2026-12-13
+
+### Highlights
+
+- **A smoother game with LuaJIT.** LuaJIT paid a Windows exception every time it gave up
+  compiling a piece of code or a mod caught an error - about 100 times what the original engine
+  pays for the same - and with many mods that happens thousands of times a turn. The pause when
+  your turn begins was heavier than with the original engine; now it is as light or lighter, and
+  map scripts with heavy maths are much faster: Climatic's climate model took 20 s on Linux and
+  now takes under 4.
+- **Multiplayer without desyncs from the Lua engine.** Players on different Lua engines desync:
+  from the same settings, the original engine and LuaJIT make different maps. Multiplayer is now
+  played with LuaJIT by everyone: sharing a modpack recipe needs it, and opening one selects it.
+  And LuaJIT now gives the same results on Windows and Linux, to the last digit.
 
 ### Fixed
 
@@ -13,19 +26,10 @@ publishes binaries for.
   that differ in the last digit - a map script or Lua mod that leans on them could make the
   games of two players drift apart. LuaJIT now carries these functions, from musl, the same on
   every computer. On Linux nothing changes; on Windows the results now match Linux. Test games
-  on Communitu and Climatic already played the same on both; this closes the gap for the rest.
-
-- **LuaJIT no longer slows down on Lua errors.** Every error, even one a mod catches on
-  purpose, cost LuaJIT a Windows exception - about 100 times what the original engine pays - and
-  LuaJIT raises one each time it gives up compiling a piece of code. Map scripts with heavy
-  maths were slower for it, and so could be mods that catch errors often: Climatic's climate
-  model took 20 s on Linux and now takes under 4. Errors are now handled as cheaply as in the original
-  engine, with the same results.
-
+  on Communitu and Climatic played the same on both; this closes the gap for the rest.
 - **LuaJIT has every function of the original Lua.** Three old ones were missing in LuaJIT -
   `math.mod`, `string.gfind` and `table.setn` - so a mod calling them worked with the original
   engine and broke with LuaJIT. They now behave as in the original engine.
-
 - **Lua errors under LuaJIT name the whole file, as the original engine does.** LuaJIT wrote
   `[string "Assets\DLC\VP_MODPACK\Mods\(2) Vox Populi\Cor..."]:12:` in `Lua.log`, cutting
   off the name of the file with the error; it now writes the full path, exactly as the original
@@ -33,11 +37,13 @@ publishes binaries for.
 
 ### Changed
 
-- **Multiplayer is played with LuaJIT.** Players on different Lua engines desync: from the
-  same settings, the original engine and LuaJIT make different maps. Sharing a modpack recipe now needs LuaJIT
-  in your game, and opening one selects it. Under Multiplayer, your engine is shown beside the
-  modpack code ("LuaJIT 1a2b3c4d"), so everyone can check they have the same one, and you are
-  told if yours differs from the one in the recipe.
+- **LuaJIT is the engine, and the original Lua engine is for troubleshooting.** Under "More
+  options", "Use the original Lua engine" puts back the engine the game came with, to check
+  whether a problem comes from LuaJIT; the line under it says that in multiplayer a player on it
+  desyncs with players on LuaJIT.
+- **Under Multiplayer, your Lua engine is shown beside the modpack code** ("LuaJIT 1a2b3c4d"),
+  so everyone can check they have the same one, and you are told if yours differs from the one
+  in the recipe.
 
 ## 2.1.3 - 2026-12-11
 
