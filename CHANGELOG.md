@@ -13,6 +13,13 @@ publishes binaries for.
   Populi repository" - so a Vox Populi release, hundreds of megabytes, could fail every time
   on a slower line, and so could large mods and the 64-bit patch. A download now goes on for as
   long as data keeps coming, and only stops when nothing has come for two minutes.
+- **The modpack is the same on every drive.** The Community Patch and Vox Populi both have
+  their own copies of 25 files, such as the Culture Overview and the map view, and the modpack
+  carried both. The game uses the copy it comes to last, and on a drive that lists folders in
+  the order they were written (exFAT or FAT32) that could be the Community Patch's: the
+  Culture Overview lost its Optimize and Swap and Optimize buttons, trade units could no longer
+  be rebased by right-click, and some map scripts failed. The modpack now carries only the copy
+  that is meant to win - Vox Populi's, or that of the mod you ticked later.
 
 ## 2.1.4 - 2026-12-13
 

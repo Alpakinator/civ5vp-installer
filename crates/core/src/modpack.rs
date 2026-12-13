@@ -742,9 +742,8 @@ struct Overlap<'a> {
 
 impl Overlap<'_> {
     /// One note for each of the two, leaving out a managed mod, which has no row to put it
-    /// under. The later copy wins: it is the one staged last, and for a database update the one
-    /// applied last - whose copy the game's VFS picks for the rest is taken to go the same way,
-    /// as it is for map scripts, and has not been seen in a running game.
+    /// under. The later copy wins: for a database update it is the one applied last, and of the
+    /// rest it is the only copy in the pack ([`leave_out_replaced_copies`]).
     fn notes(&self) -> Vec<ModNote> {
         let (copies, win) = if self.files.len() == 1 {
             ("copy", "wins")
@@ -1631,7 +1630,8 @@ pub(crate) fn assemble(
                         tree::create_dir_all(&dll_home)?;
                         tree::copy_file(built_dll, &dll_home.join(BUILT_DLL_FILE_NAME))?;
                     }
-                    stage_ui(&stage, &staged_mods, &plan.folders, progress)
+                    stage_ui(&stage, &staged_mods, &plan.folders, progress)?;
+                    leave_out_replaced_copies(&staged_mods, progress)
                 })();
                 let ov_res = ov_handle.join().unwrap_or_else(|_| {
                     Err(InstallError::Deployment {
@@ -2429,6 +2429,68 @@ fn stage_ui(
         }
     }
 
+    Ok(())
+}
+
+/// Takes out of each staged mod the files of a bare name that a later mod also has, so the pack
+/// holds one copy of each: the later mod's, as [`Overlap::notes`] tells the player.
+///
+/// With two copies in the pack, the game uses the one it comes to last, and that follows the
+/// order the drive lists folders in (checked in game, 2026-12-13: with the Community Patch's
+/// folder renamed to sort after Vox Populi's, its `WorldView.lua` was the one loaded). Windows
+/// on NTFS and Wine list them by name, which puts `(2) Vox Populi` after `(1) Community Patch`;
+/// a drive formatted exFAT or FAT32 lists them as they were written, and the pack is written in
+/// parallel. A player's game lost Vox Populi's Optimize buttons in the Culture Overview and the
+/// rebasing of trade units by right-click (2026-12-13): the Community Patch's copies of
+/// `CultureOverview` and `WorldView` had won. The UI entry files are already one copy each
+/// ([`stage_ui`]), and this runs after it, whose hooks look for each mod's files in the mod.
+fn leave_out_replaced_copies(
+    staged_mods: &[PathBuf],
+    progress: &ProgressReporter,
+) -> Result<(), InstallError> {
+    let mut later: BTreeSet<String> = BTreeSet::new();
+    let mut left_out = 0;
+    for staged in staged_mods.iter().rev() {
+        let mut files = Vec::new();
+        replaceable_files(staged, &mut files)?;
+        let mut own = BTreeSet::new();
+        for (name, path) in files {
+            if later.contains(&name) {
+                tree::remove_file_if_present(&path)?;
+                left_out += 1;
+            } else {
+                own.insert(name);
+            }
+        }
+        later.extend(own);
+    }
+    if left_out > 0 {
+        progress.report(
+            Stage::Modpack,
+            format!(
+                "Left out {left_out} files that a later mod in the modpack replaces, so the \
+                 game finds only the later copy."
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// Every file under `dir` that [`can_shadow`], by lowercase bare name.
+fn replaceable_files(dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<(), InstallError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for entry in sorted_dir(dir)? {
+        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if entry.is_dir() {
+            replaceable_files(&entry, found)?;
+        } else if can_shadow(name) && !holds_gamedata(&entry) {
+            found.push((name.to_ascii_lowercase(), entry));
+        }
+    }
     Ok(())
 }
 

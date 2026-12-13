@@ -1887,7 +1887,8 @@ fn a_file_shared_with_a_managed_mod_gets_a_note_when_the_source_is_on_disk() {
 }
 
 /// The build goes ahead, bakes both, and leaves the note in the log - against the managed mods
-/// too, whose files are in hand by then.
+/// too, whose files are in hand by then. The earlier copy is left out of the pack: with both
+/// there, which one the game took followed the order the drive lists folders in.
 #[test]
 fn the_build_proceeds_and_logs_same_named_files() {
     let game = modpack_game();
@@ -1914,13 +1915,28 @@ fn the_build_proceeds_and_logs_same_named_files() {
             "Alpha and Beta both have Shared.lua: Beta's copy wins.",
         ]
     );
-    for baked in ["Alpha/Shared.lua", "Beta/Shared.lua"] {
-        assert!(
-            game.game_root()
-                .join("DLC/VP_MODPACK/Mods")
-                .join(baked)
-                .exists()
-        );
+    let mods = game.game_root().join("DLC/VP_MODPACK/Mods");
+    for (baked, kept) in [
+        ("Alpha/Shared.lua", false),
+        ("Beta/Shared.lua", true),
+        ("Alpha/PlotHelpManager.lua", true),
+    ] {
+        assert_eq!(mods.join(baked).exists(), kept, "{baked}");
+    }
+    let vox_populi = ClaimedFolder::VoxPopuli.folder_name();
+    let mut left = Vec::new();
+    collect_named(&mods.join(vox_populi), "plothelpmanager.lua", &mut left);
+    assert_eq!(left, Vec::<std::path::PathBuf>::new(), "Alpha's copy replaces Vox Populi's");
+}
+
+fn collect_named(dir: &std::path::Path, lowercase: &str, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_named(&path, lowercase, found);
+        } else if entry.file_name().to_string_lossy().to_ascii_lowercase() == lowercase {
+            found.push(path);
+        }
     }
 }
 
