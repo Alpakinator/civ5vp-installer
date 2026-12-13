@@ -13,6 +13,10 @@ publishes binaries for.
   ready-made maps to the game setup's lists, so the modpack now leaves them out and is the
   same for everyone; owners still see their maps. The launcher still says when the map packs
   differ: pick a map all of you have.
+- **The modpack is the same on every drive, for art too.** 2.1.5 left one copy of each Lua and
+  UI file that two mods both have. Now that goes for every file the game finds by name - art and
+  sounds too - and for a mod that has the same file name twice, where the copy Windows uses
+  stays.
 
 ## 2.1.5 - 2026-12-13
 

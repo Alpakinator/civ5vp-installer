@@ -1977,6 +1977,40 @@ fn the_build_proceeds_and_logs_same_named_files() {
     assert_eq!(left, Vec::<std::path::PathBuf>::new(), "Alpha's copy replaces Vox Populi's");
 }
 
+/// Art too, and a name one mod has twice: one copy of each stays, the later mod's, and in one
+/// mod the copy Windows lists last - the game finds all of them by name, and with two copies
+/// which one it took followed the order the drive lists folders in. Files the game never looks
+/// up by name stay as they are.
+#[test]
+fn the_pack_holds_one_copy_of_every_file_the_game_finds_by_name() {
+    let game = modpack_game();
+    plant_mod_with_files(
+        &game,
+        "Alpha",
+        &["Art/Icon.dds", "README.md", "Data/Rows.sql", "A/Twice.lua", "B/Twice.lua"],
+    );
+    plant_mod_with_files(&game, "Beta", &["Icon.dds", "README.md", "Data/Rows.sql"]);
+    let core = core_over(&game, FixtureModpackAssembler::ignored());
+    let plan = core
+        .plan(&modpack_with(&["Alpha", "Beta"]), &game.folders())
+        .unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+
+    let mods = game.game_root().join("DLC/VP_MODPACK/Mods");
+    for (file, kept) in [
+        ("Alpha/Art/Icon.dds", false),
+        ("Beta/Icon.dds", true),
+        ("Alpha/A/Twice.lua", false),
+        ("Alpha/B/Twice.lua", true),
+        ("Alpha/README.md", true),
+        ("Beta/README.md", true),
+        ("Alpha/Data/Rows.sql", true),
+        ("Beta/Data/Rows.sql", true),
+    ] {
+        assert_eq!(mods.join(file).exists(), kept, "{file}");
+    }
+}
+
 fn collect_named(dir: &std::path::Path, lowercase: &str, found: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

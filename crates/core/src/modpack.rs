@@ -2440,8 +2440,9 @@ fn stage_ui(
     Ok(())
 }
 
-/// Takes out of each staged mod the files of a bare name that a later mod also has, so the pack
-/// holds one copy of each: the later mod's, as [`Overlap::notes`] tells the player.
+/// Leaves one copy in the pack of each file the game finds by its bare name: of a name more than
+/// one staged mod has, the later mod's, as [`Overlap::notes`] tells the player; of a name one
+/// mod has twice, the copy Windows lists last, the one the game uses there.
 ///
 /// With two copies in the pack, the game uses the one it comes to last, and that follows the
 /// order the drive lists folders in (checked in game, 2026-12-13: with the Community Patch's
@@ -2456,21 +2457,24 @@ fn leave_out_replaced_copies(
     staged_mods: &[PathBuf],
     progress: &ProgressReporter,
 ) -> Result<(), InstallError> {
+    // Every such file in the order the game comes to them on Windows: the mods in staging
+    // order, each mod's files as NTFS sorts them. The last of each name stays.
+    let mut in_order = Vec::new();
+    for staged in staged_mods {
+        let mut files = Vec::new();
+        found_by_name(staged, &mut files)?;
+        files.sort_by_cached_key(|(_, path)| windows_order(path));
+        in_order.extend(files);
+    }
     let mut later: BTreeSet<String> = BTreeSet::new();
     let mut left_out = 0;
-    for staged in staged_mods.iter().rev() {
-        let mut files = Vec::new();
-        replaceable_files(staged, &mut files)?;
-        let mut own = BTreeSet::new();
-        for (name, path) in files {
-            if later.contains(&name) {
-                tree::remove_file_if_present(&path)?;
-                left_out += 1;
-            } else {
-                own.insert(name);
-            }
+    for (name, path) in in_order.into_iter().rev() {
+        if later.contains(&name) {
+            tree::remove_file_if_present(&path)?;
+            left_out += 1;
+        } else {
+            later.insert(name);
         }
-        later.extend(own);
     }
     if left_out > 0 {
         progress.report(
@@ -2484,8 +2488,20 @@ fn leave_out_replaced_copies(
     Ok(())
 }
 
-/// Every file under `dir` that [`can_shadow`], by lowercase bare name.
-fn replaceable_files(dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<(), InstallError> {
+/// A path as NTFS orders it: by its folders and name, each compared as Windows compares names,
+/// in upper case (Wine lowers them, which orders `_` against letters the other way round).
+fn windows_order(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().to_uppercase())
+        .collect()
+}
+
+/// Every file under `dir` that the game finds by its bare name, by that name in lower case: not
+/// a database update (a `.sql`, or an `.xml` of `<GameData>`), which the pack merges by path
+/// into its database, nor a mod's description, its DLL or its documentation, which the game
+/// never looks up by name.
+fn found_by_name(dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<(), InstallError> {
+    const NOT_LOOKED_UP: [&str; 7] = ["sql", "modinfo", "civ5proj", "dll", "pdb", "md", "txt"];
     if !dir.is_dir() {
         return Ok(());
     }
@@ -2494,10 +2510,15 @@ fn replaceable_files(dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<(
             continue;
         };
         if entry.is_dir() {
-            replaceable_files(&entry, found)?;
-        } else if can_shadow(name) && !holds_gamedata(&entry) {
-            found.push((name.to_ascii_lowercase(), entry));
+            found_by_name(&entry, found)?;
+            continue;
         }
+        let lowercase = name.to_ascii_lowercase();
+        let extension = lowercase.rsplit_once('.').map_or("", |(_, extension)| extension);
+        if NOT_LOOKED_UP.contains(&extension) || (extension == "xml" && holds_gamedata(&entry)) {
+            continue;
+        }
+        found.push((lowercase, entry));
     }
     Ok(())
 }
