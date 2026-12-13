@@ -16,10 +16,15 @@ Populi's repository has none of their 19 types). The rest of a map pack is map s
 
 - **A map pack's rows are left out of the pack's database**, owned or not, the same way a
   blocked DLC's are (ADR-0039): its `<GameData>` files go to the merge as withdrawn.
-- **Its data files are not emptied in `Override`.** The game loads a pack's database as a core
-  file (`CIV5Units.xml`) and every DLC package after the core, so an owner's game adds the map
-  pack's rows over the pack's and still offers its maps. A map pack a mod blocks (the
-  Explorer's Map Pack, under Vox Populi) is still emptied by name, as ADR-0039 says.
+- **Its data files are not emptied in `Override`; its text files are.** The game loads a
+  pack's database as a core file (`CIV5Units.xml`) and every DLC package after the core, so an
+  owner's game adds the map pack's rows, which the pack no longer has, and still offers its
+  maps. Its text (the maps' names) is in the pack's text already, from the owner's game, so a
+  text file loaded again would only add every key twice. Checked in a game (2026-12-13): with
+  the 78 rows of both map packs taken out of the pack, all 17 maps, their 59 sizes and both
+  folders are offered once each, named, and the database log has no errors. A map pack a mod
+  blocks (the Explorer's Map Pack, under Vox Populi) is still emptied by name, as ADR-0039
+  says.
 - **A shared pack does not count map packs among the DLC that differ.** It says them apart,
   in a quiet line: the code does not depend on them, but a map only some players have is not
   one to play together.

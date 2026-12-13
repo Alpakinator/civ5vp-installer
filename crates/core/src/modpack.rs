@@ -1485,6 +1485,10 @@ pub(crate) fn assemble(
     );
     say_blocked_dlc(&blocked, Stage::Modpack, progress);
     let map_packs = crate::blocked_dlc::map_pack_data(&plan.folders.dlc, &blocked);
+    let left_loaded: Vec<String> = map_packs
+        .iter()
+        .filter_map(|file| file.file_name().and_then(|name| name.to_str()).map(str::to_owned))
+        .collect();
     if !map_packs.is_empty() {
         progress.report(
             Stage::Modpack,
@@ -1589,7 +1593,7 @@ pub(crate) fn assemble(
             // Sync Mods/ and scan Assets/ for Override/ concurrently with each other too.
             let (mods_res, overrides_res) = std::thread::scope(|inner| {
                 let ov_handle = inner.spawn(|| {
-                    stage_overrides_parallel(&stage, &plan.folders, &blocked.emptied)
+                    stage_overrides_parallel(&stage, &plan.folders, &blocked.emptied, &left_loaded)
                 });
                 let mods_res = (|| -> Result<(), InstallError> {
                     tree::create_dir_all(&mods_dir)?;
@@ -2531,6 +2535,7 @@ fn stage_overrides_parallel(
     stage: &Path,
     folders: &GameFolders,
     blocked: &[String],
+    left_loaded: &[String],
 ) -> Result<(), InstallError> {
     const DUMP_AND_AUDIO_FILES: [&str; 5] = [
         GAMEPLAY_DUMP_FILE_NAME,
@@ -2569,15 +2574,6 @@ fn stage_overrides_parallel(
                         if let Some(dn) = dlc_entry.file_name().and_then(|n| n.to_str())
                             && dn.eq_ignore_ascii_case("VP_MODPACK")
                         {
-                            continue;
-                        }
-                        let map_pack = dlc_entry
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(crate::blocked_dlc::is_map_pack);
-                        if dlc_entry.is_dir() && map_pack {
-                            // Loaded beside the pack, its maps with it (ADR-0045); a blocked
-                            // one is emptied by name in `blocked`.
                             continue;
                         }
                         if dlc_entry.is_dir() {
@@ -2654,6 +2650,11 @@ fn stage_overrides_parallel(
             }
         }
     }
+
+    // The map packs' data files stay loaded beside the pack, their maps with them (ADR-0045);
+    // their rows are not in its database. Their text files are emptied like any other: the
+    // pack's text holds them already.
+    desired.retain(|name| !left_loaded.iter().any(|kept| kept.eq_ignore_ascii_case(name)));
 
     // Prune stale files in `Override/` (never touching the 5 dump/audio outputs).
     let mut already_empty: BTreeSet<String> = BTreeSet::new();

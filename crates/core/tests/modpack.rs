@@ -136,7 +136,8 @@ fn a_dlc_vox_populi_blocks_is_left_out_of_the_pack_whether_owned_or_not() {
 
 /// A map pack no mod blocks (ADR-0045): its rows go to the merge to be taken out, so the
 /// database is the same with it or without, and its data file is not emptied in `Override`,
-/// so an owner's game still loads it beside the pack and keeps the maps.
+/// so an owner's game still loads it beside the pack and keeps the maps. Its text file is
+/// emptied as before - an empty `Override` file does not count in the code.
 #[test]
 fn a_map_pack_is_left_out_of_the_pack_data_and_left_loaded() {
     let build = |owned: bool| {
@@ -151,6 +152,10 @@ fn a_map_pack_is_left_out_of_the_pack_data_and_left_loaded() {
             game.plant(
                 "DLC/DLC_SP_Maps_2/Civ5Maps_DLC_SP_Maps_2.xml",
                 "<GameData>\n  <Maps/>\n</GameData>\n",
+            );
+            game.plant(
+                "DLC/DLC_SP_Maps_2/CIV5GameTextInfos_DLC_SP_Maps_2.xml",
+                "<GameData>\n  <Language_en_US/>\n</GameData>\n",
             );
         }
         let (assembler, jobs) = FixtureModpackAssembler::new();
@@ -178,8 +183,16 @@ fn a_map_pack_is_left_out_of_the_pack_data_and_left_loaded() {
         owner_overrides.iter().any(|name| name == "Civ5Maps_DLC_SP_Maps.xml"),
         "the one Vox Populi blocks is still emptied"
     );
+    assert!(
+        owner_overrides.iter().any(|name| name == "CIV5GameTextInfos_DLC_SP_Maps_2.xml"),
+        "the map pack's text is in the pack's text already: loading it again would add it twice"
+    );
     let (_, overrides, _) = build(false);
-    assert_eq!(overrides, owner_overrides);
+    let without_text: Vec<&String> = owner_overrides
+        .iter()
+        .filter(|name| *name != "CIV5GameTextInfos_DLC_SP_Maps_2.xml")
+        .collect();
+    assert_eq!(overrides.iter().collect::<Vec<_>>(), without_text);
 }
 
 /// Assembling the pack is reported as its own stage, after the DLL's and before the game is
