@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **Downloads no longer fail on a slower internet connection.** Two minutes into a download,
+  the launcher gave up at the first pause of more than a second, with "Could not reach the Vox
+  Populi repository" - so a Vox Populi release, hundreds of megabytes, could fail every time
+  on a slower line, and so could large mods and the 64-bit patch. A download now goes on for as
+  long as data keeps coming, and only stops when nothing has come for two minutes.
+
 ## 2.1.4 - 2026-12-13
 
 ### Highlights

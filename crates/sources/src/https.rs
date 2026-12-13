@@ -30,6 +30,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// From the request sent to the answer's head. GitHub counts the objects of a fetch before it
 /// answers: seconds for this repository.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the server may send nothing, at any point of an answer: a socket that stalls in
+/// the middle of a pack fails then rather than holding the fetch for ever, and a slow pack
+/// that keeps coming is never cut off, however long it takes.
+const STALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The same cap as curl's default, which gix's backends mirror.
 const MAX_REDIRECTS: u32 = 50;
@@ -174,17 +178,29 @@ impl Http for Ureq {
     }
 }
 
-/// The worker: one agent, so the requests of a connection share its kept-alive socket.
-fn serve(requests: &Receiver<Request>, responses: &SyncSender<Response>) {
-    // The answer's head is bounded too: a server that took the request and then said nothing
-    // held the clone for ever (found 2026-12-05). Not its body - a pack is minutes on a slow
-    // line, and ureq's body timeout is for the whole of it.
-    let agent = ureq::Agent::new_with_config(
+/// The agent of a connection. The answer's head is bounded: a server that took the request
+/// and then said nothing held the clone for ever (found 2026-12-05). The body is not, as a
+/// whole - a pack is minutes on a slow line - only each wait for its next bytes (`stall`).
+///
+/// ureq before 3.5 kept the head's bound running through the body: once two minutes from the
+/// request had passed, each wait for more of the body was cut to one second, and the first
+/// pause of over a second ended the fetch with "timeout: receive response". A Vox Populi
+/// release, a pack of hundreds of megabytes, failed that way every time on a slower line
+/// while its entries streamed in (a player on Windows 10, 2026-12-13). From 3.5 each bound
+/// covers its own phase.
+fn agent(response: Duration, stall: Duration) -> ureq::Agent {
+    ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(RESPONSE_TIMEOUT))
+            .timeout_recv_response(Some(response))
+            .timeout_per_read(Some(stall))
             .build(),
-    );
+    )
+}
+
+/// The worker: one agent, so the requests of a connection share its kept-alive socket.
+fn serve(requests: &Receiver<Request>, responses: &SyncSender<Response>) {
+    let agent = agent(RESPONSE_TIMEOUT, STALL_TIMEOUT);
     // Decided by the first request and kept for the connection, as gix's backends do.
     let mut follow = None;
     // Where the first request was redirected to, once it was.
@@ -356,5 +372,71 @@ mod tests {
             ),
             "https://redirected.org/b/git-upload-pack",
         );
+    }
+
+    /// A server on this machine that answers one request at once with a head, then sends
+    /// `body` in pieces, `pause` apart. Returns its address.
+    fn trickling_server(pieces: usize, pause: Duration, stall_after: Option<usize>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/pack", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request);
+            let length = pieces * 4;
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n").unwrap();
+            for piece in 0..pieces {
+                if stall_after == Some(piece) {
+                    std::thread::sleep(Duration::from_secs(5));
+                    return;
+                }
+                std::thread::sleep(pause);
+                if socket.write_all(b"pack").is_err() {
+                    return;
+                }
+            }
+        });
+        address
+    }
+
+    /// A pack that takes far longer than the head's bound, with pauses of over a second, but
+    /// never stops coming, arrives whole: with ureq 3.3 the first pause after the head's bound
+    /// ended it with "timeout: receive response" (checked against 3.3.0, 2026-12-13).
+    #[test]
+    fn a_slow_answer_that_keeps_coming_is_never_cut_off() {
+        use std::io::Read;
+        let url = trickling_server(3, Duration::from_millis(1500), None);
+        let agent = agent(Duration::from_millis(500), Duration::from_secs(3));
+        let mut body = String::new();
+        agent
+            .get(&url)
+            .call()
+            .unwrap()
+            .into_body()
+            .into_reader()
+            .read_to_string(&mut body)
+            .expect("4.5 s of body in pauses of 1.5 s, past a head bound of half a second");
+        assert_eq!(body, "pack".repeat(3));
+    }
+
+    /// An answer that stops in the middle fails once nothing came for the stall bound, rather
+    /// than holding the fetch for ever.
+    #[test]
+    fn an_answer_that_stops_fails_rather_than_waiting_for_ever() {
+        use std::io::Read;
+        let url = trickling_server(8, Duration::from_millis(50), Some(3));
+        let agent = agent(Duration::from_secs(5), Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        let mut body = String::new();
+        let read = agent
+            .get(&url)
+            .call()
+            .unwrap()
+            .into_body()
+            .into_reader()
+            .read_to_string(&mut body);
+        assert!(read.is_err(), "a stalled body must fail, it read {body:?}");
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
     }
 }
