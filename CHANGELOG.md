@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## 2.1.7 - 2026-12-15
+
+### Fixed
+
+- **The Linux launcher starts on Debian 13 again.** Since 1.1.0 it was built on a newer Linux
+  than Debian 13 and stopped at once with "version `GLIBC_2.43' not found" (or seemed not to
+  exist). It is now built to run on Debian 12, Ubuntu 22.04, Linux Mint 21 and everything
+  newer.
+
 ## 2.1.6 - 2026-12-13
 
 ### Fixed
