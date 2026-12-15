@@ -223,16 +223,25 @@ jobs:
           name: civ5vp-luajit-engine
           path: luajit-engine/
 
+  # The binary runs only where the C library is at least as new as the one it was built
+  # against. `ubuntu-latest` became 26.04 (glibc 2.43), and every release from 1.1.0 to 2.1.6
+  # stopped with "version `GLIBC_2.43' not found" on Debian 13 (2.41). Ubuntu 22.04 has
+  # glibc 2.35: Debian 12, Ubuntu 22.04, Mint 21 and everything newer. The step after Build
+  # fails the release if the binary asks for more than that.
   linux-build:
     needs: [reuse, catalogue, luajit]
     if: needs.reuse.outputs.run == ''
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (pinned by rust-toolchain.toml)
         run: rustup show
+      # Its own key: build scripts compiled on 26.04 do not run on 22.04's older glibc, and
+      # cargo, seeing them up to date, would not rebuild them.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-22.04
       # Clippy and crates/standards, through the script .githooks/pre-commit runs too.
       - name: Checks
         shell: bash
@@ -258,6 +267,14 @@ jobs:
           test -s "${CIV5VP_LUAJIT_ENGINE}/lua51_Win32.dll"
           test -s "${CIV5VP_LUAJIT_ENGINE}/LuaJIT-COPYRIGHT.txt"
           cargo build --profile dist --locked -p civ5vp-installer
+      - name: Runs with glibc 2.35
+        shell: bash
+        run: |
+          set -euo pipefail
+          newest="$(objdump -T target/dist/civ5vp-installer | grep -o 'GLIBC_[0-9.]*' \
+            | sed 's/GLIBC_//' | sort -uV | tail -1)"
+          echo "newest glibc asked for: ${newest}"
+          test "$(printf '%s\n' "${newest}" 2.35 | sort -V | tail -1)" = 2.35
       - uses: actions/upload-artifact@v4
         with:
           name: civ5vp-installer-linux-x86_64
