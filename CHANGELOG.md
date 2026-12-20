@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **Mods ticked by the launcher load in the order the game would load them.** Through the Mods
+  menu, Play ticked the mods in an order where the Community Patch came after Vox Populi, so
+  its older copies of Vox Populi's files were the ones the game used: no Optimize or Swap
+  buttons in the Culture Overview, a squad that moved one unit at a time, EUI screens from the
+  Community Patch, and its older start placement for every map: Communitas stopped while
+  making the map, and with More Wonders no city-state was placed. The game itself orders the
+  mods by their folders' names, and now so does the launcher.
+
 ## 2.1.7 - 2026-12-15
 
 ### Fixed

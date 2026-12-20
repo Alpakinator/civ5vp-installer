@@ -265,3 +265,91 @@ fn the_games_own_spelling_of_the_mods_folder_wins() {
         )]
     );
 }
+
+const SQUADS: &str = "3645dbca-bdfb-4d86-bdc5-46cb5a426cc2";
+const MORE_WONDERS: &str = "3e151552-1683-4881-b736-8ee89226f599";
+
+/// The ticked mods' rows, by the folder each names, in the order of their `RowID`s.
+fn ticked_in_row_order(database: &Path) -> Vec<String> {
+    query(
+        database,
+        "SELECT p.Value FROM Mods m JOIN ModProperties p \
+         ON p.ModID = m.ModID AND p.Version = m.Version AND p.Name = 'Name' \
+         WHERE m.Enabled = 1 ORDER BY m.RowID",
+    )
+}
+
+/// The game reads the ticked mods' files in the order of their rows, and of two files of one
+/// name the later mod's is used. Its own scan writes the rows in the order Windows lists the
+/// MODS folders, so `(2) Vox Populi`'s files replace `(1) Community Patch`'s. In the order of
+/// their IDs, which Launch hands over, the Community Patch came last: its CultureOverview
+/// (no Optimize buttons), its WorldView (no moving a squad) and its AssignStartingPlots (More
+/// Wonders' map hook failed, and no city-state was placed) were the ones loaded (2026-12-20).
+#[test]
+fn the_rows_are_in_the_order_the_games_scan_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("cache/Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    // As Launch hands them over: sorted by ID.
+    let by_id = [
+        registration(SQUADS, 1, "(4a) Squads for VP"),
+        registration(MORE_WONDERS, 24, "(overhaul) More Wonders for VP"),
+        registration(VP, 17, "(2) Vox Populi"),
+        registration(CP, 152, "(1) Community Patch"),
+    ];
+
+    assembler.write_mod_ticks(&database, &by_id).unwrap();
+
+    assert_eq!(
+        ticked_in_row_order(&database),
+        [
+            "(1) Community Patch",
+            "(2) Vox Populi",
+            "(4a) Squads for VP",
+            "(overhaul) More Wonders for VP"
+        ]
+    );
+}
+
+/// A mod written whole again goes in at the end of the table, as the game's scan of a changed
+/// `.modinfo` puts it there too. After an update that rewrote only the Community Patch's, it
+/// would come after Vox Populi's kept row; the rows are put back in the order of the folders.
+#[test]
+fn a_mod_written_again_does_not_go_after_the_mods_listed_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let cp = registration(CP, 152, "(1) Community Patch");
+    let vp = registration(VP, 17, "(2) Vox Populi");
+    assembler
+        .write_mod_ticks(&database, &[cp.clone(), vp.clone()])
+        .unwrap();
+    let mut updated = cp;
+    updated.modinfo_time += 10_000_000;
+
+    let written = assembler.write_mod_ticks(&database, &[vp, updated]).unwrap();
+
+    assert_eq!(written.registered, [tick(CP, 152)]);
+    assert_eq!(
+        ticked_in_row_order(&database),
+        ["(1) Community Patch", "(2) Vox Populi"]
+    );
+}
+
+/// Windows lists a folder's entries by name compared in upper case, where `_` (0x5F) comes
+/// after the letters; Wine and byte order put it before the lower-case ones.
+#[test]
+fn the_folders_are_in_the_order_windows_lists_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let mods = [
+        registration("00000000-0000-0000-0000-000000000001", 1, "Mod_b"),
+        registration("00000000-0000-0000-0000-000000000002", 1, "Mod a"),
+        registration("00000000-0000-0000-0000-000000000003", 1, "Modz"),
+    ];
+
+    assembler.write_mod_ticks(&database, &mods).unwrap();
+
+    assert_eq!(ticked_in_row_order(&database), ["Mod a", "Modz", "Mod_b"]);
+}

@@ -1,8 +1,9 @@
 //! The Launch ticks in the game's mods database (ticket 25).
 //!
 //! `cache/Civ5ModsDatabase.db` is the game's: it scans the MODS folder into it at every
-//! start, and `Mods.Enabled` is the tick its Mods menu shows (ADR-0011). The installer
-//! changes that one column on the rows the game wrote, and nothing else of them.
+//! start, and `Mods.Enabled` is the tick its Mods menu shows (ADR-0011). Of the rows the game
+//! wrote, the installer changes that one column, and the `RowID`s of the ticked mods, which
+//! it keeps in the order the game's scan gives them (ADR-0019).
 
 use std::path::Path;
 
@@ -111,6 +112,8 @@ pub(crate) fn write(
             registered.push(mod_.tick());
         }
     }
+    in_scan_order(&transaction, ticked)
+        .map_err(|error| database_error(database, "order the mods", &error))?;
     let ticked =
         ticks_in(&transaction).map_err(|error| database_error(database, "read back", &error))?;
     transaction
@@ -118,6 +121,68 @@ pub(crate) fn write(
         .map_err(|error| database_error(database, "commit", &error))?;
     registered.sort();
     Ok(TicksWritten { ticked, registered })
+}
+
+/// Gives the ticked mods' rows their `RowID`s in the order the game's own scan writes them: the
+/// MODS folders as Windows lists them, by name compared in upper case.
+///
+/// The game reads the activated mods' files in the order of their rows, and of two files of one
+/// name the later mod's is the one used: `(2) Vox Populi` replaces `(1) Community Patch`'s
+/// `CultureOverview`, `WorldView` and `AssignStartingPlots`, `(3a)` the Community Patch's EUI
+/// screens, and More Wonders Vox Populi's natural wonder placement. Checked in game
+/// (2026-12-20): with the same rows numbered in the order of the mods' IDs, the Community
+/// Patch's copies loaded, the Culture Overview had no Optimize buttons, a squad moved one unit,
+/// and with More Wonders no city-state was placed. Only the numbers change: the other tables
+/// name a mod by its ID and version, and the rows not ticked keep theirs.
+fn in_scan_order(
+    connection: &Connection,
+    ticked: &[ModRegistration],
+) -> Result<(), rusqlite::Error> {
+    let mut rows = Vec::new();
+    for mod_ in ticked {
+        let row: Option<i64> = connection
+            .query_row(
+                "SELECT RowID FROM Mods \
+                 WHERE lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",
+                params![mod_.id, mod_.version],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(row) = row {
+            rows.push((windows_order(mod_), row));
+        }
+    }
+    let mut numbers: Vec<i64> = rows.iter().map(|(_, row)| *row).collect();
+    numbers.sort_unstable();
+    rows.sort();
+    if rows.iter().map(|(_, row)| *row).eq(numbers.iter().copied()) {
+        return Ok(());
+    }
+    // Through numbers no row has, so that no two rows hold one number on the way.
+    for (_, row) in &rows {
+        connection.execute(
+            "UPDATE Mods SET RowID = ?1 WHERE RowID = ?2",
+            params![-row, row],
+        )?;
+    }
+    for ((_, row), number) in rows.iter().zip(numbers) {
+        connection.execute(
+            "UPDATE Mods SET RowID = ?1 WHERE RowID = ?2",
+            params![number, -row],
+        )?;
+    }
+    Ok(())
+}
+
+/// Where Windows lists a mod's `.modinfo` under MODS: by each folder, then the file, every name
+/// compared in upper case as NTFS compares them (Wine lowers them, which orders `_` against
+/// letters the other way round).
+fn windows_order(mod_: &ModRegistration) -> Vec<String> {
+    mod_.folder
+        .split('\\')
+        .chain([mod_.modinfo.as_str()])
+        .map(str::to_uppercase)
+        .collect()
 }
 
 /// The MODS folder as the game spells it in `ScannedFiles`, without the trailing `\`.

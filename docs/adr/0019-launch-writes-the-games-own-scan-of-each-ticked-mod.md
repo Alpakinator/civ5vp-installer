@@ -66,6 +66,35 @@ The game keeps what was written (ticket 19's runs G1-G3, on the test copy):
 - A bare `Mods` row is unticked again even beside that settings row: the whole registration
   is required.
 
+## The order of the rows (2026-12-20)
+
+The comparison above held the rows, not their order, and the order matters. The game reads the
+activated mods' files in the order of their `Mods` rows, and of two files of one name it uses
+the later mod's. Its own scan writes the rows in the order Windows lists the MODS folders, so
+`(2) Vox Populi` comes after `(1) Community Patch` and its `CultureOverview`, `WorldView` and
+`AssignStartingPlots` are the ones used; `(3a)` comes after both; a player's mod named after
+them replaces their files, as More Wonders replaces Vox Populi's natural wonder placement.
+
+Launch wrote the registrations in the order of the mods' IDs, which puts the Community Patch
+(`d1b6…`) after Vox Populi (`8411…`) and `(3a)` (`2492…`). A player on 2.1.7 reported what
+followed: no Optimize buttons in the Culture Overview, a squad moving one unit at a time,
+Communitas crashing, and no city-states with More Wonders. Measured on the test copy with a
+marker in each copy, and the same rows renumbered in each order:
+
+- In the scan's order, Vox Populi's `CultureOverview` and `WorldView` loaded; with More Wonders
+  a small Continents map had its 12 city-states; Communitu_79a made its map.
+- In the order of the IDs, the Community Patch's loaded; More Wonders' map hook failed
+  (`ImpactLayers` nil, from the Community Patch's `AssignStartingPlots`) and no city-state was
+  placed; Communitu_79a failed in `StartPlotSystem` (`RegionDivision` nil).
+- With the writer below, the rows came out in the scan's order and the game was as in the first.
+
+So after writing, Launch gives the ticked mods' rows their `RowID`s in the order the scan
+gives: the folders by name, compared in upper case as NTFS compares them (the order the modpack
+takes too, `leave_out_replaced_copies`). It takes the numbers the ticked rows already have and
+deals them out in that order: a mod written whole again lands at the end of the table, as in
+the game's own scan, and would otherwise go after the mods listed after it. The other tables
+name a mod by ID and version, so nothing else changes; rows not ticked keep their numbers.
+
 ## Alternatives not taken
 
 - **Start the game with `-Automation` and tick in Lua** (`Modding.EnableMod`), the way the
