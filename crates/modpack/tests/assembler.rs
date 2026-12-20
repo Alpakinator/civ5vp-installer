@@ -300,6 +300,33 @@ fn sql_updates_run_against_the_gameplay_database() {
     );
 }
 
+/// The game hands a `.sql` to SQLite as the bytes it holds, so a mod saved in the Windows
+/// code page runs as well as one in UTF-8: More Wonders for VP's NaturalWondersCivilopediaTexts.sql
+/// has Windows-1252 dashes, and its pack failed to build ("stream did not contain valid UTF-8").
+/// The bytes that are not UTF-8 are read as Windows-1252, and the rest of the file as UTF-8.
+#[test]
+fn a_sql_update_in_the_windows_code_page_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = job_in(dir.path(), &[("texts.sql", "")]);
+    create_db(&job.gameplay_base, "CREATE TABLE Beliefs (Type text, Description text);");
+    create_db(&job.text_base, "");
+    fs::write(
+        &job.updates[0],
+        b"INSERT INTO Beliefs VALUES ('BELIEF_X', 'nickel\x96iron, 1779\x961783 \x97 caf\xc3\xa9');",
+    )
+    .unwrap();
+
+    SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::to_channel(mpsc::channel().0))
+        .unwrap();
+
+    let gameplay = fs::read_to_string(&job.gameplay_dump).unwrap();
+    assert!(
+        gameplay.contains("<Description>nickel\u{2013}iron, 1779\u{2013}1783 \u{2014} café</Description>"),
+        "{gameplay}"
+    );
+}
+
 /// The Community Patch's FixTypeConstraints.sql rebuilds tables via CREATE `_FIX` /
 /// DROP / ALTER RENAME, and the rebuilt tables carry `REFERENCES Language_en_US` clauses
 /// that dangle by design - text lives in the other database and the game never enforces

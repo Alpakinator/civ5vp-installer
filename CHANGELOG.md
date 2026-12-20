@@ -15,6 +15,9 @@ publishes binaries for.
   Community Patch, and its older start placement for every map: Communitas stopped while
   making the map, and with More Wonders no city-state was placed. The game itself orders the
   mods by their folders' names, and now so does the launcher.
+- **More Wonders for VP goes into a modpack.** A mod whose database files were saved in the
+  Windows code page rather than UTF-8 stopped the modpack ("did not contain valid UTF-8"); the
+  game runs them, and now so does the modpack.
 
 ## 2.1.7 - 2026-12-15
 

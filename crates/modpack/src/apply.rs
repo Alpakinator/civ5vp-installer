@@ -92,8 +92,9 @@ pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
         .map(str::to_ascii_lowercase);
 
     match extension.as_deref() {
-        Some("sql") => match fs::read_to_string(path) {
-            Ok(sql) => {
+        Some("sql") => match fs::read(path) {
+            Ok(bytes) => {
+                let sql = sql_text(&bytes);
                 let needs_own_tx = needs_own_transaction(&sql);
                 let steps = if needs_own_tx {
                     vec![SqlStep::Raw(sql)]
@@ -122,6 +123,35 @@ pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
             },
         },
         _ => PreparedUpdate::Skipped { name },
+    }
+}
+
+/// A `.sql` as the game runs it. The game hands SQLite the file's bytes as they are, so a mod
+/// saved in the Windows code page runs as well as one in UTF-8 (More Wonders for VP's
+/// Civilopedia texts carry Windows-1252 dashes). Here SQL is text: what is UTF-8 is read as
+/// UTF-8, and each byte that is not as the Windows-1252 character it stands for - the code page
+/// those mods were written in - so the pack's text holds the dash the mod meant.
+fn sql_text(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|&byte| windows_1252(byte)));
+    }
+    text
+}
+
+/// The character a byte stands for in Windows-1252. The five bytes it leaves undefined map to
+/// the control characters of the same number, as Windows' own conversion does.
+fn windows_1252(byte: u8) -> char {
+    const FROM_0X80: [char; 32] = [
+        '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+        '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}', '\u{8F}',
+        '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+        '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
+    ];
+    match byte {
+        0x80..=0x9F => FROM_0X80[usize::from(byte - 0x80)],
+        _ => char::from(byte),
     }
 }
 
