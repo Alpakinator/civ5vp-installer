@@ -47,8 +47,21 @@ fn run_merge(
     text_sql: &str,
     updates: &[(&str, &str)],
 ) -> Result<Merged, BoundaryError> {
+    let updates: Vec<(&str, &[u8])> = updates
+        .iter()
+        .map(|(name, content)| (*name, content.as_bytes()))
+        .collect();
+    run_merge_bytes(gameplay_sql, text_sql, &updates)
+}
+
+fn run_merge_bytes(
+    gameplay_sql: &str,
+    text_sql: &str,
+    updates: &[(&str, &[u8])],
+) -> Result<Merged, BoundaryError> {
     let dir = tempfile::tempdir().unwrap();
-    let job = job_in(dir.path(), updates);
+    let named: Vec<(&str, &str)> = updates.iter().map(|(name, _)| (*name, "")).collect();
+    let job = job_in(dir.path(), &named);
     create_db(&job.gameplay_base, gameplay_sql);
     create_db(&job.text_base, text_sql);
     for ((name, content), path) in updates.iter().zip(job.updates.iter()) {
@@ -374,39 +387,63 @@ fn a_rebuild_with_dangling_language_references_merges_like_the_games_own_sqlite(
 }
 
 /// Mods ship translations for every language; the merged localization database only holds
-/// the installed ones (InGame Editor's `IGE_ZH_CN.xml` was the first real hit). The game
-/// drops text for absent languages, so the merge does the same, out loud.
+/// the installed ones (`IGE_ZH_CN.xml` of InGame Editor was the first real hit). Measured in the
+/// loader of the game (civ5-headless `builddb`, 2026-12-21): a file with `Language_zh_CN` text,
+/// `Language_en_US` text and a `Defines` row fails on "no such table: Language_zh_CN", and
+/// neither its English text nor its row is there. The next file loads.
 #[test]
-fn text_for_a_language_this_game_does_not_have_is_skipped() {
+fn text_for_a_language_this_game_does_not_have_fails_its_file() {
     let merged = run_merge(
-        "",
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "CREATE TABLE Language_en_US (Tag text, Text text);",
+        &[
+            (
+                "IGE_ZH_CN.xml",
+                "<GameData>\n\
+                 \t<Language_zh_CN>\n\
+                 \t\t<Row Tag=\"TXT_KEY_IGE\"><Text>\u{7f16}\u{8f91}\u{5668}</Text></Row>\n\
+                 \t</Language_zh_CN>\n\
+                 \t<Language_en_US>\n\
+                 \t\t<Row Tag=\"TXT_KEY_IGE\"><Text>Editor</Text></Row>\n\
+                 \t</Language_en_US>\n\
+                 \t<Defines><Row Name=\"IGE_LANG\" Value=\"1\"/></Defines>\n\
+                 </GameData>",
+            ),
+            ("next.sql", "INSERT INTO Defines (Name, Value) VALUES ('NEXT_SQL', 1);"),
+        ],
+    )
+    .unwrap();
+
+    assert!(!merged.text.contains("TXT_KEY_IGE"), "{}", merged.text);
+    assert!(!merged.gameplay.contains("IGE_LANG"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>NEXT_SQL</Name>"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![(
+            "IGE_ZH_CN.xml".to_owned(),
+            false,
+            "it has text for a language this game does not have".to_owned()
+        )]
+    );
+}
+
+/// An empty block of a table that is not there asks nothing of it: measured, a file with
+/// `<Language_zh_CN/>` and a `Defines` row loads.
+#[test]
+fn an_empty_block_of_a_table_not_there_is_no_failure() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
         "CREATE TABLE Language_en_US (Tag text, Text text);",
         &[(
-            "IGE_ZH_CN.xml",
-            "<GameData>\n\
-             \t<Language_zh_CN>\n\
-             \t\t<Row Tag=\"TXT_KEY_IGE\"><Text>\u{7f16}\u{8f91}\u{5668}</Text></Row>\n\
-             \t</Language_zh_CN>\n\
-             \t<Language_en_US>\n\
-             \t\t<Row Tag=\"TXT_KEY_IGE\"><Text>Editor</Text></Row>\n\
-             \t</Language_en_US>\n\
-             </GameData>",
+            "empty.xml",
+            "<GameData><Language_zh_CN/><NoSuchTable></NoSuchTable>\
+             <Defines><Row Name=\"EMPTY_LANG\" Value=\"1\"/></Defines></GameData>",
         )],
     )
-    .expect("absent-language text must not stop the merge");
+    .unwrap();
 
-    assert!(
-        merged.text.contains("<Replace Tag=\"TXT_KEY_IGE\">"),
-        "the installed language's text still lands"
-    );
-    assert!(
-        merged
-            .progress
-            .iter()
-            .any(|line| line.contains("Language_zh_CN") && line.contains("IGE_ZH_CN.xml")),
-        "the skip is said out loud, got: {:?}",
-        merged.progress
-    );
+    assert!(merged.gameplay.contains("<Name>EMPTY_LANG</Name>"), "{}", merged.gameplay);
+    assert_eq!(merged.failed, Vec::new());
 }
 
 #[test]
@@ -1054,6 +1091,154 @@ fn columns_added_before_a_failure_stay() {
     );
 }
 
+/// Measured in the loader of the game (civ5-headless `builddb`, 2026-12-21): a `<Table>` of
+/// `Defines`, which is there already, fails ("table Defines already exists"), and the row the
+/// same file adds is not there. The next file loads.
+#[test]
+fn a_table_that_is_there_already_fails_its_file() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[
+            (
+                "table_exists.xml",
+                "<GameData><Table name=\"Defines\"><Column name=\"Name\" type=\"text\"/>\
+                 <Column name=\"Value\" type=\"integer\"/></Table>\
+                 <Defines><Row Name=\"TABLE_EXISTS\" Value=\"1\"/></Defines></GameData>",
+            ),
+            ("next.sql", "INSERT INTO Defines (Name, Value) VALUES ('NEXT_SQL', 1);"),
+        ],
+    )
+    .unwrap();
+
+    assert!(!merged.gameplay.contains("TABLE_EXISTS"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>NEXT_SQL</Name>"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![("table_exists.xml".to_owned(), false, "it adds a table that is already there".to_owned())]
+    );
+}
+
+/// A table declared `ON CONFLICT ROLLBACK` and a trigger that raises `ROLLBACK`, made by one
+/// file, met by those after it.
+const ROLLING_BACK: &str = "CREATE TABLE RvRb (Name text PRIMARY KEY ON CONFLICT ROLLBACK);\n\
+     CREATE TABLE RvTrig (Name text);\n\
+     CREATE TRIGGER RvTrigRb BEFORE INSERT ON RvTrig WHEN NEW.Name = 'bad' \
+     BEGIN SELECT RAISE(ROLLBACK, 'rv nope'); END;\n\
+     INSERT INTO RvRb VALUES ('X');";
+
+/// Measured in the loader of the game: a statement that meets a table declared `ON CONFLICT
+/// ROLLBACK`, or a trigger that raises `ROLLBACK`, takes back only itself, as the game runs each
+/// statement of an `.sql` on its own. The statement before it stays, the rest of the file is
+/// skipped, and an `.xml` that meets one is taken back whole. The files before and after load.
+#[test]
+fn a_schema_that_can_roll_back_takes_back_only_what_it_does_in_the_game() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[
+            ("rb_table.sql", ROLLING_BACK),
+            ("ok.xml", "<GameData><Defines><Row Name=\"RV_OK_XML\" Value=\"1\"/></Defines></GameData>"),
+            (
+                "rb_xml.xml",
+                "<GameData><Defines><Row Name=\"RV_RBX_A\" Value=\"1\"/></Defines>\
+                 <RvRb><Row Name=\"X\"/></RvRb></GameData>",
+            ),
+            (
+                "rb_use.sql",
+                "INSERT INTO Defines (Name, Value) VALUES ('RV_RB_BEFORE', 1);\n\
+                 INSERT INTO RvRb VALUES ('X');\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('RV_RB_AFTER', 1);",
+            ),
+            (
+                "trig_use.sql",
+                "INSERT INTO Defines (Name, Value) VALUES ('RV_TR_BEFORE', 1);\n\
+                 INSERT INTO RvTrig VALUES ('bad');\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('RV_TR_AFTER', 1);",
+            ),
+            (
+                "trig_xml.xml",
+                "<GameData><Defines><Row Name=\"RV_TRX_A\" Value=\"1\"/></Defines>\
+                 <RvTrig><Row Name=\"bad\"/></RvTrig></GameData>",
+            ),
+            ("last.sql", "INSERT INTO Defines (Name, Value) VALUES ('RV_LAST', 1);"),
+        ],
+    )
+    .unwrap();
+
+    for kept in ["RV_OK_XML", "RV_RB_BEFORE", "RV_TR_BEFORE", "RV_LAST"] {
+        assert!(merged.gameplay.contains(&format!("<Name>{kept}</Name>")), "{kept}: {}", merged.gameplay);
+    }
+    for gone in ["RV_RBX_A", "RV_RB_AFTER", "RV_TR_AFTER", "RV_TRX_A"] {
+        assert!(!merged.gameplay.contains(gone), "{gone}: {}", merged.gameplay);
+    }
+    assert_eq!(
+        merged.failed,
+        vec![
+            ("rb_xml.xml".to_owned(), false, "it adds rows that are already there".to_owned()),
+            ("rb_use.sql".to_owned(), true, "it adds rows that are already there".to_owned()),
+            ("trig_use.sql".to_owned(), true, String::new()),
+            ("trig_xml.xml".to_owned(), false, String::new()),
+        ]
+    );
+}
+
+/// A file that begins a transaction and fails before its `COMMIT` leaves it open. Measured in
+/// the loader of the game: the files after it load in it, the `BEGIN` of a later file fails
+/// ("cannot start a transaction within a transaction"), and an `.xml` that fails in it takes
+/// back all of it - the rows of the file that began it and of every file since. The files after
+/// that load on their own.
+#[test]
+fn an_xml_failing_in_a_transaction_a_mod_left_open_takes_back_all_of_it() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer); \
+         INSERT INTO Defines VALUES ('MAX_CITY_HIT_POINTS', 250);",
+        "",
+        &[
+            (
+                "own.sql",
+                "BEGIN TRANSACTION;\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('OWN_A', 1);\n\
+                 INSERT INTO NoSuchTableAtAll (Name) VALUES ('OWN_B');\n\
+                 COMMIT;",
+            ),
+            (
+                "own2.sql",
+                "BEGIN TRANSACTION;\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('OWN2_A', 1);\n\
+                 COMMIT;",
+            ),
+            ("ok.sql", "INSERT INTO Defines (Name, Value) VALUES ('IN_IT', 1);"),
+            (
+                "fail.xml",
+                "<GameData><Defines><Row Name=\"FAIL_XML\" Value=\"1\"/>\
+                 <Row Name=\"MAX_CITY_HIT_POINTS\" Value=\"2\"/></Defines></GameData>",
+            ),
+            ("after.sql", "INSERT INTO Defines (Name, Value) VALUES ('AFTER', 1);"),
+        ],
+    )
+    .unwrap();
+
+    for gone in ["OWN_A", "OWN2_A", "IN_IT", "FAIL_XML"] {
+        assert!(!merged.gameplay.contains(gone), "{gone}: {}", merged.gameplay);
+    }
+    assert!(merged.gameplay.contains("<Name>AFTER</Name>"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![
+            ("own.sql".to_owned(), true, "a table it needs is not there".to_owned()),
+            ("own2.sql".to_owned(), true, "a file before it left a transaction open".to_owned()),
+            (
+                "fail.xml".to_owned(),
+                false,
+                "it adds rows that are already there; with it, the game takes back all that was \
+                 loaded since own.sql, which left a transaction open"
+                    .to_owned()
+            ),
+        ]
+    );
+}
+
 /// A file that fails comes back with whose it is, for the Core to say: the mod the job names,
 /// or nobody for what the launcher installs - WorkerPlanner.sql of Vox Populi 5.5 failed for
 /// a player on rows the base already had (2026-12-02) - with what SQLite said, for the log.
@@ -1236,29 +1421,316 @@ fn an_update_matching_nothing_is_not_an_error() {
     assert!(merged.is_ok());
 }
 
-/// A file the merge cannot take as data - a root other than `<GameData>`, XML that does not
-/// parse - applies nothing, and the files after it go on.
-#[test]
-fn a_file_that_is_not_data_is_left_out_whole() {
-    let merged = run_merge(
-        "CREATE TABLE Defines (Name text);",
-        "",
+// ------------------------------------------------------- what the reader of the game takes
+
+/// The merge of one `.xml` of `bytes` onto a `Defines` and an English text table, then of an
+/// `.sql` that adds `NEXT_SQL`.
+fn read_as_the_game(bytes: &[u8]) -> Merged {
+    let merged = run_merge_bytes(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);",
         &[
-            ("bad.xml", "<GameInfo><Defines><Row Name=\"BAD\"/></Defines></GameInfo>"),
-            ("broken.xml", "<GameData><Defines><Row Name=\"BROKEN\"/>"),
-            ("next.xml", "<GameData><Defines><Row Name=\"NEXT\"/></Defines></GameData>"),
+            ("odd.xml", bytes),
+            ("next.sql", b"INSERT INTO Defines (Name, Value) VALUES ('NEXT_SQL', 1);"),
         ],
     )
     .unwrap();
+    assert!(merged.gameplay.contains("<Name>NEXT_SQL</Name>"), "{}", merged.gameplay);
+    merged
+}
 
-    assert!(!merged.gameplay.contains("BAD") && !merged.gameplay.contains("BROKEN"));
-    assert!(merged.gameplay.contains("<Name>NEXT</Name>"), "{}", merged.gameplay);
+// Each of these files loaded in the loader of the game (civ5-headless `builddb`, which runs
+// `Database::XMLSerializer::Load`, 2026-12-21), its row there and nothing in Database.log.
+
+/// A byte that is not UTF-8 in a file that says it is: the game stores the byte as it is. The
+/// merge reads it as the Windows-1252 character it stands for, as it reads an `.sql`.
+#[test]
+fn bytes_that_are_not_utf8_in_an_xml_are_read_as_windows_1252() {
+    let merged = read_as_the_game(
+        b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<GameData>\
+          <Defines><Row Name=\"LATIN1\" Value=\"1\"/></Defines>\
+          <Language_en_US><Row Tag=\"TXT_KEY_LATIN1\" Text=\"caf\xe9 \x96 dash\"/></Language_en_US>\
+          </GameData>",
+    );
+    assert!(merged.gameplay.contains("<Name>LATIN1</Name>"), "{}", merged.gameplay);
+    assert!(merged.text.contains("caf\u{e9} \u{2013} dash"), "{}", merged.text);
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// `&nbsp;` is no entity of XML: the game keeps it as it is written, as it keeps `&;`, `&amp`
+/// without its `;`, and what the known references stand for.
+#[test]
+fn an_unknown_entity_stays_as_it_is_written() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"NBSP\" Value=\"1\"/></Defines><Language_en_US>\
+          <Row Tag=\"TXT_KEY_NBSP\" Text=\"a&nbsp;b &;c &amp d &amp;&lt;&#233;&#x2013;\"/>\
+          <Row Tag=\"TXT_KEY_NBSP_TEXT\"><Text>a&nbsp;b</Text></Row>\
+          </Language_en_US></GameData>",
+    );
+    assert!(merged.gameplay.contains("<Name>NBSP</Name>"), "{}", merged.gameplay);
+    assert!(
+        merged
+            .text
+            .contains("\ta&amp;nbsp;b &amp;;c &amp;amp d &amp;&lt;\u{e9}\u{2013}\n"),
+        "{}",
+        merged.text
+    );
+    assert!(merged.text.contains("\ta&amp;nbsp;b\n"), "{}", merged.text);
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// An `&` that starts nothing - "Tom & Jerry" - stays an `&`.
+#[test]
+fn a_bare_ampersand_stays_as_it_is_written() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"AMP\" Value=\"1\"/></Defines><Language_en_US>\
+          <Row Tag=\"TXT_KEY_AMP\" Text=\"Tom & Jerry\"/>\
+          <Row Tag=\"TXT_KEY_AMP_TEXT\"><Text>Tom & Jerry</Text></Row>\
+          </Language_en_US></GameData>",
+    );
+    assert!(merged.gameplay.contains("<Name>AMP</Name>"), "{}", merged.gameplay);
+    assert_eq!(merged.text.matches("Tom &amp; Jerry").count(), 2, "{}", merged.text);
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// An end tag closes the element open last, whatever it names: `</Defines>` after an open
+/// `<Row>` closes the row, so the next row is still in `Defines`.
+#[test]
+fn an_end_tag_naming_another_element_closes_the_one_open() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"MISMATCH_A\" Value=\"1\"></Defines>\
+          <Row Name=\"MISMATCH_B\" Value=\"2\"/></GameData>",
+    );
+    assert!(merged.gameplay.contains("<Name>MISMATCH_A</Name>"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>MISMATCH_B</Name>"), "{}", merged.gameplay);
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// A file that ends with elements open, or in the middle of a tag or a comment, loads what is
+/// complete.
+#[test]
+fn a_file_ending_with_elements_open_loads_what_is_complete() {
+    let open = read_as_the_game(b"<GameData><Defines><Row Name=\"OPEN\" Value=\"1\"/>");
+    assert!(open.gameplay.contains("<Name>OPEN</Name>"), "{}", open.gameplay);
+    assert_eq!(open.failed, Vec::new());
+
+    let cut = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"CUT_A\" Value=\"1\"/><Row Name=\"CUT_B\" Val",
+    );
+    assert!(cut.gameplay.contains("<Name>CUT_A</Name>"), "{}", cut.gameplay);
+    assert!(!cut.gameplay.contains("CUT_B"), "{}", cut.gameplay);
+    assert_eq!(cut.failed, Vec::new());
+
+    let comment = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"COMMENT_A\" Value=\"1\"/><!-- never closed \
+          <Row Name=\"COMMENT_B\" Value=\"1\"/></Defines></GameData>",
+    );
+    assert!(comment.gameplay.contains("<Name>COMMENT_A</Name>"), "{}", comment.gameplay);
+    assert!(!comment.gameplay.contains("COMMENT_B"), "{}", comment.gameplay);
+    assert_eq!(comment.failed, Vec::new());
+}
+
+/// What follows the first root element is not read: a second `<GameData>`, or anything else.
+/// An end tag that closes the root early ends the file the same way.
+#[test]
+fn what_follows_the_first_root_is_not_read() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"FIRST_ROOT\" Value=\"1\"/></Defines></GameData>\n\
+          <GameData><Defines><Row Name=\"SECOND_ROOT\" Value=\"1\"/></Defines></GameData><<& <Foo a=",
+    );
+    assert!(merged.gameplay.contains("<Name>FIRST_ROOT</Name>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("SECOND_ROOT"), "{}", merged.gameplay);
+    assert_eq!(merged.failed, Vec::new());
+
+    let stray = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"STRAY_A\" Value=\"1\"/></Defines></Stray>\
+          <Defines><Row Name=\"STRAY_B\" Value=\"1\"/></Defines></GameData>",
+    );
+    assert!(stray.gameplay.contains("<Name>STRAY_A</Name>"), "{}", stray.gameplay);
+    assert!(!stray.gameplay.contains("STRAY_B"), "{}", stray.gameplay);
+    assert_eq!(stray.failed, Vec::new());
+}
+
+/// The game applies the children of a root of any name as those of `<GameData>`: a table it
+/// declares, its rows and an update of them.
+#[test]
+fn a_root_other_than_gamedata_is_applied() {
+    let merged = read_as_the_game(
+        b"<GameInfo><Table name=\"RootTable\"><Column name=\"Name\" type=\"text\"/></Table>\
+          <RootTable><Row Name=\"ROOT_ROW\"/></RootTable>\
+          <Defines><Row Name=\"ROOT\" Value=\"1\"/>\
+          <Update><Where Name=\"ROOT\"/><Set Value=\"5\"/></Update></Defines></GameInfo>",
+    );
+    assert!(merged.gameplay.contains("<Name>ROOT_ROW</Name>"), "{}", merged.gameplay);
+    assert!(
+        merged.gameplay.contains("<Name>ROOT</Name>\n\t\t\t<Value>5</Value>"),
+        "{}",
+        merged.gameplay
+    );
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// Text before the root element leaves the game nothing to apply, and no error. Nor does an
+/// empty file, or one with only a comment.
+#[test]
+fn a_file_with_text_before_its_root_or_no_root_applies_nothing() {
+    for bytes in [
+        &b"hello<GameData><Defines><Row Name=\"PRETEXT\" Value=\"1\"/></Defines></GameData>"[..],
+        b"",
+        b"  \n<!-- only a comment -->\n",
+    ] {
+        let merged = read_as_the_game(bytes);
+        assert!(!merged.gameplay.contains("PRETEXT"), "{}", merged.gameplay);
+        assert_eq!(merged.failed, Vec::new());
+    }
+}
+
+/// A row with an attribute the game cannot read - no quotes, no value - is left out, and the
+/// rows around it load.
+#[test]
+fn a_row_with_an_attribute_the_game_cannot_read_is_left_out() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"ATTR_A\" Value=\"1\"/><Row Name=ATTR_B Value=\"1\"/>\
+          <Row Name Value=\"1\"/><Row Name=\"ATTR_C\" Value=\"1\"/></Defines></GameData>",
+    );
+    assert!(merged.gameplay.contains("<Name>ATTR_A</Name>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("ATTR_B"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>ATTR_C</Name>"), "{}", merged.gameplay);
+    assert_eq!(merged.gameplay.matches("<Row>").count(), 3, "{}", merged.gameplay);
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// A start tag with an attribute the game cannot read is not there for the game: what is
+/// inside it belongs to the element around it, and its end tag closes that one. Measured: the
+/// `<Value>` inside `<Row Name=BAD>` fails the file as an operation of `Defines`; a `</Row>`
+/// after it closes `Defines`, so the rows after it are no rows of a table and the file ends
+/// there, without an error.
+#[test]
+fn a_start_tag_with_an_attribute_the_game_cannot_read_is_not_there() {
+    let inside = read_as_the_game(
+        b"<GameData><Defines><Row Name=BAD><Value>1</Value></Row>\
+          <Row Name=\"INSIDE_AFTER\" Value=\"1\"/></Defines></GameData>",
+    );
+    assert!(!inside.gameplay.contains("INSIDE_AFTER"), "{}", inside.gameplay);
+    assert_eq!(inside.failed, vec![("odd.xml".to_owned(), false, String::new())]);
+
+    for bytes in [
+        &b"<GameData><Defines><Row Name=BAD></Row><Row Name=\"CLOSED_X2\" Value=\"1\"/>\
+           </Defines><Defines><Row Name=\"CLOSED_X3\" Value=\"1\"/></Defines></GameData>"[..],
+        b"<GameData><Defines foo=bar><Row Name=\"CLOSED_IN\" Value=\"1\"/></Defines>\
+          <Defines><Row Name=\"CLOSED_AFTER\" Value=\"1\"/></Defines></GameData>",
+    ] {
+        let merged = read_as_the_game(bytes);
+        assert!(!merged.gameplay.contains("CLOSED"), "{}", merged.gameplay);
+        assert_eq!(merged.failed, Vec::new());
+    }
+}
+
+/// Markup the game does not know - `<!foo>`, a declaration in the middle - is passed over.
+#[test]
+fn markup_the_game_does_not_know_is_passed_over() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"MARKUP_A\" Value=\"1\"/></Defines><!foo>\
+          <Defines><Row Name=\"MARKUP_B\" Value=\"1\"/></Defines><?xml?>\
+          <Defines><Row Name=\"MARKUP_C\" Value=\"1\"/></Defines></GameData>",
+    );
+    for name in ["MARKUP_A", "MARKUP_B", "MARKUP_C"] {
+        assert!(merged.gameplay.contains(&format!("<Name>{name}</Name>")), "{}", merged.gameplay);
+    }
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// The value of an element is the first piece of text in it, trimmed: a comment, a CDATA
+/// section or a child element ends it, and a CDATA section before any text is no value. A
+/// reference to character 0 ends a value.
+#[test]
+fn the_value_of_an_element_is_its_first_piece_of_text() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"VALUES\" Value=\"1\"/></Defines><Language_en_US>\
+          <Row Tag=\"TXT_KEY_COMMENT\"><Text>abc<!-- c -->def</Text></Row>\
+          <Row Tag=\"TXT_KEY_CHILD\"><Text>x<b>y</b>z</Text></Row>\
+          <Row Tag=\"TXT_KEY_CDATA\"><Text>abc<![CDATA[x]]>def</Text></Row>\
+          <Row Tag=\"TXT_KEY_TAIL\"><Text><![CDATA[q]]>tail</Text></Row>\
+          <Row Tag=\"TXT_KEY_PADDED\"><Text>\n  padded  </Text></Row>\
+          <Row Tag=\"TXT_KEY_BLANK_FIRST\"><Text>\n  <!-- c -->real</Text></Row>\
+          <Row Tag=\"TXT_KEY_ZERO\" Text=\"a&#0;b\"/>\
+          </Language_en_US></GameData>",
+    );
+    for (tag, text) in [
+        ("TXT_KEY_COMMENT", "abc"),
+        ("TXT_KEY_CHILD", "x"),
+        ("TXT_KEY_CDATA", "abc"),
+        ("TXT_KEY_TAIL", "tail"),
+        ("TXT_KEY_PADDED", "padded"),
+        ("TXT_KEY_BLANK_FIRST", "real"),
+        ("TXT_KEY_ZERO", "a"),
+    ] {
+        assert!(
+            merged.text.contains(&format!("\"{tag}\">\n\t\t\t<Text>\n\t\t\t\t{text}\n")),
+            "{tag}: {}",
+            merged.text
+        );
+    }
+    assert_eq!(merged.failed, Vec::new());
+}
+
+/// A column named twice in a row fails the file in the game ("Duplicate column names detected
+/// in <Row>"), as an attribute or as an element. SQLite would take it.
+#[test]
+fn a_row_naming_a_column_twice_fails_its_file() {
+    let merged = read_as_the_game(
+        b"<GameData><Defines><Row Name=\"TWICE_A\" Value=\"1\"/>\
+          <Row Name=\"TWICE\" Value=\"1\"><Value>2</Value></Row></Defines></GameData>",
+    );
+    assert!(!merged.gameplay.contains("TWICE"), "{}", merged.gameplay);
     assert_eq!(
         merged.failed,
-        vec![
-            ("bad.xml".to_owned(), false, String::new()),
-            ("broken.xml".to_owned(), false, "it is not valid XML".to_owned()),
-        ]
+        vec![("odd.xml".to_owned(), false, "a row of it names a column twice".to_owned())]
+    );
+}
+
+/// A numeric character reference cut short, or with `X` for `x`: the game drops the row or
+/// stops reading the file there, and crashes on one in the text of an element. The merge does
+/// not copy that, so the build stops and says which file of whose.
+#[test]
+fn a_character_reference_the_game_cannot_read_stops_the_build() {
+    let error = run_merge_bytes(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);",
+        &[(
+            "broken.xml",
+            b"<GameData><Language_en_US><Row Tag=\"TXT_KEY_A\" Text=\"a&#233b\"/></Language_en_US></GameData>",
+        )],
+    )
+    .unwrap_err();
+    assert!(
+        error.message().starts_with(
+            "broken.xml in what the launcher installs has XML that the game cannot read either"
+        ),
+        "{}",
+        error.message()
+    );
+}
+
+/// A file the launcher cannot read - another program holds it, or it is no file - is nothing
+/// the game does. The build stops and says which file of whose, and what to do.
+#[test]
+fn a_file_the_launcher_cannot_read_stops_the_build_with_a_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job_in(dir.path(), &[("held.sql", "")]);
+    job.owners = vec![Some("Mine".to_owned())];
+    create_db(&job.gameplay_base, "CREATE TABLE Defines (Name text);");
+    create_db(&job.text_base, "");
+    fs::create_dir(&job.updates[0]).unwrap();
+
+    let error = SqliteModpackAssembler::new()
+        .merge_and_dump(&job, &ProgressReporter::silent())
+        .unwrap_err();
+
+    assert_eq!(
+        error.message(),
+        "Could not read held.sql in the mod \"Mine\". Close any program that has it open, then \
+         try again."
     );
 }
 
@@ -1981,6 +2453,21 @@ fn the_rows_of_a_file_taken_back_are_not_its_mods() {
             &[],
         )]
     );
+}
+
+/// A statement that fails takes back the rows it added before it failed, and the watch forgets
+/// them: a row the installed mods add after it, in the same place, is not put down to the mod
+/// whose statement failed.
+#[test]
+fn the_rows_of_a_failing_statement_are_not_its_mods() {
+    let found = written_by(
+        &[
+            ("alpha.sql", Some("Alpha"), "INSERT INTO Units (Type) VALUES ('UNIT_ALPHA'), ('UNIT_WORKER');"),
+            ("vp.sql", None, "INSERT INTO Units (Type) VALUES ('UNIT_VP');"),
+        ],
+        false,
+    );
+    assert_eq!(found, vec![line_by("Missing Entry for UNIT_VP in UnitGameplay2DScripts", &[])]);
 }
 
 /// The trigger the watch puts on a table whose ids a file changes goes with a file taken back.

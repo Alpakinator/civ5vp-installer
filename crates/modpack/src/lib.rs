@@ -406,7 +406,7 @@ fn apply_updates_range(
     if count == 0 {
         return Ok(failed);
     }
-    let mut in_tx = false;
+    let mut tx = apply::Tx::new(conn).map_err(open_error)?;
     let mut scratch = apply::SqlScratch::default();
     let mut pending_alters = apply::PendingAlters::default();
 
@@ -428,7 +428,7 @@ fn apply_updates_range(
             }
             let snapshot = if watching {
                 watcher
-                    .begin_update(conn, &mut in_tx, owner)
+                    .begin_update(conn, &mut tx, owner)
                     .map_err(validation_error)?
             } else {
                 None
@@ -439,7 +439,7 @@ fn apply_updates_range(
                 owner,
                 conn,
                 watching.then_some(&*watcher),
-                &mut in_tx,
+                &mut tx,
                 table_cache,
                 &mut pending_alters,
                 &mut scratch,
@@ -481,10 +481,7 @@ fn apply_updates_range(
                         // Whatever happens reading a file, its slot is filled: the merge
                         // waits for each one in turn.
                         let prepared = std::panic::catch_unwind(|| apply::prepare_update(&slice[offset]))
-                            .unwrap_or_else(|_| apply::PreparedUpdate::Failed {
-                                detail: "reading it failed unexpectedly".to_owned(),
-                                reason: "it could not be read",
-                            });
+                            .unwrap_or_else(|_| apply::panicked(&slice[offset]));
                         let (lock, cvar) = &slots[offset];
                         if let Ok(mut guard) = lock.lock() {
                             *guard = Some(prepared);
@@ -527,7 +524,7 @@ fn apply_updates_range(
                 }
                 let snapshot = if watching {
                     match watcher
-                        .begin_update(conn, &mut in_tx, owner)
+                        .begin_update(conn, &mut tx, owner)
                         .map_err(validation_error)
                     {
                         Ok(snap) => snap,
@@ -546,7 +543,7 @@ fn apply_updates_range(
                     owner,
                     conn,
                     watching.then_some(&*watcher),
-                    &mut in_tx,
+                    &mut tx,
                     table_cache,
                     &mut pending_alters,
                     &mut scratch,
@@ -575,10 +572,8 @@ fn apply_updates_range(
     pending_alters
         .flush(conn, table_cache)
         .map_err(validation_error)?;
-    if in_tx {
-        conn.execute_batch("COMMIT")
-            .map_err(|error| open_error(format!("commit updates: {error}")))?;
-    }
+    tx.commit(conn)
+        .map_err(|error| open_error(format!("updates: {error}")))?;
     Ok(failed)
 }
 

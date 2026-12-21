@@ -288,7 +288,7 @@ impl Watcher {
     pub(crate) fn begin_update(
         &mut self,
         conn: &Connection,
-        in_tx: &mut bool,
+        tx: &mut crate::apply::Tx,
         owner: Option<&str>,
     ) -> Result<Option<UpdateSnapshot>, String> {
         let Some(name) = owner else {
@@ -348,11 +348,8 @@ impl Watcher {
 
         // Any file may change values: by UPDATE, or by a trigger of the data for the rows it
         // adds. A snapshot of the gameplay data is a millisecond.
-        if *in_tx {
-            conn.execute_batch("COMMIT")
-                .map_err(|error| format!("commit before watch snapshot: {error}"))?;
-            *in_tx = false;
-        }
+        tx.commit(conn)
+            .map_err(|error| format!("before watch snapshot: {error}"))?;
         let data = conn
             .serialize(MAIN_DB)
             .map_err(|error| format!("snapshot gameplay for watch: {error}"))?;

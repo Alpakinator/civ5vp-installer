@@ -2,14 +2,15 @@
 //!
 //! `.sql` files run as plain SQLite batches against the gameplay connection (with the
 //! localization database attached as schema `localization`). `.xml` files are the game's
-//! GameData format: a `<GameData>` root whose children either declare a table (`<Table name="…">`)
+//! GameData format: a root - `<GameData>`, or any other, which the game applies the same -
+//! whose children either declare a table (`<Table name="…">`)
 //! or carry operations for one (`<Row>`, `<InsertOrAbort>`, `<Replace>`, `<InsertOrIgnore>`,
 //! `<Update>`, `<Delete>`), or are a `<DeleteMissingReferences table="…" column="…"/>`
 //! cleanup. `Language_*` tables route to `localization`, everything else to `main`.
 //!
 //! A file that fails is applied as the game applies it, and the merge goes on with the next
 //! (ADR-0046): an `.sql` keeps what ran before its failing statement, an `.xml` is taken back
-//! whole.
+//! whole. A file the merge cannot read as the game does stops the build instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -21,7 +22,7 @@ use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, params_from_iter};
 
 use crate::gamedata::{self, Element};
-use crate::watch::Watcher;
+use crate::watch::{WatchMark, Watcher};
 
 /// Where the merge's lines go, under the stage its Core asked for: a Modpack build's, or a
 /// Mods Deployment's data check.
@@ -87,12 +88,23 @@ pub(crate) enum PreparedUpdate {
     Skipped {
         name: String,
     },
-    /// Read or parsed, it gave nothing to apply: the game applies nothing of it either.
-    Failed {
+    /// The merge could not read it as the game reads it. The game would load it, or at least
+    /// some of it, so the merge cannot go on as the game does: the build stops and names it.
+    Unread {
+        name: String,
         detail: String,
-        /// Why, in a player's words.
-        reason: &'static str,
+        why: Unread,
     },
+}
+
+/// Why the merge could not read a file as the game does.
+pub(crate) enum Unread {
+    /// The disk would not give it: another program holds it, or it went away.
+    Disk,
+    /// Reading it failed in the merge itself.
+    Panic,
+    /// XML that the game drops part of, or crashes on, in a way the merge does not copy.
+    Xml,
 }
 
 /// Read and parse one update file off the SQLite thread.
@@ -110,7 +122,7 @@ pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
     match extension.as_deref() {
         Some("sql") => match fs::read(path) {
             Ok(bytes) => {
-                let sql = sql_text(&bytes);
+                let sql = game_text(&bytes);
                 let needs_own_tx = needs_own_transaction(&sql);
                 let steps = if needs_own_tx {
                     vec![SqlStep::Raw(sql)]
@@ -123,37 +135,51 @@ pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
                     needs_own_tx,
                 }
             }
-            Err(error) => PreparedUpdate::Failed {
+            Err(error) => PreparedUpdate::Unread {
+                name,
                 detail: format!("read: {error}"),
-                reason: UNREADABLE,
+                why: Unread::Disk,
             },
         },
         Some("xml") => match fs::read(path) {
             Ok(bytes) => match gamedata::parse(&bytes) {
                 Ok(document) => PreparedUpdate::Xml { name, document },
-                Err(detail) => PreparedUpdate::Failed {
+                Err(detail) => PreparedUpdate::Unread {
+                    name,
                     detail,
-                    reason: "it is not valid XML",
+                    why: Unread::Xml,
                 },
             },
-            Err(error) => PreparedUpdate::Failed {
+            Err(error) => PreparedUpdate::Unread {
+                name,
                 detail: format!("read: {error}"),
-                reason: UNREADABLE,
+                why: Unread::Disk,
             },
         },
         _ => PreparedUpdate::Skipped { name },
     }
 }
 
-/// A file the merge could not read, in a player's words.
-const UNREADABLE: &str = "it could not be read";
+/// What a reader thread hands over for `path` when reading it panicked.
+pub(crate) fn panicked(path: &Path) -> PreparedUpdate {
+    PreparedUpdate::Unread {
+        name: path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string()),
+        detail: "reading it failed unexpectedly".to_owned(),
+        why: Unread::Panic,
+    }
+}
 
 /// A `.sql` as the game runs it. The game hands SQLite the file's bytes as they are, so a mod
 /// saved in the Windows code page runs as well as one in UTF-8 (More Wonders for VP's
 /// Civilopedia texts carry Windows-1252 dashes). Here SQL is text: what is UTF-8 is read as
 /// UTF-8, and each byte that is not as the Windows-1252 character it stands for - the code page
-/// those mods were written in - so the pack's text holds the dash the mod meant.
-fn sql_text(bytes: &[u8]) -> String {
+/// those mods were written in - so the text of the pack holds the dash the mod meant. An `.xml`
+/// that is not UTF-8 is read the same way: the reader of the game stores its bytes as they are
+/// too (ADR-0046).
+pub(crate) fn game_text(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         text.push_str(chunk.valid());
@@ -811,11 +837,104 @@ impl PendingAlters {
     }
 }
 
+/// The transaction the files are applied in, kept as the game would have it (ADR-0046).
+///
+/// The game runs each statement of an `.sql` on its own and each `.xml` in a transaction of
+/// its own. The merge applies them in one transaction of its own, which is much faster, and
+/// gives the same database while a failing statement takes back only itself - SQLite takes it
+/// back alone inside a transaction too - and a failing `.xml` only itself, through a savepoint.
+/// Two things make a failure take back more, and then the merge does what the game does:
+/// a schema that can roll back, and a transaction a mod left open.
+pub(crate) struct Tx {
+    /// A transaction is open.
+    pub(crate) open: bool,
+    /// The open transaction is one an `.sql` of a mod began and did not end, as `BEGIN; ...;
+    /// COMMIT;` does when it fails between the two. The game goes on in it with the next files,
+    /// so the merge does too. Measured in its loader: an `.xml` that fails in it takes back all
+    /// of it, and the `BEGIN` of a later file fails.
+    by_mod: Option<ModTx>,
+    /// The schema has a table declared `ON CONFLICT ROLLBACK`, or a trigger that raises
+    /// `ROLLBACK`. A statement meeting one takes back the whole transaction it is in, so the
+    /// files run as the game runs them, outside the transaction of the merge. Only a file with
+    /// the word `ROLLBACK` in it can make one, and such a file runs on its own
+    /// ([`needs_own_transaction`]), so it is looked at again after each of those.
+    can_roll_back: bool,
+}
+
+/// A transaction an `.sql` of a mod began and did not end.
+struct ModTx {
+    /// The file that began it.
+    file: String,
+    /// What the watch had recorded when it began.
+    mark: Option<WatchMark>,
+}
+
+impl Tx {
+    /// No transaction open, the schema of `conn` looked at.
+    pub(crate) fn new(conn: &Connection) -> Result<Self, String> {
+        Ok(Self {
+            open: false,
+            by_mod: None,
+            can_roll_back: schema_can_roll_back(conn)?,
+        })
+    }
+
+    /// End the open transaction, keeping what it did, so a snapshot or a file that must run on
+    /// its own starts from all of it. A transaction a mod left open ends here too: the game
+    /// keeps what its own session ran in it, and the files after it no longer run in it.
+    pub(crate) fn commit(&mut self, conn: &Connection) -> Result<(), String> {
+        if self.open {
+            conn.execute_batch("COMMIT")
+                .map_err(|error| format!("commit: {error}"))?;
+            self.open = false;
+        }
+        self.by_mod = None;
+        Ok(())
+    }
+
+    fn begin(&mut self, conn: &Connection) -> Result<(), String> {
+        if !self.open {
+            conn.execute_batch("BEGIN")
+                .map_err(|error| format!("begin: {error}"))?;
+            self.open = true;
+        }
+        Ok(())
+    }
+
+    /// Whether files run as the game runs them, statement by statement, rather than in the
+    /// transaction of the merge.
+    fn as_the_game(&self) -> bool {
+        self.by_mod.is_some() || self.can_roll_back
+    }
+}
+
+/// Whether a table in the schema of `conn` is declared `ON CONFLICT ROLLBACK`, or a trigger
+/// raises `ROLLBACK`. Neither base on this machine, nor Vox Populi 5.5.1, nor a mod on this
+/// machine has either (searched 2026-12-21).
+fn schema_can_roll_back(conn: &Connection) -> Result<bool, String> {
+    let mut can = false;
+    for schema in ["main", "localization"] {
+        let found: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM {schema}.sqlite_master \
+                     WHERE type IN ('table', 'trigger') AND sql LIKE '%rollback%'"
+                ),
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("look at the {schema} schema for ROLLBACK: {error}"))?;
+        can |= found > 0;
+    }
+    Ok(can)
+}
+
 /// Apply one pre-parsed update file on the unified SQLite connection (`main` + `localization`)
 /// as the game applies it (ADR-0046). An `.sql` runs up to its first failing statement and
 /// keeps what ran before it; an `.xml` that fails anywhere is taken back whole. The game goes on
 /// with the next file after either, so either comes back as `Ok(Some(..))`, the file that
-/// failed; `Err` is a failure of the merge itself, which stops the build.
+/// failed. `Err` is what the game does not do: the merge could not read a file as the game
+/// does, or its own work around a file failed. The build stops there.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_prepared(
     path: &Path,
@@ -823,18 +942,18 @@ pub(crate) fn apply_prepared(
     owner: Option<&str>,
     conn: &Connection,
     watch: Option<&Watcher>,
-    in_tx: &mut bool,
+    tx: &mut Tx,
     table_cache: &mut TableCache,
     pending_alters: &mut PendingAlters,
     scratch: &mut SqlScratch,
     progress: &Reporter<'_>,
 ) -> Result<Option<FailedUpdate>, BoundaryError> {
-    let failed = |kept_before: bool, reason: &str, detail: String| {
+    let failed = |kept_before: bool, reason: String, detail: String| {
         Some(FailedUpdate {
             path: path.to_path_buf(),
             owner: owner.map(str::to_owned),
             kept_before,
-            reason: reason.to_owned(),
+            reason,
             detail,
         })
     };
@@ -843,103 +962,196 @@ pub(crate) fn apply_prepared(
             name,
             steps,
             needs_own_tx,
-            ..
         } => {
             progress.report(format!("Applying {name}."));
             let merge = |detail: String| merge_error(&name, detail);
-            let ran = if needs_own_tx {
-                pending_alters.flush(conn, table_cache).map_err(merge)?;
-                if *in_tx {
-                    conn.execute_batch("COMMIT")
-                        .map_err(|error| merge(error.to_string()))?;
-                    *in_tx = false;
-                }
-                let mut ran = Ok(());
-                for step in steps {
-                    if let SqlStep::Raw(sql) = step
-                        && let Err(detail) = crate::watch::execute(conn, &sql, watch)
-                    {
-                        ran = Err(Stop::File(detail));
-                        break;
-                    }
-                }
-                table_cache.invalidate();
-                pending_alters.invalidate_metadata();
-                // The file opens and ends transactions itself. One it leaves open - as it does
-                // when it fails between its BEGIN and its COMMIT - holds what it ran: the files
-                // after it go on in it, and the last commit ends it.
-                *in_tx = !conn.is_autocommit();
-                ran
-            } else {
-                if !*in_tx {
-                    conn.execute_batch("BEGIN")
-                        .map_err(|error| merge(error.to_string()))?;
-                    *in_tx = true;
-                }
+            if !needs_own_tx && !tx.as_the_game() {
+                tx.begin(conn).map_err(merge)?;
                 let ran = apply_sql_steps(conn, steps, watch, table_cache, pending_alters);
-                // A failing statement takes back only itself, unless what it meets asks for more
-                // - a table declared `ON CONFLICT ROLLBACK`, a trigger that raises `ROLLBACK`: then
-                // what the files before it did since the last commit is gone too, and the pack
-                // could not be what the game builds. (A file that says `ROLLBACK` itself runs on
-                // its own, above.)
+                // Only a schema that can roll back takes back more than the failing statement,
+                // and with one the file would have run as the game runs it, below.
                 if matches!(ran, Err(Stop::File(_))) && conn.is_autocommit() {
-                    *in_tx = false;
+                    tx.open = false;
                     return Err(merge(
-                        "a failing statement rolled back the whole transaction".to_owned(),
+                        "a failing statement took back the whole transaction".to_owned(),
                     ));
                 }
-                ran
+                return match ran {
+                    Ok(()) => Ok(None),
+                    Err(Stop::File(detail)) => {
+                        Ok(failed(true, plain_reason(&detail).to_owned(), detail))
+                    }
+                    Err(Stop::Merge(detail)) => Err(merge(detail)),
+                };
+            }
+
+            // As the game runs it: each statement on its own, or in the transaction a mod left
+            // open, and nothing queued, so a statement that takes back more takes back what the
+            // game loses.
+            pending_alters.flush(conn, table_cache).map_err(merge)?;
+            if tx.by_mod.is_none() {
+                tx.commit(conn).map_err(merge)?;
+            }
+            let mark = match (&tx.by_mod, needs_own_tx) {
+                (None, true) => watch.map(Watcher::mark),
+                _ => None,
+            };
+            let ran = run_as_the_game(conn, steps, watch);
+            table_cache.invalidate();
+            pending_alters.invalidate_metadata();
+            if needs_own_tx {
+                tx.can_roll_back = schema_can_roll_back(conn).map_err(merge)?;
+            }
+            let open = !conn.is_autocommit();
+            tx.open = open;
+            let taken_back = match (open, tx.by_mod.take()) {
+                (true, Some(mod_tx)) => {
+                    tx.by_mod = Some(mod_tx);
+                    None
+                }
+                (true, None) => {
+                    tx.by_mod = Some(ModTx {
+                        file: name.clone(),
+                        mark,
+                    });
+                    None
+                }
+                // A file of its own ended it, by its COMMIT.
+                (false, Some(_)) if needs_own_tx => None,
+                // Anything else that ends it is a statement that took back all of it.
+                (false, Some(mod_tx)) => {
+                    forget_since(watch, mod_tx.mark);
+                    Some(mod_tx.file)
+                }
+                (false, None) => None,
             };
             match ran {
                 Ok(()) => Ok(None),
-                Err(Stop::File(detail)) => Ok(failed(true, plain_reason(&detail), detail)),
-                Err(Stop::Merge(detail)) => Err(merge(detail)),
+                Err(detail) => Ok(failed(
+                    taken_back.is_none(),
+                    with_taken_back(plain_reason(&detail), taken_back.as_deref()),
+                    detail,
+                )),
             }
         }
-        PreparedUpdate::Xml { name, document, .. } => {
+        PreparedUpdate::Xml { name, document } => {
             progress.report(format!("Applying {name}."));
             let merge = |detail: String| merge_error(&name, detail);
             // Queued schema edits of the files before go in ahead of the savepoint of this one,
             // so that taking this file back does not take them back too.
-            if pending_alters.xml_touches_pending(&document) {
+            if tx.as_the_game() || pending_alters.xml_touches_pending(&document) {
                 pending_alters.flush(conn, table_cache).map_err(merge)?;
             }
-            if !*in_tx {
-                conn.execute_batch("BEGIN")
-                    .map_err(|error| merge(error.to_string()))?;
-                *in_tx = true;
+            if tx.by_mod.is_none() {
+                // With a schema that can roll back, the file runs in a transaction of its own,
+                // as in the game: the savepoint begins it.
+                if tx.can_roll_back {
+                    tx.commit(conn).map_err(merge)?;
+                } else {
+                    tx.begin(conn).map_err(merge)?;
+                }
             }
             conn.execute_batch("SAVEPOINT civ5vp_file")
                 .map_err(|error| merge(error.to_string()))?;
             let mark = watch.map(Watcher::mark);
-            match apply_gamedata(&document, conn, watch, table_cache, scratch, &name, progress) {
+            let applied = apply_gamedata(&document, conn, watch, table_cache, scratch);
+            let outcome = match applied {
                 Ok(created_main_table) => {
                     conn.execute_batch("RELEASE civ5vp_file")
                         .map_err(|error| merge(error.to_string()))?;
                     if created_main_table {
                         pending_alters.invalidate_metadata();
                     }
-                    Ok(None)
+                    None
                 }
                 Err(detail) => {
-                    conn.execute_batch("ROLLBACK TO civ5vp_file; RELEASE civ5vp_file")
-                        .map_err(|error| merge(format!("taking back after {detail}: {error}")))?;
+                    let taken_back = match tx.by_mod.take() {
+                        // Measured: the game takes back the whole transaction a mod left open.
+                        Some(mod_tx) => {
+                            if !conn.is_autocommit() {
+                                conn.execute_batch("ROLLBACK").map_err(|error| {
+                                    merge(format!("taking back after {detail}: {error}"))
+                                })?;
+                            }
+                            forget_since(watch, mod_tx.mark);
+                            Some(mod_tx.file)
+                        }
+                        None => {
+                            // A statement that meets a schema that can roll back ends the
+                            // transaction the savepoint began, and the file with it.
+                            if !conn.is_autocommit() {
+                                conn.execute_batch("ROLLBACK TO civ5vp_file; RELEASE civ5vp_file")
+                                    .map_err(|error| {
+                                        merge(format!("taking back after {detail}: {error}"))
+                                    })?;
+                            }
+                            forget_since(watch, mark);
+                            None
+                        }
+                    };
                     // Tables it created are gone again.
                     table_cache.invalidate();
                     pending_alters.invalidate_metadata();
-                    if let (Some(watch), Some(mark)) = (watch, mark) {
-                        watch.forget_since(mark);
-                    }
-                    Ok(failed(false, plain_reason(&detail), detail))
+                    failed(
+                        false,
+                        with_taken_back(plain_reason(&detail), taken_back.as_deref()),
+                        detail,
+                    )
                 }
-            }
+            };
+            tx.open = !conn.is_autocommit();
+            Ok(outcome)
         }
         PreparedUpdate::Skipped { name } => {
             progress.report(format!("{name} is not a database update, so it is skipped."));
             Ok(None)
         }
-        PreparedUpdate::Failed { detail, reason } => Ok(failed(false, reason, detail)),
+        PreparedUpdate::Unread { name, detail, why } => {
+            Err(unread_error(path, &name, owner, why, detail))
+        }
     }
+}
+
+fn forget_since(watch: Option<&Watcher>, mark: Option<WatchMark>) {
+    if let (Some(watch), Some(mark)) = (watch, mark) {
+        watch.forget_since(mark);
+    }
+}
+
+/// The reason a file failed, and that the transaction `taken_back` began went with it.
+fn with_taken_back(reason: &str, taken_back: Option<&str>) -> String {
+    match (reason.is_empty(), taken_back) {
+        (_, None) => reason.to_owned(),
+        (true, Some(file)) => format!(
+            "with it, the game takes back all that was loaded since {file}, which left a \
+             transaction open"
+        ),
+        (false, Some(file)) => format!(
+            "{reason}; with it, the game takes back all that was loaded since {file}, which \
+             left a transaction open"
+        ),
+    }
+}
+
+/// The statements of an `.sql` one by one, as the game runs them, until one fails. Nothing is
+/// queued: a queued column would outlive a transaction that a later statement takes back.
+fn run_as_the_game(
+    conn: &Connection,
+    steps: Vec<SqlStep>,
+    watch: Option<&Watcher>,
+) -> Result<(), String> {
+    for step in steps {
+        match step {
+            SqlStep::Raw(sql) => crate::watch::execute(conn, &sql, watch)?,
+            SqlStep::AlterAdds(alters) => {
+                for alter in alters {
+                    crate::watch::execute(conn, &alter.raw_stmt, watch)?;
+                }
+            }
+            SqlStep::AlterRename(rename) => crate::watch::execute(conn, &rename.raw_stmt, watch)?,
+        }
+    }
+    Ok(())
 }
 
 /// The steps of an `.sql` in order, until one fails: the statements before it stay, as in the
@@ -1673,6 +1885,58 @@ fn merge_error(file_name: &str, detail: String) -> BoundaryError {
     )
 }
 
+/// The merge could not read `file_name` as the game does, so it cannot load the files after it
+/// as the game does either: the build stops, naming the file and whose it is.
+fn unread_error(
+    path: &Path,
+    file_name: &str,
+    owner: Option<&str>,
+    why: Unread,
+    detail: String,
+) -> BoundaryError {
+    let whose = match owner {
+        Some(owner) => format!("the mod \"{owner}\""),
+        None => installed_part(path),
+    };
+    let message = match why {
+        Unread::Disk => format!(
+            "Could not read {file_name} in {whose}. Close any program that has it open, then \
+             try again."
+        ),
+        Unread::Panic => format!(
+            "Reading {file_name} in {whose} failed unexpectedly. Try again, and report it if it \
+             keeps happening."
+        ),
+        Unread::Xml => {
+            let step = match owner {
+                Some(_) => "Untick that mod, or ask its author to fix the file, then try again.",
+                None => "Report it to the makers of that mod.",
+            };
+            format!(
+                "{file_name} in {whose} has XML that the game cannot read either: it drops part \
+                 of the file, or crashes. {step}"
+            )
+        }
+    };
+    BoundaryError::new(message, format!("{}: {detail}", path.display()))
+}
+
+/// The installed mod `path` is in, by its folder - "(1) Community Patch" - or what the
+/// launcher installs, when no folder says.
+fn installed_part(path: &Path) -> String {
+    path.components()
+        .filter_map(|part| part.as_os_str().to_str())
+        .find(|part| {
+            part.starts_with('(')
+                && part[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+                && part.contains(") ")
+        })
+        .map_or_else(
+            || "what the launcher installs".to_owned(),
+            |folder| format!("\"{folder}\""),
+        )
+}
+
 /// The steps that take a new copy of the game's data for the pack to be built on.
 pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of the game data that the \
     launcher took from the game once. If that copy already holds part of Vox Populi or another \
@@ -1690,12 +1954,20 @@ fn plain_reason(detail: &str) -> &'static str {
         "it adds a column that is already there"
     } else if detail.contains("table") && detail.contains("already exists") {
         "it adds a table that is already there"
+    } else if detail.contains("no such table: Language_")
+        || detail.contains("no such table: localization.Language_")
+    {
+        "it has text for a language this game does not have"
     } else if detail.contains("no such table") {
         "a table it needs is not there"
     } else if detail.contains("no such column") || detail.contains("has no column named") {
         "a column it needs is not there"
     } else if detail.contains("syntax error") {
         "it is not valid SQL"
+    } else if detail.contains("Duplicate column names") {
+        "a row of it names a column twice"
+    } else if detail.contains("cannot start a transaction within a transaction") {
+        "a file before it left a transaction open"
     } else {
         ""
     }
@@ -1716,16 +1988,9 @@ fn apply_gamedata(
     watch: Option<&Watcher>,
     table_cache: &mut TableCache,
     scratch: &mut SqlScratch,
-    file_name: &str,
-    progress: &Reporter<'_>,
 ) -> Result<bool, String> {
-    if document.name != "GameData" {
-        return Err(format!(
-            "the root element is <{}>; a database update must be <GameData>",
-            document.name
-        ));
-    }
-
+    // The game applies the children of any root as it applies those of <GameData>: a file
+    // with <GameInfo> loads (ADR-0046).
     let mut created_main_table = false;
     for child in &document.children {
         match child.name.as_str() {
@@ -1754,14 +2019,9 @@ fn apply_gamedata(
             }
             table => {
                 valid_name(table)?;
+                // Text for a language the game does not have fails as any missing table
+                // does, and takes the file back with it (ADR-0046).
                 let schema = schema_for(table);
-                if schema == "localization" && !table_cache.has_table(conn, schema, table)? {
-                    progress.report(format!(
-                        "The {table} text in {file_name} was skipped: the game does not have that \
-                         language."
-                    ));
-                    continue;
-                }
                 apply_operations(conn, watch, schema, table, child, scratch)?;
             }
         }
@@ -1843,7 +2103,9 @@ fn valid_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// `CREATE TABLE IF NOT EXISTS` from a `<Table name="…">` declaration.
+/// `CREATE TABLE` from a `<Table name="…">` declaration. One of a table that is there already
+/// fails, as in the game, which takes back the file (measured, ADR-0046): nothing the merge
+/// does before the files of the mods creates a table.
 fn create_table(
     conn: &Connection,
     schema: &str,
@@ -1929,7 +2191,7 @@ fn create_table(
     definitions.extend(references);
 
     conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS {schema}.\"{table}\" ({})",
+        "CREATE TABLE {schema}.\"{table}\" ({})",
         definitions.join(", ")
     ))
     .map_err(|error| format!("creating table {table}: {error}"))
@@ -2042,24 +2304,35 @@ fn apply_operations(
 
 /// Borrowed column/value pairs of one operation element: attributes first, then child elements.
 /// Zero heap allocations per row.
+///
+/// The game reads a child element as its first piece of text, whatever follows it inside
+/// ([`gamedata::parse`]), and fails the file on a column named twice, which SQLite would take
+/// (measured, ADR-0046).
 fn fill_pairs<'a>(
     element: &'a Element,
     table: &str,
     out: &mut Vec<(&'a str, ValueRef<'a>)>,
 ) -> Result<(), String> {
-    for (column, value) in &element.attributes {
+    let first = out.len();
+    let columns = element
+        .attributes
+        .iter()
+        .map(|(column, value)| (column.as_str(), value.as_str()))
+        .chain(
+            element
+                .children
+                .iter()
+                .map(|child| (child.name.as_str(), child.text.trim_ascii())),
+        );
+    for (column, value) in columns {
         valid_name(column)?;
-        out.push((column.as_str(), convert_ref(value)));
-    }
-    for child in &element.children {
-        if !child.children.is_empty() {
+        if out[first..].iter().any(|(named, _)| *named == column) {
             return Err(format!(
-                "<{}> inside <{}> of table {table} has nested elements",
-                child.name, element.name
+                "Duplicate column names detected in <{}>: {column} of table {table}",
+                element.name
             ));
         }
-        valid_name(&child.name)?;
-        out.push((child.name.as_str(), convert_ref(child.text.trim_ascii())));
+        out.push((column, convert_ref(value)));
     }
     Ok(())
 }

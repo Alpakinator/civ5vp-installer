@@ -622,12 +622,13 @@ pub struct FailedUpdate {
     /// The named mod of the job it belongs to; `None` for one of `job.owners` leaves unnamed.
     pub owner: Option<String>,
     /// Whether what the file did before its failure stays: the statements of an `.sql` before
-    /// the failing one. Nothing stays of an `.xml`, or of a file that could not be read.
+    /// the failing one. Nothing stays of an `.xml`, nor of an `.sql` whose failure took back a
+    /// transaction a mod left open.
     pub kept_before: bool,
-    /// What went wrong, in a player's words - "a table it needs is not there" - or empty where
-    /// what SQLite said gives a player nothing to act on.
+    /// What went wrong, in the words of a player - "a table it needs is not there" - or empty
+    /// where what SQLite said gives a player nothing to act on.
     pub reason: String,
-    /// What SQLite or the reader said, for the log.
+    /// What SQLite or the reader said, for the log, as Database.log has it.
     pub detail: String,
 }
 
