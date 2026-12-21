@@ -174,3 +174,20 @@ Experimental and Hotfix apart (all write `11.0-100`).
 Each says where to pick one, as Steam's Properties window has it now: 'Compatibility', 'Select
 compatibility tool', and 'Show all compatibility tools' when it is not listed. Nothing is
 picked for the player: Steam rewrites `config.vdf` while it runs.
+
+## Amended 2026-12-21: the account with Steam settings
+
+2.1.9 took the account `config/loginusers.vdf` names - marked `MostRecent`, which the Steam
+client of 2026-12 no longer writes (here, and on a player's CachyOS), or else with the latest
+`timestamp` - whenever `userdata` has a folder for it, without asking whether that folder has
+`config/localconfig.vdf`. The player's `userdata` held 16 account folders, one of them with the
+file, and a `loginusers.vdf` without `MostRecent`; where the latest timestamp names one of the
+other 15, the setup ends in "Could not read …/localconfig.vdf". A test of 16 such folders does
+exactly that against 2.1.9.
+
+Now the account is chosen among the folders that have the file: the one `loginusers.vdf` names
+when its folder has it, and otherwise the one with the file Steam wrote last. With none, the
+fold says how many account folders `userdata` holds, that none of them has Steam settings yet,
+and what makes Steam write them: open Steam and sign in, then close Steam, which writes them as
+it closes. A file that is there but cannot be read is still said with "Could not read" and the
+reason.

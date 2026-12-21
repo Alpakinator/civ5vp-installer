@@ -554,13 +554,26 @@ fn with_two_accounts_and_none_marked_the_settings_written_last_are_read() {
 #[test]
 fn why_the_steam_settings_are_not_found_is_said() {
     let machine = machine(Some("%command%"));
+    fs::write(machine.localconfig(), [0xFF, 0xFE, 0x00]).unwrap();
+    let Err(ProtonSetupError::NoSteam(why)) = proton_setup(&machine.folders, &machine.locations())
+    else {
+        panic!("the settings are unreadable");
+    };
+    assert!(why.starts_with("Could not read "), "{why}");
+    assert!(why.contains("localconfig.vdf"), "{why}");
+
+    // An account folder without the file is one Steam keeps no settings for yet, and what
+    // makes Steam write them is said.
     fs::remove_file(machine.localconfig()).unwrap();
     let Err(ProtonSetupError::NoSteam(why)) = proton_setup(&machine.folders, &machine.locations())
     else {
         panic!("the settings are missing");
     };
-    assert!(why.starts_with("Could not read "), "{why}");
-    assert!(why.contains("localconfig.vdf"), "{why}");
+    assert!(
+        why.contains("holds 1 Steam account, which has no Steam settings yet"),
+        "{why}"
+    );
+    assert!(why.contains("Open Steam and sign in, then close Steam"), "{why}");
 
     fs::remove_dir_all(machine.steam.join("userdata/138964437")).unwrap();
     let Err(error) = proton_setup(&machine.folders, &machine.locations()) else {
@@ -579,4 +592,71 @@ fn why_the_steam_settings_are_not_found_is_said() {
     let message = error.user_message();
     assert!(message.contains("No Steam folder with a userdata folder"), "{message}");
     assert!(message.contains(&machine.steam.display().to_string()), "{message}");
+}
+
+/// `loginusers.vdf` in the words of the Steam client of 2026-12: no `MostRecent`, a `timestamp`
+/// for each user, the latest naming `latest` (an account number).
+fn signed_in_last(latest: u64, others: &[u64]) -> String {
+    let user = |account: u64, at: u64| {
+        format!(
+            "\t\"{}\"\n\t{{\n\t\t\"AutoLogin\"\t\t\"0\"\n\t\t\"timestamp\"\t\t\"{at}\"\n\t}}\n",
+            76_561_197_960_265_728 + account
+        )
+    };
+    let mut text = "\"users\"\n{\n".to_owned();
+    for (at, account) in (1_700_000_000..).zip(others) {
+        text.push_str(&user(*account, at));
+    }
+    text.push_str(&user(latest, 1_800_000_000));
+    text.push_str("}\n");
+    text
+}
+
+/// A player's machine (CachyOS, 2026-12-21): 16 account folders in `userdata`, only one of
+/// them with a `config/localconfig.vdf`, and a `loginusers.vdf` without `MostRecent`. Where its
+/// latest timestamp names one of the other 15, 2.1.9 took that account and could not read its
+/// settings; now the only settings file in `userdata` is read.
+#[test]
+fn of_sixteen_account_folders_the_one_with_settings_is_read() {
+    let machine = machine(Some("%command% -mine"));
+    let others: Vec<u64> = (1..=15).map(|n| 1_000 + n).collect();
+    for account in &others {
+        let folder = machine.steam.join(format!("userdata/{account}"));
+        // What else Steam leaves there: a cloud folder, an empty config.
+        fs::create_dir_all(folder.join("config")).unwrap();
+        fs::create_dir_all(folder.join("760/remote")).unwrap();
+    }
+    fs::write(
+        machine.steam.join("config/loginusers.vdf"),
+        signed_in_last(others[7], &[138_964_437]),
+    )
+    .unwrap();
+
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+
+    assert_eq!(setup.launch_options, "%command% -mine");
+    assert_eq!(setup.launch_config, machine.localconfig());
+}
+
+/// Of two accounts with settings, the one `loginusers.vdf` names as signed in last is read,
+/// though the settings of the other were written since: the times of the files only choose
+/// where `loginusers.vdf` names no account with settings.
+#[test]
+fn the_account_loginusers_names_wins_where_it_has_settings() {
+    let machine = machine(Some("%command% -mine"));
+    let other = machine.steam.join("userdata/12345/config/localconfig.vdf");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, localconfig(Some("%command% -other"))).unwrap();
+    let file = fs::File::options().write(true).open(machine.localconfig()).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    fs::write(
+        machine.steam.join("config/loginusers.vdf"),
+        signed_in_last(138_964_437, &[12_345]),
+    )
+    .unwrap();
+
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+
+    assert_eq!(setup.launch_options, "%command% -mine");
 }

@@ -12,10 +12,14 @@ const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
 const PATH: [&str; 5] = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"];
 const KEY: &str = "LaunchOptions";
 
-/// The `localconfig.vdf` of the account that last signed in to Steam at `steam_root`: the one
-/// `config/loginusers.vdf` marks `MostRecent`, or the only account in `userdata` - or, with
-/// several and none marked, the one whose `localconfig.vdf` Steam wrote last, as it does for
-/// the account signed in. An error is a sentence for the player.
+/// The `localconfig.vdf` of the account that last signed in to Steam at `steam_root`, chosen
+/// among the folders in `userdata` that have one: the account `config/loginusers.vdf` names
+/// (marked `MostRecent`, or with the latest `timestamp`) when its folder has the file, and
+/// otherwise the account with the file Steam wrote last, as it writes it for the account signed
+/// in. A player's `userdata` held 16 account folders, one of them with a `localconfig.vdf`, and
+/// a `loginusers.vdf` that marks none. 2.1.9 took the account `loginusers.vdf` names whenever
+/// it has a folder, so a timestamp naming one of the other 15 ended in "Could not read
+/// …/localconfig.vdf". An error is a sentence for the player.
 pub(crate) fn of_the_current_account(steam_root: &Path) -> Result<PathBuf, String> {
     let userdata = steam_root.join("userdata");
     let accounts: Vec<String> = std::fs::read_dir(&userdata)
@@ -24,31 +28,44 @@ pub(crate) fn of_the_current_account(steam_root: &Path) -> Result<PathBuf, Strin
         .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
         .filter(|name| name != "0" && name.bytes().all(|byte| byte.is_ascii_digit()))
         .collect();
+    let settings = |account: &str| userdata.join(account).join("config/localconfig.vdf");
+    let with_settings: Vec<&String> = accounts
+        .iter()
+        .filter(|account| settings(account).is_file())
+        .collect();
     let recent = std::fs::read_to_string(steam_root.join("config/loginusers.vdf"))
         .ok()
         .and_then(|text| most_recent_account(&text));
-    let settings = |account: &str| userdata.join(account).join("config/localconfig.vdf");
-    let account = match (recent, accounts.as_slice()) {
-        (Some(account), _) if accounts.contains(&account) => account,
-        (_, [only]) => only.clone(),
-        _ => accounts
+    let account = match recent {
+        Some(account) if with_settings.contains(&&account) => account,
+        _ => with_settings
             .iter()
-            .filter_map(|account| {
+            .map(|account| {
                 let written = std::fs::metadata(settings(account)).and_then(|m| m.modified());
-                Some((written.ok()?, account))
+                (written.ok(), *account)
             })
             .max()
             .map(|(_, account)| account.clone())
-            .ok_or_else(|| {
-                format!(
-                    "{} holds {} Steam accounts, none with a config/localconfig.vdf. Open \
-                     Steam and sign in once, then close it.",
-                    userdata.display(),
-                    accounts.len()
-                )
-            })?,
+            .ok_or_else(|| none_with_settings(&userdata, accounts.len()))?,
     };
     Ok(settings(&account))
+}
+
+/// Why no account in `userdata` has its settings, and what makes Steam write them: it holds them
+/// in memory and writes them when it closes (ADR-0024).
+fn none_with_settings(userdata: &Path, accounts: usize) -> String {
+    let held = match accounts {
+        0 => "0 Steam accounts".to_owned(),
+        1 => "1 Steam account, which has no Steam settings yet (config/localconfig.vdf)".to_owned(),
+        count => format!(
+            "{count} Steam accounts, none of them with Steam settings yet (config/localconfig.vdf)"
+        ),
+    };
+    format!(
+        "{} holds {held}. Open Steam and sign in, then close Steam: it writes the settings as it \
+         closes.",
+        userdata.display()
+    )
 }
 
 /// The account number of the user `loginusers.vdf` names as the last signed in: the one marked
