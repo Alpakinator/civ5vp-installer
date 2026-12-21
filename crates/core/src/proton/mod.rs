@@ -257,8 +257,11 @@ impl ProtonSetup {
 pub enum ProtonSetupError {
     /// The game is not run through Proton: its Documents Folder is not inside a Proton prefix.
     NotProton,
-    /// No Steam client with a `userdata` folder holding this game's library was found.
-    NoSteam,
+    /// The settings of the Steam account were not found: no Steam client with a `userdata`
+    /// folder, no account in it to choose, or its `localconfig.vdf` unreadable. Why, as a
+    /// sentence the page shows: a player's screenshot of the bare message said nothing of
+    /// which (2026-12-21).
+    NoSteam(String),
     /// Steam is running and would write its own copy of the launch options over the new ones.
     SteamRunning,
     /// The launch options cannot be edited safely.
@@ -276,9 +279,10 @@ impl ProtonSetupError {
                 "Steam does not run this game through Proton, so there is nothing here to set up."
                     .into()
             }
-            Self::NoSteam => "The installer could not find the Steam settings for this \
-                               account, so it cannot change the launch options of the game."
-                .into(),
+            Self::NoSteam(why) => format!(
+                "The installer could not find the Steam settings for this account, so it \
+                 cannot change the launch options of the game. {why}"
+            ),
             Self::SteamRunning => {
                 "Press 'Close Steam' first. Otherwise, when it closes, it writes its old copy \
                  of the launch options back over the new ones."
@@ -323,10 +327,22 @@ pub fn proton_setup(
         return Err(ProtonSetupError::NotProton);
     };
     let steam = detect::steam_client_for(&folders.game_root, &locations.steam_roots)
-        .ok_or(ProtonSetupError::NoSteam)?;
+        .ok_or_else(|| {
+            let tried: Vec<String> = locations
+                .steam_roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect();
+            ProtonSetupError::NoSteam(format!(
+                "No Steam folder with a userdata folder in it was found. Looked in: {}.",
+                tried.join(", ")
+            ))
+        })?;
     let launch_config =
-        localconfig::of_the_current_account(&steam).map_err(|_| ProtonSetupError::NoSteam)?;
-    let text = std::fs::read_to_string(&launch_config).map_err(|_| ProtonSetupError::NoSteam)?;
+        localconfig::of_the_current_account(&steam).map_err(ProtonSetupError::NoSteam)?;
+    let text = std::fs::read_to_string(&launch_config).map_err(|error| {
+        ProtonSetupError::NoSteam(format!("Could not read {}: {error}.", launch_config.display()))
+    })?;
     let launch_options = localconfig::launch_options(&text, detect::STEAM_APP_ID);
     Ok(ProtonSetup {
         launch_options_after: options::with(&launch_options, &ADDITIONS)
@@ -496,7 +512,12 @@ fn write_launch_options(
         return Err(ProtonSetupError::Changed);
     }
     let edited = localconfig::with_launch_options(&text, detect::STEAM_APP_ID, options)
-        .ok_or(ProtonSetupError::NoSteam)?;
+        .ok_or_else(|| {
+            ProtonSetupError::NoSteam(format!(
+                "{} has no UserLocalConfigStore/Software/Valve/Steam block to put them in.",
+                launch_config.display()
+            ))
+        })?;
     write(launch_config, edited.as_bytes())
 }
 

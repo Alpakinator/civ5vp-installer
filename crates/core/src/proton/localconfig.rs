@@ -13,11 +13,13 @@ const PATH: [&str; 5] = ["UserLocalConfigStore", "Software", "Valve", "Steam", "
 const KEY: &str = "LaunchOptions";
 
 /// The `localconfig.vdf` of the account that last signed in to Steam at `steam_root`: the one
-/// `config/loginusers.vdf` marks `MostRecent`, or the only account in `userdata`.
+/// `config/loginusers.vdf` marks `MostRecent`, or the only account in `userdata` - or, with
+/// several and none marked, the one whose `localconfig.vdf` Steam wrote last, as it does for
+/// the account signed in. An error is a sentence for the player.
 pub(crate) fn of_the_current_account(steam_root: &Path) -> Result<PathBuf, String> {
     let userdata = steam_root.join("userdata");
     let accounts: Vec<String> = std::fs::read_dir(&userdata)
-        .map_err(|error| format!("read {}: {error}", userdata.display()))?
+        .map_err(|error| format!("Could not read {}: {error}.", userdata.display()))?
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
         .filter(|name| name != "0" && name.bytes().all(|byte| byte.is_ascii_digit()))
@@ -25,18 +27,28 @@ pub(crate) fn of_the_current_account(steam_root: &Path) -> Result<PathBuf, Strin
     let recent = std::fs::read_to_string(steam_root.join("config/loginusers.vdf"))
         .ok()
         .and_then(|text| most_recent_account(&text));
+    let settings = |account: &str| userdata.join(account).join("config/localconfig.vdf");
     let account = match (recent, accounts.as_slice()) {
         (Some(account), _) if accounts.contains(&account) => account,
         (_, [only]) => only.clone(),
-        _ => {
-            return Err(format!(
-                "{} holds {} Steam accounts and loginusers.vdf names none of them as the last one signed in",
-                userdata.display(),
-                accounts.len()
-            ));
-        }
+        _ => accounts
+            .iter()
+            .filter_map(|account| {
+                let written = std::fs::metadata(settings(account)).and_then(|m| m.modified());
+                Some((written.ok()?, account))
+            })
+            .max()
+            .map(|(_, account)| account.clone())
+            .ok_or_else(|| {
+                format!(
+                    "{} holds {} Steam accounts, none with a config/localconfig.vdf. Open \
+                     Steam and sign in once, then close it.",
+                    userdata.display(),
+                    accounts.len()
+                )
+            })?,
     };
-    Ok(userdata.join(account).join("config/localconfig.vdf"))
+    Ok(settings(&account))
 }
 
 /// The account number of the `MostRecent` user in `loginusers.vdf`.

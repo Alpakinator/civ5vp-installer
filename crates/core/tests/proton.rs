@@ -531,3 +531,52 @@ fn the_proton_picked_in_steam_is_read_and_sorted() {
         assert_eq!(read().proton_choice(), ProtonChoice::LinuxVersion);
     }
 }
+
+/// Two accounts on one Steam, and a `loginusers.vdf` that marks neither: the one whose
+/// settings Steam wrote last is the one signed in, so its launch options are read.
+#[test]
+fn with_two_accounts_and_none_marked_the_settings_written_last_are_read() {
+    let machine = machine(Some("%command% -mine"));
+    fs::write(machine.steam.join("config/loginusers.vdf"), "\"users\"\n{\n}\n").unwrap();
+    let older = machine.steam.join("userdata/12345/config/localconfig.vdf");
+    fs::create_dir_all(older.parent().unwrap()).unwrap();
+    fs::write(&older, localconfig(Some("%command% -other"))).unwrap();
+    let file = fs::File::options().write(true).open(&older).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+
+    let setup = proton_setup(&machine.folders, &machine.locations()).unwrap();
+    assert_eq!(setup.launch_options, "%command% -mine");
+}
+
+/// Why the settings were not found is said, with where the installer looked: a player's
+/// screenshot of the bare message told nothing of which step failed (2026-12-21).
+#[test]
+fn why_the_steam_settings_are_not_found_is_said() {
+    let machine = machine(Some("%command%"));
+    fs::remove_file(machine.localconfig()).unwrap();
+    let Err(ProtonSetupError::NoSteam(why)) = proton_setup(&machine.folders, &machine.locations())
+    else {
+        panic!("the settings are missing");
+    };
+    assert!(why.starts_with("Could not read "), "{why}");
+    assert!(why.contains("localconfig.vdf"), "{why}");
+
+    fs::remove_dir_all(machine.steam.join("userdata/138964437")).unwrap();
+    let Err(error) = proton_setup(&machine.folders, &machine.locations()) else {
+        panic!("no account");
+    };
+    assert!(
+        error.user_message().contains("holds 0 Steam accounts"),
+        "{}",
+        error.user_message()
+    );
+
+    fs::remove_dir_all(machine.steam.join("userdata")).unwrap();
+    let Err(error) = proton_setup(&machine.folders, &machine.locations()) else {
+        panic!("no userdata");
+    };
+    let message = error.user_message();
+    assert!(message.contains("No Steam folder with a userdata folder"), "{message}");
+    assert!(message.contains(&machine.steam.display().to_string()), "{message}");
+}

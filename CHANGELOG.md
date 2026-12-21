@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **"Could not find the Steam settings" says why.** The Proton section now names the step that
+  failed - no Steam folder with a `userdata` folder (and where it looked), no account, or a
+  `localconfig.vdf` it could not read - and with several Steam accounts and none marked as the
+  last signed in, it takes the one whose settings Steam wrote last instead of giving up.
+
 ## 2.1.8 - 2026-12-21
 
 ### Fixed
