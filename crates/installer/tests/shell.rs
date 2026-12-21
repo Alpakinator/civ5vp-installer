@@ -6085,15 +6085,25 @@ fn a_button_coming_above_the_clicked_card_does_not_shake_the_page() {
 
 /// Vox Populi ticked in the Mods menu beside a modpack that has it is said, with what to do
 /// (a player's report, 2026-12-05: every new game ended in defeat at once) - and only beside
-/// a pack: through the Mods menu alone it is how Vox Populi is played.
+/// a pack: through the Mods menu alone it is how Vox Populi is played. A mod of the player's
+/// baked into the pack and ticked there too is named with it: through 'Mods' it loads twice
+/// as well.
 #[test]
 fn vox_populi_ticked_beside_the_modpack_is_said() {
+    use civ5vp_installer::app::ticked_beside_pack_says;
     const VOX_POPULI: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
-    let warning = civ5vp_installer::app::ticked_beside_pack_says("Vox Populi");
+    let warning = ticked_beside_pack_says(&["Vox Populi".to_owned()]).unwrap();
+    assert_eq!(
+        warning,
+        "Vox Populi is ticked in the Mods menu, and the modpack has it already. Through 'Mods', \
+         it loads twice and new games break. Press 'Play' here to start the game, which unticks \
+         it, then press 'Single Player' in the game."
+    );
     let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
     let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
     fs::create_dir_all(database.parent().unwrap()).unwrap();
-    fs::write(&database, format!("{VOX_POPULI} 1 1\n")).unwrap();
+    fs::write(&database, format!("{VOX_POPULI} 1 1\n{BASE} 3 1\n")).unwrap();
 
     let mut alone = harness_over(game.launch(&game.locations()));
     alone.step();
@@ -6105,6 +6115,18 @@ fn vox_populi_ticked_beside_the_modpack_is_said() {
     fs::create_dir_all(game.game_folder().join("Assets/DLC/VP_MODPACK")).unwrap();
     let mut beside = harness_over(game.launch(&game.locations()));
     wait_for_label(&mut beside, &warning);
+
+    let baked = game.game_folder().join("Assets/DLC/VP_MODPACK/Mods/Base Mod");
+    fs::create_dir_all(&baked).unwrap();
+    fs::copy(
+        game.mods_folder().join("Base Mod/Base Mod.modinfo"),
+        baked.join("Base Mod.modinfo"),
+    )
+    .unwrap();
+    let both = ticked_beside_pack_says(&["Vox Populi".to_owned(), "Base Mod".to_owned()]).unwrap();
+    assert!(both.starts_with("Vox Populi and Base Mod are ticked in the Mods menu"), "{both}");
+    let mut with_baked = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut with_baked, &both);
 }
 
 /// A mod outside the modpack, ticked in the Mods menu beside it, is named under what to do in
@@ -6149,10 +6171,99 @@ fn a_mod_ticked_beside_the_modpack_is_named_under_what_to_do_in_the_game() {
     wait_for_label(&mut harness, IN_THE_GAME_MODPACK);
     wait_for_label(&mut harness, &says);
 
+    harness.get_by_label_contains(&says).scroll_to_me();
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("ticked_outside_the_modpack", &options);
+
     harness.get_by_label(MODS_MENU_CHOICE).click_accesskit();
     settle(&mut harness);
     wait_for_label(&mut harness, IN_THE_GAME_MODS);
     assert!(harness.query_all_by_label_contains(&says).next().is_none());
+}
+
+/// With a modpack built, Play says on the main button what to press in the game: 'Mods', then
+/// 'Next', while a mod outside the pack is ticked in the Mods menu - Play leaves it there, and
+/// only 'Mods' loads it - and 'Single Player' while none is. What is ticked there is read
+/// again after Play, when the game closes, and after the cache is cleared by hand, which
+/// takes the ticks beside the pack with it: the note under the mode choice goes, and the note
+/// of the cleared cache names the mod, to tick it again.
+#[test]
+fn play_beside_a_modpack_says_what_to_press_in_the_game() {
+    use civ5vp_installer::app::{tick_again_beside_pack_says, ticked_outside_pack_says};
+    use std::sync::atomic::Ordering;
+    const MY_MODMOD: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let game = TempGame::new();
+    plant_what_a_modpack_build_needs(&game);
+    plant_mod(&game, "Base Mod", BASE, None);
+    fs::create_dir_all(game.mods_folder().join("My Modmod")).unwrap();
+    fs::write(
+        game.mods_folder().join("My Modmod/My Modmod.modinfo"),
+        format!("<Mod id=\"{MY_MODMOD}\" version=\"1\"/>"),
+    )
+    .unwrap();
+    let (launcher, starts, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
+    harness.step();
+    harness.get_by_label("My Modmod").click_accesskit();
+    harness.step();
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    wait_for_exact_label(&mut harness, "Play");
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    let outside = ticked_outside_pack_says(&["Base Mod".to_owned()]).unwrap();
+    // As a start through 'Mods' from Steam leaves it: the baked mod ticked as well.
+    fs::write(&database, format!("{MY_MODMOD} 1 1\n{BASE} 3 1\n")).unwrap();
+
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(mods_database(&game), format!("{MY_MODMOD} 1 0\n{BASE} 3 1\n"));
+    // The rules either side of the button read "Starting with the modpack" and "In the game:
+    // press 'Mods', then 'Next'"; this is what they say whole.
+    wait_for_label(
+        &mut harness,
+        "Starting the game with the modpack. In the game, press 'Mods', then 'Next', for the \
+         mods ticked there as well, or 'Single Player' for the modpack alone.",
+    );
+    wait_for_label(&mut harness, &outside);
+    running.store(true, Ordering::SeqCst);
+    // The launcher is looked at every two seconds.
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    // In the game, Base Mod unticked; the game closes.
+    fs::write(&database, format!("{MY_MODMOD} 1 0\n{BASE} 3 0\n")).unwrap();
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_exact_label(&mut harness, "Play");
+    assert!(harness.query_all_by_label_contains(&outside).next().is_none());
+
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    wait_for_label(
+        &mut harness,
+        "Starting the game with the modpack. In the game, press 'Single Player', not 'Mods'.",
+    );
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    // In the game, Base Mod ticked again; the game closes, and the page names it.
+    fs::write(&database, format!("{MY_MODMOD} 1 0\n{BASE} 3 1\n")).unwrap();
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, &outside);
+
+    harness.get_by_label("Clear the game cache").click_accesskit();
+    harness.step();
+    assert!(!database.exists());
+    wait_for_label(
+        &mut harness,
+        &tick_again_beside_pack_says(&["Base Mod".to_owned()]).unwrap(),
+    );
+    assert!(harness.query_all_by_label_contains(&outside).next().is_none());
 }
 
 /// Why the main button is off, and what to do, is in sight, not only under the pointer

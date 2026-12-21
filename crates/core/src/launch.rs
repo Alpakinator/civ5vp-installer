@@ -6,8 +6,8 @@
 //! player opens Mods and presses Next. The installer's own mods - Vox Populi's folders - are
 //! not picks: whatever of them is installed is ticked. A Modpack needs no Mods menu, and a
 //! Launch with one installed ticks nothing: it unticks only what the pack holds, which ticked
-//! as well loads twice, and what needs it. Every other tick is the player's, made in the game
-//! for a mod outside the pack, and stays as the game has it.
+//! as well loads twice. Every other tick is the player's, made in the game for a mod outside
+//! the pack, and stays as the game has it.
 //!
 //! The rules are the Mods menu's own: a mod is ticked with everything in its
 //! `<Dependencies>`, unticked with everything that depends on it, and two mods where either
@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::boundaries::{
-    BoundaryError, ModRegistration, ModTick, ModpackAssembler, RegisteredEntryPoint,
-    RegisteredFile, RegisteredRelationship, TicksWritten,
+    BoundaryError, ModRegistration, ModTick, ModpackAssembler, ModsUnticked,
+    RegisteredEntryPoint, RegisteredFile, RegisteredRelationship, TicksWritten,
 };
 use crate::claimed::{ClaimedFolder, GameFolders};
 use crate::modinfo;
@@ -136,8 +136,8 @@ pub struct LaunchOutcome {
     pub ticks: LaunchTicks,
     pub written: TicksWritten,
     /// With a Modpack deployed, the mods the Mods menu had ticked that the write unticked, by
-    /// ID, sorted: the pack holds them, or they need one it holds. Empty without a Modpack,
-    /// where the write unticks every mod it does not tick.
+    /// ID, sorted: the pack holds them. Empty without a Modpack, where the write unticks every
+    /// mod it does not tick.
     pub unticked: Vec<String>,
 }
 
@@ -218,6 +218,11 @@ impl LaunchList {
         !self.baked.is_empty()
     }
 
+    /// Whether the deployed Modpack has `id` baked in.
+    pub(crate) fn is_baked(&self, id: &str) -> bool {
+        self.baked.contains(id)
+    }
+
     /// The player's own mods the deployed Modpack holds, by ID, sorted: every mod baked into it
     /// but the installer's.
     pub(crate) fn own_mods_in_the_modpack(&self) -> Vec<String> {
@@ -228,18 +233,15 @@ impl LaunchList {
             .collect()
     }
 
-    /// Of `game`, the IDs the game's Mods menu has ticked, the ones a Launch leaves ticked
-    /// beside the deployed Modpack, sorted: the mods it does not hold, which load when the game
-    /// is started through 'Mods' - as without the launcher, where the game keeps a tick until
-    /// the player takes it off. Empty without a Modpack.
+    /// What the deployed Modpack holds, by ID, sorted: what a Launch beside it unticks in the
+    /// Mods menu, since ticked as well it loads twice. Empty without a Modpack.
     ///
-    /// The pack holds the mods baked into it, and the installer's own mods count as held
-    /// whether it has them or not: beside a pack they are what a Modpack Deployment left of an
-    /// earlier Mods Deployment, and the pack is how the installer's mods reach the game, or,
-    /// with Own Mods Only, how they do not. Ticked, what the pack holds loads twice. A mod that
-    /// needs one of them is not left either: it is unticked with it, as the Mods menu unticks
-    /// what needs a mod it unticks, and does not run without it.
-    pub fn ticked_outside_the_modpack(&self, game: &[String]) -> Vec<String> {
+    /// The mods baked into it, and the mods the installer deploys itself whether it has them or
+    /// not: beside a pack they are what a Modpack Deployment left of an earlier Mods Deployment,
+    /// and the pack is how those mods reach the game, or, with Own Mods Only, how they do not.
+    /// Nothing else: a mod outside the pack that needs one of these is the player's tick, and
+    /// what the game does with it is what it does without the launcher.
+    pub fn held_by_the_modpack(&self) -> Vec<String> {
         if !self.modpack_deployed() {
             return Vec::new();
         }
@@ -249,14 +251,24 @@ impl LaunchList {
             .map(String::as_str)
             .chain(ClaimedFolder::ALL.iter().filter_map(|claimed| claimed.mod_id()))
             .collect();
+        held.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Of `game`, the IDs the Mods menu has ticked, the ones a Launch leaves ticked
+    /// beside the deployed Modpack, sorted: every one it does not hold
+    /// ([`Self::held_by_the_modpack`]), which loads when the game is started through 'Mods' -
+    /// as without the launcher, where the game keeps a tick until the player takes it off.
+    /// Empty without a Modpack.
+    pub fn ticked_outside_the_modpack(&self, game: &[String]) -> Vec<String> {
+        let held = self.held_by_the_modpack();
+        if held.is_empty() {
+            return Vec::new();
+        }
         let mut kept: Vec<String> = game
             .iter()
-            .filter(|id| !held.contains(id.as_str()))
+            .filter(|id| !held.contains(id))
             .cloned()
             .collect();
-        for id in held {
-            kept = self.untick(&kept, id);
-        }
         kept.sort();
         kept.dedup();
         kept
@@ -868,54 +880,106 @@ pub(crate) fn write_ticks(
     })
 }
 
+/// The mods ticked in the Mods menu beside the Modpack in the game, by ID, sorted
+/// ([`LaunchList::ticked_outside_the_modpack`]); empty without one, or without a mods
+/// database. Read before a Deployment clears the cache, which takes them with it.
+pub(crate) fn ticked_beside(
+    folders: &GameFolders,
+    assembler: &dyn ModpackAssembler,
+) -> Vec<String> {
+    let list = LaunchList::of(folders);
+    if !list.modpack_deployed() {
+        return Vec::new();
+    }
+    list.ticked_outside_the_modpack(&game_ticks(folders, assembler).unwrap_or_default())
+}
+
+/// After a Modpack Deployment, which cleared the cache: tick again in the Mods menu the mods of
+/// `beside` ([`ticked_beside`], read before it) that the new pack does not hold, so that a mod
+/// the player keeps there beside the pack survives every update and rebuild of it. The new
+/// database is made as a Launch without a Modpack makes one, each mod written whole as the game
+/// writes it when it scans. The names of the ones ticked, by the list, or with the failure.
+pub(crate) fn tick_again_beside(
+    folders: &GameFolders,
+    beside: &[String],
+    assembler: &dyn ModpackAssembler,
+) -> Result<Vec<String>, (Vec<String>, BoundaryError)> {
+    let list = LaunchList::of(folders);
+    let again = list.ticked_outside_the_modpack(beside);
+    let listed: Vec<&LaunchMod> = list
+        .mods
+        .iter()
+        .filter(|listed| again.contains(&listed.id))
+        .collect();
+    let names: Vec<String> = listed.iter().map(|listed| listed.name.clone()).collect();
+    if listed.is_empty() {
+        return Ok(names);
+    }
+    let failed = |error: BoundaryError| (names.clone(), error);
+    let database = mods_database(folders).ok_or_else(|| {
+        failed(BoundaryError::new(
+            "The installer cannot tell where the game keeps its mod ticks.",
+            "launch: no cache folder to tick the mods beside the modpack in again",
+        ))
+    })?;
+    let mods_root = crate::detect::as_the_game_spells(&folders.mods).ok_or_else(|| {
+        failed(BoundaryError::new(
+            "The installer cannot tell how the game names the MODS folder.",
+            format!("launch: no game spelling for {}", folders.mods.display()),
+        ))
+    })?;
+    // A `.modinfo` that cannot be read now is not ticked, nor named as ticked.
+    let (registrations, ticked): (Vec<ModRegistration>, Vec<String>) = listed
+        .iter()
+        .filter_map(|listed| Some((registration(listed, &mods_root)?, listed.name.clone())))
+        .unzip();
+    assembler
+        .write_mod_ticks(&database, &registrations)
+        .map_err(failed)?;
+    Ok(ticked)
+}
+
 /// A Launch with a Modpack deployed: nothing ticked, and in the Mods menu only what the pack
-/// holds unticked, with what needs it ([`LaunchList::ticked_outside_the_modpack`]). Every other
-/// tick stays as the game has it - not written whole either, where the game would scan the mod
-/// again: what the game does to it then, it would do without the launcher too.
+/// holds unticked ([`LaunchList::held_by_the_modpack`]). Every other tick stays as the game has
+/// it - not written whole either, where the game would scan the mod again: what the game does
+/// to it then, it would do without the launcher too.
+///
+/// What to untick comes from the list alone, and the database is opened once, to be written,
+/// as through the Mods menu: a game that crashed while writing it leaves a journal that only a
+/// connection able to write rolls back, and a read-only read first failed on it and kept the
+/// game from starting (review, 2026-12-21, with a journal left by a killed writer).
 ///
 /// The ticks left are put in folder order, as the ticks of a Launch without a Modpack are. The
 /// game's own scan writes the rows in that order, and a cleared cache - every Deployment clears
-/// it - gives that order again; only a mod the game scanned again after a change goes to the
-/// end of the table, and so loads after mods listed after it, which is when the game scanned
-/// it and nothing the player chose.
+/// it - gives that order again; a row leaves it when the game scans a mod added or changed
+/// since the cache was made, and appends it, so that it loads after mods listed after it -
+/// which is when the game scanned it, and nothing the player chose.
 fn untick_what_the_pack_holds(
     folders: &GameFolders,
     list: &LaunchList,
     database: &Path,
     assembler: &dyn ModpackAssembler,
 ) -> Result<LaunchOutcome, BoundaryError> {
-    // Said as the untick is: with a modpack there is nothing to tick.
-    let read = assembler.read_mod_ticks(database).map_err(|error| {
-        BoundaryError::new(
-            "Could not read the ticks in the Mods menu, so what the modpack holds may be ticked \
-             there too. Start the game and press 'Single Player', not 'Mods'.",
-            error.detail(),
-        )
-    })?;
-    let Some(game) = read else {
-        return Ok(LaunchOutcome::default());
-    };
-    let mut ticked: Vec<String> = game.into_iter().map(|tick| tick.id).collect();
-    ticked.dedup();
-    let kept = list.ticked_outside_the_modpack(&ticked);
-    let unticked: Vec<String> = ticked
-        .into_iter()
-        .filter(|id| !kept.contains(id))
-        .collect();
+    let held = list.held_by_the_modpack();
+    // Every listed mod the pack does not hold: the untick orders those of them still ticked.
     // Without the game's spelling of the MODS folder no registration can be made, and the rows
     // keep the order they have: the unticks are what matters.
-    let in_order: Vec<ModRegistration> = crate::detect::as_the_game_spells(&folders.mods)
+    let kept: Vec<ModRegistration> = crate::detect::as_the_game_spells(&folders.mods)
         .map(|mods_root| {
-            kept.iter()
-                .filter_map(|id| list.find(id))
+            list.mods
+                .iter()
+                .filter(|listed| !held.contains(&listed.id))
                 .filter_map(|listed| registration(listed, &mods_root))
                 .collect()
         })
         .unwrap_or_default();
-    let written = assembler.untick_mods(database, &unticked, &in_order)?;
+    let ModsUnticked { unticked, ticked } = assembler.untick_mods(database, &held, &kept)?;
     Ok(LaunchOutcome {
         ticks: LaunchTicks::default(),
-        written,
+        written: TicksWritten {
+            ticked,
+            registered: Vec::new(),
+        },
         unticked,
     })
 }

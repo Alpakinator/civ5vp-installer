@@ -732,6 +732,15 @@ pub struct TicksWritten {
     pub registered: Vec<ModTick>,
 }
 
+/// What unticking what a Modpack holds did in the mods database of the game.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModsUnticked {
+    /// Of the IDs given, the ones the database had ticked, which are unticked now. Sorted.
+    pub unticked: Vec<String>,
+    /// Every tick the database still holds, sorted.
+    pub ticked: Vec<ModTick>,
+}
+
 /// Boundary three: the Modpack's database merge, and the other SQLite work - the Launch
 /// ticks in the game's mods database (ticket 25).
 ///
@@ -802,17 +811,18 @@ pub trait ModpackAssembler: Send + Sync {
         Ok(false)
     }
 
-    /// With a Modpack deployed: untick every version of each mod `unticked` names, by ID, and
-    /// leave every other tick as the game has it - mods outside the pack, which the player
-    /// ticked in the Mods menu to load through it. The rows of `kept` still ticked are put in
-    /// the order the game's own scan writes them, as [`Self::write_mod_ticks`] puts the rows it
-    /// ticks; nothing else of theirs changes, and nothing is registered. Where there is no
-    /// file, none is made: a database the game has not made yet has nothing ticked. Never
-    /// called while the game runs.
+    /// With a Modpack deployed: untick every version of each mod `held` names, by ID, and leave
+    /// every other tick as the game has it - mods outside the pack, which the player ticked in
+    /// the Mods menu to load through it. Of `kept`, the rows still ticked are put in the order
+    /// the game writes them in when it scans, as [`Self::write_mod_ticks`] puts the rows it ticks;
+    /// nothing else of theirs changes, and nothing is registered. The one access to the file,
+    /// opened to be written: only that rolls back the journal a game that crashed while writing
+    /// it leaves. Where there is no file, none is made: a database the game has not made yet
+    /// has nothing ticked. Never called while the game runs.
     fn untick_mods(
         &self,
         mods_database: &std::path::Path,
-        unticked: &[String],
+        held: &[String],
         kept: &[ModRegistration],
-    ) -> Result<TicksWritten, BoundaryError>;
+    ) -> Result<ModsUnticked, BoundaryError>;
 }

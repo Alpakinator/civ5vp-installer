@@ -43,7 +43,10 @@ fn mods_mode(mut configuration: InstallConfiguration) -> InstallConfiguration {
 /// The game the Modpack tests run against: base UI files to copy, one GameData XML to
 /// override, one XML that must not be, and a pristine cache to snapshot.
 fn modpack_game() -> GameFixture {
-    let game = GameFixture::new();
+    planted_for_a_modpack(GameFixture::new())
+}
+
+fn planted_for_a_modpack(game: GameFixture) -> GameFixture {
     game.plant(
         "DLC/Expansion2/UI/InGame/InGame.lua",
         "-- base InGame.lua\n",
@@ -2955,6 +2958,48 @@ fn a_modpack_build_unticks_vox_populi_in_the_mods_menu() {
     assert!(game.game_root().join("DLC/VP_MODPACK").is_dir());
     assert_eq!(core.game_ticks(&folders), None, "the Mods menu's ticks are gone");
     assert!(core.ticked_beside_the_modpack(&folders).is_empty());
+}
+
+/// A mod the player keeps ticked in the Mods menu beside the modpack keeps the tick across a
+/// build of the pack, which clears the cache and every tick with it: read before, ticked again
+/// after (a player's report: the launcher "keeps overwriting" Really Advanced Setup, kept there
+/// beside the pack as players advise). Not a mod the new pack holds, which ticked as well loads
+/// twice, nor one the old pack held, which Play unticks.
+#[test]
+fn a_modpack_build_ticks_again_what_was_ticked_beside_the_pack() {
+    let game = planted_for_a_modpack(GameFixture::in_a_proton_prefix());
+    for folder in ["Alpha", "Beta", "Gamma"] {
+        plant_mod_blocking(&game, folder, &folder.to_lowercase(), &[]);
+    }
+    let core = core_over(&game, FixtureModpackAssembler::ignored());
+    let folders = game.folders();
+    // The pack from before holds Alpha; the game was started from Steam, so it is ticked too.
+    let plan = core.plan(&neither(&["Alpha"]), &folders).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+    game.plant("cache/Civ5ModsDatabase.db", "alpha 1 1\nbeta 1 1\ngamma 1 1\n");
+    assert_eq!(core.ticked_beside_the_modpack(&folders), ["Alpha"]);
+
+    // The new pack holds Beta as well.
+    let plan = core.plan(&neither(&["Alpha", "Beta"]), &folders).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    core.execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    let said: Vec<String> = events.try_iter().map(|event| event.message).collect();
+
+    assert_eq!(core.game_ticks(&folders), Some(vec!["gamma".to_owned()]));
+    assert!(
+        said.iter()
+            .any(|line| line == "Ticked again in the Mods menu, beside the modpack: Gamma."),
+        "{said:?}"
+    );
+    assert!(core.ticked_beside_the_modpack(&folders).is_empty());
+    let list = civ5vp_core::LaunchList::of(&folders);
+    assert_eq!(core.ticked_outside_the_modpack(&folders, &list), ["Gamma"]);
+
+    // Through the Mods menu the picks are what Play ticks: nothing is carried.
+    let plan = core.plan(&mods_mode(vox_populi_modpack()), &folders).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+    assert_eq!(core.game_ticks(&folders), None);
 }
 
 /// The player's mods' database updates are applied in the order the game activates them, each

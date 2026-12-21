@@ -356,10 +356,15 @@ fn game_with_a_modpack() -> GameFixture {
 }
 
 /// With a Modpack, Play unticks in the Mods menu only what the pack holds - ticked as well, it
-/// loads twice - and what needs it; every other tick is the player's, made in the game for a
-/// mod outside the pack, and stays (a player's report: the launcher "keeps overwriting" Really
-/// Advanced Setup, ticked in the Mods menu beside the pack as players advise). The installer's
-/// own mods count as held even where the pack has none of them: the EUI files here.
+/// loads twice; every other tick is the player's, made in the game for a mod outside the pack,
+/// and stays (a player's report: the launcher "keeps overwriting" Really Advanced Setup, ticked
+/// in the Mods menu beside the pack as players advise). That includes a mod that needs one the
+/// pack holds: what the game does with it is what it does without the launcher. The mods the
+/// installer deploys itself count as held even where the pack has none of them: the EUI files
+/// here.
+///
+/// The mods handed over to be put in folder order are every listed mod the pack does not hold,
+/// ticked or not, each by its folder as the game spells it: the write orders those still ticked.
 #[test]
 fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
     let game = game_with_a_modpack();
@@ -370,12 +375,19 @@ fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
              {FOR_VP} 1 1\n{OLD_OVERHAUL} 3 0\n"
         ),
     );
-    let core = core_over(&game);
+    let assembler = FixtureModpackAssembler::ignored();
+    let kept = assembler.kept();
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(assembler),
+        game.work_dir(),
+    );
     let list = LaunchList::of(&game.folders());
     // Said before Play: what it will leave, by the names the Mods menu shows.
     assert_eq!(
         core.ticked_outside_the_modpack(&game.folders(), &list),
-        ["Addon Mod", "Base Mod"]
+        ["Addon Mod", "Base Mod", "For VP"]
     );
 
     let outcome = core
@@ -383,25 +395,37 @@ fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
         .unwrap();
 
     assert!(outcome.ticks.ticks.is_empty(), "nothing is ticked: the pack loads by itself");
-    assert_eq!(outcome.unticked, ids(&[CP, VP, EUI, QUEST_LOG, FOR_VP]));
+    assert_eq!(outcome.unticked, ids(&[CP, VP, EUI, QUEST_LOG]));
     let tick = |id: &str| ModTick {
         id: id.to_owned(),
         version: 1,
     };
-    assert_eq!(outcome.written.ticked, [tick(BASE), tick(ADDON)]);
+    assert_eq!(outcome.written.ticked, [tick(BASE), tick(ADDON), tick(FOR_VP)]);
     assert!(outcome.written.registered.is_empty());
-    // Vox Populi and the baked Quest Log unticked, and For VP, which needs Vox Populi; Base
-    // Mod and Addon Mod as the game had them.
+    // Vox Populi and the baked Quest Log unticked; Base Mod, Addon Mod and For VP as the game
+    // had them.
     assert_eq!(
         game.read(MODS_DATABASE),
         format!(
             "{CP} 152 0\n{VP} 17 0\n{EUI} 1 0\n{QUEST_LOG} 29 0\n{BASE} 1 1\n{ADDON} 1 1\n\
-             {FOR_VP} 1 0\n{OLD_OVERHAUL} 3 0\n"
+             {FOR_VP} 1 1\n{OLD_OVERHAUL} 3 0\n"
         )
     );
     assert_eq!(
         core.ticked_outside_the_modpack(&game.folders(), &list),
-        ["Addon Mod", "Base Mod"]
+        ["Addon Mod", "Base Mod", "For VP"]
+    );
+    let mods = r"C:\users\steamuser\game\MODS";
+    let in_folder = |id: &str, folder: &str| (id.to_owned(), format!(r"{mods}\{folder}"));
+    assert_eq!(
+        *kept.lock().unwrap(),
+        [
+            in_folder(ADDON, "Addon Mod"),
+            in_folder(BASE, "Base Mod"),
+            in_folder(BASE_RIVAL, "Base Rival"),
+            in_folder(FOR_VP, "For VP"),
+            in_folder(OLD_OVERHAUL, "Old Balance Overhaul"),
+        ]
     );
 
     // Without the pack, Play is as before: exactly the picks and Vox Populi, every other
@@ -420,6 +444,7 @@ fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
              {FOR_VP} 1 0\n{OLD_OVERHAUL} 3 0\n"
         )
     );
+    assert_eq!(kept.lock().unwrap().len(), 5, "without a pack nothing is handed to untick_mods");
 }
 
 /// With a Modpack and no mods database - a cleared cache - Play has nothing to untick, and

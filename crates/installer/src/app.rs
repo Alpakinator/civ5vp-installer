@@ -470,13 +470,13 @@ pub struct InstallerApp {
     /// Packs in the game's DLC folder that are not the installer's and bring a game DLL: the
     /// game loads them under whatever is installed here, and the card says so.
     other_packs: Vec<String>,
-    /// The Community Patch and Vox Populi, where the Mods menu has them ticked while a modpack
-    /// is in the game: through Mods they load twice. Looked at when the page opens and when the
-    /// game closes; Play unticks them.
-    ticked_beside_pack: Vec<civ5vp_core::ClaimedFolder>,
+    /// The mods the Mods menu has ticked while a modpack that holds them is in the game, by
+    /// name: through Mods they load twice. Looked at when the page opens, when the game closes,
+    /// after Play, after a run and after the cache is cleared; Play unticks them.
+    ticked_beside_pack: Vec<String>,
     /// The mods ticked in the Mods menu beside a modpack that does not hold them, by name: Play
     /// leaves them ticked, and they load only through 'Mods', which the page says. Looked at
-    /// when `ticked_beside_pack` is, and after a run, which clears the cache.
+    /// when `ticked_beside_pack` is.
     ticked_outside_pack: Vec<String>,
     /// The ones a Modpack could bake in and the ones it cannot, as the Core rules for the
     /// current selection, and which of the first are ticked. Asked again whenever the list is
@@ -2501,25 +2501,18 @@ impl InstallerApp {
         };
     }
 
-    /// The Community Patch or Vox Populi ticked in the Mods menu beside a modpack that holds
-    /// it: said in the page, with what to do, before the next game breaks (a player's report,
-    /// 2026-12-05: the modpack installed, Vox Populi ticked in Mods as well, and every new game
-    /// ended in defeat at once).
+    /// The mods ticked in the Mods menu beside a modpack that holds them - Vox Populi, the
+    /// Community Patch, or a mod of the player's baked into it: said in the page, with what to
+    /// do, before the next game breaks (a player's report, 2026-12-05: the modpack installed,
+    /// Vox Populi ticked in Mods as well, and every new game ended in defeat at once).
     fn ticked_beside_pack_notice(&mut self, ui: &mut egui::Ui) {
-        use civ5vp_core::ClaimedFolder;
-        let name = if self.ticked_beside_pack.contains(&ClaimedFolder::VoxPopuli) {
-            "Vox Populi"
-        } else if self.ticked_beside_pack.contains(&ClaimedFolder::CommunityPatch) {
-            "The Community Patch"
-        } else {
+        let Some(says) = ticked_beside_pack_says(&self.ticked_beside_pack) else {
             return;
         };
         ui.add_space(4.0);
         deco::blocking_rays(ui, |ui| {
             deco::notice(ui, theme::EMBER, |ui| {
-                ui.label(
-                    egui::RichText::new(ticked_beside_pack_says(name)).color(theme::EMBER),
-                );
+                ui.label(egui::RichText::new(says).color(theme::EMBER));
             });
         });
     }
@@ -4233,7 +4226,13 @@ impl InstallerApp {
                     !busy && !self.writing() && !game_up && self.resolved.is_ok(),
                     egui::Button::new(CLEAR_CACHE),
                 )
-                .tip(if game_up { GAME_IN_THE_WAY } else { CLEAR_CACHE_TIP })
+                .tip(if game_up {
+                    GAME_IN_THE_WAY
+                } else if self.launch_list.modpack_deployed() {
+                    CLEAR_CACHE_TIP_MODPACK
+                } else {
+                    CLEAR_CACHE_TIP
+                })
                 .clicked()
                 {
                     self.clear_cache();
@@ -5090,14 +5089,19 @@ impl InstallerApp {
         if self.game_running || self.game_starting() || self.busy() || self.writing() {
             return;
         }
+        // The ticks beside a modpack go with the cache, and Play does not write them again:
+        // they are the player's own. Read now, to name them after.
+        self.look_for_ticks_beside_the_pack();
+        let beside = self.ticked_outside_pack.clone();
         self.cache_note = Some(match civ5vp_core::clear_the_game_cache(&folders) {
             Ok(()) => {
                 crate::log_detail("cache: cleared by hand");
-                (
-                    "The game cache is cleared. The game builds it again at the next start."
-                        .to_owned(),
-                    false,
-                )
+                let cleared = "The game cache is cleared. The game builds it again at the next \
+                               start.";
+                match tick_again_beside_pack_says(&beside) {
+                    Some(again) => (format!("{cleared} {again}"), false),
+                    None => (cleared.to_owned(), false),
+                }
             }
             Err(error) => {
                 crate::log_detail(&format!("cache: could not clear it: {error}"));
@@ -6795,7 +6799,7 @@ fn log_launch(outcome: &civ5vp_core::LaunchOutcome) {
     crate::log_detail(&format!("launch: ticked {}", ticks.join(", ")));
     if !outcome.unticked.is_empty() {
         crate::log_detail(&format!(
-            "launch: unticked beside the modpack, which holds them or what they need: {}",
+            "launch: unticked beside the modpack, which holds them: {}",
             outcome.unticked.join(", ")
         ));
     }
@@ -7084,6 +7088,15 @@ const CLEAR_CACHE_TIP: &str = "Empties the cache folder of the game, which the g
                                helps when the game acts strangely after a crash or a change of \
                                mods. Saves and settings are not touched. The ticks in the Mods \
                                menu are cleared: press 'Play' to tick them again.";
+/// [`CLEAR_CACHE_TIP`] with a modpack in the game, where Play ticks nothing.
+const CLEAR_CACHE_TIP_MODPACK: &str = "Empties the cache folder of the game, which the game \
+                                       builds again at the next start. That start takes a \
+                                       little longer. It often helps when the game acts \
+                                       strangely after a crash or a change of mods. Saves and \
+                                       settings are not touched. The modpack loads as before, \
+                                       but the mods ticked in the Mods menu beside it are \
+                                       unticked: they are named here afterwards, to tick \
+                                       them there again.";
 
 /// Under "Other mods": where the list comes from and what a tick does, in either mode.
 pub const OWN_MODS_IN_A_MODPACK: &str = "These are in the MODS folder. The ticked ones are built \
@@ -7091,34 +7104,67 @@ pub const OWN_MODS_IN_A_MODPACK: &str = "These are in the MODS folder. The ticke
 pub const OWN_MODS_IN_THE_MODS_MENU: &str = "These are in the MODS folder. Press 'Play' to \
                                              tick the ones ticked here in the Mods menu too.";
 pub const MODPACK_CHOICE: &str = "As a modpack";
-/// The warning for `name` ticked in the Mods menu beside a modpack that has it.
-pub fn ticked_beside_pack_says(name: &str) -> String {
-    format!(
-        "{name} is ticked in the Mods menu, and the modpack has it already. Through 'Mods', it \
-         loads twice and new games end at once. Press 'Play' here to start the game, which \
-         unticks it, then press 'Single Player' in the game."
-    )
+/// `names` in one line - past three, the first two and how many more - its first letter
+/// capitalised, and whether it names more than one. `None` for none.
+fn named_in_a_line(names: &[String]) -> Option<(String, bool)> {
+    let named = match names {
+        [] => return None,
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, third] => format!("{first}, {second} and {third}"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} more mods", rest.len()),
+    };
+    let mut letters = named.chars();
+    let capitalised = letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default();
+    Some((capitalised, names.len() > 1))
+}
+
+/// The warning for `names` ticked in the Mods menu beside a modpack that has them
+/// ([`civ5vp_core::Core::ticked_beside_the_modpack`]). `None` for none.
+pub fn ticked_beside_pack_says(names: &[String]) -> Option<String> {
+    let (named, more) = named_in_a_line(names)?;
+    let (are, them, load) = if more {
+        ("are", "them", "they load")
+    } else {
+        ("is", "it", "it loads")
+    };
+    Some(format!(
+        "{named} {are} ticked in the Mods menu, and the modpack has {them} already. Through \
+         'Mods', {load} twice and new games break. Press 'Play' here to start the game, which \
+         unticks {them}, then press 'Single Player' in the game."
+    ))
 }
 
 /// Said under [`IN_THE_GAME_MODPACK`] for the mods ticked in the Mods menu beside a modpack
 /// that does not hold them - by name, and past three the first two and how many more: Play
 /// leaves them ticked, and through 'Single Player' they do not load. `None` for none.
 pub fn ticked_outside_pack_says(names: &[String]) -> Option<String> {
-    let (named, are, load) = match names {
-        [] => return None,
-        [one] => (one.clone(), "is", "it loads"),
-        [first, second] => (format!("{first} and {second}"), "are", "they load"),
-        [first, second, third] => (format!("{first}, {second} and {third}"), "are", "they load"),
-        [first, second, rest @ ..] => (
-            format!("{first}, {second} and {} more mods", rest.len()),
-            "are",
-            "they load",
-        ),
-    };
+    let (named, more) = named_in_a_line(names)?;
+    let (are, load) = if more { ("are", "they load") } else { ("is", "it loads") };
     Some(format!(
         "{named} {are} ticked in the Mods menu, outside the modpack: {load} only if you press \
          'Mods', then 'Next', instead. 'Play' here unticks there what the modpack holds, so \
          nothing loads twice."
+    ))
+}
+
+/// Said after the cache is cleared by hand, for the mods that were ticked in the Mods menu
+/// beside a modpack: their ticks went with the cache, and only the player makes them. `None`
+/// for none.
+pub fn tick_again_beside_pack_says(names: &[String]) -> Option<String> {
+    let (named, more) = named_in_a_line(names)?;
+    let (were, ticks, them) = if more {
+        ("were", "ticks", "them")
+    } else {
+        ("was", "tick", "it")
+    };
+    Some(format!(
+        "{named} {were} ticked in the Mods menu beside the modpack, and the {ticks} went with the \
+         cache. To play {them} again, press 'Mods' in the game, tick {them} there, then press \
+         'Next'."
     ))
 }
 

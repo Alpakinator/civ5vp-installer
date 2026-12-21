@@ -171,23 +171,37 @@ impl Core {
         self.game_ticks(folders)
     }
 
-    /// Of the Community Patch and Vox Populi, the ones the Mods menu has ticked while a
-    /// modpack of the installer's is in the game - which holds them already, so a game
-    /// started through Mods loads them twice, and new games end at once (a player's report,
-    /// 2026-12-05). Play unticks them; a game started from Steam does not.
-    pub fn ticked_beside_the_modpack(&self, folders: &GameFolders) -> Vec<ClaimedFolder> {
+    /// The mods the Mods menu has ticked while a modpack the installer built is in the game that
+    /// holds them already, by name: a game started through Mods loads them twice. Vox Populi and
+    /// the Community Patch first, as "Vox Populi" and "the Community Patch" - with them twice
+    /// new games end at once (a player's report, 2026-12-05) - then the other mods baked into
+    /// the pack, by the names the Mods menu shows, sorted by them. Play unticks them; a game
+    /// started from Steam does not.
+    pub fn ticked_beside_the_modpack(&self, folders: &GameFolders) -> Vec<String> {
         if !ClaimedFolder::Modpack.path_in(folders).is_dir() {
             return Vec::new();
         }
         let ticked = self.game_ticks(folders).unwrap_or_default();
-        [ClaimedFolder::CommunityPatch, ClaimedFolder::VoxPopuli]
-            .into_iter()
-            .filter(|folder| {
-                folder
-                    .mod_id()
-                    .is_some_and(|id| ticked.iter().any(|tick| tick.eq_ignore_ascii_case(id)))
-            })
-            .collect()
+        let is_ticked = |id: &str| ticked.iter().any(|tick| tick.eq_ignore_ascii_case(id));
+        let mut names: Vec<String> = [
+            (ClaimedFolder::VoxPopuli, "Vox Populi"),
+            (ClaimedFolder::CommunityPatch, "the Community Patch"),
+        ]
+        .into_iter()
+        .filter(|(folder, _)| folder.mod_id().is_some_and(is_ticked))
+        .map(|(_, name)| name.to_owned())
+        .collect();
+        let named_already = [ClaimedFolder::VoxPopuli, ClaimedFolder::CommunityPatch]
+            .map(|folder| folder.mod_id());
+        let list = crate::LaunchList::of(folders);
+        names.extend(
+            list.mods()
+                .iter()
+                .filter(|listed| !named_already.contains(&Some(listed.id.as_str())))
+                .filter(|listed| list.is_baked(&listed.id) && is_ticked(&listed.id))
+                .map(|listed| listed.name.clone()),
+        );
+        names
     }
 
     /// The mods ticked in the game's Mods menu beside a deployed modpack that does not hold
@@ -210,9 +224,9 @@ impl Core {
     }
 
     /// Tick what a Launch ticks for `picks` in the game's Mods menu, and untick the rest
-    /// (ticket 25); with a modpack deployed, untick only what it holds and what needs it. The
-    /// caller starts the game afterwards, and never calls this while the game runs: the
-    /// running game holds the database and writes it back.
+    /// (ticket 25); with a modpack deployed, untick only what it holds. The caller starts the
+    /// game afterwards, and never calls this while the game runs: the running game holds the
+    /// database and writes it back.
     pub fn write_launch_ticks(
         &self,
         folders: &GameFolders,
@@ -1015,6 +1029,14 @@ impl Core {
             patch64,
         } = *built;
         progress.report(Stage::Sync, "Installing into the game.");
+        // The mods the player ticked in the Mods menu beside the modpack in the game, before
+        // anything of it is replaced: the cache cleared at the end takes their ticks with it,
+        // and a Modpack Deployment writes them again (ADR-0021).
+        let ticked_beside = if plan.modpack() {
+            crate::launch::ticked_beside(&plan.folders, self.modpack_assembler.as_ref())
+        } else {
+            Vec::new()
+        };
 
         // Resolved before a single deletion, not between them. `fetch` has already checked the
         // same thing, but Sync must not depend on that: the moment this runs after a removal
@@ -1222,6 +1244,9 @@ impl Core {
         self.settle_opening_movie(plan, progress)?;
 
         clear_game_cache(&plan.folders, progress)?;
+        if !ticked_beside.is_empty() {
+            self.tick_again_beside(plan, &ticked_beside, progress);
+        }
 
         Ok(InstallOutcome {
             deployed,
@@ -1233,6 +1258,42 @@ impl Core {
             validation_causes: Vec::new(),
             overwritten: Vec::new(),
         })
+    }
+
+    /// After a Modpack Deployment, which cleared the cache: tick again in the Mods menu the mods
+    /// of `beside`, ticked there beside the pack before it, that the new pack does not hold. A
+    /// player who keeps a mod there beside the pack - Really Advanced Setup, which players
+    /// advise to keep outside it - would otherwise tick it again after every update and
+    /// rebuild. Nothing is remembered past this run: the picks are what the pack holds. A
+    /// failure does not fail the Deployment, which is in the game by now; it is said, with the
+    /// step that does it by hand.
+    fn tick_again_beside(&self, plan: &Plan, beside: &[String], progress: &ProgressReporter) {
+        match crate::launch::tick_again_beside(
+            &plan.folders,
+            beside,
+            self.modpack_assembler.as_ref(),
+        ) {
+            Ok(names) if names.is_empty() => {}
+            Ok(names) => progress.report(
+                Stage::Sync,
+                format!(
+                    "Ticked again in the Mods menu, beside the modpack: {}.",
+                    names.join(", ")
+                ),
+            ),
+            Err((names, error)) => {
+                progress.report(Stage::Sync, error.detail());
+                let them = if names.len() == 1 { "it" } else { "them" };
+                progress.heads_up(
+                    Stage::Sync,
+                    format!(
+                        "Could not tick {} again in the Mods menu, beside the modpack. In the \
+                         game, press 'Mods', tick {them} there, then press 'Next'.",
+                        names.join(", ")
+                    ),
+                );
+            }
+        }
     }
 
     /// Put the DLL in place and record its Build Fingerprint beside it, returning where it
@@ -1634,7 +1695,9 @@ fn new_mods_folders_in_order(
 
 /// Empty the game's `cache` folder on the player's say-so (More options), the game closed: it
 /// builds it again at its next start. The ticks of its Mods menu are in it and go with it; Play
-/// here writes them again (`launch.rs`). Saves, settings and `ModUserData` are not in it.
+/// here writes them again (`launch.rs`) - with a modpack deployed, all but the ticks of mods
+/// beside it, which only the player makes there: the page names them beforehand and says to
+/// tick them again. Saves, settings and `ModUserData` are not in it.
 pub fn clear_the_game_cache(folders: &GameFolders) -> Result<(), InstallError> {
     clear_game_cache(folders, &ProgressReporter::silent())
 }

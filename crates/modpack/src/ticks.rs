@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use civ5vp_core::{BoundaryError, ModRegistration, ModTick, ModsTableRow, TicksWritten};
+use civ5vp_core::{
+    BoundaryError, ModRegistration, ModTick, ModsTableRow, ModsUnticked, TicksWritten,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 fn database_error(database: &Path, what: &str, error: &rusqlite::Error) -> BoundaryError {
@@ -193,32 +195,41 @@ pub(crate) fn write(
     Ok(TicksWritten { ticked, registered })
 }
 
-/// With a Modpack deployed: untick every version of each mod `unticked` names, and leave every
+/// With a Modpack deployed: untick every version of each mod `held` names, and leave every
 /// other tick as the game has it. Those are the player's, made in the Mods menu for mods that
 /// are not in the pack and load through it - players keep Really Advanced Setup there beside a
 /// pack, and one reported the launcher "keeps overwriting" that while every Play unticked it.
-/// The rows of `kept` still ticked are put in the order the game's own scan writes them, as
+/// Of `kept`, the rows still ticked are put in the order the game writes them in when it scans, as
 /// [`write`] puts its own; nothing else of theirs changes. No database, no write: one the game
 /// has not made has nothing ticked, and the game makes its own at its start.
+///
+/// One connection, opened to be written, and one transaction, as [`write`]: a game that
+/// crashed while writing the file leaves a journal, which SQLite rolls back only on a
+/// connection that may write - opened read-only, the read fails with "attempt to write a
+/// readonly database" (found 2026-12-21, with the journal of a writer killed mid-way).
 pub(crate) fn untick(
     database: &Path,
-    unticked: &[String],
+    held: &[String],
     kept: &[ModRegistration],
-) -> Result<TicksWritten, BoundaryError> {
+) -> Result<ModsUnticked, BoundaryError> {
     if !database.is_file() {
-        return Ok(TicksWritten::default());
+        return Ok(ModsUnticked::default());
     }
     let mut connection = open_for_writing(database, untick_error)?;
     let transaction = connection
         .transaction()
         .map_err(|error| untick_error(database, "begin", &error))?;
-    for id in unticked {
-        transaction
+    let mut unticked = Vec::new();
+    for id in held {
+        let changed = transaction
             .execute(
                 "UPDATE Mods SET Enabled = 0 WHERE Enabled != 0 AND lower(ModID) = lower(?1)",
                 params![id],
             )
             .map_err(|error| untick_error(database, "untick", &error))?;
+        if changed > 0 {
+            unticked.push(id.clone());
+        }
     }
     let mut still_ticked = Vec::new();
     for mod_ in kept {
@@ -242,10 +253,8 @@ pub(crate) fn untick(
     transaction
         .commit()
         .map_err(|error| untick_error(database, "commit", &error))?;
-    Ok(TicksWritten {
-        ticked,
-        registered: Vec::new(),
-    })
+    unticked.sort();
+    Ok(ModsUnticked { unticked, ticked })
 }
 
 /// `database`, opened to be written; a failure said by `said`.

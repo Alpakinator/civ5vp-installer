@@ -83,8 +83,8 @@ pub use bug_report::{
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
     DllPostProcessing, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler, ModsTableRow,
-    ModpackDatabaseJob, AudioOverrides, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
-    RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
+    ModpackDatabaseJob, ModsUnticked, AudioOverrides, Patch64BuildRequest, RegisteredEntryPoint,
+    RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };
 pub use cache_check::{
     CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,

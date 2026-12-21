@@ -316,6 +316,9 @@ pub struct FixtureModpackAssembler {
     written_by: Vec<Vec<String>>,
     /// What it says two mods both changed: nothing unless a test asks.
     overwritten: Vec<civ5vp_core::OverwrittenValue>,
+    /// The mods each `untick_mods` was handed to put in folder order, as ID and the folder as
+    /// the game spells it.
+    kept: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl FixtureModpackAssembler {
@@ -330,6 +333,7 @@ impl FixtureModpackAssembler {
                 validation: Vec::new(),
                 written_by: Vec::new(),
                 overwritten: Vec::new(),
+                kept: std::sync::Arc::default(),
             },
             jobs,
         )
@@ -373,6 +377,12 @@ impl FixtureModpackAssembler {
     /// The common case: the recorded jobs are not asserted on.
     pub fn ignored() -> Self {
         Self::new().0
+    }
+
+    /// What every `untick_mods` was handed to put in folder order, as ID and the folder as the
+    /// game spells it, in the order handed.
+    pub fn kept(&self) -> std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> {
+        self.kept.clone()
     }
 }
 
@@ -501,17 +511,23 @@ impl ModpackAssembler for FixtureModpackAssembler {
     fn untick_mods(
         &self,
         mods_database: &Path,
-        unticked: &[String],
-        _kept: &[civ5vp_core::ModRegistration],
-    ) -> Result<civ5vp_core::TicksWritten, BoundaryError> {
-        // No order to keep: the fake's rows have no numbers.
+        held: &[String],
+        kept: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::ModsUnticked, BoundaryError> {
+        // Kept for the test to read: the rows of the fake have no numbers to put in order.
+        self.kept.lock().unwrap().extend(
+            kept.iter()
+                .map(|mod_| (mod_.id.clone(), format!("{}\\{}", mod_.mods_root, mod_.folder))),
+        );
         let Ok(text) = fs::read_to_string(mods_database) else {
-            return Ok(civ5vp_core::TicksWritten::default());
+            return Ok(civ5vp_core::ModsUnticked::default());
         };
         let mut rows = fake_rows(&text);
+        let mut unticked = Vec::new();
         for row in &mut rows {
-            if unticked.contains(&row.0) {
+            if row.2 && held.contains(&row.0) {
                 row.2 = false;
+                unticked.push(row.0.clone());
             }
         }
         let text: String = rows
@@ -530,10 +546,9 @@ impl ModpackAssembler for FixtureModpackAssembler {
             .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
             .collect();
         ticked.sort();
-        Ok(civ5vp_core::TicksWritten {
-            ticked,
-            registered: Vec::new(),
-        })
+        unticked.sort();
+        unticked.dedup();
+        Ok(civ5vp_core::ModsUnticked { unticked, ticked })
     }
 }
 

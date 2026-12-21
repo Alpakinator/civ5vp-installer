@@ -673,17 +673,19 @@ impl ModpackAssembler for PlaceholderModpackAssembler {
     fn untick_mods(
         &self,
         mods_database: &Path,
-        unticked: &[String],
+        held: &[String],
         _kept: &[civ5vp_core::ModRegistration],
-    ) -> Result<civ5vp_core::TicksWritten, BoundaryError> {
+    ) -> Result<civ5vp_core::ModsUnticked, BoundaryError> {
         // No order to keep: the fake's rows have no numbers.
         let Ok(text) = fs::read_to_string(mods_database) else {
-            return Ok(civ5vp_core::TicksWritten::default());
+            return Ok(civ5vp_core::ModsUnticked::default());
         };
         let mut rows = fake_rows(&text);
+        let mut unticked = Vec::new();
         for row in &mut rows {
-            if unticked.contains(&row.0) {
+            if row.2 && held.contains(&row.0) {
                 row.2 = false;
+                unticked.push(row.0.clone());
             }
         }
         let text: String = rows
@@ -702,10 +704,9 @@ impl ModpackAssembler for PlaceholderModpackAssembler {
             .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
             .collect();
         ticked.sort();
-        Ok(civ5vp_core::TicksWritten {
-            ticked,
-            registered: Vec::new(),
-        })
+        unticked.sort();
+        unticked.dedup();
+        Ok(civ5vp_core::ModsUnticked { unticked, ticked })
     }
 }
 

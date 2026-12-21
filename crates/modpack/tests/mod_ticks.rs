@@ -551,10 +551,13 @@ fn rows_put_in_order_leave_the_cache_clean() {
 }
 
 const OUTSIDE: &str = "bbbbbbbb-0000-0000-0000-000000000001";
+/// A mod the pack holds that the database has no row for.
+const NO_ROW: &str = "cccccccc-0000-0000-0000-000000000001";
 
 /// With a Modpack deployed, Play unticks every version of what the pack holds and leaves every
 /// other tick as the game has it: a mod outside the pack, ticked in the Mods menu to load
-/// through it, keeps its tick and its rows, and nothing is written whole.
+/// through it, keeps its tick and its rows, and nothing is written whole. What it says it
+/// unticked is what was ticked of what it was given: not the mod with no row.
 #[test]
 fn with_a_modpack_only_what_it_holds_is_unticked() {
     let dir = tempfile::tempdir().unwrap();
@@ -595,13 +598,13 @@ fn with_a_modpack_only_what_it_holds_is_unticked() {
     let written = assembler
         .untick_mods(
             &database,
-            &[CP.to_owned(), VP.to_owned()],
+            &[CP.to_owned(), VP.to_owned(), NO_ROW.to_owned()],
             std::slice::from_ref(&outside),
         )
         .unwrap();
 
     assert_eq!(written.ticked, [tick(OUTSIDE, 3)]);
-    assert!(written.registered.is_empty());
+    assert_eq!(written.unticked, [VP, CP]);
     assert_eq!(
         query::<String>(
             &database,
@@ -616,9 +619,9 @@ fn with_a_modpack_only_what_it_holds_is_unticked() {
 }
 
 /// The ticks left are put in the order of their folders, as a Launch without a Modpack puts
-/// its own: a mod the game scanned again after a change sits at the end of the table, and would
-/// otherwise load after the mods listed after it. The rows of the mods not given keep their
-/// numbers.
+/// its own: a mod the game scanned after the cache was made - added or changed since - sits at
+/// the end of the table, and would otherwise load after the mods listed after it. The rows of
+/// the mods not given keep their numbers.
 #[test]
 fn with_a_modpack_the_ticks_left_are_in_folder_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -669,6 +672,6 @@ fn with_a_modpack_and_no_database_none_is_made() {
         .untick_mods(&database, &[VP.to_owned()], &[])
         .unwrap();
 
-    assert_eq!(written, civ5vp_core::TicksWritten::default());
+    assert_eq!(written, civ5vp_core::ModsUnticked::default());
     assert!(!database.exists());
 }

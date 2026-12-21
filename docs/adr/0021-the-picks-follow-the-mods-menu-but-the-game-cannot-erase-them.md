@@ -81,8 +81,14 @@ launcher the game keeps a tick until the player takes it off.
   which count as held even where the pack lacks them - beside a pack they are what a Modpack
   Deployment left of an earlier Mods Deployment, and the pack is how the installer's mods reach
   the game, or with Own Mods Only how they do not. Ticked as well, what the pack holds loads
-  twice. With them goes what needs one of them, as the Mods menu unticks what needs a mod it
-  unticks: such a mod cannot run without it.
+  twice. Nothing else is unticked, a mod that needs one of them included: that is the
+  player's tick, and what the game does with it is what it does without the launcher.
+- **What to untick comes from the pack, not from a read of the database.** The database is
+  opened once, to be written, and unticked in one transaction, as through the Mods menu. A game
+  that crashed while writing it leaves a journal that only a connection able to write rolls
+  back: a read-only read first failed on it and kept the game from starting (review, the same
+  day, with the journal of a writer stopped half-way). The write says which of those mods it
+  found ticked.
 - **Every other row keeps the `Enabled` the game has**, and is not written whole where the game
   would scan it again (ADR-0019): what the game then does to it, it would do without the
   launcher too. Its row is only put in folder order with the rest (ADR-0019, amended the same
@@ -100,13 +106,23 @@ launcher the game keeps a tick until the player takes it off.
 - **The page names them**, in modpack mode, under "In the game, press 'Single Player', not
   'Mods'": they are ticked outside the modpack and load only through 'Mods', then 'Next', and
   Play has unticked there what the pack holds, so nothing loads twice. The main button's caption
-  while the game starts says 'Mods', then 'Next', with them ticked.
+  while the game starts says 'Mods', then 'Next', with them ticked. The warning of what the pack
+  holds ticked beside it names every such mod - Vox Populi, the Community Patch, and the
+  player's mods baked into it - since a game started from Steam through 'Mods' loads each twice.
+- **A Modpack Deployment ticks them again.** Every Deployment clears the cache, and these ticks
+  with it; a pack is rebuilt at every update of Vox Populi. The Deployment reads them before it
+  writes the game, and after the cache is cleared writes again, ticked, those the new pack does
+  not hold, each mod whole as a Launch through the Mods menu writes it (ADR-0019). Nothing is
+  kept past that one run, so the picks stay what the pack holds. A failure there does not fail
+  the Deployment; it is said, with the step in the game.
+- **"Clear the game cache" names them** with a modpack in the game: its tooltip says these
+  ticks go, and the note after it names the mods, with the step to tick them again in the game.
+  Play does not write them, as they are the player's.
 
 Not covered:
 
-- A Deployment clears the cache, and these ticks with it, as any cleared cache does; the
-  launcher keeps no copy of them, because the picks are the pack's. The player ticks them in the
-  Mods menu again.
+- A Mods Deployment, or an Uninstall, after a pack does not carry them: through the Mods menu
+  Play ticks exactly the picks, so a mod is played there by ticking it on the page.
 - A mod outside the pack that names one inside it under `<Blocks>` is left ticked: the Mods menu
   allows it, as what the pack holds is not ticked there, and the game would run it beside the
   pack without the launcher too.
