@@ -478,6 +478,75 @@ fn vox_populi_is_a_legal_configuration() {
         .expect("Vox Populi with EUI is a legal configuration");
 }
 
+/// The names in `dir`, in the order the file system lists them.
+fn listed(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// How the file system at `dir` lists a folder: `Some(false)` in the order the entries were
+/// made, as FAT32 and exFAT are listed on Windows; `Some(true)` the newest first, as tmpfs
+/// lists them on this machine; `None` where that order cannot be seen - by name, as NTFS and
+/// Wine list them, or by hash, as ext4 does.
+fn lists_as_made(dir: &Path) -> Option<bool> {
+    let made = ["m", "c", "x", "a", "q", "f"];
+    for name in made {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let listed = listed(dir);
+    std::fs::remove_dir_all(dir).unwrap();
+    let newest_first: Vec<&str> = made.iter().rev().copied().collect();
+    if listed == made {
+        Some(false)
+    } else if listed == newest_first {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// On FAT32 and exFAT, Windows lists the entries of a folder in the order they were made, and
+/// the scan the game runs after a cleared cache registers the mods in that order - the order
+/// that decides which copy of a file of one name the game uses (ADR-0019). So the MODS folders
+/// a Deployment adds are made one after another in the order of their names, and only then
+/// copied into side by side. Here an old name of the Vox Populi folder, full of files, holds up
+/// the copy into `(2) Vox Populi`, which made that folder after the others while each copy made
+/// its own.
+#[test]
+fn new_mods_folders_are_made_in_the_order_of_their_names() {
+    let game = GameFixture::new();
+    let Some(newest_first) = lists_as_made(&game.game_root().join("probe")) else {
+        println!("this file system does not show the order folders were made in");
+        return;
+    };
+    for file in 0..2000 {
+        game.plant(&format!("MODS/(2) Community Balance Overhaul/{file}.lua"), "");
+    }
+    let core = core_over(&game);
+    let configuration = InstallConfiguration {
+        flavor: Flavor::VoxPopuli { eui: Eui::Enabled },
+        forty_three_civs: FortyThreeCivs::Enabled,
+        ..community_patch_only()
+    };
+    let plan = core.plan(&configuration, &game.folders()).unwrap();
+
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+
+    let mut by_name = vec![
+        "(1) Community Patch",
+        "(2) Vox Populi",
+        "(3a) VP - EUI Compatibility Files",
+        "(3b) 43 Civs Community Patch",
+        "(4a) Squads for VP",
+    ];
+    if newest_first {
+        by_name.reverse();
+    }
+    assert_eq!(listed(&game.folders().mods), by_name);
+}
+
 // ── The Replaced File (ADR-0006) ─────────────────────────────────────────────
 
 /// Brave New World's theme, as a real Game Installation has it. Fake music: bytes that are not

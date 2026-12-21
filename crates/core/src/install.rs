@@ -1022,6 +1022,7 @@ impl Core {
             .iter()
             .filter(|folder| plan.deploys_directly(&folder.deployment))
             .collect();
+        make_new_mods_folders_in_order(&direct_folders, &plan.folders)?;
 
         let (direct_results, modpack_result) = std::thread::scope(|scope| {
             let direct_handles: Vec<_> = direct_folders
@@ -1526,6 +1527,33 @@ pub(crate) fn deployed_dll_home(folders: &GameFolders, mode: crate::InstallMode)
             .join("Mods")
             .join(ClaimedFolder::CommunityPatch.folder_name()),
     }
+}
+
+/// Make the MODS folders this Deployment adds, one after another in the order Windows lists
+/// folders by name, before the copies into them run side by side.
+///
+/// On FAT32 and exFAT, Windows lists the entries of a folder in the order they were made, not
+/// by name, and the scan the game runs after a cleared cache - a start from Steam rather than
+/// from Play - registers the mods in the order it finds them. That order decides which copy of
+/// a file of one name the game uses (ADR-0019). Made by the copies themselves, the folders came
+/// in whichever order the threads got there. A folder already there keeps its place.
+fn make_new_mods_folders_in_order(
+    direct_folders: &[&ResolvedFolder],
+    folders: &GameFolders,
+) -> Result<(), InstallError> {
+    let mut new: Vec<ClaimedFolder> = direct_folders
+        .iter()
+        .map(|folder| folder.deployment.claimed)
+        .filter(|claimed| claimed.target() == crate::DeploymentTarget::ModsFolder)
+        .filter(|claimed| std::fs::symlink_metadata(claimed.path_in(folders)).is_err())
+        .collect();
+    new.sort_by_cached_key(|claimed| {
+        crate::modpack::windows_order(Path::new(claimed.folder_name()))
+    });
+    for claimed in new {
+        tree::create_dir_all(&claimed.path_in(folders))?;
+    }
+    Ok(())
 }
 
 /// Empty the game's `cache` folder on the player's say-so (More options), the game closed: it

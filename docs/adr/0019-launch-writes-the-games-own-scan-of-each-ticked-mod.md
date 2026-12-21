@@ -116,3 +116,24 @@ name a mod by ID and version, so nothing else changes; rows not ticked keep thei
 - A wrong spelling of a path is the safe failure: the game scans that mod again, which unticks
   it, as if Launch had not run. Windows' spelling is unverified, because there is no Windows
   machine; the game's own spelling, once in the database, is used from then on.
+
+## Amended 2026-12-21: the MODS folders are made in the order of their names
+
+The order above is the one Windows gives on NTFS, by name. On FAT32 and exFAT it lists the
+entries of a folder in the order they were made (the notes of 2.1.5: there the copies in the
+Community Patch of the 25 files it shares with Vox Populi could be the ones used), and the scan
+the game runs after a cleared cache - a start from Steam rather than from Play - registers the
+mods in that order. Play puts the ticked rows in name order whatever the drive; a start from
+Steam after a cleared cache goes by the drive.
+
+A Mods Deployment copied the Claimed Folders side by side, each copy making its own folder,
+so the folders it added to MODS were made in whichever order the threads got there. On tmpfs,
+which also lists folders by when they were made, a first install of Vox Populi with EUI and 43
+civs from the test fixture made its five MODS folders in name order in none of 20 runs.
+
+Now the MODS folders a Deployment adds are made one after another in the order of their names,
+compared in upper case as above, before the copies into them run side by side; the copies are
+still parallel. A folder already in MODS keeps its place: only a new entry can be put in order.
+Where Windows puts a new entry on such a drive when a deleted one left room before the end is
+unmeasured, so this is the order the folders are made in, not a promise of where Windows lists
+them.

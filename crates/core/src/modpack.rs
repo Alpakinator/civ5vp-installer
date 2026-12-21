@@ -2485,7 +2485,7 @@ fn leave_out_replaced_copies(
 
 /// A path as NTFS orders it: by its folders and name, each compared as Windows compares names,
 /// in upper case (Wine lowers them, which orders `_` against letters the other way round).
-fn windows_order(path: &Path) -> Vec<String> {
+pub(crate) fn windows_order(path: &Path) -> Vec<String> {
     path.components()
         .map(|part| part.as_os_str().to_string_lossy().to_uppercase())
         .collect()
