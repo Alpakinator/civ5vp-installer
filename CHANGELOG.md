@@ -4,6 +4,43 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **A mod with a broken database file goes into a modpack, as far as the game loads it.** The
+  modpack stopped at the first file that failed ("Remove or update that mod"), while the game
+  loads such a mod anyway. Measured in the game: an .sql file runs up to its failing statement
+  and the rest of that file is skipped, an .xml file that fails anywhere is left out whole, and
+  loading goes on. The modpack now does exactly that, and says in red which files failed and why.
+  Its reading of .xml files is as forgiving as the game's (stray `&`, unknown entities, Windows
+  characters, a second root), so files the game loads are no longer dropped.
+- **With a modpack, Play leaves your other mods ticked in the Mods menu.** Every Play unticked
+  every mod there, so a mod kept beside the pack had to be ticked again each time. Now only
+  what the modpack holds is unticked, the page names the mods that load through 'Mods', and
+  their ticks survive a rebuild of the pack.
+- **A bug report fits a GitHub issue.** It carried the whole Logs folder - 98 and 110 MB here,
+  where GitHub takes 25 MB - so it could not be attached. It now keeps the logs of the last game
+  whole where it can, cuts very long logs to their start and end, leaves out older logs that do
+  not fit and says which, and adds the Mods table and the crash records of the 64-bit patch. It
+  names where to send it: 'Launcher issues' for a problem with the launcher, 'Vox Populi bug
+  reports' for a bug in Vox Populi.
+- **Mods ticked by an older launcher load in the right order even when the game starts from
+  Steam.** 2.1.8 put them in the order of the game at Play; a game started from Steam kept the
+  old order until then. The launcher now puts them in order when it starts and when the game
+  closes.
+- **The folders an install adds to MODS are made in the order of their names**, so on an exFAT
+  or FAT32 drive the game lists them as it does on NTFS.
+- **Proton setup reads the Steam account that has Steam settings.** With many account folders
+  and only one with settings, it could pick an empty one and fail; when none has settings, it
+  says to open Steam, sign in and close it.
+
+### Changed
+
+- **A modpack whose mod re-adds rows that are already there leaves that file out**, as the game
+  does; it kept the rest of the file before. Such a pack gets a new code, so players sharing a
+  modpack for multiplayer need the same launcher version.
+
 ## 2.1.9 - 2026-12-21
 
 ### Fixed
