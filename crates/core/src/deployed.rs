@@ -42,6 +42,11 @@ pub enum DeploymentState {
     /// (owner, 2026-12-21, after players kept playing packs built before the fixes they waited
     /// for).
     OlderModpack,
+    /// Everything as chosen, a modpack among it, but a mod of the player baked into it has
+    /// changed in MODS since the build, named by folder: an update dropped over it, often under
+    /// the same version (azum4roll, 2026-12-21: "does the installer not know I've updated my mod
+    /// if the version number stays the same?"). The pack holds the copy from the build.
+    ModsChanged { mods: Vec<String> },
 }
 
 /// How a modpack is built, numbered: raised by every launcher release whose build makes
@@ -50,12 +55,65 @@ pub enum DeploymentState {
 ///
 /// - none (no `pack-rules` line): built by 2.1.9 or older. 2.1.5 and 2.1.6 left out the copies
 ///   of a file that a later mod replaces, 2.1.8 ordered the mods as the game does.
-/// - 1, 2.1.10: a database file that fails is loaded as far as the game loads it, and an .xml
+/// - 1, 2.2.0: a database file that fails is loaded as far as the game loads it, and an .xml
 ///   is read as the game reads it (ADR-0046).
 pub(crate) const MODPACK_RULES: u32 = 1;
 
 /// The line of the record that says by which [`MODPACK_RULES`] the installed pack was built.
 const MODPACK_RULES_KEY: &str = "pack-rules = ";
+
+/// A line of the record for each mod of the player baked into the pack: its fingerprint
+/// ([`mod_fingerprint`]) as the build took it, then its folder.
+const PACKED_MOD_KEY: &str = "packed-mod = ";
+
+/// What tells a mod in MODS from the copy of it a pack was built with, without reading a file:
+/// the path, size and time of each file under `folder`, hashed. The time is compared for being
+/// the same, not for being later: an update unpacked over a mod keeps the times the files have
+/// in the archive, often older than the build. `None` when the folder cannot be read.
+fn mod_fingerprint(folder: &Path) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(inner) = stack.pop() {
+        for entry in std::fs::read_dir(folder.join(&inner)).ok()?.flatten() {
+            let name = inner.join(entry.file_name());
+            // From the listing: on Windows a file's size and time come with it, no question
+            // a file, and the page asks this every two seconds.
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(name);
+                continue;
+            }
+            let time = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_nanos());
+            lines.push(format!("{}\t{}\t{time}\n", name.to_string_lossy(), meta.len()));
+        }
+    }
+    lines.sort();
+    Some(crate::sha256::sha256_hex(lines.concat().as_bytes())[..16].to_owned())
+}
+
+/// The mods of the player baked into the installed pack whose folder in MODS is no longer
+/// what the build took, by folder; empty when none is, or for a pack recorded without them.
+/// A mod gone from MODS is not among them: the pack keeps it, and the choices say the rest.
+fn changed_packed_mods(work_dir: &Path, folders: &GameFolders) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(record_path(work_dir)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| line.strip_prefix(PACKED_MOD_KEY))
+        .filter_map(|rest| rest.split_once(' '))
+        .filter(|(built, folder)| {
+            let there = folders.mods.join(folder);
+            there.is_dir() && mod_fingerprint(&there).is_none_or(|now| now != *built)
+        })
+        .map(|(_, folder)| folder.to_owned())
+        .collect()
+}
 
 pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
     work_dir.join(RECORD_FILE_NAME)
@@ -73,6 +131,11 @@ pub(crate) fn record(
     let mut text = crate::settings::configuration_text(configuration);
     if configuration.install_mode == InstallMode::Modpack {
         text.push_str(&format!("{MODPACK_RULES_KEY}{MODPACK_RULES}\n"));
+        for folder in &configuration.extra_mods {
+            if let Some(fingerprint) = mod_fingerprint(&folders.mods.join(folder)) {
+                text.push_str(&format!("{PACKED_MOD_KEY}{fingerprint} {folder}\n"));
+            }
+        }
     }
     if let Some(mods) = folders.mods.to_str() {
         text.push_str(&format!("mods-folder = {mods}\n"));
@@ -460,6 +523,14 @@ fn state_without_newer_patch(
                     if checkout_changed_since(path, read_at) =>
                 {
                     DeploymentState::CheckoutChanged
+                }
+                _ if installed.install_mode == InstallMode::Modpack => {
+                    let mods = changed_packed_mods(work_dir, folders);
+                    if mods.is_empty() {
+                        DeploymentState::Current
+                    } else {
+                        DeploymentState::ModsChanged { mods }
+                    }
                 }
                 _ => DeploymentState::Current,
             }

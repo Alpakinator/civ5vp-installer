@@ -376,7 +376,10 @@ fn a_modpack_an_older_launcher_built_is_offered_a_rebuild() {
     for (file, text) in [
         ("DLC/Expansion2/UI/InGame/InGame.lua", "-- base InGame.lua\n"),
         ("DLC/Expansion2/UI/InGame/CityView/CityView.lua", "-- base CityView.lua\n"),
-        ("DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua", "-- base LeaderHeadRoot.lua\n"),
+        (
+            "DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua",
+            "-- base LeaderHeadRoot.lua\n",
+        ),
         ("cache/Civ5DebugDatabase.db", "pristine base"),
         ("cache/Localization-Merged.db", "pristine text"),
     ] {
@@ -439,5 +442,82 @@ fn a_modpack_an_older_launcher_built_is_offered_a_rebuild() {
         core.deployment_state(&mods, &game.folders()),
         DeploymentState::Current,
         "through the Mods menu nothing is built"
+    );
+}
+
+/// A mod of the player baked into the pack and changed in MODS since - an update dropped over
+/// it under the same version, with the times the files had in its archive - is named, and
+/// the pack rebuilt from it is current (azum4roll, 2026-12-21). A mod not in the pack changes
+/// nothing; through the Mods menu the game reads the files as they are.
+#[test]
+fn a_mod_changed_since_the_modpack_was_built_is_named() {
+    let game = GameFixture::new();
+    for (file, text) in [
+        ("DLC/Expansion2/UI/InGame/InGame.lua", "-- base InGame.lua\n"),
+        ("DLC/Expansion2/UI/InGame/CityView/CityView.lua", "-- base CityView.lua\n"),
+        (
+            "DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua",
+            "-- base LeaderHeadRoot.lua\n",
+        ),
+        ("cache/Civ5DebugDatabase.db", "pristine base"),
+        ("cache/Localization-Merged.db", "pristine text"),
+        (
+            "MODS/Mixed Tweaks/Mixed Tweaks.modinfo",
+            "<Mod id=\"aaaaaaaa-0000-0000-0000-00000000000a\" version=\"5\"/>",
+        ),
+        ("MODS/Mixed Tweaks/Tweaks.sql", "UPDATE Defines SET Value = 1;"),
+        (
+            "MODS/Not Packed/Not Packed.modinfo",
+            "<Mod id=\"aaaaaaaa-0000-0000-0000-00000000000b\" version=\"1\"/>",
+        ),
+    ] {
+        game.plant(file, text);
+    }
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::new().0),
+        game.work_dir(),
+    );
+    let mut chosen = community_patch();
+    chosen.install_mode = InstallMode::Modpack;
+    chosen.extra_mods = vec!["Mixed Tweaks".to_owned()];
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+
+    game.plant("MODS/Not Packed/More.lua", "-- not in the pack");
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "a mod the pack does not hold"
+    );
+
+    // The update: the same version, the same size, and a time older than the build, as an
+    // archive unpacked over the folder leaves it.
+    let sql = game.game_root().join("MODS/Mixed Tweaks/Tweaks.sql");
+    std::fs::write(&sql, "UPDATE Defines SET Value = 2;").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&sql)
+        .unwrap()
+        .set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+        )
+        .unwrap();
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::ModsChanged {
+            mods: vec!["Mixed Tweaks".to_owned()]
+        }
+    );
+
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "rebuilt from it"
     );
 }

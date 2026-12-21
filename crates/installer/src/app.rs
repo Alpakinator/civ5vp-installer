@@ -214,6 +214,9 @@ pub enum Screen {
     /// A modpack built by an older launcher: Play stays the big button, and the smaller one
     /// under it rebuilds the pack, with the line above saying why.
     OlderModpack,
+    /// A mod baked into the modpack changed in MODS since the build: the big button rebuilds
+    /// it, and the line under it names the mod.
+    ModpackModsChanged,
     /// A modpack built with database files that fail, as they fail in the game (ADR-0046): a
     /// file of a mod of the player and one of what the launcher installs, in red above the
     /// findings of the check.
@@ -231,7 +234,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -248,6 +251,7 @@ impl Screen {
         Self::Patch64Options,
         Self::NewRelease,
         Self::OlderModpack,
+        Self::ModpackModsChanged,
         Self::ModpackWithFailingFiles,
         Self::BaseHoldsTheCommunityPatch,
         Self::BugReportMade,
@@ -273,6 +277,7 @@ impl Screen {
             Self::Patch64Options => "installed-64-bit-options",
             Self::NewRelease => "new-release",
             Self::OlderModpack => "older-modpack",
+            Self::ModpackModsChanged => "modpack-mods-changed",
             Self::ModpackWithFailingFiles => "modpack-with-failing-files",
             Self::BaseHoldsTheCommunityPatch => "base-holds-the-community-patch",
             Self::BugReportMade => "bug-report-made",
@@ -1412,6 +1417,12 @@ impl InstallerApp {
                 app.install_mode = InstallMode::Modpack;
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::OlderModpack);
             }
+            Screen::ModpackModsChanged => {
+                app.install_mode = InstallMode::Modpack;
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::ModsChanged {
+                    mods: vec!["Quest Log".to_owned()],
+                });
+            }
             Screen::Installed => {
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 // The Flavor above is Vox Populi with EUI, so this says what that installs.
@@ -2012,6 +2023,7 @@ impl InstallerApp {
             DeploymentState::OlderModpack => {
                 format!("{chosen}{patch} is installed{how}; {OLDER_MODPACK}")
             }
+            DeploymentState::ModsChanged { mods } => mods_changed_line(mods),
             // A Local Repo is "Local" to the Core: to the player, a checkout. Said as what is
             // in the game, not as two labels side by side (owner, 2026-12-06: "Local is
             // installed; Your checkout is chosen." was clumsy).
@@ -2067,6 +2079,7 @@ impl InstallerApp {
                 | DeploymentState::NewerPatch64 { .. }
                 | DeploymentState::NewerLuaJit
                 | DeploymentState::OlderModpack
+                | DeploymentState::ModsChanged { .. }
                 | DeploymentState::CheckoutChanged
         );
         // The game started with what is installed - from the quieter button below, or from
@@ -2145,7 +2158,9 @@ impl InstallerApp {
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
             DeploymentState::NewerLuaJit => UPDATE_LUAJIT.to_owned(),
-            DeploymentState::OlderModpack => REBUILD_THE_MODPACK.to_owned(),
+            DeploymentState::OlderModpack | DeploymentState::ModsChanged { .. } => {
+                REBUILD_THE_MODPACK.to_owned()
+            }
         };
         let label = match state {
             _ if self.busy() => match self.status {
@@ -7262,6 +7277,24 @@ pub const NEWER_LUAJIT: &str = "this installer brings a newer LuaJIT.";
 /// After what is installed, when an older launcher built the modpack.
 pub const OLDER_MODPACK: &str = "an older launcher built it, and this one builds it closer to how \
     the game loads the mods: press 'Rebuild the modpack' above.";
+/// Under the big button when mods baked into the modpack have changed in MODS since the
+/// build: which, and that the pack still holds them as they were.
+pub fn mods_changed_line(mods: &[String]) -> String {
+    let names = match mods {
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [] => String::new(),
+    };
+    let (has, held) = if mods.len() == 1 {
+        ("has", "it as it was")
+    } else {
+        ("have", "them as they were")
+    };
+    format!(
+        "{names} {has} changed in the MODS folder since the modpack was built, which still holds \
+         {held}: press 'Rebuild the modpack' above."
+    )
+}
 /// The smaller button under Play for [`OLDER_MODPACK`].
 pub const REBUILD_THE_MODPACK: &str = "Rebuild the modpack";
 const REBUILD_THE_MODPACK_TIP: &str = "Builds the modpack again from what is selected, as this \
