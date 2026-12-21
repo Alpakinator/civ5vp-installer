@@ -8,6 +8,10 @@ publishes binaries for.
 
 ### Fixed
 
+- **A modpack notices a mod updated in the MODS folder, even under the same version.** The
+  modpack holds the copy of each mod it was built with, and the page said Play after an update
+  as long as the folder name stayed the same. Now it names the changed mods and the big button
+  reads 'Rebuild the modpack'.
 - **A mod with a broken database file goes into a modpack, as far as the game loads it.** The
   modpack stopped at the first file that failed ("Remove or update that mod"), while the game
   loads such a mod anyway. Measured in the game: an .sql file runs up to its failing statement
