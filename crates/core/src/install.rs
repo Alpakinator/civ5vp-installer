@@ -1005,6 +1005,17 @@ impl Core {
         // 2026-12-05).
         crate::deployed::begin(&self.work_dir, &plan.folders);
 
+        // The MODS folders this install adds are made first, before anything leaves MODS: on
+        // FAT32 and exFAT an entry deleted from a folder leaves room that a folder made after
+        // it may take, ahead of names it should follow. No Claimed Folder shares a name with
+        // another, so nothing made here is deleted below.
+        let direct_folders: Vec<&ResolvedFolder> = sources
+            .folders
+            .iter()
+            .filter(|folder| plan.deploys_directly(&folder.deployment))
+            .collect();
+        make_new_mods_folders_in_order(&direct_folders, &plan.folders)?;
+
         let mut removed = Vec::new();
         for folder in plan.removed_folders(&sources) {
             for path in folder.every_path_in(&plan.folders) {
@@ -1040,12 +1051,6 @@ impl Core {
         // Sync direct Claimed Folders and (in Modpack mode) the assembled pack concurrently:
         // their destination paths are disjoint, and progress lines are emitted in the exact
         // deterministic order below.
-        let direct_folders: Vec<&ResolvedFolder> = sources
-            .folders
-            .iter()
-            .filter(|folder| plan.deploys_directly(&folder.deployment))
-            .collect();
-        make_new_mods_folders_in_order(&direct_folders, &plan.folders)?;
 
         let (direct_results, modpack_result) = std::thread::scope(|scope| {
             let direct_handles: Vec<_> = direct_folders
@@ -1564,19 +1569,34 @@ fn make_new_mods_folders_in_order(
     direct_folders: &[&ResolvedFolder],
     folders: &GameFolders,
 ) -> Result<(), InstallError> {
-    let mut new: Vec<ClaimedFolder> = direct_folders
+    let claimed: Vec<ClaimedFolder> =
+        direct_folders.iter().map(|folder| folder.deployment.claimed).collect();
+    let is_there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    for path in new_mods_folders_in_order(&claimed, folders, is_there) {
+        tree::create_dir_all(&path)?;
+    }
+    Ok(())
+}
+
+/// Of the Claimed Folders `claimed`, the ones in MODS that are not there yet by `is_there`, in
+/// the order Windows lists folders by name: where [`make_new_mods_folders_in_order`] makes them,
+/// in the order it makes them. Apart from the file system, so that the order is tested where
+/// the file system does not show it - by name on NTFS, by hash on ext4.
+fn new_mods_folders_in_order(
+    claimed: &[ClaimedFolder],
+    folders: &GameFolders,
+    is_there: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut new: Vec<ClaimedFolder> = claimed
         .iter()
-        .map(|folder| folder.deployment.claimed)
+        .copied()
         .filter(|claimed| claimed.target() == crate::DeploymentTarget::ModsFolder)
-        .filter(|claimed| std::fs::symlink_metadata(claimed.path_in(folders)).is_err())
+        .filter(|claimed| !is_there(&claimed.path_in(folders)))
         .collect();
     new.sort_by_cached_key(|claimed| {
         crate::modpack::windows_order(Path::new(claimed.folder_name()))
     });
-    for claimed in new {
-        tree::create_dir_all(&claimed.path_in(folders))?;
-    }
-    Ok(())
+    new.into_iter().map(|claimed| claimed.path_in(folders)).collect()
 }
 
 /// Empty the game's `cache` folder on the player's say-so (More options), the game closed: it
@@ -1601,4 +1621,60 @@ fn clear_game_cache(
     tree::clear_directory_contents(&cache)?;
     progress.report(Stage::Sync, "Cleared the game cache.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folders() -> GameFolders {
+        GameFolders {
+            mods: PathBuf::from("/docs/MODS"),
+            dlc: PathBuf::from("/game/Assets/DLC"),
+            text: PathBuf::from("/docs/Text"),
+            game_root: PathBuf::from("/game"),
+        }
+    }
+
+    /// The MODS folders an install adds come in the order of their names, as Windows compares
+    /// them, whatever order the plan holds them in; one already there and the folders in the
+    /// DLC folder are left out. Tested here because the file systems the tests run on, ext4 and
+    /// NTFS, do not show the order folders were made in: only tmpfs here does
+    /// (`new_mods_folders_are_made_in_the_order_of_their_names` in `tests/deployment.rs`).
+    ///
+    /// The names of the MODS folders sort the same in upper case as written; where the case
+    /// changes the order (`alpha` before `Beta`) is tested with `windows_order` itself, in
+    /// `tests/modpack.rs`.
+    #[test]
+    fn new_mods_folders_come_in_the_order_of_their_names() {
+        // In the order of `ClaimedFolder::ALL`, not of the names: by it `(3) CSD for VP` comes
+        // after `(6b)`, and `(4a) Promotion Icons for VP` after `(4a) Squads for VP`.
+        let claimed = [
+            ClaimedFolder::CommunityPatch,
+            ClaimedFolder::VoxPopuli,
+            ClaimedFolder::EuiCompatibilityFiles,
+            ClaimedFolder::FortyThreeCivsCommunityPatch,
+            ClaimedFolder::SquadsForVoxPopuli,
+            ClaimedFolder::NoEuiCompatibilityFiles,
+            ClaimedFolder::CityStateDiplomacy,
+            ClaimedFolder::PromotionIcons,
+            ClaimedFolder::UiBc1,
+        ];
+        let there = Path::new("/docs/MODS/(1) Community Patch");
+
+        let new = new_mods_folders_in_order(&claimed, &folders(), |path| path == there);
+
+        let by_name = [
+            "(2) Vox Populi",
+            "(3) CSD for VP",
+            "(3a) VP - EUI Compatibility Files",
+            "(3b) 43 Civs Community Patch",
+            "(4a) Promotion Icons for VP",
+            "(4a) Squads for VP",
+            "(6b) Vox Populi - Compatibility Files (No-EUI)",
+        ];
+        let expected: Vec<PathBuf> =
+            by_name.iter().map(|name| folders().mods.join(name)).collect();
+        assert_eq!(new, expected);
+    }
 }

@@ -133,10 +133,13 @@ civs from the test fixture made its five MODS folders in name order in none of 2
 
 Now the MODS folders a Deployment adds are made one after another in the order of their names,
 compared in upper case as above, before the copies into them run side by side; the copies are
-still parallel. A folder already in MODS keeps its place: only a new entry can be put in order.
-Where Windows puts a new entry on such a drive when a deleted one left room before the end is
+still parallel. They are made before anything is removed from MODS - the Claimed Folders this
+install drops, such as `(3a) VP - EUI Compatibility Files` on a switch to No-EUI, and the old
+names of the ones it keeps - so that no room left by a deleted entry is there yet for them to
+take. A folder already in MODS keeps its place: only a new entry can be put in order. Where
+Windows puts a new entry on such a drive when a deleted one left room before the end is
 unmeasured, so this is the order the folders are made in, not a promise of where Windows lists
-them.
+them; an entry deleted by an earlier install, or by the player, can still have left such room.
 
 ## Amended 2026-12-21: the order is kept outside Play too
 
