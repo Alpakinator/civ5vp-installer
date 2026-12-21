@@ -48,7 +48,7 @@ fn release_0_1b5h2_is_listed_downloaded_and_unpacked() {
         "the std-only installer for 5.4.8"
     );
 
-    let payload = cache.materialize(&release, &progress).unwrap();
+    let payload = cache.materialize(&release, false, &progress).unwrap();
     assert_eq!(payload.packs.len(), 2);
     let std = payload
         .packs
@@ -111,7 +111,7 @@ fn release_0_1b5h2_is_listed_downloaded_and_unpacked() {
     assert_eq!(payload.runtime_minimum.as_deref(), Some("14.43.34808"));
 
     // The second time, nothing is downloaded or unpacked again, and the answer is the same.
-    assert_eq!(cache.materialize(&release, &progress).unwrap(), payload);
+    assert_eq!(cache.materialize(&release, false, &progress).unwrap(), payload);
 }
 
 /// The profile 0.1b5h2's DLL was compiled with: listed with the release, vouched for by its

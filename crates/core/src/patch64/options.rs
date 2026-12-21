@@ -145,31 +145,31 @@ pub(crate) fn line_value(option: &Patch64Option, value: i32) -> String {
 
 /// Write the release's option set into `file`, for every key the file does not set already:
 /// a value there is the player's, or an earlier release's that the player kept, and the
-/// patch's own installer keeps it over the new release's on an update too.
+/// patch's own installer keeps it over the new release's on an update too. `label` names the
+/// release in the first line of a new file.
 pub(crate) fn write_release_set(
     file: &Path,
+    label: &str,
     set: &[OptionSetting],
 ) -> Result<Vec<String>, switch::SwitchError> {
     let text = std::fs::read(file)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
-    let mut written = Vec::new();
+    let mut lines = Vec::new();
     for setting in set {
         let (_, set_already) = switch::option_value(&text, &setting.key, i32::MIN, i32::MAX, 0);
         if set_already {
             continue;
         }
-        if switch::set_option_line(
-            file,
-            &setting.section,
-            &setting.key,
-            &setting.value.to_string(),
-        )? {
-            written.push(format!(
-                "[{}] {} = {}",
-                setting.section, setting.key, setting.value
-            ));
-        }
+        lines.push((
+            setting.section.as_str(),
+            setting.key.as_str(),
+            setting.value.to_string(),
+        ));
     }
-    Ok(written)
+    switch::set_release_lines(file, label, &lines)?;
+    Ok(lines
+        .iter()
+        .map(|(section, key, value)| format!("[{section}] {key} = {value}"))
+        .collect())
 }

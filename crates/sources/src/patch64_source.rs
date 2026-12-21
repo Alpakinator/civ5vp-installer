@@ -1,6 +1,6 @@
 //! The 64-bit patch's DLL source, for compiling its x64 DLL (ADR-0023).
 //!
-//! The patch is built from its fork of Vox Populi (`artemigkh/Community-Patch-DLL`): the DLL's
+//! The patch is built from its own repository (`VoxPopuliTeam/VP64`): the DLL's
 //! sources at the commit the release's manifest names (`built.fork_commit`, Vox Populi's
 //! Release plus the patch's own changes), and its build tools - the closed libraries' stubs and
 //! the lock - at the release's tag, which the fork commit does not hold. Both commits are
@@ -491,7 +491,7 @@ mod tests {
     fn a_lock_is_read_as_the_patch_reads_it() {
         let lock = Lock::parse(
             "# comment = not this\n\
-             repository  = https://github.com/artemigkh/Community-Patch-DLL.git\n\
+             repository  = https://github.com/VoxPopuliTeam/VP64.git\n\
              commit      = 8459e414dd4d3c166ec89d16a27f299a910958c0\n\
              fingerprint = v1 F1865E931E8DCB7FFDC92B01F38770F693E25288330928E426BAE38A43765F47 492 files\n\
              source      = either: a\n\

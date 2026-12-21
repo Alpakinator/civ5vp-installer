@@ -145,15 +145,25 @@ impl SourceProvider for InstallationSources {
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
+        forty_three_civs: bool,
         progress: &ProgressReporter,
     ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
         match &self.patch64 {
-            Some(cache) => cache.materialize(release, progress),
+            Some(cache) => cache.materialize(release, forty_three_civs, progress),
             None => Err(BoundaryError::new(
                 "The 64-bit patch cannot be downloaded here.",
                 "materialize_patch64: no Patch64Cache given to InstallationSources",
             )),
         }
+    }
+
+    fn read_patch64_package(
+        &self,
+        text: &str,
+    ) -> Option<std::sync::Arc<civ5vp_core::Patch64Package>> {
+        crate::patch64_package::read(text, None)
+            .ok()
+            .map(|described| described.package)
     }
 
     fn materialize_patch64_source(

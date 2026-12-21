@@ -95,6 +95,19 @@ impl SourceProvider for FixtureSourceProvider {
         }
     }
 
+    /// The Core only hands the text over: the package of the release whose text it is.
+    fn read_patch64_package(
+        &self,
+        text: &str,
+    ) -> Option<std::sync::Arc<civ5vp_core::Patch64Package>> {
+        let (catalog, _) = self.patch64.as_ref()?;
+        catalog
+            .releases()
+            .iter()
+            .filter_map(|release| release.package.clone())
+            .find(|package| package.text == text)
+    }
+
     /// A stand-in for the patch's source: a folder holding only the fork commit's name.
     fn materialize_patch64_source(
         &self,
@@ -140,6 +153,7 @@ impl SourceProvider for FixtureSourceProvider {
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
+        _forty_three_civs: bool,
         progress: &ProgressReporter,
     ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
         progress.report(
@@ -940,6 +954,8 @@ pub fn patch64_release(
         published: published.to_owned(),
         prerelease: false,
         profile: None,
+        package: None,
+        needs_newer_launcher: false,
     }
 }
 
@@ -1024,6 +1040,7 @@ pub fn patch64_payload(
             ready: true,
         }],
         runtime_minimum: None,
+        changes_root: None,
     }
 }
 

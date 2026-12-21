@@ -1,0 +1,71 @@
+# A release of the 64-bit patch describes itself, and is read from that file
+
+Until now the 64-bit patch was read out of its Inno Setup installer (ADR-0022): the packs, their
+hashes, the options from its compiled script, the EXE builds from the source at the tag. It works,
+and it follows the shape of a program written for something else, so a change in that program can
+break it. ADR-0022 called a zip beside the installer "a good request". The patch's releases now
+carry one per pack, and a small `vp64-package.json` that says what is in them and what installing
+them means.
+
+## The decision
+
+**The file is read where a release has one.** Listing the releases downloads it - less than 100 KB,
+with the other small lookups, and kept: a file whose checksum on GitHub is unchanged is not
+downloaded again - so the packs, options and EXE builds of a release are known before anything
+large is. An install downloads the one zip it needs, checks its size and SHA-256 and every file
+inside against the list, and writes no name that is not in the list. **Releases without the file are read
+from their installer as before**, and so is a release whose file cannot be read.
+
+**A file for a newer launcher asks for one.** It says which reader it needs (`needs_reader`). One
+this launcher cannot read, or whose switch does something the launcher does not know how to undo,
+is not guessed at: "Update the launcher to install the 64-bit patch X." An older release that can
+be read is still offered, and nothing installed is taken out. Fields the launcher does not know
+are ignored: the format adds them without raising the number.
+
+**What the switch sets comes from the release** (`Patch64SwitchKeys`): the section and keys of
+`config.ini`, the keys earlier releases set, and those that are 1 in the game's own file. The
+built-in list is for the releases without the file. The file is laid in the pack, as
+`VP64/vp64-package.json`, so the switch of the patch that is *in the game* is what goes off, also
+where the next release sets other keys.
+
+**The patch's changes to Vox Populi's files are made.** The patch brings fixed copies of some of
+Vox Populi's Lua, XML and text files, made for the DLLs it names. They are placed after Sync and
+before the switch goes on, by the rules of the patch's own installer:
+
+- a file is replaced only when it is, byte for byte, the one the change was made from;
+- a file Vox Populi does not have is added where its folder is;
+- one that is already changed is left, and so is any other - the install names it;
+- inside a Modpack a file that `UI/` holds a second copy of is changed in both places or in
+  neither;
+- nothing is touched when the DLL is not one the changes are for, nor outside the Claimed Folders
+  and the Claimed File.
+
+No backup is kept: every Sync lays Vox Populi's own files down again, so an install as 32-bit is
+without the changes. What was done is added to `vpproxy.ini` as comment lines, which the patch's
+developers read in a report.
+
+**The terrain setting is capped, as the patch's installer does.** With `Terrain64Chunks` of
+`GraphicsSettingsDX11.ini` above 16 the game builds more terrain than its 32-bit address space
+has room for beside the patch. The install sets 16, records the player's number in
+`vp64-graphics-side.ini`, the file of the patch's helper, and puts it back when the patch leaves. A number
+changed since is the player's and stays. A file that cannot be edited never stops an install.
+
+**Options can be changed while the game runs**, where the release says its server takes them
+(`options_live`) and that release is the one in the game. Any other release reads the file at a
+start of the game, and its options stay greyed while the game runs.
+
+## Alternatives not taken
+
+- **Applying the changes to Vox Populi's files while a Modpack is assembled.** The merge would
+  then see them. The patch's own installer changes the finished folders, which is what its
+  developers test, and the two must leave the same game behind.
+- **Failing a release whose file is damaged.** Its installer is still there to be read.
+- **Reading only releases with the file.** Every release so far is without it.
+
+## Consequences
+
+- The patch's repository is `VoxPopuliTeam/VP64` now, its older releases with it.
+- The installer route (the `inno` crate, the option tree from the compiled script) stays as long
+  as a release without the file is offered for a Release a player can choose.
+- Rule 6 gains `GraphicsSettingsDX11.ini` - one number - and its side file.
+- The options are listed in the file's order, which is not that of the patch's installer pages.

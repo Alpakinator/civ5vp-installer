@@ -25,7 +25,7 @@ that's the whole process.
   hand was long and complicated; here it's not, and you can rebuild it whenever you
   change your mods.
 - **The 64-bit patch, if you want it.** Where a release of the
-  [64-bit patch](https://github.com/artemigkh/Community-Patch-DLL) exists for the chosen
+  [64-bit patch](https://github.com/VoxPopuliTeam/VP64) exists for the chosen
   version, it is a choice beside 32-bit: the game logic runs in a separate 64-bit program,
   so long games stop running out of memory and turns are quicker. It is a beta by separate
   developers, not part of Vox Populi, so 32-bit is pre-selected.

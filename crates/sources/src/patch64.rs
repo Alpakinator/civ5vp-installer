@@ -1,7 +1,10 @@
 //! The Vox Populi 64-bit patch's releases: listed from GitHub, and one of them downloaded,
 //! checked and unpacked into the App Data Store when a Deployment takes it (ADR-0022).
 //!
-//! Each release of the patch is an Inno Setup installer. Everything the Core needs is read out
+//! A release that has a `vp64-package.json` says there what it is made of, and installs from the
+//! zip it names for the wanted pack ([`crate::patch64_package`], ADR-0048).
+//!
+//! Each release before that is an Inno Setup installer. Everything the Core needs is read out
 //! of that installer itself, so no list of the patch's is kept here: its two packs (the files
 //! of `tmp\payload\std` and `tmp\payload\m43`), its own SHA-256 list of every one of them, and
 //! the data of its options page - the three live as string literals in the setup's compiled
@@ -14,6 +17,7 @@
 //!     vp_exe_build.h                       the EXE builds the release knows
 //!     packs/std/ packs/m43/                the packs, exactly as they go beside VP's DLL
 //!     packs/unpacked.txt                   the installer's SHA-256 the packs came from
+//!     package-std/ package-m43/            a zip's files, and the zip's SHA-256 beside them
 //! <App Data Store>/patch64-cache/source/<fork commit>/   its DLL source (`patch64_source.rs`)
 //! ```
 
@@ -24,12 +28,13 @@ use std::time::Duration;
 
 use civ5vp_core::{
     BoundaryError, KnownExeBuild, OptionSetting, PATCH64_REPOSITORY, Patch64Catalog, Patch64Option,
-    Patch64OptionGroup, Patch64OptionKind, Patch64Pack, Patch64Payload, Patch64Profile,
-    Patch64Release, Patch64ValueChoice, ProgressReporter, Stage,
+    Patch64OptionGroup, Patch64OptionKind, Patch64Pack, Patch64Package, Patch64PackageZip,
+    Patch64Payload, Patch64Profile, Patch64Release, Patch64ValueChoice, ProgressReporter, Stage,
 };
 use sha2::{Digest, Sha256};
 
 use crate::disk::{could_not_save, patiently, remove_folder};
+use crate::patch64_package;
 
 pub(crate) const API_BASE: &str = "https://api.github.com";
 const RAW_BASE: &str = "https://raw.githubusercontent.com";
@@ -97,7 +102,9 @@ impl Patch64Cache {
             let _ = fs::write(kept.join(lookup_file_name(url)), &text);
             Ok(text)
         };
-        let error = match list_releases_with(&self.api_base, progress, &online) {
+        // A release's own description does not change: it is asked for once.
+        let kept_package = |url: &str| fs::read_to_string(kept.join(lookup_file_name(url))).ok();
+        let error = match list_releases_with(&self.api_base, progress, &online, &kept_package) {
             Ok(catalog) => return Ok(catalog),
             Err(error) => error,
         };
@@ -105,7 +112,12 @@ impl Patch64Cache {
             fs::read_to_string(kept.join(lookup_file_name(url)))
                 .map_err(|_| "not looked up before".to_owned())
         };
-        match list_releases_with(&self.api_base, &ProgressReporter::silent(), &remembered) {
+        match list_releases_with(
+            &self.api_base,
+            &ProgressReporter::silent(),
+            &remembered,
+            &|_| None,
+        ) {
             Ok(catalog) if !catalog.releases().is_empty() => {
                 progress.report(
                     Stage::Fetch,
@@ -183,10 +195,12 @@ impl Patch64Cache {
         Ok(Some(path))
     }
 
-    /// `release` downloaded (once), checked and unpacked.
+    /// `release` downloaded (once), checked and unpacked. One with a `vp64-package.json` has a
+    /// zip per pack, and only the one `forty_three_civs` asks for is downloaded.
     pub fn materialize(
         &self,
         release: &Patch64Release,
+        forty_three_civs: bool,
         progress: &ProgressReporter,
     ) -> Result<Patch64Payload, BoundaryError> {
         // One at a time: the options page reads the patch while an install may be fetching
@@ -212,6 +226,9 @@ impl Patch64Cache {
         let folder = self.root.join(cache_folder_name(release));
         patiently(|| fs::create_dir_all(&folder))
             .map_err(|error| cache_unwritable(&folder, "create", &folder, &error))?;
+        if let Some(package) = &release.package {
+            return self.materialize_package(release, package, forty_three_civs, &folder, progress);
+        }
 
         let installer = folder.join(safe_file_name(&release.asset_name));
         let installer_sha = self.settle_installer(release, &installer, progress)?;
@@ -277,6 +294,76 @@ impl Patch64Cache {
             options,
             exe_builds,
             runtime_minimum: runtime_minimum(&literals),
+            changes_root: None,
+        })
+    }
+
+    /// The pack of a release that has a `vp64-package.json`, from its zip.
+    fn materialize_package(
+        &self,
+        release: &Patch64Release,
+        package: &Patch64Package,
+        forty_three_civs: bool,
+        folder: &Path,
+        progress: &ProgressReporter,
+    ) -> Result<Patch64Payload, BoundaryError> {
+        let Some(zip) = package.zip(forty_three_civs) else {
+            return Err(BoundaryError::new(
+                format!(
+                    "The 64-bit patch {} has no {} version. Pick 32-bit to install without it.",
+                    release.label,
+                    if forty_three_civs { "43-civ" } else { "standard" }
+                ),
+                "vp64-package.json: no package of the variant",
+            ));
+        };
+        let unpacked = folder.join(if forty_three_civs {
+            "package-m43"
+        } else {
+            "package-std"
+        });
+        if unpacked_from(&unpacked, &zip.sha256)
+            && patch64_package::verify(&unpacked, package, zip).is_ok()
+        {
+            progress.report(
+                Stage::Fetch,
+                format!("The 64-bit patch {} is already here.", release.label),
+            );
+        } else {
+            let archive = folder.join(format!("{}.download", safe_file_name(&zip.asset_name)));
+            let result = fetch_package(release, package, zip, &archive, &unpacked, progress);
+            // Unpacked, the zip has no further use; not unpacked, it is not one to keep.
+            let _ = fs::remove_file(&archive);
+            result?;
+        }
+        let pack = read_pack(
+            &unpacked.join(patch64_package::PAYLOAD_FOLDER),
+            forty_three_civs,
+            zip.files.clone(),
+        )?;
+        // The proxy goes by its manifest, this installer by the package file.
+        if pack
+            .accepted_dlls
+            .iter()
+            .any(|dll| !zip.accepted_dlls.contains(dll))
+            || pack.accepted_dlls.len() != zip.accepted_dlls.len()
+        {
+            return Err(BoundaryError::new(
+                "The 64-bit patch does not agree with itself about the Vox Populi it is for, so \
+                 it was not used. Pick another release, or 32-bit.",
+                format!(
+                    "manifest.json names the DLLs {:?}, vp64-package.json {:?}",
+                    pack.accepted_dlls, zip.accepted_dlls
+                ),
+            ));
+        }
+        Ok(Patch64Payload {
+            release: release.clone(),
+            packs: vec![pack],
+            options: package.options.clone(),
+            exe_builds: package.exe_builds.clone(),
+            runtime_minimum: package.runtime_minimum.clone(),
+            changes_root: Some(unpacked.join(patch64_package::CHANGES_FOLDER)),
         })
     }
 
@@ -382,7 +469,7 @@ pub(crate) fn list_releases(
     api_base: &str,
     progress: &ProgressReporter,
 ) -> Result<Patch64Catalog, BoundaryError> {
-    list_releases_with(api_base, progress, &get_text)
+    list_releases_with(api_base, progress, &get_text, &|_| None)
 }
 
 /// Where GitHub's answers about the patch's releases are kept, in the cache.
@@ -398,10 +485,13 @@ fn lookup_file_name(url: &str) -> String {
 }
 
 /// The releases, each GitHub answer got through `get`: the network, or what was kept of it.
+/// `kept_package` is a `vp64-package.json` kept from an earlier lookup, used where it still is
+/// the one GitHub names.
 fn list_releases_with(
     api_base: &str,
     progress: &ProgressReporter,
     get: &(dyn Fn(&str) -> Result<String, String> + Sync),
+    kept_package: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Patch64Catalog, BoundaryError> {
     let url = format!("{api_base}/repos/{PATCH64_REPOSITORY}/releases?per_page=100");
     let body = get(&url).map_err(|detail| {
@@ -416,6 +506,14 @@ fn list_releases_with(
             format!("{url}: {detail}"),
         )
     })?;
+    // What a release with a `vp64-package.json` installs from is named there, with its
+    // checksums: its checksums file is not asked for.
+    let packages = parse_packages(&body);
+    for listed in &mut releases {
+        if packages.iter().any(|package| package.tag == listed.release.tag) {
+            listed.sums_url = None;
+        }
+    }
     // The checksums file of a release, read once per release that has one - all of them at
     // once: one after the other, the round trips took seconds.
     let mut wanted: Vec<&String> = Vec::new();
@@ -424,15 +522,27 @@ fn list_releases_with(
             wanted.push(sums_url);
         }
     }
-    let fetched: Vec<Result<String, String>> = std::thread::scope(|scope| {
-        let lookups: Vec<_> = wanted
+    type Answers = Vec<Result<String, String>>;
+    let (fetched, described): (Answers, Answers) = std::thread::scope(|scope| {
+        let sums: Vec<_> = wanted
             .iter()
             .map(|sums_url| scope.spawn(move || get(sums_url)))
             .collect();
-        lookups
-            .into_iter()
-            .map(|lookup| lookup.join().unwrap_or_else(|_| Err("the lookup stopped".to_owned())))
-            .collect()
+        let descriptions: Vec<_> = packages
+            .iter()
+            .map(|package| scope.spawn(move || package.text(get, kept_package)))
+            .collect();
+        let answers = |lookups: Vec<std::thread::ScopedJoinHandle<'_, _>>| {
+            lookups
+                .into_iter()
+                .map(|lookup| {
+                    lookup
+                        .join()
+                        .unwrap_or_else(|_| Err("the lookup stopped".to_owned()))
+                })
+                .collect()
+        };
+        (answers(sums), answers(descriptions))
     });
     let mut fetched: Vec<(String, Result<String, String>)> = wanted
         .into_iter()
@@ -477,6 +587,14 @@ fn list_releases_with(
             profile.sha256 = Some(sha);
         }
     }
+    for (package, text) in packages.iter().zip(described) {
+        let read = text
+            .map_err(patch64_package::Unread::Unusable)
+            .and_then(|text| {
+                patch64_package::read(&text, Some(&|name| Some(package.asset(name)?.url.clone())))
+            });
+        package.describe(&mut releases, read, progress);
+    }
     Ok(Patch64Catalog::new(
         releases.into_iter().map(|listed| listed.release).collect(),
     ))
@@ -487,6 +605,206 @@ fn list_releases_with(
 struct Listed {
     release: Patch64Release,
     sums_url: Option<String>,
+}
+
+/// A release with a `vp64-package.json`, as the API lists it.
+#[derive(Debug)]
+struct ListedPackage {
+    tag: String,
+    published: String,
+    prerelease: bool,
+    /// The file's own entry.
+    file: Asset,
+    assets: Vec<Asset>,
+}
+
+/// One file of a release.
+#[derive(Debug, Clone)]
+struct Asset {
+    name: String,
+    url: String,
+    size: u64,
+    /// GitHub's own digest, lowercase hex.
+    sha256: Option<String>,
+}
+
+impl ListedPackage {
+    fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|asset| asset.name == name)
+    }
+
+    /// The file's text: the kept one where it is the one GitHub names, else a new copy.
+    fn text(
+        &self,
+        get: &dyn Fn(&str) -> Result<String, String>,
+        kept: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<String, String> {
+        let is_it = |text: &str| {
+            self.file
+                .sha256
+                .as_ref()
+                .map(|sha| *sha == hex(&Sha256::digest(text.as_bytes())))
+        };
+        if let Some(text) = kept(&self.file.url).filter(|text| is_it(text) == Some(true)) {
+            return Ok(text);
+        }
+        let text = get(&self.file.url)?;
+        if is_it(&text) == Some(false) {
+            return Err("its SHA-256 is not the one GitHub names".to_owned());
+        }
+        Ok(text)
+    }
+
+    /// Put what the file says on this release's entries in `releases`: the one with the same
+    /// name, or a new one where the release has no installer of that name. A file that cannot be
+    /// read leaves the installers as they are listed.
+    fn describe(
+        &self,
+        releases: &mut Vec<Listed>,
+        read: Result<patch64_package::Described, patch64_package::Unread>,
+        progress: &ProgressReporter,
+    ) {
+        use patch64_package::Unread;
+        let is_of = |listed: &Listed, name: &patch64_package::ReleaseName| {
+            listed.release.tag == self.tag
+                && listed.release.label == name.label
+                && listed.release.vp_release == name.vp_release
+        };
+        let described = match read {
+            Ok(described) => described,
+            Err(Unread::Unusable(why)) => {
+                progress.report(
+                    Stage::Fetch,
+                    format!(
+                        "Could not read what the 64-bit patch {} says about itself ({why}).",
+                        self.tag
+                    ),
+                );
+                return;
+            }
+            Err(Unread::NeedsNewerLauncher(name)) => {
+                let mut found = false;
+                for listed in releases.iter_mut().filter(|listed| match &name {
+                    Some(name) => is_of(listed, name),
+                    None => listed.release.tag == self.tag,
+                }) {
+                    listed.release.needs_newer_launcher = true;
+                    found = true;
+                }
+                if let (false, Some(name)) = (found, name) {
+                    let mut release = self.entry(name);
+                    release.needs_newer_launcher = true;
+                    releases.push(Listed {
+                        release,
+                        sums_url: None,
+                    });
+                }
+                return;
+            }
+        };
+        if let Some(why) = &described.options_problem {
+            progress.report(
+                Stage::Fetch,
+                format!(
+                    "Could not read the options of the 64-bit patch {} ({why}), so it uses its \
+                     defaults.",
+                    self.tag
+                ),
+            );
+        }
+        let at = releases
+            .iter()
+            .position(|listed| is_of(listed, &described.name))
+            .unwrap_or_else(|| {
+                releases.push(Listed {
+                    release: self.entry(described.name.clone()),
+                    sums_url: None,
+                });
+                releases.len() - 1
+            });
+        let Some(Listed { release, .. }) = releases.get_mut(at) else {
+            return;
+        };
+        release.forty_three_civs = described.package.zip(true).is_some();
+        if let Some((name, sha256)) = described.profile
+            && let Some(asset) = self.asset(&name)
+        {
+            release.profile = Some(Box::new(Patch64Profile {
+                asset_name: name,
+                asset_url: asset.url.clone(),
+                size: asset.size,
+                sha256: Some(sha256),
+            }));
+        }
+        release.package = Some(described.package);
+    }
+
+    /// An entry for a release that has no installer.
+    fn entry(&self, name: patch64_package::ReleaseName) -> Patch64Release {
+        Patch64Release {
+            label: name.label,
+            tag: self.tag.clone(),
+            vp_release: name.vp_release,
+            forty_three_civs: true,
+            asset_name: self.file.name.clone(),
+            asset_url: self.file.url.clone(),
+            size: self.file.size,
+            sha256: self.file.sha256.clone(),
+            published: self.published.clone(),
+            prerelease: self.prerelease,
+            profile: None,
+            package: None,
+            needs_newer_launcher: false,
+        }
+    }
+}
+
+/// The releases of a GitHub `releases` answer that describe themselves; drafts are skipped.
+fn parse_packages(body: &str) -> Vec<ListedPackage> {
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let mut found = Vec::new();
+    for release in parsed.as_array().into_iter().flatten() {
+        if release["draft"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let assets: Vec<Asset> = release["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|asset| {
+                Some(Asset {
+                    name: asset["name"].as_str()?.to_owned(),
+                    url: asset["browser_download_url"].as_str()?.to_owned(),
+                    size: asset["size"].as_u64().unwrap_or(0),
+                    sha256: digest_of(asset),
+                })
+            })
+            .collect();
+        let Some(file) = assets
+            .iter()
+            .find(|asset| asset.name == patch64_package::PACKAGE_FILE_NAME)
+        else {
+            continue;
+        };
+        let said = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
+        found.push(ListedPackage {
+            tag: said("tag_name"),
+            published: said("published_at"),
+            prerelease: release["prerelease"].as_bool().unwrap_or(false),
+            file: file.clone(),
+            assets,
+        });
+    }
+    found
+}
+
+/// GitHub's own digest of a release's file.
+fn digest_of(asset: &serde_json::Value) -> Option<String> {
+    asset["digest"]
+        .as_str()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .filter(|hex| is_sha256(hex))
+        .map(str::to_ascii_lowercase)
 }
 
 /// The installers in a GitHub `releases` answer. A release's `SHA256SUMS.txt` is noted for
@@ -513,13 +831,6 @@ fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
             (asset["name"].as_str()? == "SHA256SUMS.txt")
                 .then(|| asset["browser_download_url"].as_str().map(str::to_owned))?
         });
-        let digest_of = |asset: &serde_json::Value| {
-            asset["digest"]
-                .as_str()
-                .and_then(|digest| digest.strip_prefix("sha256:"))
-                .filter(|hex| is_sha256(hex))
-                .map(str::to_ascii_lowercase)
-        };
         // The release's optimisation profile, `vp64-<commit>.profdata`: one for all its
         // installers.
         let profile = assets.iter().find_map(|asset| {
@@ -555,6 +866,8 @@ fn parse_releases(body: &str) -> Result<Vec<Listed>, String> {
                     published: published.clone(),
                     prerelease,
                     profile: profile.clone(),
+                    package: None,
+                    needs_newer_launcher: false,
                 },
                 sums_url: sums_url.clone(),
             });
@@ -593,7 +906,7 @@ fn parse_sha256_sums(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn is_sha256(text: &str) -> bool {
+pub(crate) fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -987,6 +1300,9 @@ fn option_groups(literals: &[String]) -> Result<Vec<Patch64OptionGroup>, String>
                 depth,
                 needs,
                 locked: row.locked,
+                // The page's data does not say which these are: they are the switches at the
+                // top of this section.
+                main_switch: row.section == "Extras" && depth <= 1 && row.kind == 'B' && !row.locked,
             });
         }
         groups.push(Patch64OptionGroup { section, options });
@@ -1081,6 +1397,67 @@ fn verify_packs(packs: &Path, lists: &[(String, Vec<(String, String)>)]) -> Resu
 
 /// Held by [`Patch64Cache::materialize`] while it fetches and unpacks.
 static MATERIALIZING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Download `zip` to `archive` and unpack it into a fresh folder beside `unpacked`, then put
+/// that in its place: a half unpack is never used.
+fn fetch_package(
+    release: &Patch64Release,
+    package: &Patch64Package,
+    zip: &Patch64PackageZip,
+    archive: &Path,
+    unpacked: &Path,
+    progress: &ProgressReporter,
+) -> Result<(), BoundaryError> {
+    progress.report(
+        Stage::Fetch,
+        format!(
+            "Downloading the 64-bit patch {} ({} MB).",
+            release.label,
+            zip.size.div_ceil(1_000_000)
+        ),
+    );
+    let sha = download(&zip.asset_url, archive, zip.size, progress).map_err(|detail| {
+        BoundaryError::new(
+            "Could not download the 64-bit patch. Check the internet connection and try again, \
+             or install 32-bit.",
+            format!("download {}: {detail}", zip.asset_url),
+        )
+    })?;
+    if sha != zip.sha256 {
+        return Err(BoundaryError::new(
+            "The downloaded 64-bit patch is damaged or not the right file, so it was not used. \
+             Try again.",
+            format!(
+                "{}: SHA-256 {sha}, the release names {}",
+                zip.asset_url, zip.sha256
+            ),
+        ));
+    }
+    progress.report(
+        Stage::Fetch,
+        format!("Unpacking the 64-bit patch {}.", release.label),
+    );
+    let staging = unpacked.with_extension("unpacking");
+    let folder = unpacked.parent().unwrap_or(unpacked);
+    let clear = |old: &Path| {
+        remove_folder(old).map_err(|error| cache_unwritable(folder, "remove", old, &error))
+    };
+    clear(&staging)?;
+    patch64_package::unpack(archive, &staging, package, zip).map_err(|detail| {
+        let _ = fs::remove_dir_all(&staging);
+        BoundaryError::new(
+            "The files of the 64-bit patch do not match what the release lists, so it was not \
+             used. Try again, or pick another release.",
+            format!("{}: {detail}", zip.asset_name),
+        )
+    })?;
+    let marker = staging.join(UNPACKED_MARKER);
+    patiently(|| fs::write(&marker, format!("{}\n", zip.sha256)))
+        .map_err(|error| cache_unwritable(folder, "write", &marker, &error))?;
+    clear(unpacked)?;
+    patiently(|| fs::rename(&staging, unpacked))
+        .map_err(|error| cache_unwritable(folder, "rename into place", unpacked, &error))
+}
 
 /// Extract both packs into a fresh folder beside `packs`, check every file against the
 /// installer's list, then put the folder in `packs`' place: a half unpack is never used.
@@ -1339,7 +1716,7 @@ fn verified_copy(path: &Path, release: &Patch64Release) -> Option<String> {
     }
 }
 
-fn sha256_of_file(path: &Path) -> io::Result<String> {
+pub(crate) fn sha256_of_file(path: &Path) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 256 * 1024];
@@ -1421,11 +1798,13 @@ mod tests {
             published: String::new(),
             prerelease: false,
             profile: None,
+            package: None,
+            needs_newer_launcher: false,
         };
         let token = civ5vp_core::CancelToken::new();
         let progress = ProgressReporter::silent().cancellable(token.clone());
         let held = MATERIALIZING.lock().unwrap();
-        let waiting = std::thread::spawn(move || cache.materialize(&release, &progress));
+        let waiting = std::thread::spawn(move || cache.materialize(&release, false, &progress));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!waiting.is_finished(), "it waits for the first");
         token.cancel();
@@ -1433,6 +1812,185 @@ mod tests {
         drop(held);
         assert!(stopped.is_err());
         assert!(fs::read_dir(root.path()).unwrap().next().is_none(), "nothing written");
+    }
+
+    /// A GitHub on localhost with one release: the answers by path, and how often each was
+    /// asked for.
+    struct FixtureGitHub {
+        base: String,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl FixtureGitHub {
+        fn with(files: impl FnOnce(&str) -> Vec<(String, Vec<u8>)>) -> Self {
+            use std::io::{BufRead, BufReader};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let files = files(&base);
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = std::sync::Arc::clone(&asked);
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut request = String::new();
+                    reader.read_line(&mut request).unwrap();
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap() > 2 {
+                        line.clear();
+                    }
+                    let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+                    log.lock().unwrap().push(path.clone());
+                    let found = files.iter().find(|(name, _)| *name == path);
+                    let (status, body) = match found {
+                        Some((_, body)) => ("200 OK", body.as_slice()),
+                        None => ("404 Not Found", &b""[..]),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(body);
+                }
+            });
+            Self { base, asked }
+        }
+
+        /// One release holding `package` as its `vp64-package.json`, `zip`, and an installer
+        /// where `installer` says so.
+        fn of_a_release(package: &serde_json::Value, zip: Vec<u8>, installer: bool) -> Self {
+            let text = package.to_string();
+            Self::with(|base| {
+                let digest = format!("sha256:{}", hex(&Sha256::digest(text.as_bytes())));
+                let asset = |name: &str, size: usize, digest: Option<&str>| {
+                    serde_json::json!({"name": name, "size": size, "digest": digest,
+                        "browser_download_url": format!("{base}/files/{name}")})
+                };
+                let mut assets = vec![
+                    asset("SHA256SUMS.txt", 1, None),
+                    asset("vp64-package.json", text.len(), Some(&digest)),
+                    asset("VP64-Package-std.zip", zip.len(), None),
+                    asset("vp64-cd49e5a20.profdata", 9, None),
+                ];
+                if installer {
+                    assets.push(asset("VP64-Patch-0.1b10-for-VP5.5.1.exe", 5, None));
+                    assets.push(asset("VP64-Patch-0.1b10-std-only-for-VP5.4.8.exe", 5, None));
+                }
+                let answer = serde_json::json!([{"tag_name": "0.1b10", "draft": false,
+                    "prerelease": false, "published_at": "2026-12-22T00:00:00Z",
+                    "assets": assets}]);
+                vec![
+                    (
+                        format!("/repos/{PATCH64_REPOSITORY}/releases?per_page=100"),
+                        answer.to_string().into_bytes(),
+                    ),
+                    ("/files/vp64-package.json".to_owned(), text.into_bytes()),
+                    ("/files/VP64-Package-std.zip".to_owned(), zip),
+                ]
+            })
+        }
+
+        fn asked_for(&self, name: &str) -> usize {
+            let asked = self.asked.lock().unwrap();
+            asked.iter().filter(|path| path.ends_with(name)).count()
+        }
+
+        fn cache(&self, root: &Path) -> Patch64Cache {
+            Patch64Cache::with_url_bases(root.to_path_buf(), &self.base, &self.base)
+        }
+    }
+
+    /// A release with a `vp64-package.json` is listed with what the file says, and the zip is
+    /// downloaded at the install, once.
+    #[test]
+    fn a_release_that_describes_itself_installs_from_its_zip() {
+        use patch64_package::tests::{DLL, sample, sample_zip};
+        for installer in [true, false] {
+            let github = FixtureGitHub::of_a_release(&sample(), sample_zip(), installer);
+            let root = tempfile::tempdir().unwrap();
+            let cache = github.cache(root.path());
+            let silent = ProgressReporter::silent();
+            let catalog = cache.releases(&silent).unwrap();
+            assert_eq!(catalog.releases().len(), if installer { 2 } else { 1 });
+            let release = catalog.find("Release-5.5.1", "0.1b10").unwrap();
+            let package = release.package.as_ref().unwrap();
+            assert!(!release.forty_three_civs, "it has the standard zip only");
+            assert_eq!(
+                release.profile.as_ref().unwrap().sha256.as_deref(),
+                Some(DLL),
+                "the profile's checksum is the file's"
+            );
+            if installer {
+                let other = catalog.find("Release-5.4.8", "0.1b10").unwrap();
+                assert!(other.package.is_none(), "the file is not about this one");
+            }
+            assert_eq!(github.asked_for("SHA256SUMS.txt"), 0);
+            assert_eq!(github.asked_for(".zip"), 0, "looking downloads nothing more");
+
+            let payload = cache.materialize(release, false, &silent).unwrap();
+            assert_eq!(payload.packs.len(), 1);
+            let pack = &payload.packs[0];
+            assert_eq!(pack.accepted_dlls, [DLL]);
+            assert_eq!(fs::read(pack.root.join("vp64helper.exe")).unwrap(), b"helper");
+            assert_eq!(payload.options, package.options);
+            assert_eq!(payload.exe_builds, package.exe_builds);
+            let changes = payload.changes_root.as_ref().unwrap();
+            assert!(changes.join(&package.file_changes[0].from).is_file());
+            assert!(cache.materialize(release, true, &silent).is_err());
+
+            // Again, from what is here; and a damaged file is fetched anew.
+            assert_eq!(cache.materialize(release, false, &silent).unwrap(), payload);
+            assert_eq!(cache.releases(&silent).unwrap(), catalog);
+            assert_eq!(github.asked_for(".zip"), 1);
+            assert_eq!(github.asked_for("vp64-package.json"), 1);
+            fs::write(pack.root.join("vp64helper.exe"), "damaged").unwrap();
+            assert_eq!(cache.materialize(release, false, &silent).unwrap(), payload);
+            assert_eq!(fs::read(pack.root.join("vp64helper.exe")).unwrap(), b"helper");
+        }
+    }
+
+    #[test]
+    fn a_zip_with_another_checksum_is_not_used() {
+        use patch64_package::tests::{sample, sample_zip};
+        let mut zip = sample_zip();
+        let last = zip.len() - 1;
+        zip[last] ^= 1;
+        let github = FixtureGitHub::of_a_release(&sample(), zip, false);
+        let root = tempfile::tempdir().unwrap();
+        let cache = github.cache(root.path());
+        let catalog = cache.releases(&ProgressReporter::silent()).unwrap();
+        let release = &catalog.releases()[0];
+        let refused = cache
+            .materialize(release, false, &ProgressReporter::silent())
+            .unwrap_err();
+        assert!(refused.message().contains("damaged"), "{}", refused.message());
+        let folder = root.path().join(cache_folder_name(release));
+        assert!(fs::read_dir(folder).unwrap().next().is_none(), "nothing is kept");
+    }
+
+    /// A file that cannot be read leaves the release's installer as it was listed before there
+    /// was such a file; one for a newer launcher does not.
+    #[test]
+    fn an_unreadable_package_file_leaves_the_installer() {
+        use patch64_package::tests::sample;
+        let mut broken = sample();
+        broken["packages"] = serde_json::json!([]);
+        let mut newer = sample();
+        newer["needs_reader"] = serde_json::json!(2);
+        for (json, needs_newer) in [(broken, false), (newer, true)] {
+            let github = FixtureGitHub::of_a_release(&json, Vec::new(), true);
+            let root = tempfile::tempdir().unwrap();
+            let catalog = github
+                .cache(root.path())
+                .releases(&ProgressReporter::silent())
+                .unwrap();
+            let release = catalog.find("Release-5.5.1", "0.1b10").unwrap();
+            assert!(release.package.is_none());
+            assert_eq!(release.needs_newer_launcher, needs_newer);
+            assert_eq!(release.asset_name, "VP64-Patch-0.1b10-for-VP5.5.1.exe");
+            let other = catalog.find("Release-5.4.8", "0.1b10").unwrap();
+            assert!(!other.needs_newer_launcher);
+        }
     }
 
     /// PascalScript bytes holding `texts` as unicode constants of type `tag`, with noise

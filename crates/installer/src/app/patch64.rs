@@ -469,7 +469,20 @@ impl InstallerApp {
         true
     }
 
-    /// The patch's main switches in a row - the options at the top of its Extras section, each
+    /// Whether the options of `release` can be changed now: not during an install, and while
+    /// the game runs only where the patch in the game is this one and takes them then.
+    fn patch64_options_editable(&mut self, release: &Patch64Release) -> bool {
+        let live = release
+            .package
+            .as_ref()
+            .is_some_and(|package| package.options_live)
+            && self
+                .installed_patch64()
+                .is_some_and(|installed| installed.label == release.label);
+        !self.busy() && (!self.game_running || live)
+    }
+
+    /// The patch's main switches in a row - [`civ5vp_core::Patch64Option::main_switch`], each
     /// turning on a group (bugfixes, visual additions, gameplay changes) - and the way to all
     /// of its options. Each switch's tip is the patch's own help and the parts it turns on.
     /// Returns whether "All 64-bit options" was clicked.
@@ -478,9 +491,9 @@ impl InstallerApp {
         let extras = match &self.patch64_options {
             Patch64Options::Ready { values, .. } => values
                 .iter()
-                .find(|section| section.section == "Extras")
-                .map(|section| section.options.clone())
-                .unwrap_or_default(),
+                .filter(|section| section.options.iter().any(|state| state.option.main_switch))
+                .flat_map(|section| section.options.clone())
+                .collect(),
             Patch64Options::Failed(message) => {
                 let message = message.clone();
                 deco::centered_note(
@@ -502,12 +515,13 @@ impl InstallerApp {
         let main: Vec<&Patch64OptionState> = extras
             .iter()
             .filter(|state| {
-                state.option.depth <= 1
+                state.option.main_switch
                     && !state.option.locked
                     && state.option.kind == Patch64OptionKind::Switch
             })
             .collect();
-        let editable = !self.game_running && !self.busy();
+        let editable = self.patch64_options_editable(release);
+        let locked_by_the_game = self.game_running && !editable;
         let mut set = None;
         let show_all = deco::centered_row(ui, "patch64-main-switches", |ui| {
             for state in &main {
@@ -524,7 +538,7 @@ impl InstallerApp {
                         parts.join(", ")
                     ));
                 }
-                if self.game_running {
+                if locked_by_the_game {
                     tip.push_str("\n\nClose the game to change it.");
                 }
                 let mut on = state.value != 0;
@@ -656,9 +670,10 @@ impl InstallerApp {
     /// The options of `release`, its tree read once on a thread and the values of
     /// `VP64Options.ini` read again every few seconds, into [`Self::patch64_options`].
     pub(super) fn load_patch64_options(&mut self, ctx: &egui::Context, release: &Patch64Release) {
-        // The tree once per release, on a thread: after an install the patch's installer is in
-        // the App Data Store, so this is a read; before one it is the download the install would
-        // make, made early and kept for it.
+        // The tree once per release, on a thread. A release with a `vp64-package.json` came with
+        // its options; for one without, this is a read after an install, as the patch's installer
+        // is in the App Data Store then, and before one the download the install would make,
+        // made early and kept for it.
         let wanted = &release.label;
         let current = match &self.patch64_options {
             Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
@@ -763,10 +778,15 @@ impl InstallerApp {
             }
             Patch64Options::Ready { values, .. } => values.clone(),
         };
-        let editable = !self.game_running && !self.busy();
+        let editable = self.patch64_options_editable(installed);
+        let locked_by_the_game = self.game_running && !editable;
         ui.label(
-            egui::RichText::new(if self.game_running {
+            egui::RichText::new(if locked_by_the_game {
                 "The patch reads these at every game start. Close the game to change them."
+            } else if self.game_running {
+                "The game is running and takes changes made here, except where an option says \
+                 otherwise. They are kept in VP64Options.ini, in the Civilization 5 Documents \
+                 folder."
             } else if pending {
                 "The patch is not installed yet. Options you leave alone show what the install \
                  will set. Changes made here are kept in VP64Options.ini, in the Civilization 5 \
@@ -801,7 +821,7 @@ impl InstallerApp {
         )
         .tip(if as_shipped {
             "Every option is at its default."
-        } else if self.game_running {
+        } else if locked_by_the_game {
             "Close the game to change them."
         } else {
             "Sets every option back to its default."
@@ -931,5 +951,48 @@ fn truncate(text: &str, at: usize) -> String {
         text.to_owned()
     } else {
         format!("{}…", text.chars().take(at).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::app::Screen;
+
+    /// While the game runs the options are greyed, except those of a release that takes changes
+    /// then, and only where it is the one in the running game (ADR-0048).
+    #[test]
+    fn a_running_game_takes_options_only_where_its_release_says_so() {
+        let mut app = InstallerApp::preview(Screen::Patch64Options);
+        let releases = crate::placeholder::fixture_patch64_catalog();
+        let old = releases.releases()[0].clone();
+        let mut live = old.clone();
+        live.package = Some(Arc::new(civ5vp_core::Patch64Package {
+            text: String::new(),
+            zips: Vec::new(),
+            options: Vec::new(),
+            options_live: true,
+            exe_builds: Vec::new(),
+            runtime_minimum: None,
+            switch: civ5vp_core::Patch64SwitchKeys::default(),
+            file_changes: Vec::new(),
+            file_changes_dlls: Vec::new(),
+        }));
+        let mut other = live.clone();
+        other.label = "another".to_owned();
+        app.patch64_installed = Some((
+            Some(live.clone()),
+            Instant::now() + Duration::from_secs(3600),
+        ));
+        for release in [&old, &live, &other] {
+            assert!(app.patch64_options_editable(release), "no game running");
+        }
+        app.game_running = true;
+        assert!(app.patch64_options_editable(&live));
+        assert!(!app.patch64_options_editable(&old));
+        assert!(!app.patch64_options_editable(&other));
     }
 }

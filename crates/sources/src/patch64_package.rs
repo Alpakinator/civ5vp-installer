@@ -1,0 +1,1000 @@
+//! `vp64-package.json`, the file a release of the 64-bit patch describes itself in
+//! (ADR-0048): read into the Core's [`Patch64Package`], and the zip of one variant unpacked as
+//! it says.
+//!
+//! The format is the patch's (`format` 1). Every path in it is relative and stays in its
+//! folder, every file has its SHA-256, and there is nothing in it to run or to fetch from
+//! elsewhere: a zip is named by its file name on the same release. A field this does not know
+//! is ignored, and an option of a kind it does not know is shown as a plain value. A file that
+//! says it needs a newer reader is not read at all.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use civ5vp_core::{
+    KnownExeBuild, Patch64FileChange, Patch64FileRoot, Patch64Option, Patch64OptionGroup,
+    Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64SwitchKeys, Patch64ValueChoice,
+};
+use serde_json::Value;
+
+use crate::patch64::{is_sha256, sha256_of_file};
+use crate::zip;
+
+/// The file's name on a release.
+pub(crate) const PACKAGE_FILE_NAME: &str = "vp64-package.json";
+
+/// The format this reads, and the reader it is by the format's own count: a file can ask for a
+/// higher one.
+const FORMAT: u64 = 1;
+const READER: u64 = 1;
+
+/// In a zip, the files for the DLL's folder and the changed files of Vox Populi.
+pub(crate) const PAYLOAD_FOLDER: &str = "payload";
+pub(crate) const CHANGES_FOLDER: &str = "vpfix";
+
+/// The three names the patch has for the DLLs and its helper: the Core places the pack by them.
+const PROXY: &str = "CvGameCore_Expansion2.dll";
+const REQUIRED: [&str; 4] = [
+    PROXY,
+    "vp64helper.exe",
+    civ5vp_core::PROXY_INI_FILE_NAME,
+    "VP64/manifest.json",
+];
+
+/// The widest range an option without one is given.
+const WIDEST: i32 = 999_999_999;
+
+/// Which release the file is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReleaseName {
+    pub(crate) label: String,
+    /// As a tag: `Release-5.5.1`.
+    pub(crate) vp_release: String,
+}
+
+/// A file read.
+#[derive(Debug, Clone)]
+pub(crate) struct Described {
+    pub(crate) name: ReleaseName,
+    pub(crate) package: Arc<Patch64Package>,
+    /// The optimisation profile's file name and SHA-256, where it names one.
+    pub(crate) profile: Option<(String, String)>,
+    /// Why its options could not be read, where they could not: it installs without a list.
+    pub(crate) options_problem: Option<String>,
+}
+
+/// Why a file was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// It asks for a newer reader; which release it is of, as far as it says.
+    NeedsNewerLauncher(Option<ReleaseName>),
+    /// It is not what the format says, for this reason.
+    Unusable(String),
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Self {
+        Self::Unusable(why)
+    }
+}
+
+/// The address of a file on the release, by its name.
+pub(crate) type AssetUrl<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Read `text`. `asset_url` gives the address of a file on the same release by its name, and
+/// is not asked for a pack already in the game (`None`).
+pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Described, Unread> {
+    let json: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let format = json["format"]
+        .as_u64()
+        .ok_or_else(|| format!("format {}", json["format"]))?;
+    let needs = json["needs_reader"]
+        .as_u64()
+        .filter(|needs| *needs > 0)
+        .ok_or_else(|| format!("needs_reader {}", json["needs_reader"]));
+    if format > FORMAT || needs.as_ref().is_ok_and(|needs| *needs > READER) {
+        return Err(Unread::NeedsNewerLauncher(release_name(&json).ok()));
+    }
+    needs?;
+    if format != FORMAT {
+        return Err(format!("format {format}").into());
+    }
+    let name = release_name(&json)?;
+    // A switch this does not know how to set is a newer launcher's too.
+    let Some(switch) = switch_keys(&json["switch"])? else {
+        return Err(Unread::NeedsNewerLauncher(Some(name)));
+    };
+
+    let mut zips = Vec::new();
+    let mut profile = None;
+    for package in list(&json, "packages")? {
+        let (zip, its_profile) = package_zip(package, asset_url)?;
+        if zips
+            .iter()
+            .any(|other: &Patch64PackageZip| other.forty_three_civs == zip.forty_three_civs)
+        {
+            return Err("two packages of one variant".to_owned().into());
+        }
+        zips.push(zip);
+        profile = profile.or(its_profile);
+    }
+    if zips.is_empty() {
+        return Err("no packages".to_owned().into());
+    }
+
+    let mut file_changes = Vec::new();
+    if !json["file_changes"].is_null() {
+        for change in list(&json, "file_changes")? {
+            file_changes.push(file_change(change)?);
+        }
+    }
+    let file_changes_dlls = if json["file_changes_dlls"].is_null() {
+        zips.iter()
+            .flat_map(|zip| zip.accepted_dlls.clone())
+            .collect()
+    } else {
+        hashes(&json["file_changes_dlls"], "file_changes_dlls")?
+    };
+
+    let (options, options_problem) = match option_groups(&json) {
+        Ok(options) => (options, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    let package = Patch64Package {
+        text: text.to_owned(),
+        zips,
+        options,
+        options_live: json["options_live"].as_bool().unwrap_or(false),
+        exe_builds: exe_builds(&json["requires"]["exe_builds"])?,
+        runtime_minimum: json["requires"]["min_vc_runtime"]
+            .as_str()
+            .map(str::to_owned),
+        switch,
+        file_changes,
+        file_changes_dlls,
+    };
+    Ok(Described {
+        name,
+        package: Arc::new(package),
+        profile,
+        options_problem,
+    })
+}
+
+fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
+    value[key]
+        .as_array()
+        .ok_or_else(|| format!("{key} is not a list"))
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value[key]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| format!("{key} is {}", value[key]))
+}
+
+fn sha256(value: &Value, what: &str) -> Result<String, String> {
+    value
+        .as_str()
+        .filter(|text| is_sha256(text))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| format!("{what}: {value} is not a SHA-256"))
+}
+
+fn hashes(value: &Value, what: &str) -> Result<Vec<String>, String> {
+    value
+        .as_array()
+        .ok_or_else(|| format!("{what} is not a list"))?
+        .iter()
+        .map(|entry| sha256(entry, what))
+        .collect()
+}
+
+fn release_name(json: &Value) -> Result<ReleaseName, String> {
+    let release = &json["release"];
+    let plain = |key: &str| {
+        text(release, key).and_then(|name| {
+            name.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .then(|| name.to_owned())
+                .ok_or_else(|| format!("{key} is {name:?}"))
+        })
+    };
+    Ok(ReleaseName {
+        label: plain("label")?,
+        vp_release: plain("vp_release")?,
+    })
+}
+
+// ---- paths ---------------------------------------------------------------------------------
+
+/// Whether `path`, written with `/`, is relative, stays in its folder and names nothing
+/// Windows would read as something else: a device, a drive, a stream, or another file for a
+/// dot or a space at its end.
+fn stays_in_its_folder(path: &str) -> bool {
+    !path.is_empty() && path.split('/').all(is_plain_name)
+}
+
+fn is_plain_name(part: &str) -> bool {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    if part.is_empty()
+        || part.ends_with(['.', ' '])
+        || part
+            .chars()
+            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+    {
+        return false;
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_lowercase();
+    let numbered = ["com", "lpt"].iter().any(|device| {
+        stem.strip_prefix(device)
+            .is_some_and(|rest| rest.len() == 1 && matches!(rest.as_bytes(), [b'1'..=b'9']))
+    });
+    !DEVICES.contains(&stem.as_str()) && !numbered
+}
+
+/// The file's own `path`, written there with `\`, as this installer writes paths.
+fn path_of(value: &Value) -> Result<String, String> {
+    let path = text(value, "path")?;
+    let forward = path.replace('\\', "/");
+    if path.contains('/') || !stays_in_its_folder(&forward) {
+        return Err(format!("{path:?} is not a path inside its folder"));
+    }
+    Ok(forward)
+}
+
+// ---- the packages --------------------------------------------------------------------------
+
+type NamedHash = (String, String);
+
+fn package_zip(
+    package: &Value,
+    asset_url: Option<AssetUrl<'_>>,
+) -> Result<(Patch64PackageZip, Option<NamedHash>), String> {
+    let forty_three_civs = match text(package, "variant")? {
+        "std" => false,
+        "m43" => true,
+        other => return Err(format!("a package of variant {other:?}")),
+    };
+    // The Core places a pack by these two names; another would be another way to place it.
+    if text(package, "replaces")? != PROXY
+        || text(package, "x86_dll_kept_as")? != civ5vp_core::KEPT_DLL_FILE_NAME
+    {
+        return Err("a package that takes the place of another file".to_owned());
+    }
+    let asset_name = text(package, "asset")?.to_owned();
+    if !is_plain_name(&asset_name) {
+        return Err(format!("asset {asset_name:?} is not a file name"));
+    }
+    let url = match asset_url {
+        Some(asset_url) => {
+            asset_url(&asset_name).ok_or_else(|| format!("{asset_name} is not on the release"))?
+        }
+        None => String::new(),
+    };
+    let accepted_dlls = hashes(&package["x86_dlls"], "x86_dlls")?;
+    if accepted_dlls.is_empty() {
+        return Err("a package for no DLL".to_owned());
+    }
+    let mut files: Vec<(String, String)> = Vec::new();
+    for file in list(package, "files")? {
+        let path = path_of(file)?;
+        if text(file, "root")? != "cpdir"
+            || text(file, "zip")? != format!("{PAYLOAD_FOLDER}/{path}")
+        {
+            return Err(format!("{path} is for another place than the DLL's folder"));
+        }
+        if files
+            .iter()
+            .any(|(other, _)| other.eq_ignore_ascii_case(&path))
+        {
+            return Err(format!("{path} is named twice"));
+        }
+        files.push((path, sha256(&file["sha256"], "a file")?));
+    }
+    let holds = |name: &str| {
+        files
+            .iter()
+            .any(|(path, _)| path.eq_ignore_ascii_case(name))
+    };
+    if let Some(missing) = REQUIRED.iter().find(|name| !holds(name)) {
+        return Err(format!("a package without {missing}"));
+    }
+    if holds(civ5vp_core::KEPT_DLL_FILE_NAME) || holds("VP64/vp64-package.json") {
+        return Err("a package with a file this installer writes itself".to_owned());
+    }
+    let profile = &package["profdata"];
+    let profile = match (profile["asset"].as_str(), &profile["sha256"]) {
+        (Some(asset), sha) => Some((asset.to_owned(), sha256(sha, "profdata")?)),
+        (None, _) => None,
+    };
+    Ok((
+        Patch64PackageZip {
+            forty_three_civs,
+            asset_name,
+            asset_url: url,
+            size: package["size"]
+                .as_u64()
+                .ok_or_else(|| format!("size {}", package["size"]))?,
+            sha256: sha256(&package["sha256"], "a package")?,
+            accepted_dlls,
+            files,
+        },
+        profile,
+    ))
+}
+
+// ---- the changed files of Vox Populi -------------------------------------------------------
+
+fn file_change(change: &Value) -> Result<Patch64FileChange, String> {
+    let path = path_of(change)?;
+    let root = match text(change, "root")? {
+        "mods" => Patch64FileRoot::Mods,
+        "game_dlc" => Patch64FileRoot::Dlc,
+        "mygames_text" => Patch64FileRoot::Text,
+        other => return Err(format!("{path} is for {other:?}")),
+    };
+    let from = text(change, "zip")?
+        .strip_prefix(CHANGES_FOLDER)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|from| stays_in_its_folder(from))
+        .ok_or_else(|| format!("{path} is not in {CHANGES_FOLDER}"))?
+        .to_owned();
+    let before = match &change["sha256_before"] {
+        Value::Null => None,
+        before => Some(sha256(before, &path)?),
+    };
+    let modpack_ui_copy = match &change["modpack_ui_copy"] {
+        Value::Null => None,
+        copy => Some(
+            copy.as_str()
+                .filter(|name| is_plain_name(name))
+                .ok_or_else(|| format!("{path}: modpack_ui_copy {copy}"))?
+                .to_owned(),
+        ),
+    };
+    let why = change["why"].as_str().unwrap_or_default().trim();
+    let pull_requests = if why.to_ascii_lowercase().starts_with("own") {
+        Vec::new()
+    } else {
+        why.split(',')
+            .map(|request| request.trim().trim_start_matches('#').trim().to_owned())
+            .filter(|request| !request.is_empty())
+            .collect()
+    };
+    Ok(Patch64FileChange {
+        root,
+        after: sha256(&change["sha256_after"], &path)?,
+        path,
+        before,
+        modpack_ui_copy,
+        from,
+        pull_requests,
+    })
+}
+
+// ---- the switch and the game builds --------------------------------------------------------
+
+/// The keys the switch sets; `None` for a switch that does something this installer's does not.
+fn switch_keys(switch: &Value) -> Result<Option<Patch64SwitchKeys>, String> {
+    let config = &switch["config_ini"];
+    let names = |value: &Value, what: &str| -> Result<Vec<String>, String> {
+        value
+            .as_array()
+            .ok_or_else(|| format!("switch: {what} is not a list"))?
+            .iter()
+            .map(|key| {
+                key.as_str()
+                    .filter(|key| is_key(key))
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("switch: {what} names {key}"))
+            })
+            .collect()
+    };
+    let section = text(config, "section")?;
+    let on = config["on"]
+        .as_object()
+        .filter(|on| !on.is_empty() && on.keys().all(|key| is_key(key)))
+        .ok_or("switch: no keys of config.ini")?;
+    if !is_key(section) {
+        return Err(format!("switch: section {section:?}"));
+    }
+    let options = &switch["vp64options_ini"];
+    let renderer_only = options["on"].as_object().is_some_and(|on| {
+        on.len() == 1 && on.get("ServerRenderer").and_then(Value::as_i64) == Some(1)
+    });
+    let known = on.values().all(|value| value.as_str() == Some("1"))
+        && options["section"].as_str() == Some("Renderer")
+        && renderer_only
+        && switch["vpproxy_ini"]["on"] == serde_json::json!(["mode=on"])
+        && switch["vpproxy_ini"]["off"] == serde_json::json!(["mode=off"]);
+    if !known {
+        return Ok(None);
+    }
+    // The file's object has no order of its own: the keys known here go in the order the
+    // patch's helper writes them, any other after them.
+    let usual = Patch64SwitchKeys::default().ours;
+    let mut ours: Vec<String> = on.keys().cloned().collect();
+    ours.sort_by_key(|key| {
+        usual
+            .iter()
+            .position(|other| other == key)
+            .unwrap_or(usual.len())
+    });
+    let former = names(&config["former"], "former")?;
+    if former.iter().any(|key| ours.contains(key)) {
+        return Err("switch: a key both set and put back".to_owned());
+    }
+    Ok(Some(Patch64SwitchKeys {
+        section: section.to_owned(),
+        former,
+        stock_on: names(&config["stock_off"], "stock_off")?,
+        ours,
+    }))
+}
+
+fn is_key(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Every build the file names runs the patch: it lists no other.
+fn exe_builds(builds: &Value) -> Result<Vec<KnownExeBuild>, String> {
+    let number = |build: &Value, key: &str| {
+        build[key]
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| format!("a game build with {key} {}", build[key]))
+    };
+    builds
+        .as_array()
+        .filter(|builds| !builds.is_empty())
+        .ok_or("no game builds")?
+        .iter()
+        .map(|build| {
+            Ok(KnownExeBuild {
+                steam_build: text(build, "steam_build")?.to_owned(),
+                time_date_stamp: number(build, "time_date_stamp")?,
+                size_of_image: number(build, "size_of_image")?,
+                ready: true,
+            })
+        })
+        .collect()
+}
+
+// ---- the options ---------------------------------------------------------------------------
+
+/// The options by section, in the file's order, each under the one it needs.
+fn option_groups(json: &Value) -> Result<Vec<Patch64OptionGroup>, String> {
+    if json["options"].is_null() {
+        return Ok(Vec::new());
+    }
+    let locked = &json["switch"]["vp64options_ini"];
+    let mut sections: Vec<String> = Vec::new();
+    let mut options: BTreeMap<String, (usize, Patch64Option)> = BTreeMap::new();
+    for (at, entry) in list(json, "options")?.iter().enumerate() {
+        let mut option = option(entry)?;
+        option.locked = locked["section"].as_str() == Some(option.section.as_str())
+            && !locked["on"][option.key.as_str()].is_null();
+        if !sections.contains(&option.section) {
+            sections.push(option.section.clone());
+        }
+        let key = option.key.clone();
+        if options.insert(key.clone(), (at, option)).is_some() {
+            return Err(format!("option {key} is named twice"));
+        }
+    }
+    // Depth-first from the options that need none; one left over needs an option that is not
+    // there, is in another section, or needs itself.
+    let mut order: Vec<(usize, Patch64Option)> = options.into_values().collect();
+    order.sort_by_key(|(at, _)| *at);
+    let mut left: Vec<Patch64Option> = order.into_iter().map(|(_, option)| option).collect();
+    let mut groups = Vec::new();
+    for section in sections {
+        let mut placed: Vec<Patch64Option> = Vec::new();
+        let mut parents: Vec<Option<String>> = vec![None];
+        while let Some(parent) = parents.last().cloned() {
+            let next = left
+                .iter()
+                .position(|option| option.section == section && option.needs == parent);
+            match next {
+                Some(at) => {
+                    let mut option = left.remove(at);
+                    option.depth = u8::try_from(parents.len()).unwrap_or(u8::MAX);
+                    parents.push(Some(option.key.clone()));
+                    placed.push(option);
+                }
+                None => {
+                    parents.pop();
+                }
+            }
+        }
+        groups.push(Patch64OptionGroup {
+            section,
+            options: placed,
+        });
+    }
+    if let Some(stray) = left.first() {
+        return Err(format!(
+            "option {} needs {:?}, which is not in its section",
+            stray.key, stray.needs
+        ));
+    }
+    Ok(groups)
+}
+
+fn option(entry: &Value) -> Result<Patch64Option, String> {
+    let key = text(entry, "key")?.to_owned();
+    let section = text(entry, "section")?.to_owned();
+    if !is_key(&key) || !is_key(&section) {
+        return Err(format!("option [{section}] {key}"));
+    }
+    let whole = |value: &Value| value.as_i64().and_then(|number| i32::try_from(number).ok());
+    let min = whole(&entry["min"]).unwrap_or(-WIDEST);
+    let max = whole(&entry["max"]).unwrap_or(WIDEST);
+    let (default, shipped) = (&entry["default"], &entry["shipped"]);
+    let bad = |what: &str| format!("option {key}: {what}");
+    let mut option = Patch64Option {
+        title: text(entry, "title").map_or_else(|_| key.clone(), str::to_owned),
+        help: entry["help"]
+            .as_str()
+            .unwrap_or_default()
+            .replace("\r\n", "\n"),
+        default: 0,
+        installs_as: None,
+        min,
+        max,
+        kind: Patch64OptionKind::Switch,
+        depth: 1,
+        needs: ["needs", "parent"]
+            .iter()
+            .find_map(|field| entry[*field].as_str())
+            .map(str::to_owned),
+        locked: false,
+        main_switch: entry["main_switch"].as_bool().unwrap_or(false),
+        section,
+        key: key.clone(),
+    };
+    // A text is on or off here: on is the text it has by default.
+    if let Some(text) = default.as_str() {
+        if text.contains(['"', '\r', '\n']) {
+            return Err(bad("its text cannot be written"));
+        }
+        option.default = i32::from(!text.is_empty());
+        option.installs_as = shipped
+            .as_str()
+            .map(|value| i32::from(!value.is_empty()))
+            .filter(|value| *value != option.default);
+        (option.min, option.max) = (0, 1);
+        option.kind = Patch64OptionKind::Text {
+            on_text: text.to_owned(),
+        };
+        return Ok(option);
+    }
+    option.default = whole(default).ok_or_else(|| bad("no default"))?;
+    if min > max || !(min..=max).contains(&option.default) {
+        return Err(bad("its default is outside its range"));
+    }
+    option.installs_as = whole(shipped).filter(|value| *value != option.default);
+    if option
+        .installs_as
+        .is_some_and(|value| !(min..=max).contains(&value))
+    {
+        return Err(bad("it ships with a value outside its range"));
+    }
+    if entry["kind"].as_str() == Some("bool") && (min, max) == (0, 1) {
+        return Ok(option);
+    }
+    let mut choices = Vec::new();
+    for value in entry["values"].as_array().into_iter().flatten() {
+        let (Some(low), Some(high), Some(caption)) =
+            (whole(&value[0]), whole(&value[1]), value[2].as_str())
+        else {
+            return Err(bad("a value line it cannot read"));
+        };
+        if low > high || low < min || high > max {
+            return Err(bad("a value line outside its range"));
+        }
+        choices.push(Patch64ValueChoice {
+            low,
+            high,
+            caption: caption.to_owned(),
+        });
+    }
+    if choices.is_empty() {
+        choices.push(Patch64ValueChoice {
+            low: min,
+            high: max,
+            caption: format!("{min} to {max}"),
+        });
+    }
+    option.kind = Patch64OptionKind::Choice(choices);
+    Ok(option)
+}
+
+// ---- the zip -------------------------------------------------------------------------------
+
+/// The files a zip of `package` holds, by their names in it, and the SHA-256 of each.
+fn expected(package: &Patch64Package, zip: &Patch64PackageZip) -> BTreeMap<String, String> {
+    let payload = zip
+        .files
+        .iter()
+        .map(|(path, sha)| (format!("{PAYLOAD_FOLDER}/{path}"), sha.clone()));
+    let changes = package.file_changes.iter().map(|change| {
+        (
+            format!("{CHANGES_FOLDER}/{}", change.from),
+            change.after.clone(),
+        )
+    });
+    payload.chain(changes).collect()
+}
+
+/// Whether every file of the zip lies under `folder`, whole.
+pub(crate) fn verify(
+    folder: &Path,
+    package: &Patch64Package,
+    zip: &Patch64PackageZip,
+) -> Result<(), String> {
+    for (name, sha) in expected(package, zip) {
+        let path = folder.join(&name);
+        let found =
+            sha256_of_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        if found != sha {
+            return Err(format!("{}: SHA-256 {found}, listed {sha}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Unpack `archive` into `folder`, a new one: the files `package` names, all of them and no
+/// other, each checked.
+pub(crate) fn unpack(
+    archive: &Path,
+    folder: &Path,
+    package: &Patch64Package,
+    zip: &Patch64PackageZip,
+) -> Result<(), String> {
+    let mut file =
+        fs::File::open(archive).map_err(|error| format!("{}: {error}", archive.display()))?;
+    let mut wanted = expected(package, zip);
+    let members = zip::members(&mut file)?;
+    for member in members.iter().filter(|member| !member.is_directory()) {
+        // Only a name the release lists is written, and those were checked to stay inside.
+        if wanted.remove(&member.name).is_none() {
+            return Err(format!(
+                "{} is not listed, or twice in the zip",
+                member.name
+            ));
+        }
+        let to = folder.join(&member.name);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        zip::write_member(&mut file, member, &to)?;
+    }
+    if let Some(missing) = wanted.keys().next() {
+        return Err(format!("{missing} is not in the zip"));
+    }
+    verify(folder, package, zip)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub(crate) mod tests {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+    use crate::zip::tests::zip_of;
+
+    fn sha(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    pub(crate) const DLL: &str = "68737006f15cc86f8a5f322f6ca0bbee999162a87837379d2d60d59228645d62";
+
+    /// The files of the sample's zip: a manifest the pack's reader takes, and stand-ins.
+    fn zip_files() -> Vec<(&'static str, Vec<u8>)> {
+        let manifest = json!({"format": 1, "x86_dlls": [{"sha256": DLL}]}).to_string();
+        vec![
+            ("payload/CvGameCore_Expansion2.dll", b"proxy".to_vec()),
+            ("payload/VP64/manifest.json", manifest.into_bytes()),
+            ("payload/vp64helper.exe", b"helper".to_vec()),
+            ("payload/vpproxy.ini", b"mode=on\r\n".to_vec()),
+            ("vpfix/UI_bc1/Options/OptionsMenu.lua", b"changed".to_vec()),
+        ]
+    }
+
+    pub(crate) fn sample_zip() -> Vec<u8> {
+        let files = zip_files();
+        let files: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        zip_of(&files, true)
+    }
+
+    /// A file as a release has it, small.
+    pub(crate) fn sample() -> Value {
+        let zip = sample_zip();
+        let files: Vec<Value> = zip_files()
+            .iter()
+            .filter_map(|(name, bytes)| {
+                let path = name.strip_prefix("payload/")?.replace('/', "\\");
+                Some(json!({"zip": name, "root": "cpdir", "path": path,
+                    "sha256": sha(bytes), "size": bytes.len()}))
+            })
+            .collect();
+        json!({
+            "format": 1,
+            "needs_reader": 1,
+            "a field of a later format": {"ignored": true},
+            "release": {"label": "0.1b10", "vp_release": "Release-5.5.1"},
+            "requires": {
+                "exe_builds": [{"steam_build": "26577625", "time_date_stamp": 1_794_343_805,
+                    "size_of_image": 104_472_576}],
+                "min_vc_runtime": "14.43.34808"
+            },
+            "packages": [{
+                "variant": "std", "asset": "VP64-Package-std.zip",
+                "size": zip.len(), "sha256": sha(&zip), "x86_dlls": [DLL],
+                "x86_dll_kept_as": "CvGameCore_Expansion2_x86.dll",
+                "replaces": "CvGameCore_Expansion2.dll",
+                "profdata": {"asset": "vp64-cd49e5a20.profdata", "sha256": DLL},
+                "files": files
+            }],
+            "file_changes": [{
+                "root": "game_dlc", "path": "UI_bc1\\Options\\OptionsMenu.lua",
+                "sha256_before": sha(b"before"), "sha256_after": sha(b"changed"),
+                "modpack_ui_copy": null, "zip": "vpfix/UI_bc1/Options/OptionsMenu.lua",
+                "why": "#13840, #13841"
+            }],
+            "switch": {
+                "config_ini": {"section": "DisableSystems", "former": ["Waves"],
+                    "stock_off": ["OverlayDebug"],
+                    "on": {"Decal": "1", "Haze": "1", "OverlayDebug": "1"}},
+                "vp64options_ini": {"section": "Renderer", "on": {"ServerRenderer": 1}},
+                "vpproxy_ini": {"on": ["mode=on"], "off": ["mode=off"]}
+            },
+            "options": [
+                option("Renderer", "ServerUnits", "ServerRenderer", 0, 1),
+                option("Renderer", "ServerRenderer", "", 0, 0),
+                {"section": "Renderer", "key": "Radius", "title": "Radius", "help": "h",
+                 "kind": "int", "default": -1, "shipped": -1, "min": -1, "max": 128,
+                 "values": [[-1, -1, "-1 = all"], [0, 128, "0 to 128 = rings"]]},
+                {"section": "Shell", "key": "Prefix", "title": "Prefix", "help": "h",
+                 "kind": "text", "default": "[VP64] ", "shipped": "[VP64] ",
+                 "min": null, "max": null, "values": []},
+                {"section": "Shell", "key": "Later", "title": "Later", "help": "h",
+                 "kind": "slider", "default": 5, "shipped": 6, "min": 0, "max": 9}
+            ],
+            "options_live": true
+        })
+    }
+
+    fn option(section: &str, key: &str, parent: &str, default: i32, shipped: i32) -> Value {
+        json!({"section": section, "key": key, "title": key, "help": "a\r\nb", "kind": "bool",
+            "default": default, "shipped": shipped, "min": 0, "max": 1, "needs": null,
+            "parent": if parent.is_empty() { Value::Null } else { json!(parent) },
+            "main_switch": key == "ServerUnits", "values": []})
+    }
+
+    fn read_sample(json: &Value) -> Result<Described, Unread> {
+        read(
+            &json.to_string(),
+            Some(&|name| Some(format!("https://x/{name}"))),
+        )
+    }
+
+    #[test]
+    fn a_releases_file_is_read() {
+        let described = read_sample(&sample()).unwrap();
+        assert_eq!(described.name.label, "0.1b10");
+        assert_eq!(
+            described.profile.unwrap().0,
+            "vp64-cd49e5a20.profdata".to_owned()
+        );
+        assert_eq!(described.options_problem, None);
+        let package = described.package;
+        assert!(package.options_live);
+        assert!(package.zip(true).is_none());
+        let zip = package.zip(false).unwrap();
+        assert_eq!(zip.asset_url, "https://x/VP64-Package-std.zip");
+        assert!(
+            zip.files
+                .iter()
+                .any(|(path, _)| path == "VP64/manifest.json")
+        );
+        assert!(package.exe_builds[0].ready);
+        // The keys known here in the helper's order, whatever the file's.
+        assert_eq!(package.switch.ours, ["OverlayDebug", "Decal", "Haze"]);
+        assert_eq!(package.switch.former, ["Waves"]);
+        let change = &package.file_changes[0];
+        assert_eq!(change.path, "UI_bc1/Options/OptionsMenu.lua");
+        assert_eq!(change.pull_requests, ["13840", "13841"]);
+        // Without a list of its own, the changes are for the DLLs the packages are.
+        assert_eq!(package.file_changes_dlls, [DLL]);
+    }
+
+    #[test]
+    fn the_options_are_a_tree_and_an_unknown_kind_is_a_plain_value() {
+        let package = read_sample(&sample()).unwrap().package;
+        let keys: Vec<(&str, u8)> = package.options[0]
+            .options
+            .iter()
+            .map(|option| (option.key.as_str(), option.depth))
+            .collect();
+        assert_eq!(
+            keys,
+            [("ServerRenderer", 1), ("ServerUnits", 2), ("Radius", 1)]
+        );
+        let renderer = &package.options[0].options;
+        assert!(renderer[0].locked && !renderer[1].locked);
+        assert_eq!(renderer[1].installs_as, Some(1));
+        assert_eq!(renderer[1].help, "a\nb");
+        assert!(renderer[1].main_switch);
+        assert!(matches!(&renderer[2].kind, Patch64OptionKind::Choice(lines) if lines.len() == 2));
+        let shell = &package.options[1].options;
+        assert_eq!(
+            shell[0].kind,
+            Patch64OptionKind::Text {
+                on_text: "[VP64] ".to_owned()
+            }
+        );
+        let Patch64OptionKind::Choice(range) = &shell[1].kind else {
+            panic!("{:?}", shell[1].kind)
+        };
+        assert_eq!((range[0].low, range[0].high), (0, 9));
+        assert_eq!(shell[1].installs_as, Some(6));
+    }
+
+    #[test]
+    fn options_that_do_not_hang_together_leave_the_release_without_a_list() {
+        for (at, field, value) in [
+            (0, "parent", json!("NotThere")),
+            (0, "parent", json!("ServerUnits")),
+            (0, "key", json!("ServerRenderer")),
+            (2, "default", json!(400)),
+            (2, "values", json!([[0, 400, "too far"]])),
+            (3, "default", json!("a \"quote\"")),
+        ] {
+            let mut json = sample();
+            json["options"][at][field] = value.clone();
+            let described = read_sample(&json).unwrap();
+            assert!(described.options_problem.is_some(), "{field} {value}");
+            assert!(described.package.options.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_file_for_a_newer_reader_is_not_read() {
+        let newer = |change: &dyn Fn(&mut Value)| {
+            let mut json = sample();
+            change(&mut json);
+            matches!(read_sample(&json), Err(Unread::NeedsNewerLauncher(Some(name)))
+                if name.label == "0.1b10")
+        };
+        assert!(newer(&|json| json["format"] = json!(2)));
+        assert!(newer(&|json| json["needs_reader"] = json!(2)));
+        assert!(newer(&|json| {
+            json["format"] = json!(2);
+            json["packages"] = json!("another shape");
+        }));
+        // A switch that does more than this one can.
+        assert!(newer(&|json| {
+            json["switch"]["vpproxy_ini"]["on"] = json!(["mode=on", "other=1"]);
+        }));
+        assert!(newer(&|json| {
+            json["switch"]["config_ini"]["on"]["Decal"] = json!("2");
+        }));
+    }
+
+    #[test]
+    fn a_file_that_is_not_what_the_format_says_is_refused() {
+        let cases: Vec<(&str, Value)> = vec![
+            ("/format", json!("1")),
+            ("/format", json!(0)),
+            ("/needs_reader", json!(0)),
+            ("/release/label", json!("a/b")),
+            ("/packages", json!([])),
+            ("/packages/0/variant", json!("other")),
+            ("/packages/0/sha256", json!("123")),
+            ("/packages/0/size", json!("big")),
+            ("/packages/0/asset", json!("../x.zip")),
+            ("/packages/0/replaces", json!("d3d11.dll")),
+            ("/packages/0/x86_dll_kept_as", json!("other.dll")),
+            ("/packages/0/x86_dlls", json!([])),
+            ("/packages/0/files/0/root", json!("game")),
+            ("/packages/0/files/0/path", json!("..\\evil.dll")),
+            ("/packages/0/files/0/path", json!("C:\\evil.dll")),
+            ("/packages/0/files/0/path", json!("\\evil.dll")),
+            ("/packages/0/files/0/path", json!("nul.txt")),
+            ("/packages/0/files/0/path", json!("VP64/manifest.json")),
+            ("/packages/0/files/0/path", json!("VP64\\manifest.json")),
+            ("/packages/0/files/0/zip", json!("payload/other.dll")),
+            ("/packages/0/files/2/path", json!("another.exe")),
+            ("/file_changes/0/root", json!("game")),
+            ("/file_changes/0/path", json!("UI_bc1\\..\\x.lua")),
+            ("/file_changes/0/zip", json!("payload/x.lua")),
+            ("/file_changes/0/zip", json!("vpfix/../x.lua")),
+            ("/file_changes/0/sha256_before", json!("")),
+            ("/file_changes/0/sha256_after", Value::Null),
+            ("/file_changes/0/modpack_ui_copy", json!("..\\x.lua")),
+            ("/file_changes_dlls", json!("all")),
+            ("/requires/exe_builds", json!([])),
+            ("/switch/config_ini/on", json!({})),
+            ("/switch/config_ini/section", json!("A]\r\n[B")),
+            ("/switch/config_ini/former", json!(["Decal"])),
+        ];
+        for (pointer, value) in cases {
+            let mut json = sample();
+            if pointer == "/file_changes_dlls" {
+                json["file_changes_dlls"] = value.clone();
+            } else {
+                *json.pointer_mut(pointer).unwrap() = value.clone();
+            }
+            assert!(
+                matches!(read_sample(&json), Err(Unread::Unusable(_))),
+                "{pointer} = {value}"
+            );
+        }
+        let mut twice = sample();
+        let package = twice["packages"][0].clone();
+        twice["packages"].as_array_mut().unwrap().push(package);
+        assert!(read_sample(&twice).is_err(), "two of one variant");
+        assert!(
+            read(&sample().to_string(), Some(&|_| None)).is_err(),
+            "a zip that is not on the release"
+        );
+        assert!(read("not json", None).is_err());
+    }
+
+    /// The zip holds what the file lists, all of it and nothing else, each with its hash.
+    #[test]
+    fn a_zip_that_is_not_the_listed_one_is_refused() {
+        let package = read_sample(&sample()).unwrap().package;
+        let zip = package.zip(false).unwrap();
+        let unpacked = |files: &[(&str, Vec<u8>)]| {
+            let dir = tempfile::tempdir().unwrap();
+            let archive = dir.path().join("a.zip");
+            let files: Vec<(&str, &[u8])> = files
+                .iter()
+                .map(|(name, bytes)| (*name, bytes.as_slice()))
+                .collect();
+            fs::write(&archive, zip_of(&files, false)).unwrap();
+            let folder = dir.path().join("in/here");
+            fs::create_dir_all(&folder).unwrap();
+            let result = unpack(&archive, &folder, &package, zip);
+            assert!(!dir.path().join("in/evil").exists() && !dir.path().join("evil").exists());
+            result
+        };
+        assert_eq!(unpacked(&zip_files()), Ok(()));
+        let mut missing = zip_files();
+        missing.pop();
+        assert!(unpacked(&missing).unwrap_err().contains("not in the zip"));
+        let mut other = zip_files();
+        other[0].1 = b"another".to_vec();
+        assert!(unpacked(&other).unwrap_err().contains("SHA-256"));
+        for name in ["payload/extra.txt", "../evil", "payload/vpproxy.ini"] {
+            let mut extra = zip_files();
+            extra.push((name, b"mode=on\r\n".to_vec()));
+            assert!(
+                unpacked(&extra).unwrap_err().contains("not listed"),
+                "{name}"
+            );
+        }
+    }
+}

@@ -134,7 +134,9 @@ pub use patch64::{
     PATCH64_RELEASES_PAGE, PATCH64_REPOSITORY, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Lookup,
     Patch64Offer,
     Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64OptionSection, Patch64OptionState,
-    Patch64Pack, Patch64Payload, Patch64Profile, Patch64Release, Patch64Status, Patch64ValueChoice,
+    Patch64FileChange, Patch64FileRoot, Patch64Pack, Patch64Package, Patch64PackageZip,
+    Patch64Payload, Patch64Profile, Patch64Release, Patch64Status, Patch64SwitchKeys,
+    Patch64ValueChoice,
 };
 pub use mod_groups::{ModGroup, ModGroupMember, clean_name as clean_mod_group_name};
 pub use plan::Plan;

@@ -173,5 +173,17 @@ pub(crate) fn offer(
             chosen.label
         ));
     }
+    if chosen.needs_newer_launcher {
+        return Patch64Offer::NotOffered(update_the_launcher(chosen));
+    }
     Patch64Offer::Offered(chosen.clone())
+}
+
+/// What the player is told about a release whose `vp64-package.json` is newer than this
+/// installer.
+pub(crate) fn update_the_launcher(release: &Patch64Release) -> String {
+    format!(
+        "Update the launcher to install the 64-bit patch {}.",
+        release.label
+    )
 }

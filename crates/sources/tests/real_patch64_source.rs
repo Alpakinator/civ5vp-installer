@@ -1,5 +1,5 @@
 //! Real-network test of the 64-bit patch's DLL source (ADR-0023): release 0.1b5h2's fork commit
-//! and tag fetched from `artemigkh/Community-Patch-DLL` into an Upstream Cache, once beside
+//! and tag fetched from `VoxPopuliTeam/VP64` into an Upstream Cache, once beside
 //! Vox Populi's `Release-5.5` and once into an empty one, and the folders the build reads
 //! written out and checked against the patch's own lock.
 //!

@@ -152,6 +152,12 @@ Version is `NewerPatch64`: the button reads "Update the 64-bit patch".
 - **A `:` in a path inside the patch's installer** is refused with `..`: on Windows `C:` joined to
   the unpack folder replaces it.
 
+## Amended 2026-12-21: releases that describe themselves
+
+The patch moved to `VoxPopuliTeam/VP64`, and its releases now carry a file that says what is in
+them, with a zip per pack - the good request above. Where there is one it is read in place of the
+installer (ADR-0048); the releases before it are read as described here.
+
 ## Addition (the extras pointed out, 2026-12-02)
 
 The patch's own installer walks every player through its options page, where its visual

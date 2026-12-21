@@ -286,7 +286,7 @@ fn set_ref(repo: &gix::Repository, name: &str, target: gix::ObjectId) {
 
 /// The 64-bit patch's fork, in miniature: Vox Populi's `Release-5.5`, the fork commit with the
 /// patch's DLL changes on top, and the release tag that adds the patch's `64bit/` folder and
-/// its lock - the shape of `artemigkh/Community-Patch-DLL` at 0.1b5h2.
+/// its lock - the shape of `VoxPopuliTeam/VP64` at 0.1b5h2.
 pub struct Patch64ForkFixture {
     temp: tempfile::TempDir,
     fork_commit: gix::ObjectId,

@@ -203,16 +203,28 @@ pub trait SourceProvider: Send + Sync {
     /// yet, checked, and unpacked: its packs, its options and the EXE builds it knows.
     ///
     /// Only called for a Deployment with the 64-bit patch, so a 32-bit install never
-    /// downloads it. Nothing here touches the game.
+    /// downloads it. A release with a zip per pack ([`crate::Patch64Package`]) downloads only
+    /// the one `_forty_three_civs` asks for. Nothing here touches the game.
     fn materialize_patch64(
         &self,
         _release: &crate::Patch64Release,
+        _forty_three_civs: bool,
         _progress: &ProgressReporter,
     ) -> Result<crate::Patch64Payload, BoundaryError> {
         Err(BoundaryError::new(
             "The 64-bit patch cannot be downloaded here.",
             "materialize_patch64: this source provider has none",
         ))
+    }
+
+    /// The `vp64-package.json` whose text is `_text`, read: the copy in an installed pack says
+    /// how that release is taken out again (ADR-0048). `None` when it cannot be read, and the
+    /// Core then goes by what every release before it did.
+    fn read_patch64_package(
+        &self,
+        _text: &str,
+    ) -> Option<std::sync::Arc<crate::Patch64Package>> {
+        None
     }
 
     /// The patch's DLL source at `fork_commit` - the commit its release was built from, which

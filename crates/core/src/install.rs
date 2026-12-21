@@ -1068,7 +1068,7 @@ impl Core {
         // The 64-bit patch's switch next, when the patch is leaving: putting the game's own
         // settings back is the one step here that can refuse, and a refusal must find the
         // game as it was.
-        let patch64_mode_off = self.patch64_before_sync(plan, patch64.is_some(), progress)?;
+        let patch64_mode_off = self.patch64_before_sync(plan, patch64, progress)?;
 
         // From here the game is written: until the record at the end, it is not what the last
         // record says. Not before the two refusals above, which leave the game as it was: the

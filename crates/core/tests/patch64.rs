@@ -902,3 +902,188 @@ fn latest_release_with_the_patch_waits_for_the_patch_and_a_pick_by_name_is_told(
         )
     );
 }
+
+// ---- releases that describe themselves in vp64-package.json (ADR-0048) ---------------------
+
+const GRAPHICS_INI: &str = "[GraphicsDetailSettings]\r\nTerrain64Chunks = 4096\r\n";
+const CHANGED: &str = "MODS/(2) Vox Populi/(2) Vox Populi.modinfo";
+
+/// The two-release catalog with the newest one's `vp64-package.json`, and the payload it
+/// unpacks to: one file of Vox Populi changed, one option, and `key` among the keys its switch
+/// sets when one is given.
+fn setup_with_package(key: Option<&str>) -> Setup {
+    let repo = miniature_repo();
+    let original = fs::read(repo.join("(2) Vox Populi/(2) Vox Populi.modinfo")).unwrap();
+    let dll = sha256_of(&shipped_dll());
+    let mut switch = civ5vp_core::Patch64SwitchKeys::default();
+    switch.ours.extend(key.map(str::to_owned));
+    let package = std::sync::Arc::new(civ5vp_core::Patch64Package {
+        text: format!("{{\"package of\": \"0.1b5h2\", \"key\": {key:?}}}"),
+        zips: Vec::new(),
+        options: vec![civ5vp_core::Patch64OptionGroup {
+            section: "Extras".to_owned(),
+            options: Vec::new(),
+        }],
+        options_live: false,
+        exe_builds: Vec::new(),
+        runtime_minimum: None,
+        switch,
+        file_changes: vec![civ5vp_core::Patch64FileChange {
+            root: civ5vp_core::Patch64FileRoot::Mods,
+            path: "(2) Vox Populi/(2) Vox Populi.modinfo".to_owned(),
+            before: Some(sha256_of(&original)),
+            after: sha256_of(b"changed"),
+            modpack_ui_copy: None,
+            from: "(2) Vox Populi/(2) Vox Populi.modinfo".to_owned(),
+            pull_requests: Vec::new(),
+        }],
+        file_changes_dlls: vec![dll],
+    });
+    let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
+    newest.package = Some(package);
+    let catalog = Patch64Catalog::new(vec![
+        patch64_release("0.1b5h1", "Release-2.0", "2026-11-28T19:47:02Z"),
+        newest,
+    ]);
+    let setup = setup_with_payload(catalog, None, |payload| {
+        let changes = payload.packs[0].root.parent().unwrap().join("changes");
+        fs::create_dir_all(changes.join("(2) Vox Populi")).unwrap();
+        fs::write(
+            changes.join("(2) Vox Populi/(2) Vox Populi.modinfo"),
+            "changed",
+        )
+        .unwrap();
+        payload.changes_root = Some(changes);
+    });
+    setup.game.plant("GraphicsSettingsDX11.ini", GRAPHICS_INI);
+    setup
+}
+
+#[test]
+fn a_release_with_a_package_file_brings_its_changes_to_vox_populi() {
+    let setup = setup_with_package(None);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let game = &setup.game;
+    assert_eq!(game.read(CHANGED), "changed");
+    let proxy_ini = game.read("MODS/(1) Community Patch/vpproxy.ini");
+    assert!(
+        proxy_ini.ends_with(
+            "# the patch's own Lua changes to Vox Populi: 1 of 1 files replaced by the changed \
+             versions\r\n"
+        ),
+        "{proxy_ini}"
+    );
+    assert!(
+        game.read("MODS/(1) Community Patch/VP64/vp64-package.json")
+            .contains("package of"),
+        "the release's own description lies in its pack"
+    );
+    assert!(
+        game.read("GraphicsSettingsDX11.ini")
+            .contains("Terrain64Chunks = 16\r\n")
+    );
+    assert!(matches!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::On { .. }
+    ));
+
+    install(&setup, &release_2_0(Patch64Choice::ThirtyTwoBit)).unwrap();
+    assert_ne!(game.read(CHANGED), "changed", "Vox Populi's own file again");
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), GRAPHICS_INI);
+    assert!(!game.game_root().join("vp64-graphics-side.ini").exists());
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+}
+
+/// The options come with the list of releases: nothing is downloaded to show them.
+#[test]
+fn the_options_of_a_release_with_a_package_file_are_the_files() {
+    let setup = setup_with_package(None);
+    let catalog = setup
+        .core
+        .patch64_releases(&ProgressReporter::silent())
+        .unwrap();
+    let tree = setup
+        .core
+        .patch64_option_tree(&catalog.releases()[0], &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(tree.len(), 1, "the fixture's payload has no options at all");
+}
+
+/// A release can set another key of config.ini than this installer knows; what is in the game
+/// says which go back, on the way to 32-bit and to a release that does not know the key.
+#[test]
+fn the_switch_sets_and_puts_back_the_keys_the_release_names() {
+    for next in [
+        Patch64Choice::ThirtyTwoBit,
+        Patch64Choice::SixtyFourBit {
+            release: "0.1b5h1".to_owned(),
+        },
+    ] {
+        let setup = setup_with_package(Some("River"));
+        let game = &setup.game;
+        install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+        assert!(game.read("config.ini").contains("River = 1\r\n"));
+        assert!(matches!(
+            setup.core.patch64_status(&game.folders()),
+            Patch64Status::On { .. }
+        ));
+        install(&setup, &release_2_0(next.clone())).unwrap();
+        assert!(game.read("config.ini").contains("River = 0\r\n"), "{next:?}");
+        assert_eq!(
+            game.read("config.ini").contains("Decal = 1\r\n"),
+            next.is_sixty_four_bit()
+        );
+    }
+}
+
+/// A release in a format this installer does not read is passed over for one it does, and the
+/// page says there is more; alone, it is not offered.
+#[test]
+fn a_release_for_a_newer_launcher_asks_for_the_launchers_update() {
+    let setup = setup();
+    let mut newest = patch64_release("0.1b6", "Release-2.0", "2026-12-20T00:00:00Z");
+    newest.needs_newer_launcher = true;
+    let wanted = "Update the launcher to install the 64-bit patch 0.1b6.";
+    let both = Patch64Catalog::new(vec![
+        newest.clone(),
+        patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+    ]);
+    let chosen = release_2_0(Patch64Choice::newest());
+    let lookup = Patch64Lookup::Ready(&both);
+    assert_eq!(
+        setup
+            .core
+            .patch64_offer(&chosen, lookup)
+            .release()
+            .map(|release| release.label.as_str()),
+        Some("0.1b5h2")
+    );
+    let releases = ["Release-2.0".to_owned()];
+    for in_game in [None, Some("0.1b5h2")] {
+        assert_eq!(
+            setup
+                .core
+                .patch64_release_news(&chosen, None, in_game, &releases, lookup)
+                .as_deref(),
+            Some(wanted)
+        );
+    }
+    assert_eq!(
+        setup
+            .core
+            .patch64_release_news(&chosen, None, Some("0.1b6"), &releases, lookup),
+        None
+    );
+    let named = release_2_0(Patch64Choice::SixtyFourBit {
+        release: "0.1b6".to_owned(),
+    });
+    let only = Patch64Catalog::new(vec![newest]);
+    for (configuration, catalog) in [(&named, &both), (&chosen, &only)] {
+        assert_eq!(
+            setup
+                .core
+                .patch64_offer(configuration, Patch64Lookup::Ready(catalog)),
+            Patch64Offer::NotOffered(wanted.to_owned())
+        );
+    }
+}

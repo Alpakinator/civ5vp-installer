@@ -1132,7 +1132,7 @@ fn the_links_follow_what_is_chosen_and_open_their_place() {
             _ => None,
         })
         .collect();
-    assert_eq!(opened, ["https://github.com/artemigkh/Community-Patch-DLL"]);
+    assert_eq!(opened, ["https://github.com/VoxPopuliTeam/VP64"]);
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();

@@ -14,6 +14,24 @@ publishes binaries for.
   launcher now reads the ticked mods' copies, and where one lacks what the rest of Vox Populi
   needs, a red notice under the main button names the mod and the file, with a button to untick
   it. Mods whose copies still fit are left alone.
+- **The 64-bit patch is installed from the description its releases now carry**
+  (`vp64-package.json`): its options show before anything is downloaded, and an install downloads
+  the one zip it needs (16 MB) instead of the patch's whole installer. Releases without the
+  description install as before. One made for a newer launcher says so: "Update the launcher to
+  install the 64-bit patch ...".
+- **The patch's fixes to Vox Populi's own files come with it**, as with the patch's own installer:
+  each only over the file it was made from. A file another mod or a player changed is left alone
+  and named.
+- **Options of the 64-bit patch can be changed while the game runs**, with a release of the patch
+  that takes them there.
+
+### Changed
+
+- The game's `Terrain64Chunks` graphics setting is held at 16 while the 64-bit patch is in, as the
+  patch's own installer does: higher values run the game out of memory. Your own number comes back
+  with 32-bit.
+- The 64-bit patch's releases and its issue tracker are read at their new home,
+  [VoxPopuliTeam/VP64](https://github.com/VoxPopuliTeam/VP64).
 
 ### Fixed
 
