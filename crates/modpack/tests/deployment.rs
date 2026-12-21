@@ -350,6 +350,7 @@ fn multiplayer_is_played_with_luajit() {
             civ5vp_core::ReportPart::File { path, .. } => {
                 std::fs::copy(&path, &to).unwrap();
             }
+            civ5vp_core::ReportPart::Cut { .. } => panic!("a shared modpack cuts no file"),
         }
     }
     let recipe = std::fs::read_to_string(unpacked.path().join(civ5vp_core::SHARED_RECIPE)).unwrap();
@@ -383,6 +384,7 @@ fn a_shared_modpack_builds_the_same_pack_on_a_friends_machine() {
             civ5vp_core::ReportPart::File { path, .. } => {
                 std::fs::copy(&path, &to).unwrap();
             }
+            civ5vp_core::ReportPart::Cut { .. } => panic!("a shared modpack cuts no file"),
         }
     }
 

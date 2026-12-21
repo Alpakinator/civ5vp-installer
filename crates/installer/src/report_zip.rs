@@ -1,5 +1,6 @@
 //! A bug report written as one .zip (ADR-0037): what the Core listed, deflated, read from where
-//! it lies a piece at a time - a Logs folder can be hundreds of megabytes.
+//! it lies a piece at a time - a Logs folder can be hundreds of megabytes - and a long log's
+//! start and end only, where the Core cut it.
 //!
 //! The plainest zip there is, which Windows' Explorer and every unzipper open: one local header
 //! and the deflated data for each member, the sizes and CRC-32 written back into the header once
@@ -9,7 +10,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use civ5vp_core::ReportPart;
+use civ5vp_core::{Packed, ReportPart};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 
@@ -48,6 +49,16 @@ pub fn write(parts: &[ReportPart], to: &Path) -> io::Result<Vec<String>> {
     written
 }
 
+/// Write `parts` into `to`, as [`write`] does, and measure what came out: a bug report has to
+/// fit GitHub, and how well its files deflate is known only once they are (ADR-0037).
+pub fn pack(parts: &[ReportPart], to: &Path) -> Result<Packed, String> {
+    let unreadable = write(parts, to).map_err(|error| error.to_string())?;
+    let size = std::fs::metadata(to)
+        .map_err(|error| error.to_string())?
+        .len();
+    Ok(Packed { size, unreadable })
+}
+
 fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>> {
     let mut out = BufWriter::new(File::create(partial)?);
     let mut written = Vec::new();
@@ -59,11 +70,25 @@ fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>
             }
             ReportPart::File { name, path } => match File::open(path) {
                 Ok(mut file) => {
-                    let time = file
-                        .metadata()
-                        .and_then(|meta| meta.modified())
-                        .map_or_else(|_| now_dos(), dos_time);
+                    let time = modified_dos(&file);
                     member(&mut out, name, &mut file, time)
+                }
+                Err(error) => Err(error),
+            },
+            ReportPart::Cut {
+                name,
+                path,
+                head,
+                tail,
+                end,
+                note,
+            } => match ends(path, *tail) {
+                Ok((time, start, from_tail)) => {
+                    let mut data = start
+                        .take(*head)
+                        .chain(note.as_bytes())
+                        .chain(from_tail.take(end.saturating_sub(*tail)));
+                    member(&mut out, name, &mut data, time)
                 }
                 Err(error) => Err(error),
             },
@@ -81,6 +106,21 @@ fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>
     central_directory(&mut out, &written)?;
     out.flush()?;
     Ok(skipped)
+}
+
+/// A long text's two ends, each read through a handle of its own - one from its start, one
+/// from `tail` - and its time. One handle would not do: on Unix a clone shares its position.
+fn ends(path: &Path, tail: u64) -> io::Result<((u16, u16), File, File)> {
+    let start = File::open(path)?;
+    let mut from_tail = File::open(path)?;
+    from_tail.seek(SeekFrom::Start(tail))?;
+    Ok((modified_dos(&start), start, from_tail))
+}
+
+fn modified_dos(file: &File) -> (u16, u16) {
+    file.metadata()
+        .and_then(|meta| meta.modified())
+        .map_or_else(|_| now_dos(), dos_time)
 }
 
 fn member(
@@ -288,6 +328,95 @@ mod tests {
         assert_eq!(members[1].1, big);
         assert!(!dir.join("report.zip.partial").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A long log cut by the Core is its start, the line that says what is left out, and its
+    /// end, each read from its own place in the file; what was written is measured.
+    #[test]
+    fn a_cut_log_holds_its_start_the_note_and_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("render.log");
+        let text: Vec<u8> = (0..50_000_u32)
+            .flat_map(|line| format!("line {line}\r\n").into_bytes())
+            .collect();
+        std::fs::write(&log, &text).unwrap();
+        let end = text.len() as u64;
+        let (head, tail) = (1_000, end - 2_000);
+        let note = "[left out]\r\n";
+        let parts = [ReportPart::Cut {
+            name: "Logs/render.log".to_owned(),
+            path: log,
+            head,
+            tail,
+            end,
+            note: note.to_owned(),
+        }];
+        let zip = dir.path().join("report.zip");
+        let packed = pack(&parts, &zip).unwrap();
+        assert_eq!(packed.size, std::fs::metadata(&zip).unwrap().len());
+        assert!(packed.unreadable.is_empty());
+        let mut expected = text[..1_000].to_vec();
+        expected.extend_from_slice(note.as_bytes());
+        expected.extend_from_slice(&text[text.len() - 2_000..]);
+        assert_eq!(read_back(&zip), [("Logs/render.log".to_owned(), expected)]);
+    }
+
+    /// Logs that deflate far worse than logs do - random bytes - make a first zip over the
+    /// limit; the second is made smaller by the first one's measure, fits, and holds what a
+    /// report needs.
+    #[test]
+    fn a_report_over_the_limit_is_made_again_until_it_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().join("Documents");
+        let folders = civ5vp_core::GameFolders {
+            mods: documents.join("MODS"),
+            dlc: dir.path().join("game/Assets/DLC"),
+            text: documents.join("Text"),
+            game_root: dir.path().join("game"),
+        };
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut noise = |length: usize| -> Vec<u8> {
+            (0..length)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 24) as u8
+                })
+                .collect()
+        };
+        for (relative, length) in [
+            ("Logs/Lua.log", 300_000),
+            ("Logs/shell_composite.20261219-104759.log", 1_500_000),
+            ("Logs/VP64/run/20261220-214345-300-1/render.log", 1_000_000),
+        ] {
+            let path = documents.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, noise(length)).unwrap();
+        }
+        let core = crate::placeholder::core(dir.path().join("app-data"));
+        let zip = dir.path().join("report.zip");
+        let limit = 750_000;
+        let mut sizes = Vec::new();
+        let made = core
+            .pack_bug_report(&folders, "Made by a test.", None, limit, &mut |parts| {
+                let packed = pack(parts, &zip)?;
+                sizes.push(packed.size);
+                Ok(packed)
+            })
+            .unwrap();
+        assert!(sizes[0] > limit, "{sizes:?}");
+        assert!(made.attempts > 1 && made.fits && made.size <= limit, "{made:?}");
+        assert_eq!(made.size, std::fs::metadata(&zip).unwrap().len());
+        let names: Vec<String> = read_back(&zip).into_iter().map(|(name, _)| name).collect();
+        for needed in [
+            "report.txt",
+            "mods-table.txt",
+            "Logs/Lua.log",
+            "Logs/VP64/run/20261220-214345-300-1/render.log",
+        ] {
+            assert!(names.iter().any(|name| name == needed), "{needed}: {names:?}");
+        }
     }
 
     /// A write that fails takes its `.partial` with it: left, a report that filled the disk

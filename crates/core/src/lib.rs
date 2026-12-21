@@ -77,11 +77,12 @@ pub use share::{
     language_name, modpack_code,
 };
 pub use bug_report::{
-    Crash, ReportPart, VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
+    BUG_REPORT_LIMIT, Crash, LAUNCHER_ISSUES_URL, Packed, PackedReport, ReportPart,
+    VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
 };
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
-    DllPostProcessing, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler,
+    DllPostProcessing, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler, ModsTableRow,
     ModpackDatabaseJob, AudioOverrides, Patch64BuildRequest, RegisteredEntryPoint, RegisteredFile,
     RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
 };

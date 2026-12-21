@@ -42,3 +42,57 @@ is.
 - The installer now writes two of the game's own settings files, on the player's click only.
 - The mods themselves are not in the report (the template asks for them): the list names them,
   and those of the catalogue can be had from where the installer gets them.
+
+## Amended 2026-12-21: a report fits GitHub, says where it goes, and holds the Mods table
+
+GitHub takes no attached file over 25 MB, and the whole Logs folder made reports far larger. On
+the owner's machine Logs held 649 MB in 270 files: ten runs of the 64-bit patch in
+`Logs/VP64/run/<stamp>/` (`render.log` up to 52 MB, `shell_composite.log` up to 28 MB each) and
+earlier sessions' `shell_composite.<stamp>.log` up to 39 MB, all from earlier games. Two reports
+made from it on 2026-12-15 were 98 and 110 MB, and a player could not attach theirs for days.
+The report and the page also sent everything to Vox Populi's issues, while a problem with the
+launcher belongs to the launcher's.
+
+- **At most 24 000 000 bytes** (`BUG_REPORT_LIMIT`): a megabyte under GitHub's 25, read either
+  way.
+- **What a report needs is always in**: `report.txt`, `mods-table.txt`, the game's current logs
+  (the files directly in Logs - not an earlier session's, whose name holds a date between dots),
+  the patch's newest run, `config.ini`, `UserSettings.ini`, `VP64Options.ini`, `crashes.log`,
+  `CvAssert.log`, the three newest dumps, the two newest saves, and the launcher's record and
+  log.
+- **The rest goes in newest first, each piece where it still fits**: earlier sessions' logs,
+  older runs of the patch - a run whole or not at all - and the other files under Logs.
+- **A long text goes in as its start and its end**: each text keeps at most 8 MiB, a quarter
+  from its start (what failed to load) and three quarters from its end (the bug), cut at line
+  ends, with a line between in its own line endings that says how many bytes are left out
+  there. Where what a report needs does not fit at that, the longest of 4, 2, 1 MiB, 512 or
+  256 KiB at which it does. A test game with the logging on wrote Lua.log of 0.5 to 5.8 MB and
+  Database.log of 55 to 113 KB on the owner's machine: whole. A text is never left out as too
+  large any more; another file over 512 MB still is.
+- **Measured, and made again**: the Core chooses by what each file is expected to deflate to -
+  a fifth for a text, the whole size for a save or an archive, a third for anything else, as the
+  owner's files did (logs 4 to 9 times smaller, a dump 9.6, a save 93 % of its size). The shell
+  writes the zip and measures it; one over the limit is made again with what was expected scaled
+  down by how far over it came, until it fits or holds only what a report needs at the shortest
+  cut - at most six times. The owner's 649 MB made a 15.8 MB report the first time.
+- **`report.txt` says what was done**: each cut file with how much of it is in ("cut to its first
+  2.0 MB and its last 6.0 MB of 17.4 MB"), and each piece left out with its size and why ("no
+  room", "too large").
+- **Where it goes**, at the top of `report.txt` and in the fold's text, with a link to each beside
+  "Make a bug report": a problem with the launcher - installing, building the modpack, or mods
+  that behave otherwise than without the launcher - to the launcher's issues
+  (`LAUNCHER_ISSUES_URL`); a bug in Vox Populi itself to Vox Populi's (`VP_ISSUES_URL`).
+- **The page says the size** beside "The report is in …". When what a report needs is larger
+  than the limit by itself, the report holds only that, and the page says, in the warning's
+  colour, that it is larger than GitHub takes, to make the issue without it, upload the zip to a
+  file host and send its link in a private message on the CivFanatics forums to the developer who
+  answers.
+- **`mods-table.txt`**: the `Mods` table of the game's `cache/Civ5ModsDatabase.db` - each row's
+  `RowID`, `Enabled`, `Version`, `ModID`, the `Name` of its properties and the folder of its
+  `.modinfo` - the order the game reads the ticked mods in, and what tells a game with the
+  launcher from one without it. Read through the modpack assembler (`mods_table`, a method of
+  boundary three, not a fourth), opened read-only and waiting up to two seconds for a game that
+  is writing it: the report is made while the game may run.
+
+A report may now come without the logs of earlier sessions; a developer who needs one asks, and
+`report.txt` names each one left out.

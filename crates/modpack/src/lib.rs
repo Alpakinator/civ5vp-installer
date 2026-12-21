@@ -55,7 +55,7 @@ use std::sync::{Condvar, Mutex};
 
 use civ5vp_core::{
     BoundaryError, CacheState, MergeReport, ModRegistration, ModTick,
-    ModpackAssembler, ModpackDatabaseJob, ProgressReporter, TicksWritten,
+    ModpackAssembler, ModpackDatabaseJob, ModsTableRow, ProgressReporter, TicksWritten,
 };
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
@@ -347,6 +347,10 @@ impl ModpackAssembler for SqliteModpackAssembler {
 
     fn read_mod_ticks(&self, mods_database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryError> {
         ticks::read(mods_database)
+    }
+
+    fn mods_table(&self, mods_database: &Path) -> Result<Option<Vec<ModsTableRow>>, BoundaryError> {
+        ticks::mods_table(mods_database)
     }
 
     fn write_mod_ticks(

@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use civ5vp_core::{BoundaryError, ModRegistration, ModTick, TicksWritten};
+use civ5vp_core::{BoundaryError, ModRegistration, ModTick, ModsTableRow, TicksWritten};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 fn database_error(database: &Path, what: &str, error: &rusqlite::Error) -> BoundaryError {
@@ -28,6 +28,58 @@ pub(crate) fn read(database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryErro
     ticks_in(&connection)
         .map(Some)
         .map_err(|error| database_error(database, "read Mods", &error))
+}
+
+/// Every row of `Mods` in `RowID` order, with its name and `.modinfo`, for a bug report; `None`
+/// when there is no database. Read-only, and it waits a little for a game that is writing the
+/// file: the report is made while the game may run.
+pub(crate) fn mods_table(database: &Path) -> Result<Option<Vec<ModsTableRow>>, BoundaryError> {
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let unread = |what: &str, error: &rusqlite::Error| {
+        BoundaryError::new(
+            "The Mods table of the game's mods database could not be read.",
+            format!("mods database {}: {what}: {error}", database.display()),
+        )
+    };
+    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| unread("open", &error))?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(|error| unread("wait for the game", &error))?;
+    mods_rows(&connection)
+        .map(Some)
+        .map_err(|error| unread("read Mods", &error))
+}
+
+/// The name is the mod's `ModProperties` `Name`; the `.modinfo` the one file of its `ModFiles`
+/// that is one. `Version` is text in `Mods` and a number in the others, so it is compared as a
+/// number, as the game's own triggers compare it.
+fn mods_rows(connection: &Connection) -> Result<Vec<ModsTableRow>, rusqlite::Error> {
+    let mut statement = connection.prepare(
+        "SELECT m.RowID, m.ModID, CAST(m.Version AS TEXT), m.Enabled, \
+           (SELECT p.Value FROM ModProperties p \
+            WHERE p.ModID = m.ModID AND p.Version = CAST(m.Version AS INTEGER) \
+              AND p.Name = 'Name'), \
+           (SELECT f.EvaluatedPath FROM ModFiles f \
+            WHERE f.ModID = m.ModID AND f.Version = CAST(m.Version AS INTEGER) \
+              AND lower(f.Path) LIKE '%.modinfo' \
+            ORDER BY f.Path LIMIT 1) \
+         FROM Mods m ORDER BY m.RowID",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(ModsTableRow {
+                row_id: row.get(0)?,
+                id: row.get(1)?,
+                version: row.get(2)?,
+                enabled: row.get(3)?,
+                name: row.get(4)?,
+                modinfo: row.get(5)?,
+            })
+        })?
+        .collect()
 }
 
 fn ticks_in(connection: &Connection) -> Result<Vec<ModTick>, rusqlite::Error> {

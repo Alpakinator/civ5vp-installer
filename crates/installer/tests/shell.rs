@@ -4809,6 +4809,15 @@ fn a_crash_is_said_and_a_bug_report_made() {
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(reports[0].starts_with("VP bug report ") && reports[0].ends_with(".zip"));
     assert!(harness.query_by_label_contains("The game crashed").is_none());
+    // Its size beside it, and both places a report goes, in words and as links.
+    let said = harness
+        .get_by_label_contains("The report is in")
+        .value()
+        .unwrap_or_default();
+    assert!(said.contains(".zip (") && said.contains("). Attach it to a new issue"), "{said}");
+    assert!(said.contains("the launcher's for a problem with the launcher"), "{said}");
+    harness.get_by_label(civ5vp_installer::LAUNCHER_ISSUES);
+    harness.get_by_label(civ5vp_installer::VOX_POPULI_ISSUES);
 
     harness.get_by_label(civ5vp_installer::BUG_LOGGING).click_accesskit();
     harness.step();

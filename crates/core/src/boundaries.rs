@@ -628,6 +628,26 @@ pub struct ModTick {
     pub version: u32,
 }
 
+/// One row of the `Mods` table of the game's mods database, as a bug report lists it: what the
+/// game knows of a mod, and whether its Mods menu has it ticked (ADR-0037).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModsTableRow {
+    /// The order the game reads the ticked mods' files in (ADR-0019).
+    pub row_id: i64,
+    /// As the game wrote it, case and all.
+    pub id: String,
+    /// As the game stores them: `Version` is a text column, `Enabled` a number, either may be
+    /// missing in a row the game did not write.
+    pub version: Option<String>,
+    pub enabled: Option<i64>,
+    /// The `Name` the mod's `ModProperties` give it, where they give one.
+    pub name: Option<String>,
+    /// Where the game found the mod's `.modinfo`: its `ModFiles` row's `EvaluatedPath`, under
+    /// MODS for a player's mod, under the game's own folder (`Assets\DLC\...`) for one of its
+    /// scenarios.
+    pub modinfo: Option<String>,
+}
+
 /// Everything the game's own scan writes into its mods database for one mod, worked out from
 /// the mod's `.modinfo` the way the game reads it (ticket 19's answer).
 ///
@@ -748,6 +768,17 @@ pub trait ModpackAssembler: Send + Sync {
         &self,
         mods_database: &std::path::Path,
     ) -> Result<Option<Vec<ModTick>>, BoundaryError>;
+
+    /// Every row of the `Mods` table of `mods_database` (the game's `cache/Civ5ModsDatabase.db`)
+    /// in `RowID` order, for a bug report; `None` when there is no such file. Read-only, and
+    /// safe while the game runs and holds the file. An assembler with no SQLite engine has none
+    /// to give.
+    fn mods_table(
+        &self,
+        _mods_database: &std::path::Path,
+    ) -> Result<Option<Vec<ModsTableRow>>, BoundaryError> {
+        Ok(None)
+    }
 
     /// Make `ticked` exactly what the Mods menu shows ticked: tick these, untick the rest. On a
     /// mod whose scan the game would keep - its row there, its `ScannedFiles` row naming this

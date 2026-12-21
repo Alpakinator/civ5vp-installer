@@ -620,10 +620,10 @@ pub struct InstallerApp {
     opening_shared: Background<Result<civ5vp_core::SharedModpack, String>>,
     /// What opening a shared modpack came to, and whether it failed.
     shared_note: Option<(String, bool)>,
-    /// A report being packed, off the thread that draws: where it is, and what was left out.
-    report_making: Background<Result<(PathBuf, Vec<String>), String>>,
+    /// A report being packed, off the thread that draws: where it is, and what it came to.
+    report_making: Background<Result<(PathBuf, civ5vp_core::PackedReport), String>>,
     /// The last report made, or why not.
-    report_result: Option<Result<PathBuf, String>>,
+    report_result: Option<Result<(PathBuf, civ5vp_core::PackedReport), String>>,
     /// Whether the game logs as Vox Populi asks for a report; `None` without its config.ini.
     /// Read when the game is first looked for and again when it closes, not every frame.
     bug_logging: Option<bool>,
@@ -3796,15 +3796,19 @@ impl InstallerApp {
             jiff::Zoned::now().strftime("%Y-%m-%d %H:%M %Z"),
         );
         self.report_making.start(ui.ctx(), move || {
-            let parts = core.bug_report(&folders, &about, crate::log_file());
             std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
             let path = folder.join(format!(
                 "VP bug report {}.zip",
                 jiff::Zoned::now().strftime("%Y-%m-%d %H-%M-%S")
             ));
-            let skipped =
-                crate::report_zip::write(&parts, &path).map_err(|error| error.to_string())?;
-            Ok((path, skipped))
+            let packed = core.pack_bug_report(
+                &folders,
+                &about,
+                crate::log_file(),
+                civ5vp_core::BUG_REPORT_LIMIT,
+                &mut |parts| crate::report_zip::pack(parts, &path),
+            )?;
+            Ok((path, packed))
         });
     }
 
@@ -3860,17 +3864,20 @@ impl InstallerApp {
         };
         if let Some(made) = self.report_making.take() {
             self.report_result = Some(match made {
-                Ok((path, skipped)) => {
+                Ok((path, packed)) => {
                     crate::log_detail(&format!(
-                        "bug report: {}{}",
+                        "bug report: {}, {} bytes, made {} time(s){}{}",
                         path.display(),
-                        if skipped.is_empty() {
+                        packed.size,
+                        packed.attempts,
+                        if packed.fits { "" } else { ", larger than GitHub takes" },
+                        if packed.unreadable.is_empty() {
                             String::new()
                         } else {
-                            format!(", left out: {}", skipped.join("; "))
+                            format!(", left out: {}", packed.unreadable.join("; "))
                         }
                     ));
-                    Ok(path)
+                    Ok((path, packed))
                 }
                 Err(error) => {
                     crate::log_detail(&format!("bug report not made: {error}"));
@@ -3885,9 +3892,12 @@ impl InstallerApp {
         deco::fold(ui, REPORT_A_BUG, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "To fix a bug, the Vox Populi developers need the game logs, a save from \
-                     the turn before it, and after a crash, the crash files. This packs them \
-                     into one zip, with what is installed, to attach to a report on GitHub.",
+                    "To fix a bug, its developers need the game logs, a save from the turn \
+                     before it, and after a crash, the crash files. This packs them into one \
+                     zip, with what is installed, to attach to an issue on GitHub: a problem \
+                     with the launcher - installing, building the modpack, or mods that behave \
+                     otherwise than without it - goes to the launcher's issues, a bug in Vox \
+                     Populi itself to Vox Populi's. Both are linked below.",
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3922,7 +3932,8 @@ impl InstallerApp {
                 make = deco::button(ui, !making, egui::Button::new(MAKE_BUG_REPORT))
                     .tip_when_disabled("Packing the report…")
                     .clicked();
-                ui.hyperlink_to("Vox Populi bug reports", civ5vp_core::VP_ISSUES_URL);
+                ui.hyperlink_to(LAUNCHER_ISSUES, civ5vp_core::LAUNCHER_ISSUES_URL);
+                ui.hyperlink_to(VOX_POPULI_ISSUES, civ5vp_core::VP_ISSUES_URL);
             });
             match &self.report_result {
                 _ if making => {
@@ -3932,17 +3943,37 @@ impl InstallerApp {
                         )
                         .blocks_rays(ui);
                 }
-                Some(Ok(path)) => {
-                    let _ = ui
-                        .label(
-                            egui::RichText::new(format!(
-                                "The report is in {}. Attach it to a new issue on the Vox \
-                                 Populi GitHub and say what happened. Note that it contains \
-                                 file paths with your user name in them.",
-                                path.display()
-                            ))
-                            .color(theme::LAUREL),
+                Some(Ok((path, packed))) => {
+                    let made = format!(
+                        "The report is in {} ({})",
+                        path.display(),
+                        human_size(packed.size)
+                    );
+                    let (said, colour) = if packed.fits {
+                        (
+                            format!(
+                                "{made}. Attach it to a new issue - the launcher's for a problem \
+                                 with the launcher, Vox Populi's for a bug in Vox Populi - and \
+                                 say there what happened. Note that it contains file paths with \
+                                 your user name in them."
+                            ),
+                            theme::LAUREL,
                         )
+                    } else {
+                        (
+                            format!(
+                                "{made}: larger than GitHub takes (25 MB), with only what a bug \
+                                 report needs in it. Make the issue without it, upload the zip to \
+                                 a file host such as Google Drive or Dropbox, and send its link \
+                                 in a private message on the CivFanatics forums to the developer \
+                                 who answers. Note that it contains file paths with your user \
+                                 name in them."
+                            ),
+                            theme::EMBER,
+                        )
+                    };
+                    let _ = ui
+                        .label(egui::RichText::new(said).color(colour))
                         .blocks_rays(ui);
                     if deco::button(ui, true, egui::Button::new("Show the report")).clicked() {
                         crate::reveal::file(path);
@@ -7088,6 +7119,9 @@ pub const MULTIPLAYER: &str = "Multiplayer";
 pub const SHARE_MODPACK: &str = "Share this modpack's recipe";
 pub const OPEN_SHARED_MODPACK: &str = "Open a modpack recipe";
 pub const MAKE_BUG_REPORT: &str = "Make a bug report";
+/// The links beside it, to where each kind of bug goes.
+pub const LAUNCHER_ISSUES: &str = "Launcher issues";
+pub const VOX_POPULI_ISSUES: &str = "Vox Populi bug reports";
 pub const BUG_LOGGING: &str = "Logging for bug reports";
 pub const DOWNLOAD_MOD: &str = "Download";
 /// The search box over the mods to download: its name, and what it says while empty.
