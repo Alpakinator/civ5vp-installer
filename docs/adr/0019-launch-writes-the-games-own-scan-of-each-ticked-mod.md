@@ -161,7 +161,14 @@ its path below MODS gives the place Play gives the mod. A ticked row without one
 number, and so does one outside MODS: the scenarios that come with the game, which the database
 the game built (`fixtures/mods-database`) lists after the mods in MODS.
 
-Like a Play, the write leaves the mods database newer than the gameplay database, which
-ADR-0011 rule 3 reads as a modded cache until the game next starts; it happens once for a
-database out of order. A write that fails is said under Play, which puts the rows in order
-again before it starts the game.
+Unlike a Play, which the game start follows at once, this write can come just before a Modpack
+snapshot: a player refused one is told to start the game without mods, wait for the main menu
+and quit, and the order is written as that game closes. Left newer than the gameplay database,
+the mods database would read as a modded cache by ADR-0011 rule 3, and the player would be
+refused once more. The write changes no tick and no `Activated`, only the numbers of rows, so
+the time the file was last written is put back after it, and rule 3 stays true of it. Where
+that time cannot be put back, the rows stay in order and the next snapshot waits for one more
+start of the game, as after a Play.
+
+A write that fails is said under Play, in red, until a later write puts the rows in order:
+Play puts them in order again before it starts the game, which a start from Steam does not.

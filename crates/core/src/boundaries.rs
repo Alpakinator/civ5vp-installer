@@ -761,9 +761,10 @@ pub trait ModpackAssembler: Send + Sync {
 
     /// Put the rows of the mods `mods_database` has ticked in the order [`Self::write_mod_ticks`]
     /// leaves them - the order of the scan the game runs, by folder (ADR-0019) - and change
-    /// nothing else: no tick, no untick. Whether the order changed; a database already in that
-    /// order is not written. Never called while the game runs. An assembler with no SQLite
-    /// engine has no rows to put in order.
+    /// nothing else: no tick, no untick, and not the time the file was last written, which
+    /// ADR-0011 rule 3 reads. Whether the order changed; a database already in that order is
+    /// not written. Never called while the game runs. An assembler with no SQLite engine has no
+    /// rows to put in order.
     fn order_mod_ticks(&self, _mods_database: &std::path::Path) -> Result<bool, BoundaryError> {
         Ok(false)
     }

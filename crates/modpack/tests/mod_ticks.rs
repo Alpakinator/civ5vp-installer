@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use civ5vp_core::{
-    ModRegistration, ModTick, ModpackAssembler, RegisteredEntryPoint, RegisteredFile,
+    CacheState, ModRegistration, ModTick, ModpackAssembler, RegisteredEntryPoint, RegisteredFile,
     RegisteredRelationship,
 };
 use civ5vp_modpack::SqliteModpackAssembler;
@@ -494,4 +494,58 @@ fn rows_the_game_wrote_are_put_in_order_too() {
             format!("100 {VP}")
         ]
     );
+}
+
+/// Putting the rows in order changes no tick and no `Activated`, so it leaves the time the
+/// database was last written as it was: ADR-0011 rule 3, a mods database written after the
+/// gameplay database is a modded cache, still holds for a cache the game left clean. Without
+/// that, a player who quit the game for a clean cache, as a refused Modpack snapshot tells
+/// them to, was refused again: the order was written as the game closed (ADR-0019).
+#[test]
+fn rows_put_in_order_leave_the_cache_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let gameplay = dir.path().join("Civ5DebugDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    assembler
+        .write_mod_ticks(
+            &database,
+            &[
+                registration(CP, 152, "(1) Community Patch"),
+                registration(VP, 17, "(2) Vox Populi"),
+                registration(SQUADS, 1, "(4a) Squads for VP"),
+            ],
+        )
+        .unwrap();
+    in_the_order_of_the_ids(&database);
+    let gameplay_db = Connection::open(&gameplay).unwrap();
+    gameplay_db
+        .execute_batch(
+            "CREATE TABLE Civilizations (Type text); \
+             INSERT INTO Civilizations VALUES ('CIVILIZATION_ROME');",
+        )
+        .unwrap();
+    drop(gameplay_db);
+    // As the game leaves them at a start: the mods database first, the gameplay one after.
+    let then = std::fs::metadata(&gameplay).unwrap().modified().unwrap();
+    let written = then - std::time::Duration::from_secs(10);
+    std::fs::File::options()
+        .write(true)
+        .open(&database)
+        .unwrap()
+        .set_modified(written)
+        .unwrap();
+    assert_eq!(assembler.cache_state(&gameplay).unwrap(), CacheState::Pristine);
+
+    assert!(assembler.order_mod_ticks(&database).unwrap());
+
+    assert_eq!(
+        ticked_in_row_order(&database),
+        ["(1) Community Patch", "(2) Vox Populi", "(4a) Squads for VP"]
+    );
+    assert_eq!(
+        std::fs::metadata(&database).unwrap().modified().unwrap(),
+        written
+    );
+    assert_eq!(assembler.cache_state(&gameplay).unwrap(), CacheState::Pristine);
 }

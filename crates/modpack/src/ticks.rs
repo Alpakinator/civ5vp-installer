@@ -163,7 +163,7 @@ fn in_scan_order(
 /// rows in the order of the mod IDs, the Community Patch after Vox Populi (ADR-0019), and a game
 /// started from Steam loads the mods as the rows stand.
 pub(crate) fn order(database: &Path) -> Result<bool, BoundaryError> {
-    let failed = |what: &str, error: &rusqlite::Error| {
+    let failed = |what: &str, error: &dyn std::fmt::Display| {
         BoundaryError::new(
             "Could not put the mods ticked in the Mods menu in the order the game loads them. \
              Press Play to start the game: Play puts them in that order first.",
@@ -183,6 +183,15 @@ pub(crate) fn order(database: &Path) -> Result<bool, BoundaryError> {
     if in_order {
         return Ok(false);
     }
+    // ADR-0011 rule 3 reads a mods database written after the gameplay database as a modded
+    // cache and refuses a Modpack snapshot from it until the game starts again. This write
+    // changes no tick and no `Activated`, only the numbers of rows, so the time it was last
+    // written is put back after it (ADR-0019): a player who quits the game to get a clean
+    // cache, as a refused snapshot tells them to, is not refused once more because the
+    // launcher put the rows in order as the game closed.
+    let written = std::fs::metadata(database)
+        .and_then(|metadata| metadata.modified())
+        .map_err(|error| failed("read when it was written", &error))?;
     let mut connection = Connection::open(database).map_err(|error| failed("open", &error))?;
     // As in `write`: the foreign keys in the schema of the game name no unique key, and SQLite
     // refuses every write with them on.
@@ -199,6 +208,14 @@ pub(crate) fn order(database: &Path) -> Result<bool, BoundaryError> {
     transaction
         .commit()
         .map_err(|error| failed("commit", &error))?;
+    // Closed before the time is set, so that nothing SQLite writes as it closes comes after.
+    drop(connection);
+    // The order is in by now, and it is what the game loads by; a time not put back costs only
+    // the next snapshot one more start of the game, as after a Play, so it is not an error.
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(database)
+        .and_then(|file| file.set_modified(written));
     Ok(!moves.is_empty())
 }
 
