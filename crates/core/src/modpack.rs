@@ -823,6 +823,66 @@ fn overwritten_lines(overwritten: &[crate::OverwrittenValue], order_known: bool)
         .collect()
 }
 
+/// A sentence for each database file that failed (ADR-0046): whose it is, why, and that the
+/// game loads it only that far, as the pack does. A file of what the launcher installs comes
+/// with the step that rules out the copy of the game data the merge starts from - the usual
+/// cause, since a published Vox Populi has no such failure in the game. `installed` names the
+/// folders of the installed mods by where their files are.
+fn failed_lines(
+    failed: &[crate::FailedUpdate],
+    installed: &[(&Path, &str)],
+    stage: Stage,
+) -> Vec<String> {
+    let (pack_too, built_on, again) = match stage {
+        Stage::Modpack => (
+            ", and so does the pack",
+            "the pack is built on",
+            "build the modpack again",
+        ),
+        _ => ("", "the check starts from", "try again"),
+    };
+    failed
+        .iter()
+        .map(|update| {
+            let file = update.path.file_name().map_or_else(
+                || update.path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let reason = if update.reason.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", update.reason)
+            };
+            let game = if update.kept_before {
+                "The game skips the rest of that file"
+            } else {
+                "The game leaves out the whole file"
+            };
+            match &update.owner {
+                Some(owner) => {
+                    format!("{file} in the mod \"{owner}\" failed{reason}. {game}{pack_too}.")
+                }
+                None => {
+                    let whose = installed
+                        .iter()
+                        .find(|(root, _)| update.path.starts_with(root))
+                        .map_or_else(
+                            || "what the launcher installs".to_owned(),
+                            |(_, name)| format!("\"{name}\""),
+                        );
+                    format!(
+                        "{file} in {whose} failed{reason}. {game}{pack_too}. That file is not from \
+                         a mod you ticked: most often this means the copy of the game data \
+                         {built_on} is not clean. Press 'Clear stored data' under 'More options', \
+                         'Storage', then {again}. If the file fails again, it fails in the game \
+                         too."
+                    )
+                }
+            }
+        })
+        .collect()
+}
+
 /// What the DLL the pack runs does to the database at load, for the merge to do first: the
 /// Community Patch's, for its number of majors; the game's own, where nothing brings one; and
 /// nothing for a player's mod that brings its own DLL, whose doings are not known.
@@ -1272,6 +1332,8 @@ pub(crate) struct AssembledModpack {
     pub(crate) causes: Vec<String>,
     /// Two of the player's mods changing the same values, a sentence for each two.
     pub(crate) overwritten: Vec<String>,
+    /// Each database file that failed, a sentence each (ADR-0046).
+    pub(crate) failed: Vec<String>,
 }
 
 /// What a Modpack takes from the Installation Source. None of it for a Flavor that takes
@@ -1660,6 +1722,15 @@ pub(crate) fn assemble(
 
     stage_result?;
     let merged = merge_result?;
+    let installed: Vec<(&Path, &str)> = all_mods
+        .iter()
+        .filter(|m| m.owner.is_none())
+        .map(|m| (m.source_root.as_path(), m.mod_name.as_str()))
+        .collect();
+    let failed = failed_lines(&merged.failed, &installed, Stage::Modpack);
+    for line in &failed {
+        progress.heads_up(Stage::Modpack, line.clone());
+    }
     let causes = crate::validation_causes::causes(
         &merged.validation,
         &merged.written_by,
@@ -1683,6 +1754,7 @@ pub(crate) fn assemble(
         validation,
         causes,
         overwritten,
+        failed,
     })
 }
 
@@ -1768,6 +1840,7 @@ pub(crate) fn check_mods_deployment(
                 validation: checked.lines,
                 causes: checked.causes,
                 overwritten,
+                failed: checked.failed,
             }
         }
         Err(skipped) => {
@@ -1786,6 +1859,8 @@ pub(crate) struct CheckedMods {
     pub(crate) causes: Vec<String>,
     /// Two ticked mods changing the same values, a sentence for each two.
     pub(crate) overwritten: Vec<String>,
+    /// Each database file that failed, a sentence each (ADR-0046).
+    pub(crate) failed: Vec<String>,
 }
 
 /// What the data check merged and what the game's own check found in it.
@@ -1798,6 +1873,8 @@ pub(crate) struct DataChecked {
     pub(crate) updates: Vec<PathBuf>,
     /// Values two of the player's mods both change.
     pub(crate) overwritten: Vec<crate::OverwrittenValue>,
+    /// Each database file that failed, a sentence each, said in the log already (ADR-0046).
+    pub(crate) failed: Vec<String>,
 }
 
 /// Merge what a Mods Deployment of `resolved` puts in MODS onto the game's own data - and the
@@ -1822,6 +1899,9 @@ pub(crate) fn check_data(
     let _ = tree::remove_if_present(&scratch);
     match checked {
         Ok(checked) => {
+            for line in &checked.failed {
+                progress.heads_up(Stage::Check, line.clone());
+            }
             report_validation(Stage::Check, &checked.lines, &checked.causes, progress);
             Ok(checked)
         }
@@ -1987,11 +2067,17 @@ fn run_data_check(
         &plan.folders.mods,
         players,
     );
+    let installed: Vec<(&Path, &str)> = active
+        .iter()
+        .filter(|mod_| !mod_.player)
+        .map(|mod_| (mod_.root.as_path(), mod_.name))
+        .collect();
     Ok(DataChecked {
         lines: merged.validation,
         causes,
         updates,
         overwritten: merged.overwritten,
+        failed: failed_lines(&merged.failed, &installed, Stage::Check),
     })
 }
 

@@ -607,6 +607,28 @@ pub struct MergeReport {
     /// Each value in the gameplay database that one named mod of the job changed and a later,
     /// different one changed again - the later one's value is what the game gets.
     pub overwritten: Vec<OverwrittenValue>,
+    /// Each update file that failed, in the order of `job.updates`. The merge applied it as
+    /// the game does and went on with the next (ADR-0046).
+    pub failed: Vec<FailedUpdate>,
+}
+
+/// A database update file that failed. The game keeps what an `.sql` ran before its failing
+/// statement and skips the rest of the file; it takes back an `.xml` that fails anywhere, whole.
+/// Either way it goes on with the next file, and the merge does the same (ADR-0046).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedUpdate {
+    /// The file, as `job.updates` names it.
+    pub path: PathBuf,
+    /// The named mod of the job it belongs to; `None` for one of `job.owners` leaves unnamed.
+    pub owner: Option<String>,
+    /// Whether what the file did before its failure stays: the statements of an `.sql` before
+    /// the failing one. Nothing stays of an `.xml`, or of a file that could not be read.
+    pub kept_before: bool,
+    /// What went wrong, in a player's words - "a table it needs is not there" - or empty where
+    /// what SQLite said gives a player nothing to act on.
+    pub reason: String,
+    /// What SQLite or the reader said, for the log.
+    pub detail: String,
 }
 
 /// A value two mods both change: `later` changed it after `earlier` had.

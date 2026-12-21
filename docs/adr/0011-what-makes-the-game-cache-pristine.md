@@ -62,3 +62,13 @@ it, so the sentence says to uninstall first.
 An existing `modpack-base` is not re-checked: it has no mod database beside it to ask. The one on
 the development machine was compared table by table and is clean; one taken by an older build
 from a cache modded without the Community Patch stays in use until it is deleted.
+
+## Amended 2026-12-21: the stored copy is held to rule 1 at every build
+
+A failing file no longer stops a build: it is loaded as the game loads it (ADR-0046). Before
+that, a copy that holds part of the Community Patch was found out only when one of the files of
+the Community Patch failed on it. Now every merge from the start holds the stored `modpack-base`
+to rule 1 before its first file: no `CustomModOptions`. Rule 4 needs nothing beside the file
+either, but says nothing of a mod. Rules 2 and 3 still cannot be asked of a stored copy. One
+taken by an older build from a cache modded without the Community Patch is still not refused,
+and a failing file of what the launcher installs says how to take a new copy.

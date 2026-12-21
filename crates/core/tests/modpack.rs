@@ -2906,6 +2906,68 @@ fn values_two_mods_both_change_are_said_and_the_pack_still_installs() {
     );
 }
 
+/// What the merge says of the update files named `failing`, as the real merge says a file it
+/// applied as the game does (ADR-0046): `MoreBonuses.sql` and `DefinesChanges.sql` failed.
+fn two_files_failed(job: &civ5vp_core::ModpackDatabaseJob) -> Vec<civ5vp_core::FailedUpdate> {
+    job.updates
+        .iter()
+        .zip(&job.owners)
+        .filter_map(|(path, owner)| {
+            let (kept_before, reason) = match path.file_name()?.to_str()? {
+                "DefinesChanges.sql" => (true, "it adds rows that are already there"),
+                "MoreBonuses.sql" => (true, "a table it needs is not there"),
+                _ => return None,
+            };
+            Some(civ5vp_core::FailedUpdate {
+                path: path.clone(),
+                owner: owner.clone(),
+                kept_before,
+                reason: reason.to_owned(),
+                detail: "what SQLite said".to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// A file that fails is loaded as the game loads it and the pack still installs (ADR-0046),
+/// and each such file is said, in the log and under the result: whose it is, why, and how much
+/// of it the game - and so the pack - loads. One of what the launcher installs comes with the
+/// step that rules out the copy of the game data the pack is built on.
+#[test]
+fn files_that_fail_are_said_and_the_pack_still_installs() {
+    let game = modpack_game();
+    plant_players_own_mods(&game);
+    let core = core_over(&game, FixtureModpackAssembler::failing(two_files_failed));
+    let mut configuration = vox_populi_modpack();
+    configuration.extra_mods = vec!["Even More Bonuses".to_owned()];
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    let plan = core.plan(&configuration, &game.folders()).unwrap();
+    let outcome = core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .expect("a failing file does not stop the Deployment, as it does not stop the game");
+
+    let said = [
+        "DefinesChanges.sql in \"(1) Community Patch\" failed: it adds rows that are already \
+         there. The game skips the rest of that file, and so does the pack. That file is not \
+         from a mod you ticked: most often this means the copy of the game data the pack is \
+         built on is not clean. Press 'Clear stored data' under 'More options', 'Storage', then \
+         build the modpack again. If the file fails again, it fails in the game too.",
+        "MoreBonuses.sql in the mod \"Even More Bonuses\" failed: a table it needs is not there. \
+         The game skips the rest of that file, and so does the pack.",
+    ];
+    assert_eq!(outcome.failed_files, said);
+    let heads_ups: Vec<String> = receiver
+        .try_iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    for line in said {
+        assert!(heads_ups.iter().any(|said| said == line), "{heads_ups:#?}");
+    }
+    assert!(game.game_root().join("DLC/VP_MODPACK/Override").is_dir());
+}
+
 /// A 43-civ pack holds the 43-civ DLL's constants - what Advanced Setup and the map scripts
 /// read through `GameDefines` - and a pack with no DLL in it the game's own.
 #[test]

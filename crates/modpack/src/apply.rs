@@ -6,13 +6,17 @@
 //! or carry operations for one (`<Row>`, `<InsertOrAbort>`, `<Replace>`, `<InsertOrIgnore>`,
 //! `<Update>`, `<Delete>`), or are a `<DeleteMissingReferences table="…" column="…"/>`
 //! cleanup. `Language_*` tables route to `localization`, everything else to `main`.
+//!
+//! A file that fails is applied as the game applies it, and the merge goes on with the next
+//! (ADR-0046): an `.sql` keeps what ran before its failing statement, an `.xml` is taken back
+//! whole.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use civ5vp_core::{BoundaryError, ProgressReporter, Stage};
+use civ5vp_core::{BoundaryError, FailedUpdate, ProgressReporter, Stage};
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, params_from_iter};
 
@@ -30,6 +34,16 @@ impl Reporter<'_> {
     fn report(&self, message: impl Into<String>) {
         self.progress.report(self.stage, message);
     }
+}
+
+/// Why applying a file stopped before its end.
+enum Stop {
+    /// One of its own statements failed, as it would in the game, which goes on with the next
+    /// file.
+    File(String),
+    /// The work of the merge around the file failed. The game does nothing like it, so the
+    /// build stops.
+    Merge(String),
 }
 
 /// One step of a pre-split `.sql` update file.
@@ -73,9 +87,11 @@ pub(crate) enum PreparedUpdate {
     Skipped {
         name: String,
     },
+    /// Read or parsed, it gave nothing to apply: the game applies nothing of it either.
     Failed {
-        name: String,
         detail: String,
+        /// Why, in a player's words.
+        reason: &'static str,
     },
 }
 
@@ -108,23 +124,29 @@ pub(crate) fn prepare_update(path: &Path) -> PreparedUpdate {
                 }
             }
             Err(error) => PreparedUpdate::Failed {
-                name,
                 detail: format!("read: {error}"),
+                reason: UNREADABLE,
             },
         },
         Some("xml") => match fs::read(path) {
             Ok(bytes) => match gamedata::parse(&bytes) {
                 Ok(document) => PreparedUpdate::Xml { name, document },
-                Err(detail) => PreparedUpdate::Failed { name, detail },
+                Err(detail) => PreparedUpdate::Failed {
+                    detail,
+                    reason: "it is not valid XML",
+                },
             },
             Err(error) => PreparedUpdate::Failed {
-                name,
                 detail: format!("read: {error}"),
+                reason: UNREADABLE,
             },
         },
         _ => PreparedUpdate::Skipped { name },
     }
 }
+
+/// A file the merge could not read, in a player's words.
+const UNREADABLE: &str = "it could not be read";
 
 /// A `.sql` as the game runs it. The game hands SQLite the file's bytes as they are, so a mod
 /// saved in the Windows code page runs as well as one in UTF-8 (More Wonders for VP's
@@ -613,12 +635,14 @@ impl PendingAlters {
         reset_res
     }
 
+    /// Queue `rename`, or run it at once where it cannot be queued. Only a rename SQLite would
+    /// make is queued, so one that fails, fails here, at its own statement.
     fn apply_rename(
         &mut self,
         conn: &Connection,
         rename: AlterRename,
         table_cache: &mut TableCache,
-    ) -> Result<(), String> {
+    ) -> Result<(), Stop> {
         let old_lower = rename.old_name.to_ascii_lowercase();
         let new_lower = rename.new_name.to_ascii_lowercase();
         if self.edit_names.contains(&old_lower)
@@ -626,7 +650,7 @@ impl PendingAlters {
             || self.rename_names.contains(&old_lower)
             || self.rename_names.contains(&new_lower)
         {
-            self.flush(conn, table_cache)?;
+            self.flush(conn, table_cache).map_err(Stop::Merge)?;
         }
 
         // Look up live `main.sqlite_master` directly for `old_name` and check no conflict on `new_name`.
@@ -681,12 +705,11 @@ impl PendingAlters {
             });
             Ok(())
         } else {
-            self.flush(conn, table_cache)?;
-            conn.execute_batch(&rename.raw_stmt)
-                .map_err(|error| error.to_string())?;
+            self.flush(conn, table_cache).map_err(Stop::Merge)?;
+            let ran = conn.execute_batch(&rename.raw_stmt);
             self.invalidate_metadata();
             table_cache.invalidate();
-            Ok(())
+            ran.map_err(|error| Stop::File(error.to_string()))
         }
     }
 
@@ -731,18 +754,20 @@ impl PendingAlters {
             .is_some_and(|set| set.contains(col_lower)))
     }
 
+    /// Queue each of `alters`, or run it at once where it cannot be queued. Only a column SQLite
+    /// would add is queued, so a statement that fails, fails here, at its own place in the file.
     fn apply_alters(
         &mut self,
         conn: &Connection,
         alters: Vec<AlterAdd>,
         table_cache: &mut TableCache,
-    ) -> Result<(), String> {
-        self.ensure_tables(conn)?;
+    ) -> Result<(), Stop> {
+        self.ensure_tables(conn).map_err(Stop::Merge)?;
         for alter in alters {
             let table_lower = alter.table.to_ascii_lowercase();
             if self.rename_names.contains(&table_lower) {
-                self.flush(conn, table_cache)?;
-                self.ensure_tables(conn)?;
+                self.flush(conn, table_cache).map_err(Stop::Merge)?;
+                self.ensure_tables(conn).map_err(Stop::Merge)?;
             }
             let candidate = self
                 .tables
@@ -751,41 +776,46 @@ impl PendingAlters {
                 .and_then(|(canonical, sql)| {
                     column_insert_offset(sql).map(|_| canonical.clone())
                 });
-            let Some(canonical) = candidate else {
-                // Missing table or non-standard DDL (e.g. WITHOUT ROWID): flush and let SQLite run it.
-                self.flush(conn, table_cache)?;
-                conn.execute_batch(&alter.raw_stmt)
-                    .map_err(|error| error.to_string())?;
-                self.invalidate_metadata();
-                table_cache.invalidate();
-                self.ensure_tables(conn)?;
-                continue;
+            let queued = match candidate {
+                Some(canonical) => {
+                    let col_lower = alter.col_name.to_ascii_lowercase();
+                    // A duplicate column name is not queued: SQLite says its own error.
+                    let duplicate = self
+                        .has_column(conn, &canonical, &col_lower)
+                        .map_err(Stop::Merge)?;
+                    if !duplicate {
+                        if let Some(cols) = self.existing_cols.get_mut(&canonical) {
+                            cols.insert(col_lower);
+                        }
+                        self.edit_names.insert(table_lower);
+                        self.edits
+                            .entry(canonical)
+                            .or_default()
+                            .push(alter.col_def);
+                    }
+                    !duplicate
+                }
+                // Missing table or non-standard DDL (e.g. WITHOUT ROWID): SQLite runs it.
+                None => false,
             };
-            let col_lower = alter.col_name.to_ascii_lowercase();
-            if self.has_column(conn, &canonical, &col_lower)? {
-                // Duplicate column name: flush prior edits and let SQLite produce its exact error.
-                self.flush(conn, table_cache)?;
-                conn.execute_batch(&alter.raw_stmt)
-                    .map_err(|error| error.to_string())?;
+            if !queued {
+                self.flush(conn, table_cache).map_err(Stop::Merge)?;
+                let ran = conn.execute_batch(&alter.raw_stmt);
                 self.invalidate_metadata();
                 table_cache.invalidate();
-                self.ensure_tables(conn)?;
-                continue;
+                ran.map_err(|error| Stop::File(error.to_string()))?;
+                self.ensure_tables(conn).map_err(Stop::Merge)?;
             }
-            if let Some(cols) = self.existing_cols.get_mut(&canonical) {
-                cols.insert(col_lower);
-            }
-            self.edit_names.insert(table_lower);
-            self.edits
-                .entry(canonical)
-                .or_default()
-                .push(alter.col_def);
         }
         Ok(())
     }
 }
 
-/// Apply one pre-parsed update file on the unified SQLite connection (`main` + `localization`).
+/// Apply one pre-parsed update file on the unified SQLite connection (`main` + `localization`)
+/// as the game applies it (ADR-0046). An `.sql` runs up to its first failing statement and
+/// keeps what ran before it; an `.xml` that fails anywhere is taken back whole. The game goes on
+/// with the next file after either, so either comes back as `Ok(Some(..))`, the file that
+/// failed; `Err` is a failure of the merge itself, which stops the build.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_prepared(
     path: &Path,
@@ -798,7 +828,16 @@ pub(crate) fn apply_prepared(
     pending_alters: &mut PendingAlters,
     scratch: &mut SqlScratch,
     progress: &Reporter<'_>,
-) -> Result<(), BoundaryError> {
+) -> Result<Option<FailedUpdate>, BoundaryError> {
+    let failed = |kept_before: bool, reason: &str, detail: String| {
+        Some(FailedUpdate {
+            path: path.to_path_buf(),
+            owner: owner.map(str::to_owned),
+            kept_before,
+            reason: reason.to_owned(),
+            detail,
+        })
+    };
     match prepared {
         PreparedUpdate::Sql {
             name,
@@ -807,83 +846,130 @@ pub(crate) fn apply_prepared(
             ..
         } => {
             progress.report(format!("Applying {name}."));
-            if needs_own_tx {
-                pending_alters
-                    .flush(conn, table_cache)
-                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+            let merge = |detail: String| merge_error(&name, detail);
+            let ran = if needs_own_tx {
+                pending_alters.flush(conn, table_cache).map_err(merge)?;
                 if *in_tx {
                     conn.execute_batch("COMMIT")
-                        .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                        .map_err(|error| merge(error.to_string()))?;
                     *in_tx = false;
                 }
+                let mut ran = Ok(());
                 for step in steps {
-                    if let SqlStep::Raw(sql) = step {
-                        crate::watch::execute(conn, &sql, watch)
-                            .map_err(|detail| file_error(path, &name, owner, detail))?;
+                    if let SqlStep::Raw(sql) = step
+                        && let Err(detail) = crate::watch::execute(conn, &sql, watch)
+                    {
+                        ran = Err(Stop::File(detail));
+                        break;
                     }
                 }
                 table_cache.invalidate();
                 pending_alters.invalidate_metadata();
+                // The file opens and ends transactions itself. One it leaves open - as it does
+                // when it fails between its BEGIN and its COMMIT - holds what it ran: the files
+                // after it go on in it, and the last commit ends it.
+                *in_tx = !conn.is_autocommit();
+                ran
             } else {
                 if !*in_tx {
                     conn.execute_batch("BEGIN")
-                        .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                        .map_err(|error| merge(error.to_string()))?;
                     *in_tx = true;
                 }
-                for step in steps {
-                    match step {
-                        SqlStep::AlterAdds(alters) => {
-                            pending_alters
-                                .apply_alters(conn, alters, table_cache)
-                                .map_err(|detail| file_error(path, &name, owner, detail))?;
-                        }
-                        SqlStep::AlterRename(rename) => {
-                            pending_alters
-                                .apply_rename(conn, rename, table_cache)
-                                .map_err(|detail| file_error(path, &name, owner, detail))?;
-                        }
-                        SqlStep::Raw(sql) => {
-                            if pending_alters.raw_touches_pending(&sql) {
-                                pending_alters
-                                    .flush(conn, table_cache)
-                                    .map_err(|detail| file_error(path, &name, owner, detail))?;
-                            }
-                            crate::watch::execute(conn, &sql, watch)
-                                .map_err(|detail| file_error(path, &name, owner, detail))?;
-                            table_cache.invalidate();
-                            pending_alters.invalidate_metadata();
-                        }
-                    }
+                let ran = apply_sql_steps(conn, steps, watch, table_cache, pending_alters);
+                // A failing statement takes back only itself, unless what it meets asks for more
+                // - a table declared `ON CONFLICT ROLLBACK`, a trigger that raises `ROLLBACK`: then
+                // what the files before it did since the last commit is gone too, and the pack
+                // could not be what the game builds. (A file that says `ROLLBACK` itself runs on
+                // its own, above.)
+                if matches!(ran, Err(Stop::File(_))) && conn.is_autocommit() {
+                    *in_tx = false;
+                    return Err(merge(
+                        "a failing statement rolled back the whole transaction".to_owned(),
+                    ));
                 }
+                ran
+            };
+            match ran {
+                Ok(()) => Ok(None),
+                Err(Stop::File(detail)) => Ok(failed(true, plain_reason(&detail), detail)),
+                Err(Stop::Merge(detail)) => Err(merge(detail)),
             }
-            Ok(())
         }
         PreparedUpdate::Xml { name, document, .. } => {
             progress.report(format!("Applying {name}."));
+            let merge = |detail: String| merge_error(&name, detail);
+            // Queued schema edits of the files before go in ahead of the savepoint of this one,
+            // so that taking this file back does not take them back too.
             if pending_alters.xml_touches_pending(&document) {
-                pending_alters
-                    .flush(conn, table_cache)
-                    .map_err(|detail| file_error(path, &name, owner, detail))?;
+                pending_alters.flush(conn, table_cache).map_err(merge)?;
             }
             if !*in_tx {
                 conn.execute_batch("BEGIN")
-                    .map_err(|error| file_error(path, &name, owner, error.to_string()))?;
+                    .map_err(|error| merge(error.to_string()))?;
                 *in_tx = true;
             }
-            let created_main_table =
-                apply_gamedata(&document, conn, watch, table_cache, scratch, &name, progress)
-                    .map_err(|detail| file_error(path, &name, owner, detail))?;
-            if created_main_table {
-                pending_alters.invalidate_metadata();
+            conn.execute_batch("SAVEPOINT civ5vp_file")
+                .map_err(|error| merge(error.to_string()))?;
+            let mark = watch.map(Watcher::mark);
+            match apply_gamedata(&document, conn, watch, table_cache, scratch, &name, progress) {
+                Ok(created_main_table) => {
+                    conn.execute_batch("RELEASE civ5vp_file")
+                        .map_err(|error| merge(error.to_string()))?;
+                    if created_main_table {
+                        pending_alters.invalidate_metadata();
+                    }
+                    Ok(None)
+                }
+                Err(detail) => {
+                    conn.execute_batch("ROLLBACK TO civ5vp_file; RELEASE civ5vp_file")
+                        .map_err(|error| merge(format!("taking back after {detail}: {error}")))?;
+                    // Tables it created are gone again.
+                    table_cache.invalidate();
+                    pending_alters.invalidate_metadata();
+                    if let (Some(watch), Some(mark)) = (watch, mark) {
+                        watch.forget_since(mark);
+                    }
+                    Ok(failed(false, plain_reason(&detail), detail))
+                }
             }
-            Ok(())
         }
         PreparedUpdate::Skipped { name } => {
             progress.report(format!("{name} is not a database update, so it is skipped."));
-            Ok(())
+            Ok(None)
         }
-        PreparedUpdate::Failed { name, detail } => Err(file_error(path, &name, owner, detail)),
+        PreparedUpdate::Failed { detail, reason } => Ok(failed(false, reason, detail)),
     }
+}
+
+/// The steps of an `.sql` in order, until one fails: the statements before it stay, as in the
+/// game, and the rest of the file is not run.
+fn apply_sql_steps(
+    conn: &Connection,
+    steps: Vec<SqlStep>,
+    watch: Option<&Watcher>,
+    table_cache: &mut TableCache,
+    pending_alters: &mut PendingAlters,
+) -> Result<(), Stop> {
+    for step in steps {
+        match step {
+            SqlStep::AlterAdds(alters) => pending_alters.apply_alters(conn, alters, table_cache)?,
+            SqlStep::AlterRename(rename) => {
+                pending_alters.apply_rename(conn, rename, table_cache)?;
+            }
+            SqlStep::Raw(sql) => {
+                if pending_alters.raw_touches_pending(&sql) {
+                    pending_alters.flush(conn, table_cache).map_err(Stop::Merge)?;
+                }
+                let ran = crate::watch::execute(conn, &sql, watch);
+                // What ran before a failing statement may have changed the schema too.
+                table_cache.invalidate();
+                pending_alters.invalidate_metadata();
+                ran.map_err(Stop::File)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Split a SQL file into raw SQL batches and coalesced `ALTER TABLE ... ADD ...` runs.
@@ -1579,27 +1665,12 @@ fn needs_own_transaction(sql: &str) -> bool {
     needs_own_tx
 }
 
-/// What a player can do when `file_name` fails.
-fn file_error(path: &Path, file_name: &str, owner: Option<&str>, detail: String) -> BoundaryError {
-    let reason = plain_reason(&detail);
-    match owner {
-        Some(owner) => BoundaryError::new(
-            format!(
-                "The modpack could not be built. {file_name} in the mod \"{owner}\" \
-                 failed{reason}. Remove or update that mod, then try again."
-            ),
-            detail,
-        ),
-        None => BoundaryError::new(
-            format!(
-                "The modpack could not be built. {file_name} in {} failed{reason}. That file is \
-                 not from a mod you ticked. Hover here to see how to fix it.",
-                installed_part(path)
-            ),
-            detail,
-        )
-        .with_help(FRESH_BASE_STEPS),
-    }
+/// The work of the merge around `file_name` failed: nothing a mod or the player did.
+fn merge_error(file_name: &str, detail: String) -> BoundaryError {
+    BoundaryError::new(
+        "Could not merge the data of the mods. Try again, and report it if it keeps happening.",
+        format!("{file_name}: {detail}"),
+    )
 }
 
 /// The steps that take a new copy of the game's data for the pack to be built on.
@@ -1611,33 +1682,23 @@ pub const FRESH_BASE_STEPS: &str = "The modpack is built on a copy of the game d
     To take out a modpack the launcher built, press 'Uninstall' under 'More options'.\n\
     3. Press 'Build the modpack' again.";
 
-/// What SQLite's complaint means, in a player's words, after a colon; nothing for the rest.
+/// What a complaint of SQLite means, in a player's words; nothing for the rest.
 fn plain_reason(detail: &str) -> &'static str {
     if detail.contains("UNIQUE constraint failed") {
-        ": it adds rows that are already there"
+        "it adds rows that are already there"
+    } else if detail.contains("duplicate column name") {
+        "it adds a column that is already there"
+    } else if detail.contains("table") && detail.contains("already exists") {
+        "it adds a table that is already there"
     } else if detail.contains("no such table") {
-        ": a table it needs is not there"
-    } else if detail.contains("no such column") {
-        ": a column it needs is not there"
+        "a table it needs is not there"
+    } else if detail.contains("no such column") || detail.contains("has no column named") {
+        "a column it needs is not there"
+    } else if detail.contains("syntax error") {
+        "it is not valid SQL"
     } else {
         ""
     }
-}
-
-/// The installed mod `path` is in, by its folder - "(1) Community Patch" - or what the
-/// launcher installs, when no folder says.
-fn installed_part(path: &Path) -> String {
-    path.components()
-        .filter_map(|part| part.as_os_str().to_str())
-        .find(|part| {
-            part.starts_with('(')
-                && part[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
-                && part.contains(") ")
-        })
-        .map_or_else(
-            || "what the launcher installs".to_owned(),
-            |folder| format!("\"{folder}\""),
-        )
 }
 
 #[inline]
@@ -1701,7 +1762,7 @@ fn apply_gamedata(
                     ));
                     continue;
                 }
-                apply_operations(conn, watch, schema, table, child, scratch, file_name, progress)?;
+                apply_operations(conn, watch, schema, table, child, scratch)?;
             }
         }
     }
@@ -1911,7 +1972,6 @@ fn default_literal(raw: &str, declared_type: &str) -> Option<String> {
     Some(format!("'{}'", raw.replace('\'', "''")))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_operations(
     conn: &Connection,
     watch: Option<&Watcher>,
@@ -1919,8 +1979,6 @@ fn apply_operations(
     table: &str,
     container: &Element,
     scratch: &mut SqlScratch,
-    file_name: &str,
-    progress: &Reporter<'_>,
 ) -> Result<(), String> {
     let mut pairs: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(16);
     let mut sets: Vec<(&str, ValueRef<'_>)> = Vec::with_capacity(8);
@@ -1940,8 +1998,6 @@ fn apply_operations(
                 &mut pairs,
                 &mut active_insert,
                 scratch,
-                file_name,
-                progress,
             )?,
             "Replace" => insert_reusing(
                 conn,
@@ -1952,8 +2008,6 @@ fn apply_operations(
                 &mut pairs,
                 &mut active_insert,
                 scratch,
-                file_name,
-                progress,
             )?,
             "InsertOrIgnore" => insert_reusing(
                 conn,
@@ -1964,8 +2018,6 @@ fn apply_operations(
                 &mut pairs,
                 &mut active_insert,
                 scratch,
-                file_name,
-                progress,
             )?,
             "Update" => {
                 active_insert = None;
@@ -2043,8 +2095,6 @@ fn insert_reusing<'a, 'c>(
     pairs: &mut Vec<(&'a str, ValueRef<'a>)>,
     active: &mut Option<(InsertKind, Vec<&'a str>, rusqlite::CachedStatement<'c>)>,
     scratch: &mut SqlScratch,
-    file_name: &str,
-    progress: &Reporter<'_>,
 ) -> Result<(), String> {
     pairs.clear();
     fill_pairs(operation, table, pairs)?;
@@ -2073,19 +2123,16 @@ fn insert_reusing<'a, 'c>(
         *active = Some((kind, cols, stmt));
     }
 
-    let result = match active.as_mut() {
-        Some((_, _, stmt)) => stmt.execute(params_from_iter(
-            pairs.iter().map(|(_, v)| ToSqlOutput::Borrowed(*v)),
-        )),
-        None => return Err(format!("inserting into {table}: missing prepared statement")),
-    };
-    match result {
-        Ok(_) => Ok(()),
-        Err(error) if kind == InsertKind::Plain && is_duplicate(&error) => {
-            progress.report(format!("A duplicate {table} row in {file_name} was skipped."));
-            Ok(())
-        }
-        Err(error) => Err(format!("inserting into {table}: {error}")),
+    // A row that is already there fails its file, as every failing row does: the game takes
+    // such a file back whole (ADR-0046).
+    match active.as_mut() {
+        Some((_, _, stmt)) => stmt
+            .execute(params_from_iter(
+                pairs.iter().map(|(_, v)| ToSqlOutput::Borrowed(*v)),
+            ))
+            .map(|_| ())
+            .map_err(|error| format!("inserting into {table}: {error}")),
+        None => Err(format!("inserting into {table}: missing prepared statement")),
     }
 }
 
@@ -2166,16 +2213,6 @@ pub(crate) fn withdraw(
         }
     }
     Ok(touched_localization)
-}
-
-fn is_duplicate(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(inner, _) if matches!(
-            inner.extended_code,
-            rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY | rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-        )
-    )
 }
 
 #[allow(clippy::too_many_arguments)]

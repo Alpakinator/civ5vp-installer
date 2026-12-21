@@ -26,6 +26,9 @@ use crate::progress::{ProgressReporter, Stage};
 pub struct RepoCheck {
     /// The game's database check.
     pub data: DataCheck,
+    /// Each database file of the checkout that failed, a sentence each: the game stops it
+    /// where it fails, and the check took it as the game does (ADR-0046).
+    pub failed_files: Vec<String>,
     /// Every mod whose `.modinfo` is not what its `.civ5proj` would generate, in folder order.
     pub modinfos: Vec<ModinfoDrift>,
 }
@@ -35,6 +38,7 @@ impl RepoCheck {
     /// never reads them, and every commit between Releases has some.
     pub fn is_clean(&self) -> bool {
         matches!(&self.data, DataCheck::Checked(findings) if findings.is_empty())
+            && self.failed_files.is_empty()
             && self
                 .modinfos
                 .iter()

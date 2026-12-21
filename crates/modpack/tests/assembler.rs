@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use civ5vp_core::{
-    BoundaryError, CacheState, ModpackAssembler, ModpackDatabaseJob, ProgressEvent,
+    BoundaryError, CacheState, FailedUpdate, ModpackAssembler, ModpackDatabaseJob, ProgressEvent,
     ProgressReporter,
 };
 use civ5vp_modpack::SqliteModpackAssembler;
@@ -27,6 +27,19 @@ struct Merged {
     text: String,
     progress: Vec<String>,
     validation: Vec<String>,
+    /// Each file that failed, by name: whether what it did before stays, and the reason.
+    failed: Vec<(String, bool, String)>,
+}
+
+/// What the merge says of each file that failed, by its name.
+fn failures(failed: &[FailedUpdate]) -> Vec<(String, bool, String)> {
+    failed
+        .iter()
+        .map(|update| {
+            let name = update.path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, update.kept_before, update.reason.clone())
+        })
+        .collect()
 }
 
 fn run_merge(
@@ -52,6 +65,7 @@ fn run_merge(
         text: fs::read_to_string(&job.text_dump).unwrap(),
         progress: receiver.try_iter().map(|event| event.message).collect(),
         validation: report.validation,
+        failed: failures(&report.failed),
     })
 }
 
@@ -838,28 +852,293 @@ fn language_table_spelling_does_not_silently_drop_translations_from_the_dump() {
     assert!(merged.text.contains("Bonjour"));
 }
 
+// ---------------------------------------------------------------- a file that fails
+
+/// Measured in the game (2026-12-21, Vox Populi 5.5.1 and a probe mod ticked in the Mods menu,
+/// the values read with `GameInfo.Defines`): an `.sql` whose second statement names a table
+/// that is not there keeps the row of its first statement and not that of its third. The game
+/// runs a file up to its first failing statement, skips the rest, and goes on with the next.
 #[test]
-fn a_duplicate_row_is_skipped_with_a_progress_line() {
+fn an_sql_file_runs_up_to_its_failing_statement_and_the_next_file_runs() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[
+            (
+                "probe.sql",
+                "INSERT INTO Defines (Name, Value) VALUES ('PROBE_SQL_A', 1);\n\
+                 INSERT INTO NoSuchTableAtAll (Name) VALUES ('PROBE_SQL_B');\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('PROBE_SQL_C', 3);",
+            ),
+            ("next.sql", "INSERT INTO Defines (Name, Value) VALUES ('NEXT_SQL', 4);"),
+        ],
+    )
+    .unwrap();
+
+    assert!(merged.gameplay.contains("<Name>PROBE_SQL_A</Name>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("PROBE_SQL_C"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>NEXT_SQL</Name>"), "the next file still runs");
+    assert_eq!(
+        merged.failed,
+        vec![("probe.sql".to_owned(), true, "a table it needs is not there".to_owned())]
+    );
+}
+
+/// Measured in the game too: an `.xml` with a `Defines` row, then a row whose `Name` is already
+/// there (`MAX_CITY_HIT_POINTS`), then another row, adds none of the three, and the value
+/// already there stays 250. The game takes such a file back whole and goes on with the next.
+#[test]
+fn an_xml_file_with_a_row_already_there_is_taken_back_whole() {
     let merged = run_merge(
         "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer); \
-         INSERT INTO Defines VALUES ('X', 1);",
+         INSERT INTO Defines VALUES ('MAX_CITY_HIT_POINTS', 250);",
         "",
+        &[
+            (
+                "probe.xml",
+                "<GameData><Defines>\
+                   <Row Name=\"PROBE_XML_A\" Value=\"1\"/>\
+                   <Row Name=\"MAX_CITY_HIT_POINTS\" Value=\"2\"/>\
+                   <Row Name=\"PROBE_XML_C\" Value=\"3\"/>\
+                 </Defines></GameData>",
+            ),
+            (
+                "next.xml",
+                "<GameData><Defines><Row Name=\"NEXT_XML\" Value=\"4\"/></Defines></GameData>",
+            ),
+        ],
+    )
+    .unwrap();
+
+    assert!(!merged.gameplay.contains("PROBE_XML_A"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("PROBE_XML_C"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Value>250</Value>"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>NEXT_XML</Name>"), "the next file still runs");
+    assert_eq!(
+        merged.failed,
+        vec![("probe.xml".to_owned(), false, "it adds rows that are already there".to_owned())]
+    );
+}
+
+/// Measured in the game too: an `.xml` that adds a row, changes it, then names a table that is
+/// not there, and adds another row after, leaves neither row - the change goes with them. Its
+/// text goes too: the text database is taken back with the gameplay one.
+#[test]
+fn an_xml_file_naming_a_table_not_there_is_taken_back_whole() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "CREATE TABLE Language_en_US (Tag text PRIMARY KEY, Text text);",
         &[(
-            "dupe.xml",
-            "<GameData><Defines><Row Name=\"X\" Value=\"5\"/></Defines></GameData>",
+            "probe2.xml",
+            "<GameData>\
+               <Language_en_US><Row Tag=\"TXT_KEY_PROBE_XML2\" Text=\"Probe\"/></Language_en_US>\
+               <Defines><Row Name=\"PROBE_XML2_A\" Value=\"1\"/></Defines>\
+               <Defines><Update><Where Name=\"PROBE_XML2_A\"/><Set Value=\"2\"/></Update></Defines>\
+               <NoSuchXmlTable><Row Name=\"PROBE_XML2_B\"/></NoSuchXmlTable>\
+               <Defines><Row Name=\"PROBE_XML2_C\" Value=\"3\"/></Defines>\
+             </GameData>",
         )],
     )
     .unwrap();
 
-    assert!(merged.gameplay.contains("<Value>1</Value>"));
-    assert!(!merged.gameplay.contains("<Value>5</Value>"));
-    assert!(
-        merged
-            .progress
-            .contains(&"A duplicate Defines row in dupe.xml was skipped.".to_string()),
-        "progress lines: {:?}",
-        merged.progress
+    assert!(!merged.gameplay.contains("PROBE_XML2"), "{}", merged.gameplay);
+    assert!(!merged.text.contains("TXT_KEY_PROBE_XML2"), "{}", merged.text);
+    assert_eq!(
+        merged.failed,
+        vec![("probe2.xml".to_owned(), false, "a table it needs is not there".to_owned())]
     );
+}
+
+/// A table an `.xml` declares goes with the rest of it when it is taken back, and the files
+/// after it do not find it.
+#[test]
+fn a_table_an_xml_file_taken_back_declares_goes_too() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer); \
+         INSERT INTO Defines VALUES ('KEPT', 1);",
+        "",
+        &[
+            (
+                "tables.xml",
+                "<GameData>\
+                   <Table name=\"Probe_Settings\"><Column name=\"Type\" type=\"text\"/></Table>\
+                   <Probe_Settings><Row Type=\"SETTING_A\"/></Probe_Settings>\
+                   <Defines><Row Name=\"KEPT\" Value=\"2\"/></Defines>\
+                 </GameData>",
+            ),
+            ("settings.sql", "INSERT INTO Probe_Settings (Type) VALUES ('SETTING_B');"),
+        ],
+    )
+    .unwrap();
+
+    assert!(!merged.gameplay.contains("Probe_Settings"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![
+            ("tables.xml".to_owned(), false, "it adds rows that are already there".to_owned()),
+            ("settings.sql".to_owned(), true, "a table it needs is not there".to_owned()),
+        ]
+    );
+}
+
+/// A file that opens a transaction of its own and fails inside it keeps what it ran, as any
+/// `.sql` does, and the files after it go on in that transaction.
+#[test]
+fn a_file_failing_inside_its_own_transaction_keeps_what_it_ran() {
+    let merged = run_merge(
+        "CREATE TABLE Defines (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[
+            (
+                "own.sql",
+                "BEGIN TRANSACTION;\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('OWN_A', 1);\n\
+                 INSERT INTO NoSuchTableAtAll (Name) VALUES ('OWN_B');\n\
+                 INSERT INTO Defines (Name, Value) VALUES ('OWN_C', 3);\n\
+                 COMMIT;",
+            ),
+            (
+                "next.xml",
+                "<GameData><Defines><Row Name=\"NEXT_XML\" Value=\"4\"/></Defines></GameData>",
+            ),
+        ],
+    )
+    .unwrap();
+
+    assert!(merged.gameplay.contains("<Name>OWN_A</Name>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("OWN_C"), "{}", merged.gameplay);
+    assert!(merged.gameplay.contains("<Name>NEXT_XML</Name>"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![("own.sql".to_owned(), true, "a table it needs is not there".to_owned())]
+    );
+}
+
+/// The columns `.sql` files add are queued and written into the schema in one go. A second
+/// column of the same name fails at its own statement, keeping the first and skipping what
+/// follows it; an `.xml` on the table taken back after that does not take the column back.
+#[test]
+fn columns_added_before_a_failure_stay() {
+    let merged = run_merge(
+        "CREATE TABLE Units (Type text PRIMARY KEY, Cost integer); \
+         INSERT INTO Units VALUES ('UNIT_A', 40);",
+        "",
+        &[
+            (
+                "columns.sql",
+                "ALTER TABLE Units ADD COLUMN Moves integer DEFAULT 2;\n\
+                 ALTER TABLE Units ADD COLUMN Moves integer DEFAULT 3;\n\
+                 ALTER TABLE Units ADD COLUMN Strength integer DEFAULT 1;",
+            ),
+            (
+                "units.xml",
+                "<GameData><Units>\
+                   <Row Type=\"UNIT_B\" Cost=\"50\" Moves=\"4\"/>\
+                   <Row Type=\"UNIT_A\" Cost=\"60\"/>\
+                 </Units></GameData>",
+            ),
+            ("moves.sql", "UPDATE Units SET Moves = Moves + 1;"),
+        ],
+    )
+    .unwrap();
+
+    assert!(merged.gameplay.contains("<Moves>3</Moves>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("Strength"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("UNIT_B"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![
+            ("columns.sql".to_owned(), true, "it adds a column that is already there".to_owned()),
+            ("units.xml".to_owned(), false, "it adds rows that are already there".to_owned()),
+        ]
+    );
+}
+
+/// A file that fails comes back with whose it is, for the Core to say: the mod the job names,
+/// or nobody for what the launcher installs - WorkerPlanner.sql of Vox Populi 5.5 failed for
+/// a player on rows the base already had (2026-12-02) - with what SQLite said, for the log.
+/// Either way the build goes on.
+#[test]
+fn a_failing_file_comes_back_with_whose_it_is() {
+    let failing = |folder: &str, owner: Option<&str>| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = job_in(dir.path(), &[]);
+        create_db(
+            &job.gameplay_base,
+            "CREATE TABLE InterfaceModes (Type text UNIQUE);
+             INSERT INTO InterfaceModes VALUES ('INTERFACEMODE_WORKER_PLANNER');",
+        );
+        create_db(&job.text_base, "");
+        let file = dir.path().join(folder).join("WorkerPlanner.sql");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            "INSERT INTO InterfaceModes (Type) VALUES ('INTERFACEMODE_WORKER_PLANNER');",
+        )
+        .unwrap();
+        job.updates = vec![file.clone()];
+        job.owners = vec![owner.map(str::to_owned)];
+        let report = SqliteModpackAssembler::new()
+            .merge_and_dump(&job, &ProgressReporter::silent())
+            .unwrap();
+        (file, report.failed)
+    };
+
+    let (file, installed) = failing("(1) Community Patch/Database Changes", None);
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].path, file);
+    assert_eq!(installed[0].owner, None);
+    assert!(installed[0].kept_before);
+    assert_eq!(installed[0].reason, "it adds rows that are already there");
+    assert!(installed[0].detail.contains("UNIQUE constraint failed"), "{}", installed[0].detail);
+
+    let (_, theirs) = failing("My Mod (v 2)/SQL", Some("My Mod"));
+    assert_eq!(theirs[0].owner.as_deref(), Some("My Mod"));
+}
+
+/// A copy of the game data that holds the Community Patch already makes the files of the
+/// Community Patch fail on it. The merge goes on from a failing file, so the copy is refused
+/// before the first one, with the step to take on the page and every step on hover.
+#[test]
+fn a_base_that_holds_the_community_patch_is_refused_with_the_steps() {
+    let error = run_merge(
+        "CREATE TABLE CustomModOptions (Name text PRIMARY KEY, Value integer);",
+        "",
+        &[("cp.sql", "INSERT INTO CustomModOptions VALUES ('BALANCE_CORE', 1);")],
+    )
+    .unwrap_err();
+
+    assert!(
+        error.message().contains("already holds part of the Community Patch. Press 'Clear stored data'"),
+        "{}",
+        error.message()
+    );
+    assert!(error.help().unwrap().contains("Start Civilization V once without mods"));
+}
+
+/// A file of the installed mods that fails is said by every build: the data they leave is not
+/// kept for the next build then, which would start from it without saying so.
+#[test]
+fn a_failing_file_of_the_installed_mods_is_said_by_every_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job_in(dir.path(), &[("vp.sql", ""), ("mine.sql", "")]);
+    job.owners = vec![None, Some("Mine".to_owned())];
+    job.kept = Some(dir.path().join("kept"));
+    create_db(&job.gameplay_base, "CREATE TABLE Units (Type text UNIQUE, Cost integer);");
+    create_db(&job.text_base, "");
+    fs::write(&job.updates[0], "INSERT INTO NoSuchTableAtAll VALUES (1);").unwrap();
+    fs::write(&job.updates[1], "INSERT INTO Units VALUES ('UNIT_A', 40);").unwrap();
+    for _ in 0..2 {
+        let (sender, receiver) = mpsc::channel::<ProgressEvent>();
+        let report = SqliteModpackAssembler::new()
+            .merge_and_dump(&job, &ProgressReporter::to_channel(sender))
+            .unwrap();
+        assert!(!receiver.try_iter().any(|event| event.message.contains("not merged again")));
+        assert_eq!(
+            failures(&report.failed),
+            vec![("vp.sql".to_owned(), true, "a table it needs is not there".to_owned())]
+        );
+    }
 }
 
 /// The map tables of the game, a map of its own, and - for a player who owns it - a DLC's.
@@ -908,6 +1187,7 @@ fn merge_over_maps(with_dlc: bool, withdrawn: bool) -> Merged {
         text: fs::read_to_string(&job.text_dump).unwrap(),
         progress: receiver.try_iter().map(|event| event.message).collect(),
         validation: report.validation,
+        failed: failures(&report.failed),
     }
 }
 
@@ -928,11 +1208,16 @@ fn a_blocked_dlc_is_left_out_so_owning_it_makes_no_difference() {
         "progress lines: {:?}",
         owned.progress
     );
-    assert!(!owned.progress.iter().any(|line| line.starts_with("A duplicate")));
+    assert_eq!(owned.failed, Vec::new());
 
-    // Not left out, the DLC's rows stay where the base has them and the mod's are skipped.
+    // Not left out, the rows of the DLC stay where the base has them, and the file of the
+    // mod, adding them again, is taken back whole.
     let kept = merge_over_maps(true, false);
     assert_ne!(kept.gameplay, without.gameplay);
+    assert_eq!(
+        kept.failed,
+        vec![("EMP_Maps.xml".to_owned(), false, "it adds rows that are already there".to_owned())]
+    );
 }
 
 #[test]
@@ -951,38 +1236,30 @@ fn an_update_matching_nothing_is_not_an_error() {
     assert!(merged.is_ok());
 }
 
+/// A file the merge cannot take as data - a root other than `<GameData>`, XML that does not
+/// parse - applies nothing, and the files after it go on.
 #[test]
-fn an_update_on_a_missing_table_is_a_mod_bug() {
-    let error = run_merge(
-        "",
-        "",
-        &[(
-            "broken.xml",
-            "<GameData>\n\
-             <Nonexistent><Update><Where A=\"1\"/><Set B=\"2\"/></Update></Nonexistent>\n\
-             </GameData>",
-        )],
-    )
-    .unwrap_err();
-
-    assert!(error.message().contains("broken.xml"));
-    assert!(error.detail().contains("Nonexistent"));
-}
-
-#[test]
-fn a_root_element_other_than_gamedata_names_the_file() {
-    let error = run_merge(
+fn a_file_that_is_not_data_is_left_out_whole() {
+    let merged = run_merge(
         "CREATE TABLE Defines (Name text);",
         "",
-        &[(
-            "bad.xml",
-            "<GameInfo><Defines><Row Name=\"X\"/></Defines></GameInfo>",
-        )],
+        &[
+            ("bad.xml", "<GameInfo><Defines><Row Name=\"BAD\"/></Defines></GameInfo>"),
+            ("broken.xml", "<GameData><Defines><Row Name=\"BROKEN\"/>"),
+            ("next.xml", "<GameData><Defines><Row Name=\"NEXT\"/></Defines></GameData>"),
+        ],
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert!(error.message().contains("bad.xml"));
-    assert!(error.detail().contains("GameData"));
+    assert!(!merged.gameplay.contains("BAD") && !merged.gameplay.contains("BROKEN"));
+    assert!(merged.gameplay.contains("<Name>NEXT</Name>"), "{}", merged.gameplay);
+    assert_eq!(
+        merged.failed,
+        vec![
+            ("bad.xml".to_owned(), false, String::new()),
+            ("broken.xml".to_owned(), false, "it is not valid XML".to_owned()),
+        ]
+    );
 }
 
 #[test]
@@ -1589,60 +1866,6 @@ fn the_pack_holds_what_the_dll_does_at_load() {
     assert!(dumped.contains("<Name>MAX_MAJOR_CIVS</Name>"), "{dumped}");
 }
 
-/// A file that fails says whose it is, in a player's words: one of the player's mods is theirs
-/// to take out or update; a file of what the launcher installs - Vox Populi 5.5's own
-/// WorkerPlanner.sql failed for a player on rows the base already had - is not, and comes with
-/// the steps that take a new copy of the game's data (owner, 2026-12-02).
-#[test]
-fn a_failing_file_says_whose_it_is_and_what_can_fix_it() {
-    let failing = |folder: &str, owner: Option<&str>| {
-        let dir = tempfile::tempdir().unwrap();
-        let mut job = job_in(dir.path(), &[]);
-        create_db(
-            &job.gameplay_base,
-            "CREATE TABLE InterfaceModes (Type text UNIQUE);
-             INSERT INTO InterfaceModes VALUES ('INTERFACEMODE_WORKER_PLANNER');",
-        );
-        create_db(&job.text_base, "");
-        let file = dir.path().join(folder).join("WorkerPlanner.sql");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(
-            &file,
-            "INSERT INTO InterfaceModes (Type) VALUES ('INTERFACEMODE_WORKER_PLANNER');",
-        )
-        .unwrap();
-        job.updates = vec![file];
-        job.owners = vec![owner.map(str::to_owned)];
-        SqliteModpackAssembler::new()
-            .merge_and_dump(&job, &ProgressReporter::silent())
-            .unwrap_err()
-    };
-
-    let installed = failing("(1) Community Patch/Database Changes", None);
-    assert!(
-        installed.message().contains(
-            "WorkerPlanner.sql in \"(1) Community Patch\" failed: it adds rows that are \
-             already there"
-        ),
-        "{}",
-        installed.message()
-    );
-    assert!(installed.message().contains("That file is not from a mod you ticked. Hover here"));
-    assert!(installed.help().unwrap().contains("Clear stored data"));
-    assert!(installed.detail().contains("UNIQUE constraint failed"));
-
-    let theirs = failing("My Mod (v 2)/SQL", Some("My Mod"));
-    assert!(
-        theirs
-            .message()
-            .contains("in the mod \"My Mod\" failed: it adds rows that are already there"),
-        "{}",
-        theirs.message()
-    );
-    assert!(theirs.message().contains("Remove or update that mod"));
-    assert!(theirs.help().is_none(), "taking that mod out is the step");
-}
-
 // ---------------------------------------------------------------- whose a broken row is
 
 /// The game's schema in miniature again, with resources and their yields, units numbered by an
@@ -1730,6 +1953,62 @@ fn each_broken_row_is_put_down_to_the_mod_that_wrote_it() {
             ),
             line_by("Missing Entry for UNIT_SUPERSETTLER in UnitGameplay2DScripts", &["Supersettler"]),
         ]
+    );
+}
+
+/// A file taken back takes its rows back, and the watch forgets them: a row the installed mods
+/// add after it, in the same place, is not put down to the mod whose file failed.
+#[test]
+fn the_rows_of_a_file_taken_back_are_not_its_mods() {
+    let found = written_by(
+        &[
+            (
+                "alpha.xml",
+                Some("Alpha"),
+                "<GameData>\
+                   <Resource_YieldChanges><Row ResourceType=\"RESOURCE_ALPHA\" YieldType=\"YIELD_GOLD\" Yield=\"1\"/></Resource_YieldChanges>\
+                   <Units><Row Type=\"UNIT_WORKER\"/></Units>\
+                 </GameData>",
+            ),
+            ("vp.sql", None, "INSERT INTO Resource_YieldChanges VALUES ('RESOURCE_VP', 'YIELD_GOLD', 1);"),
+        ],
+        false,
+    );
+    assert_eq!(
+        found,
+        vec![line_by(
+            "Invalid Reference on Resource_YieldChanges.ResourceType - \"RESOURCE_VP\" does not exist in Resources",
+            &[],
+        )]
+    );
+}
+
+/// The trigger the watch puts on a table whose ids a file changes goes with a file taken back.
+/// The next file that changes ids there gets one again, and a row it moves is still its own.
+#[test]
+fn a_file_taken_back_takes_its_id_watch_with_it() {
+    let found = written_by(
+        &[
+            (
+                "alpha.xml",
+                Some("Alpha"),
+                "<GameData>\
+                   <Units><Update><Where Type=\"UNIT_SCOUT\"/><Set ID=\"5\"/></Update></Units>\
+                   <Units><Row Type=\"UNIT_WORKER\"/></Units>\
+                 </GameData>",
+            ),
+            (
+                "beta.sql",
+                Some("Beta"),
+                "INSERT INTO Units (ID, Type) VALUES (9, 'UNIT_NEW');\
+                 UPDATE Units SET ID = 10 WHERE Type = 'UNIT_NEW';",
+            ),
+        ],
+        false,
+    );
+    assert_eq!(
+        found,
+        vec![line_by("Missing Entry for UNIT_NEW in UnitGameplay2DScripts", &["Beta"])]
     );
 }
 
@@ -1893,8 +2172,8 @@ fn a_table_emptied_at_once_forgets_its_writers() {
     );
 }
 
-/// A row skipped as a duplicate leaves nothing behind, not even what a trigger of its table
-/// did before the row was refused: the game undoes the whole statement.
+/// A row already there takes its whole file back (ADR-0046), and with it what a trigger of its
+/// table did for that row and for the rows before it: the game undoes the whole file.
 #[test]
 fn a_duplicate_row_leaves_nothing_of_its_triggers() {
     let merged = run_merge(
@@ -1902,10 +2181,10 @@ fn a_duplicate_row_leaves_nothing_of_its_triggers() {
          CREATE TABLE Seen (Type text);\
          CREATE TRIGGER Count BEFORE INSERT ON Units BEGIN INSERT INTO Seen VALUES (NEW.Type); END;",
         "",
-        &[("units.xml", "<GameData><Units><Row Type=\"UNIT_A\"/><Row Type=\"UNIT_B\"/></Units></GameData>")],
+        &[("units.xml", "<GameData><Units><Row Type=\"UNIT_B\"/><Row Type=\"UNIT_A\"/></Units></GameData>")],
     )
     .unwrap();
-    assert!(merged.gameplay.contains("<Type>UNIT_B</Type>"), "{}", merged.gameplay);
+    assert!(!merged.gameplay.contains("UNIT_B"), "{}", merged.gameplay);
     let seen = merged.gameplay.split("<Seen>").nth(1).and_then(|rest| rest.split("</Seen>").next()).unwrap_or_default();
     assert!(!seen.contains("UNIT_A"), "{}", merged.gameplay);
 }

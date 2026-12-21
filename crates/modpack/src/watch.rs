@@ -195,6 +195,16 @@ pub(crate) struct UpdateSnapshot {
 /// The temporary table the move triggers write each `(table, old id, new id)` to.
 const MOVES_TABLE: &str = "civ5vp_moves";
 
+/// What the watch had recorded at a moment: [`Watcher::forget_since`] goes back to it.
+pub(crate) struct WatchMark {
+    changes: usize,
+    /// For a mark a whole file may be taken back to, the move triggers there were then.
+    triggers: Option<TriggersMade>,
+}
+
+/// The tables with a move trigger, and the `(table, column)` pairs looked at for one.
+type TriggersMade = (BTreeSet<String>, BTreeSet<(String, String)>);
+
 /// Handle to the in-memory watch state attached to a gameplay SQLite connection.
 pub(crate) struct Watcher {
     state: Arc<Mutex<State>>,
@@ -470,6 +480,45 @@ impl Watcher {
         }
     }
 
+    /// Where the records stand before a file, for [`Self::forget_since`] when the file is
+    /// taken back whole: the move triggers it makes go with it.
+    pub(crate) fn mark(&self) -> WatchMark {
+        WatchMark {
+            triggers: Some((self.moving.borrow().clone(), self.looked_at.borrow().clone())),
+            ..self.mark_rows()
+        }
+    }
+
+    /// Where the records of rows stand before a statement, its triggers made already.
+    fn mark_rows(&self) -> WatchMark {
+        WatchMark {
+            changes: self.state.lock().map_or(0, |state| state.changes.len()),
+            triggers: None,
+        }
+    }
+
+    /// Forget what was recorded since `mark`: SQLite took it back, with a failing statement or
+    /// a file taken back whole (ADR-0046). A row recorded there no longer exists, and a row
+    /// added later with its id is not the one recorded. Move triggers made since went with a
+    /// file, so their tables are looked at again when a statement sets their ids next.
+    pub(crate) fn forget_since(&self, mark: WatchMark) {
+        if let Ok(mut state) = self.state.lock()
+            && state.changes.len() > mark.changes
+        {
+            state.changes.truncate(mark.changes);
+            for rows in &mut state.by_row {
+                rows.retain(|_, indices| {
+                    indices.retain(|&index| index < mark.changes);
+                    !indices.is_empty()
+                });
+            }
+        }
+        if let Some((moving, looked_at)) = mark.triggers {
+            *self.moving.borrow_mut() = moving;
+            *self.looked_at.borrow_mut() = looked_at;
+        }
+    }
+
     /// Carry recorded row ownership along when post-processing renumbers a table's `ID`s.
     pub(crate) fn remap_rowids(&mut self, table: &str, moves: &[(i64, i64)]) {
         let Ok(mut state) = self.state.lock() else {
@@ -637,7 +686,8 @@ impl Watcher {
 }
 
 /// Run `sql` as `execute_batch` does, statement by statement, giving the watch its turn
-/// between preparing each statement and running it.
+/// between preparing each statement and running it. A statement that fails takes back what it
+/// did, and the watch forgets what it saw it do.
 pub(crate) fn execute(conn: &Connection, sql: &str, watch: Option<&Watcher>) -> Result<(), String> {
     let Some(watch) = watch.filter(|watch| watch.hooked) else {
         return conn.execute_batch(sql).map_err(|error| error.to_string());
@@ -645,7 +695,11 @@ pub(crate) fn execute(conn: &Connection, sql: &str, watch: Option<&Watcher>) -> 
     let mut batch = rusqlite::Batch::new(conn, sql);
     while let Some(mut statement) = batch.next().map_err(|error| error.to_string())? {
         watch.before_step(conn)?;
-        statement.raw_query().next().map_err(|error| error.to_string())?;
+        let mark = watch.mark_rows();
+        if let Err(error) = statement.raw_query().next() {
+            watch.forget_since(mark);
+            return Err(error.to_string());
+        }
     }
     Ok(())
 }

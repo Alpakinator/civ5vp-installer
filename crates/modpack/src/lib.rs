@@ -32,7 +32,8 @@
     reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
 )]
 
-/// The steps that take a new copy of the game's data, said with a failing file of an installed mod.
+/// The steps that take a new copy of the game data, said with a copy that holds the Community
+/// Patch already.
 pub use apply::FRESH_BASE_STEPS;
 mod apply;
 mod audio;
@@ -54,7 +55,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use civ5vp_core::{
-    BoundaryError, CacheState, MergeReport, ModRegistration, ModTick,
+    BoundaryError, CacheState, FailedUpdate, MergeReport, ModRegistration, ModTick,
     ModpackAssembler, ModpackDatabaseJob, ModsTableRow, ModsUnticked, ProgressReporter,
     TicksWritten,
 };
@@ -119,7 +120,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
             _ => None,
         };
 
-        let (conn, base_present_texts, base_problems, pending_save) = match restored {
+        let merged_installed = match restored {
             Some((kept_gameplay, kept_text, base_problems)) => {
                 let conn = open_in_memory_bases(&kept_gameplay, &kept_text)?;
                 progress.report(
@@ -129,13 +130,15 @@ impl ModpackAssembler for SqliteModpackAssembler {
                 );
                 let base_present_texts =
                     existing_base_texts_from_file(&job.text_base, &job.text_tags)?;
-                (conn, base_present_texts, base_problems, None)
+                // Their data is kept only where none of their files failed: nothing to say.
+                (conn, base_present_texts, base_problems, Vec::new(), None)
             }
             None => {
                 // Load both base databases directly into a single in-memory SQLite connection:
                 // `main` holds gameplay, `localization` holds text. Zero scratch file copying,
                 // zero cross-connection page-cache invalidation, and zero journaling/fsync I/O.
                 let conn = open_in_memory_bases(&job.gameplay_base, &job.text_base)?;
+                cache::refuse_a_base_with_the_community_patch(&conn)?;
 
                 // Record which requested map-script text tags already exist in the pristine base
                 // so `added_texts` never has to re-open the 49 MB `text_base` file at the end.
@@ -160,7 +163,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
                 // When `withdraw` did not modify `localization`, run base validation on a
                 // background thread over an owned (~3 MB) base snapshot + read-only `text_base`
                 // so applying the installed mods starts immediately with zero blocking.
-                let base_problems = if !withdrew_localization {
+                let (base_problems, installed_failed) = if !withdrew_localization {
                     // Copy serialized base bytes into an owned `Vec<u8>` so they are detached
                     // from `conn`'s live memdb buffer before updates mutate `conn`.
                     let base_gameplay_bytes: Vec<u8> = conn
@@ -191,11 +194,11 @@ impl ModpackAssembler for SqliteModpackAssembler {
                         });
                         (base_res, apply_res)
                     });
-                    apply_res?;
-                    base_res?
+                    let installed_failed = apply_res?;
+                    (base_res?, installed_failed)
                 } else {
                     let base_problems = validate::problems(&conn).map_err(validation_error)?;
-                    apply_updates_range(
+                    let installed_failed = apply_updates_range(
                         job,
                         0..installed,
                         &conn,
@@ -204,13 +207,17 @@ impl ModpackAssembler for SqliteModpackAssembler {
                         &mut table_cache,
                         &reporter,
                     )?;
-                    base_problems
+                    (base_problems, installed_failed)
                 };
 
                 // Snapshot the post-installed databases into owned buffers so persisting the
                 // checkpoint to disk runs asynchronously in the background while extra mods,
-                // post-processing, validation, and XML dumps proceed without waiting.
-                let pending_save = if let (Some(dir), Some(key)) = (&job.kept, &kept_key) {
+                // post-processing, validation, and XML dumps proceed without waiting. Not where
+                // a file of the installed mods failed: a build from the checkpoint would not say
+                // so, and the next build would merge from the start all the same.
+                let pending_save = if let (Some(dir), Some(key), true) =
+                    (&job.kept, &kept_key, installed_failed.is_empty())
+                {
                     let kept_gp = conn
                         .serialize(MAIN_DB)
                         .map_err(|error| open_error(format!("serialize kept gameplay: {error}")))?
@@ -226,9 +233,11 @@ impl ModpackAssembler for SqliteModpackAssembler {
                     None
                 };
 
-                (conn, base_present_texts, base_problems, pending_save)
+                (conn, base_present_texts, base_problems, installed_failed, pending_save)
             }
         };
+        let (conn, base_present_texts, base_problems, installed_failed, pending_save) =
+            merged_installed;
 
         std::thread::scope(|outer| -> Result<MergeReport, BoundaryError> {
             if let Some((dir, key, kept_gp, kept_loc)) = pending_save {
@@ -238,7 +247,8 @@ impl ModpackAssembler for SqliteModpackAssembler {
                 });
             }
 
-            apply_updates_range(
+            let mut failed = installed_failed;
+            failed.extend(apply_updates_range(
                 job,
                 installed..job.updates.len(),
                 &conn,
@@ -246,7 +256,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
                 &mut watcher,
                 &mut table_cache,
                 &reporter,
-            )?;
+            )?);
 
             let overwritten = if watching {
                 watcher.detach(&conn);
@@ -342,6 +352,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
                 validation,
                 written_by,
                 overwritten,
+                failed,
             })
         })
     }
@@ -378,6 +389,7 @@ impl ModpackAssembler for SqliteModpackAssembler {
 
 /// Apply `job.updates[range]` in exact activation order while reading and XML-parsing files
 /// ahead on worker threads so disk I/O and XML parsing overlap completely with SQLite execution.
+/// Returns the files that failed, each applied as the game applies it (ADR-0046).
 fn apply_updates_range(
     job: &ModpackDatabaseJob,
     range: Range<usize>,
@@ -386,12 +398,13 @@ fn apply_updates_range(
     watcher: &mut watch::Watcher,
     table_cache: &mut apply::TableCache,
     reporter: &apply::Reporter<'_>,
-) -> Result<(), BoundaryError> {
+) -> Result<Vec<FailedUpdate>, BoundaryError> {
     let start = range.start;
     let slice = &job.updates[range];
     let count = slice.len();
+    let mut failed = Vec::new();
     if count == 0 {
-        return Ok(());
+        return Ok(failed);
     }
     let mut in_tx = false;
     let mut scratch = apply::SqlScratch::default();
@@ -420,7 +433,7 @@ fn apply_updates_range(
             } else {
                 None
             };
-            if let Err(err) = apply::apply_prepared(
+            match apply::apply_prepared(
                 update,
                 prepared,
                 owner,
@@ -432,8 +445,11 @@ fn apply_updates_range(
                 &mut scratch,
                 reporter,
             ) {
-                res = Err(err);
-                break;
+                Ok(failure) => failed.extend(failure),
+                Err(err) => {
+                    res = Err(err);
+                    break;
+                }
             }
             if watching
                 && let Err(err) = watcher.end_update(conn, snapshot).map_err(validation_error)
@@ -466,8 +482,8 @@ fn apply_updates_range(
                         // waits for each one in turn.
                         let prepared = std::panic::catch_unwind(|| apply::prepare_update(&slice[offset]))
                             .unwrap_or_else(|_| apply::PreparedUpdate::Failed {
-                                name: slice[offset].display().to_string(),
                                 detail: "reading it failed unexpectedly".to_owned(),
+                                reason: "it could not be read",
                             });
                         let (lock, cvar) = &slots[offset];
                         if let Ok(mut guard) = lock.lock() {
@@ -524,7 +540,7 @@ fn apply_updates_range(
                 } else {
                     None
                 };
-                if let Err(err) = apply::apply_prepared(
+                match apply::apply_prepared(
                     update,
                     prepared,
                     owner,
@@ -536,9 +552,12 @@ fn apply_updates_range(
                     &mut scratch,
                     reporter,
                 ) {
-                    abort.store(true, Ordering::Relaxed);
-                    res = Err(err);
-                    break;
+                    Ok(failure) => failed.extend(failure),
+                    Err(err) => {
+                        abort.store(true, Ordering::Relaxed);
+                        res = Err(err);
+                        break;
+                    }
                 }
                 if watching
                     && let Err(err) = watcher.end_update(conn, snapshot).map_err(validation_error)
@@ -560,7 +579,7 @@ fn apply_updates_range(
         conn.execute_batch("COMMIT")
             .map_err(|error| open_error(format!("commit updates: {error}")))?;
     }
-    Ok(())
+    Ok(failed)
 }
 
 /// Query the already-open in-memory `localization` base for which `(language, tag)` pairs in

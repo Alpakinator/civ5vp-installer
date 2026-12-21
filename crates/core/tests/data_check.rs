@@ -125,6 +125,46 @@ fn a_local_repo_deployment_says_what_the_games_check_would_find() {
     );
 }
 
+/// A file of the checkout that fails is said by the check of a Mods Deployment, as the game
+/// loads it, and the Deployment goes on: the merge took it as the game does (ADR-0046).
+#[test]
+fn a_file_that_fails_is_said_by_the_check() {
+    let (game, checkout) = game_and_checkout();
+    let failing = |job: &civ5vp_core::ModpackDatabaseJob| {
+        job.updates
+            .iter()
+            .filter(|path| path.ends_with("BalanceChanges.sql"))
+            .map(|path| civ5vp_core::FailedUpdate {
+                path: path.clone(),
+                owner: None,
+                kept_before: false,
+                reason: String::new(),
+                detail: "what SQLite said".to_owned(),
+            })
+            .collect()
+    };
+
+    let (outcome, events) = deploy(
+        &game,
+        &checkout,
+        FixtureModpackAssembler::failing(failing),
+        &local_repo(&checkout, Eui::Disabled),
+    );
+
+    let said = "BalanceChanges.sql in \"(2) Vox Populi\" failed. The game leaves out the whole \
+                file. That file is not from a mod you ticked: most often this means the copy of \
+                the game data the check starts from is not clean. Press 'Clear stored data' under \
+                'More options', 'Storage', then try again. If the file fails again, it fails in \
+                the game too.";
+    assert_eq!(outcome.failed_files, [said]);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.stage == Stage::Check && event.heads_up && event.message == said),
+        "{events:#?}"
+    );
+}
+
 /// What is merged is what goes into MODS: the Text Folder's files first, then each mod's
 /// database updates in modinfo order, read from the checkout. A dangling entry is skipped,
 /// as the game skips it. The merge's lines are the check's, not a Modpack's.

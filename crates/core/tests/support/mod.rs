@@ -319,6 +319,8 @@ pub struct FixtureModpackAssembler {
     /// The mods each `untick_mods` was handed to put in folder order, as ID and the folder as
     /// the game spells it.
     kept: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    /// Which update files of a job it says failed: none unless a test asks.
+    failing: Option<fn(&ModpackDatabaseJob) -> Vec<civ5vp_core::FailedUpdate>>,
 }
 
 impl FixtureModpackAssembler {
@@ -334,6 +336,7 @@ impl FixtureModpackAssembler {
                 written_by: Vec::new(),
                 overwritten: Vec::new(),
                 kept: std::sync::Arc::default(),
+                failing: None,
             },
             jobs,
         )
@@ -372,6 +375,15 @@ impl FixtureModpackAssembler {
     pub fn with_overwritten(mut self, overwritten: Vec<civ5vp_core::OverwrittenValue>) -> Self {
         self.overwritten = overwritten;
         self
+    }
+
+    /// One whose merge says the update files that `failing` picks out of each job failed, as
+    /// the real merge says a file it applied as the game does (ADR-0046).
+    pub fn failing(failing: fn(&ModpackDatabaseJob) -> Vec<civ5vp_core::FailedUpdate>) -> Self {
+        Self {
+            failing: Some(failing),
+            ..Self::ignored()
+        }
     }
 
     /// The common case: the recorded jobs are not asserted on.
@@ -436,6 +448,7 @@ impl ModpackAssembler for FixtureModpackAssembler {
             validation: self.validation.clone(),
             written_by: self.written_by.clone(),
             overwritten: self.overwritten.clone(),
+            failed: self.failing.map(|failing| failing(job)).unwrap_or_default(),
         })
     }
 

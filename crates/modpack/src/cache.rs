@@ -10,6 +10,8 @@ use std::path::Path;
 use civ5vp_core::{BoundaryError, CacheState};
 use rusqlite::{Connection, OpenFlags};
 
+use crate::apply::FRESH_BASE_STEPS;
+
 /// The game's record of which mods are installed, enabled and activated, beside the gameplay
 /// database in the cache folder.
 const MODS_DATABASE_FILE_NAME: &str = "Civ5ModsDatabase.db";
@@ -101,4 +103,37 @@ fn mods_had_a_hand_in(gameplay_db: &Path) -> Result<bool, String> {
     let mods_written = written(&path).map_err(|error| failed(&error))?;
     let gameplay_written = written(gameplay_db).map_err(|error| failed(&error))?;
     Ok(mods_written > gameplay_written)
+}
+
+/// The first rule of [`cache_state`], held again on the copy a build starts from, in `main` of
+/// `conn` (ADR-0046). The copy is taken once and not checked again (ADR-0011), and one that
+/// holds the Community Patch already makes the files of the Community Patch fail on it. The
+/// merge goes on from a failing file, as the game does, so it is the copy that is refused.
+pub(crate) fn refuse_a_base_with_the_community_patch(
+    conn: &Connection,
+) -> Result<(), BoundaryError> {
+    let holds: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM main.sqlite_master \
+             WHERE type = 'table' AND name = 'CustomModOptions'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| {
+            BoundaryError::new(
+                "Could not read the copy of the game data. Try again, and report it if it keeps \
+                 happening.",
+                format!("look for CustomModOptions in the base: {error}"),
+            )
+        })?;
+    if holds == 0 {
+        return Ok(());
+    }
+    Err(BoundaryError::new(
+        "The copy of the game data that the launcher keeps to build on already holds part of \
+         the Community Patch. Press 'Clear stored data' under 'More options', 'Storage', then \
+         try again.",
+        "the base holds CustomModOptions, a table of the Community Patch",
+    )
+    .with_help(FRESH_BASE_STEPS))
 }

@@ -156,6 +156,8 @@ enum Status {
         causes: Vec<String>,
         /// Two of the player's mods changing the same values, a sentence for each two.
         overwritten: Vec<String>,
+        /// Each database file of the mods that failed, a sentence each (ADR-0046).
+        failed_files: Vec<String>,
     },
     Failed {
         message: String,
@@ -209,8 +211,9 @@ pub enum Screen {
     /// An older release installed while a newer one is out: the big button still plays what
     /// is installed, and the update is the smaller button under it.
     NewRelease,
-    /// A modpack build stopped by a file of Vox Populi's own: the message says whose, and its
-    /// hover the steps that can fix it.
+    /// A modpack build stopped before the files of Vox Populi, which would fail on the copy of
+    /// the game data it is built on (ADR-0046): the message says the step, and its hover all
+    /// the steps that can fix it.
     FailedInVoxPopuli,
     /// "Report a bug" after a report was made: its size, where it goes, and the links to both
     /// places (ADR-0037).
@@ -295,6 +298,7 @@ enum Finished {
         validation: Vec<String>,
         causes: Vec<String>,
         overwritten: Vec<String>,
+        failed_files: Vec<String>,
         /// The mods it put in the MODS folder, by ID, for the Launch Picks.
         mods_to_tick: Vec<String>,
     },
@@ -1404,6 +1408,7 @@ impl InstallerApp {
                     validation: Vec::new(),
                     causes: Vec::new(),
                     overwritten: Vec::new(),
+                    failed_files: Vec::new(),
                 };
                 app.activity = vec![
                     "Fetching sources: Mod files ready.".to_owned(),
@@ -1421,6 +1426,7 @@ impl InstallerApp {
                     validation: vec![PREVIEW_FINDING.to_owned()],
                     causes: Vec::new(),
                     overwritten: Vec::new(),
+                    failed_files: Vec::new(),
                 };
                 app.activity = vec![
                     "Preparing the DLL: DLL built.".to_owned(),
@@ -1468,6 +1474,7 @@ impl InstallerApp {
                             .to_owned(),
                     ],
                     overwritten: Vec::new(),
+                    failed_files: Vec::new(),
                 };
             }
             Screen::CheckedLocalRepo => {
@@ -1492,11 +1499,11 @@ impl InstallerApp {
                 ));
             }
             Screen::FailedInVoxPopuli => {
+                // The wording of the assembler, quoted.
                 app.status = Status::Failed {
-                    message: "The modpack could not be built. WorkerPlanner.sql in \
-                              \"(1) Community Patch\" failed: it adds rows that are already \
-                              there. That file is not from a mod you ticked. Hover here to see \
-                              how to fix it."
+                    message: "The copy of the game data that the launcher keeps to build on \
+                              already holds part of the Community Patch. Press 'Clear stored \
+                              data' under 'More options', 'Storage', then try again."
                         .to_owned(),
                     uninstall_first: false,
                     help: Some(civ5vp_modpack::FRESH_BASE_STEPS.to_owned()),
@@ -2589,10 +2596,16 @@ impl InstallerApp {
                 validation,
                 causes,
                 overwritten,
+                failed_files,
                 ..
             } => {
                 ui.add_space(4.0);
                 deco::centered_note(ui, egui::RichText::new(line).color(theme::LAUREL));
+                // First: a file that stopped part way explains some of what the check finds.
+                if !failed_files.is_empty() {
+                    ui.add_space(4.0);
+                    deco::blocking_rays(ui, |ui| failed_files_notice(ui, failed_files));
+                }
                 if !validation.is_empty() {
                     ui.add_space(4.0);
                     deco::blocking_rays(ui, |ui| validation_notice(ui, validation, causes));
@@ -6384,6 +6397,7 @@ impl InstallerApp {
                     validation: outcome.validation,
                     causes: outcome.validation_causes,
                     overwritten: outcome.overwritten,
+                    failed_files: outcome.failed_files,
                 }
             });
             let _ = result_sender.send(finished);
@@ -6552,6 +6566,7 @@ impl InstallerApp {
                     validation: Vec::new(),
                     causes: Vec::new(),
                     overwritten: Vec::new(),
+                    failed_files: Vec::new(),
                     mods_to_tick: Vec::new(),
                 }
             });
@@ -6652,6 +6667,7 @@ impl InstallerApp {
                 validation,
                 causes,
                 overwritten,
+                failed_files,
                 mods_to_tick,
             })) => {
                 self.status = Status::Installed {
@@ -6659,6 +6675,7 @@ impl InstallerApp {
                     validation,
                     causes,
                     overwritten,
+                    failed_files,
                 };
                 if !mods_to_tick.is_empty() {
                     self.tick_deployed_mods(&mods_to_tick);
@@ -7628,6 +7645,26 @@ fn validation_notice(ui: &mut egui::Ui, validation: &[String], causes: &[String]
     });
 }
 
+/// Database files of the mods that failed (ADR-0046): part or all of what they add is missing,
+/// in the game as here, so red as the findings of the check are, and every one, since each
+/// names its mod and how much of it is loaded. Full size, as the sentences above those findings
+/// are: some say what to do.
+fn failed_files_notice(ui: &mut egui::Ui, failed_files: &[String]) {
+    deco::notice(ui, theme::NEGATIVE, |ui| {
+        ui.label(
+            egui::RichText::new(
+                "Some database files of the mods fail when the game loads them, so part or all \
+                 of what they add is missing:",
+            )
+            .color(theme::NEGATIVE),
+        );
+        ui.add_space(4.0);
+        for line in failed_files {
+            ui.label(egui::RichText::new(line.as_str()).color(theme::PARCHMENT));
+        }
+    });
+}
+
 /// Two of the player's mods changing the same values: not a problem of the install, so gold
 /// rather than red, and every pair, since each is a choice the player may want to make.
 fn overwritten_notice(ui: &mut egui::Ui, overwritten: &[String]) {
@@ -7859,6 +7896,10 @@ fn cache_verdict_line(file: &civ5vp_core::DatabaseComparison) -> (String, egui::
 fn check_report(ui: &mut egui::Ui, report: &civ5vp_core::RepoCheck) {
     use civ5vp_core::DataCheck;
     let spot = |spot: &civ5vp_core::SourceSpot| format!("{}:{}", spot.file, spot.line);
+    if !report.failed_files.is_empty() {
+        failed_files_notice(ui, &report.failed_files);
+        ui.add_space(4.0);
+    }
     match &report.data {
         DataCheck::Checked(findings) if !findings.is_empty() => {
             deco::notice(ui, theme::NEGATIVE, |ui| {
@@ -8021,6 +8062,7 @@ fn preview_check() -> civ5vp_core::RepoCheck {
                 )],
             }],
         }]),
+        failed_files: Vec::new(),
         modinfos: vec![ModinfoDrift {
             folder: "(1) Community Patch".to_owned(),
             missing: vec![

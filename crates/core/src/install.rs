@@ -78,6 +78,10 @@ pub struct InstallOutcome {
     /// two, saying whose the game gets. Not a problem of the install - a mod may mean to - but
     /// shown beside the result, since nothing else would tell the player.
     pub overwritten: Vec<String>,
+    /// Each database file of the mods that failed, a sentence each: whose it is, why, and how
+    /// much of it the game loads - as much as the pack holds, or the data check merged
+    /// (ADR-0046). The progress events carry the same, for the log.
+    pub failed_files: Vec<String>,
 }
 
 impl InstallOutcome {
@@ -504,6 +508,10 @@ impl Core {
             .as_ref()
             .map(|pack| pack.overwritten.clone())
             .unwrap_or_default();
+        let mut failed_files = staged_modpack
+            .as_ref()
+            .map(|pack| pack.failed.clone())
+            .unwrap_or_default();
         if !plan.modpack() {
             // A developer's checkout is checked the way the game checks it before it goes in
             // (ticket 23); a published Version has been loaded by everyone already - but not
@@ -520,6 +528,7 @@ impl Core {
                     validation,
                     causes: validation_causes,
                     overwritten,
+                    failed: failed_files,
                 } = crate::modpack::check_mods_deployment(
                     plan,
                     &crate::modpack::PackSource {
@@ -552,6 +561,7 @@ impl Core {
         outcome.validation = validation;
         outcome.validation_causes = validation_causes;
         outcome.overwritten = overwritten;
+        outcome.failed_files = failed_files;
         crate::deployed::record(
             &self.work_dir,
             &crate::patch64::install::as_installed(&plan.configuration, patch64.as_ref()),
@@ -1257,6 +1267,7 @@ impl Core {
             validation: Vec::new(),
             validation_causes: Vec::new(),
             overwritten: Vec::new(),
+            failed_files: Vec::new(),
         })
     }
 
@@ -1532,7 +1543,7 @@ impl Core {
         let (source, modinfos) = self.fetch(plan, progress)?;
         let resolved = self.resolve_sources(plan, &source.root)?;
         // The checkout alone: what a developer is checking is their own data.
-        let data = match crate::modpack::check_data(
+        let (data, failed_files) = match crate::modpack::check_data(
             plan,
             &resolved,
             &modinfos,
@@ -1541,18 +1552,25 @@ impl Core {
             self.modpack_assembler.as_ref(),
             progress,
         ) {
-            Ok(checked) => crate::DataCheck::Checked(crate::repo_check::locate(
-                checked.lines,
-                &checked.updates,
-                &source.root,
-            )),
+            Ok(checked) => (
+                crate::DataCheck::Checked(crate::repo_check::locate(
+                    checked.lines,
+                    &checked.updates,
+                    &source.root,
+                )),
+                checked.failed,
+            ),
             Err(skipped) => {
                 progress.heads_up(Stage::Check, skipped.clone());
-                crate::DataCheck::Skipped(skipped)
+                (crate::DataCheck::Skipped(skipped), Vec::new())
             }
         };
         let modinfos = crate::repo_check::modinfo_drift(&source.root, progress)?;
-        Ok(crate::RepoCheck { data, modinfos })
+        Ok(crate::RepoCheck {
+            data,
+            failed_files,
+            modinfos,
+        })
     }
 
     /// Remove every Claimed Folder, restoring an unmodded game.

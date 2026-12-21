@@ -5644,8 +5644,9 @@ fn a_main_switch_of_the_patch_opens_its_parts_under_it() {
     assert!(written.contains("QuickCombatAnimations = 1"), "{written}");
 }
 
-/// A modpack build stopped by a file of Vox Populi's own says so, and hovering the message
-/// shows the steps that take a new copy of the game's data (owner, 2026-12-02).
+/// A modpack build stopped by a copy of the game data that holds part of the Community Patch
+/// says the step to take, and hovering the message shows every step that takes a new copy
+/// (owner, 2026-12-02; ADR-0046).
 #[test]
 fn hovering_a_failure_shows_what_can_fix_it() {
     let mut harness = Harness::builder()
@@ -5656,16 +5657,16 @@ fn hovering_a_failure_shows_what_can_fix_it() {
         );
     harness.run();
     assert!(harness
-        .query_by_label_contains("Clear stored data")
+        .query_by_label_contains("Start Civilization V once without mods")
         .is_none());
     harness
-        .get_by_label_contains("not from a mod you ticked")
+        .get_by_label_contains("Press 'Clear stored data'")
         .hover();
     for _ in 0..30 {
         harness.step();
         std::thread::sleep(Duration::from_millis(20));
     }
-    harness.get_by_label_contains("Clear stored data");
+    harness.get_by_label_contains("Start Civilization V once without mods");
 }
 
 /// The main button's frames turn into line as an install runs, by the share of last time's

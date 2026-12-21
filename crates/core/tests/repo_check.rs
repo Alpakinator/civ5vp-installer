@@ -105,6 +105,45 @@ fn spot(file: &str, line: usize) -> SourceSpot {
     }
 }
 
+/// A file of the checkout that fails is part of what Check says, and a checkout with one is not
+/// clean: the game stops that file where it fails (ADR-0046).
+#[test]
+fn a_file_that_fails_is_said_and_the_checkout_is_not_clean() {
+    let (game, checkout) = game_and_checkout(true);
+    let failing = |job: &civ5vp_core::ModpackDatabaseJob| {
+        job.updates
+            .iter()
+            .filter(|path| path.ends_with("DefinesChanges.sql"))
+            .map(|path| civ5vp_core::FailedUpdate {
+                path: path.clone(),
+                owner: None,
+                kept_before: true,
+                reason: "a column it needs is not there".to_owned(),
+                detail: "what SQLite said".to_owned(),
+            })
+            .collect()
+    };
+
+    let report = check(
+        &game,
+        &checkout,
+        FixtureModpackAssembler::failing(failing),
+        &local_repo(&checkout),
+    )
+    .unwrap();
+
+    assert_eq!(report.failed_files.len(), 1);
+    assert!(
+        report.failed_files[0].starts_with(
+            "DefinesChanges.sql in \"(1) Community Patch\" failed: a column it needs is not \
+             there. The game skips the rest of that file. That file is not from a mod you ticked"
+        ),
+        "{:?}",
+        report.failed_files
+    );
+    assert!(!report.is_clean());
+}
+
 /// Upstream's Master Shipwright: the building asks for a text the text file tags with a stray
 /// letter. Check names the line that asks, and the near name with where it is written - the
 /// line upstream's fix (`e325e3b5f`) changed.

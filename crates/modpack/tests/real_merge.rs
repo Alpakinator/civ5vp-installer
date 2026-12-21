@@ -73,6 +73,12 @@ fn the_real_vox_populi_merge_runs_dry() {
         Ok(report) => report,
         Err(error) => panic!("merge failed: {} - {}", error.message(), error.detail()),
     };
+    // The files that failed, applied as the game applies them (ADR-0046). Vox Populi 5.5.1,
+    // its map packs left out, prints none.
+    println!("failed: {} file(s)", report.failed.len());
+    for failed in &report.failed {
+        println!("failed: {}: {}", failed.path.display(), failed.detail);
+    }
     // What the game's ValidateGameDatabase would add to the base's own problems. Upstream
     // d88c1c80f prints the Master Shipwright line; e325e3b5f, its fix, prints none.
     println!("validation: {} problem(s)", report.validation.len());
