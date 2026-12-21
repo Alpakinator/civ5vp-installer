@@ -4,7 +4,7 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 2.2.0 - 2026-12-21
 
 ### Fixed
 
@@ -41,6 +41,8 @@ publishes binaries for.
   reached only players who built theirs again, and the page said Play over the old pack. Now
   'Rebuild the modpack' stands under Play, with a line saying why, whenever the launcher builds
   packs differently from the one that built yours. Play still plays what is installed.
+- **The main button's face is Petra**, the next wonder of the tree after the Temple of
+  Artemis.
 - **A modpack whose mod re-adds rows that are already there leaves that file out**, as the game
   does; it kept the rest of the file before. Such a pack gets a new code, so players sharing a
   modpack for multiplayer need the same launcher version.
