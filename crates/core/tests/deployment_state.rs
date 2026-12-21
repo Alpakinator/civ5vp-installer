@@ -365,3 +365,79 @@ fn the_same_engine_linked_again_is_not_offered_as_newer() {
         DeploymentState::NewerLuaJit
     );
 }
+
+/// A modpack an older launcher built is offered a rebuild once this one builds packs otherwise
+/// (owner, 2026-12-21): its record has no `pack-rules` line, or an older one. A rebuild makes
+/// it current; through the Mods menu nothing is built, so nothing is offered.
+#[test]
+fn a_modpack_an_older_launcher_built_is_offered_a_rebuild() {
+    let game = GameFixture::new();
+    // What a pack build reads of the game: the UI entry files it hooks, and a clean cache.
+    for (file, text) in [
+        ("DLC/Expansion2/UI/InGame/InGame.lua", "-- base InGame.lua\n"),
+        ("DLC/Expansion2/UI/InGame/CityView/CityView.lua", "-- base CityView.lua\n"),
+        ("DLC/Expansion2/UI/InGame/LeaderHead/LeaderHeadRoot.lua", "-- base LeaderHeadRoot.lua\n"),
+        ("cache/Civ5DebugDatabase.db", "pristine base"),
+        ("cache/Localization-Merged.db", "pristine text"),
+    ] {
+        game.plant(file, text);
+    }
+    let core = Core::new(
+        Box::new(FixtureSourceProvider::new(miniature_repo())),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::new().0),
+        game.work_dir(),
+    );
+    let mut chosen = community_patch();
+    chosen.install_mode = InstallMode::Modpack;
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current,
+        "a pack this launcher built"
+    );
+
+    let record = game.work_dir().join("deployed.txt");
+    let built_by = std::fs::read_to_string(&record).unwrap();
+    assert!(built_by.contains("pack-rules = "), "{built_by}");
+    let older: String = built_by
+        .lines()
+        .filter(|line| !line.starts_with("pack-rules = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&record, &older).unwrap();
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::OlderModpack,
+        "a pack built before the rules were numbered"
+    );
+    std::fs::write(&record, format!("{older}pack-rules = 0\n")).unwrap();
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::OlderModpack,
+        "a pack built by older rules"
+    );
+    let mut other = chosen.clone();
+    other.forty_three_civs = FortyThreeCivs::Enabled;
+    assert_eq!(
+        core.deployment_state(&other, &game.folders()),
+        DeploymentState::OtherChoices,
+        "another choice rebuilds it anyway, and is said as the change it is"
+    );
+
+    install(&core, &game, &chosen);
+    assert_eq!(
+        core.deployment_state(&chosen, &game.folders()),
+        DeploymentState::Current
+    );
+
+    let mods = community_patch();
+    install(&core, &game, &mods);
+    let record_text = std::fs::read_to_string(&record).unwrap();
+    assert!(!record_text.contains("pack-rules"), "{record_text}");
+    assert_eq!(
+        core.deployment_state(&mods, &game.folders()),
+        DeploymentState::Current,
+        "through the Mods menu nothing is built"
+    );
+}

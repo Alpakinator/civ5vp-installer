@@ -37,7 +37,25 @@ pub enum DeploymentState {
     /// Lua that builds tables several times faster, and players who update the launcher must
     /// get it, not only those who change something).
     NewerLuaJit,
+    /// Everything as chosen, a modpack among it, but an older launcher built the pack, by rules
+    /// this one has since changed ([`MODPACK_RULES`]): the same choices make another pack now
+    /// (owner, 2026-12-21, after players kept playing packs built before the fixes they waited
+    /// for).
+    OlderModpack,
 }
+
+/// How a modpack is built, numbered: raised by every launcher release whose build makes
+/// another pack of the same choices, so that a pack built by an older one is offered a rebuild
+/// ([`DeploymentState::OlderModpack`]). Not raised for changes that leave every pack as it was.
+///
+/// - none (no `pack-rules` line): built by 2.1.9 or older. 2.1.5 and 2.1.6 left out the copies
+///   of a file that a later mod replaces, 2.1.8 ordered the mods as the game does.
+/// - 1, 2.1.10: a database file that fails is loaded as far as the game loads it, and an .xml
+///   is read as the game reads it (ADR-0046).
+pub(crate) const MODPACK_RULES: u32 = 1;
+
+/// The line of the record that says by which [`MODPACK_RULES`] the installed pack was built.
+const MODPACK_RULES_KEY: &str = "pack-rules = ";
 
 pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
     work_dir.join(RECORD_FILE_NAME)
@@ -53,6 +71,9 @@ pub(crate) fn record(
     read_at: SystemTime,
 ) {
     let mut text = crate::settings::configuration_text(configuration);
+    if configuration.install_mode == InstallMode::Modpack {
+        text.push_str(&format!("{MODPACK_RULES_KEY}{MODPACK_RULES}\n"));
+    }
     if let Some(mods) = folders.mods.to_str() {
         text.push_str(&format!("mods-folder = {mods}\n"));
     }
@@ -279,12 +300,32 @@ pub(crate) fn state(
     if base != DeploymentState::Current {
         return base;
     }
-    // A newer 64-bit patch first: its install puts this launcher's LuaJIT in as well.
+    // A newer 64-bit patch first: its install puts this launcher's LuaJIT in as well, and
+    // builds a pack again. Then an older pack, whose rebuild brings the LuaJIT too.
     match newer_patch64(chosen, folders, patch64_catalog) {
         Some(newer) => newer,
+        None if older_modpack(work_dir, chosen) => DeploymentState::OlderModpack,
         None if older_luajit(chosen, folders, ready_made_luajit) => DeploymentState::NewerLuaJit,
         None => base,
     }
+}
+
+/// Whether the modpack in the game was built by older [`MODPACK_RULES`] than this launcher's,
+/// though a modpack is chosen. A record without the line is from a launcher before the rules
+/// were numbered, and so is no record at all: a pack installed before the record existed.
+fn older_modpack(work_dir: &Path, chosen: &InstallConfiguration) -> bool {
+    if chosen.install_mode != InstallMode::Modpack {
+        return false;
+    }
+    let built_by = std::fs::read_to_string(record_path(work_dir))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(MODPACK_RULES_KEY))
+                .and_then(|rules| rules.trim().parse::<u32>().ok())
+        })
+        .unwrap_or(0);
+    built_by < MODPACK_RULES
 }
 
 /// Whether the game's LuaJIT is not the one `ready_made` holds, though LuaJIT is chosen: a

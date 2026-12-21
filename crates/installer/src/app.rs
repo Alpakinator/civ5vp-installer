@@ -211,6 +211,9 @@ pub enum Screen {
     /// An older release installed while a newer one is out: the big button still plays what
     /// is installed, and the update is the smaller button under it.
     NewRelease,
+    /// A modpack built by an older launcher: Play stays the big button, and the smaller one
+    /// under it rebuilds the pack, with the line above saying why.
+    OlderModpack,
     /// A modpack built with database files that fail, as they fail in the game (ADR-0046): a
     /// file of a mod of the player and one of what the launcher installs, in red above the
     /// findings of the check.
@@ -228,7 +231,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -244,6 +247,7 @@ impl Screen {
         Self::MoreOptions,
         Self::Patch64Options,
         Self::NewRelease,
+        Self::OlderModpack,
         Self::ModpackWithFailingFiles,
         Self::BaseHoldsTheCommunityPatch,
         Self::BugReportMade,
@@ -268,6 +272,7 @@ impl Screen {
             Self::MoreOptions => "more-options",
             Self::Patch64Options => "installed-64-bit-options",
             Self::NewRelease => "new-release",
+            Self::OlderModpack => "older-modpack",
             Self::ModpackWithFailingFiles => "modpack-with-failing-files",
             Self::BaseHoldsTheCommunityPatch => "base-holds-the-community-patch",
             Self::BugReportMade => "bug-report-made",
@@ -1403,6 +1408,10 @@ impl InstallerApp {
                     installed: "Release-5.1".to_owned(),
                 });
             }
+            Screen::OlderModpack => {
+                app.install_mode = InstallMode::Modpack;
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::OlderModpack);
+            }
             Screen::Installed => {
                 app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
                 // The Flavor above is Vox Populi with EUI, so this says what that installs.
@@ -2000,6 +2009,9 @@ impl InstallerApp {
             DeploymentState::NewerLuaJit => {
                 format!("{chosen}{patch} is installed; {NEWER_LUAJIT}")
             }
+            DeploymentState::OlderModpack => {
+                format!("{chosen}{patch} is installed{how}; {OLDER_MODPACK}")
+            }
             // A Local Repo is "Local" to the Core: to the player, a checkout. Said as what is
             // in the game, not as two labels side by side (owner, 2026-12-06: "Local is
             // installed; Your checkout is chosen." was clumsy).
@@ -2054,6 +2066,7 @@ impl InstallerApp {
                 | DeploymentState::OtherChoices
                 | DeploymentState::NewerPatch64 { .. }
                 | DeploymentState::NewerLuaJit
+                | DeploymentState::OlderModpack
                 | DeploymentState::CheckoutChanged
         );
         // The game started with what is installed - from the quieter button below, or from
@@ -2099,6 +2112,10 @@ impl InstallerApp {
             DeploymentState::NewerPatch64 { .. } => Some("Update the 64-bit patch".to_owned()),
             // An engine the launcher brought, not the player: the smaller button too.
             DeploymentState::NewerLuaJit => Some(UPDATE_LUAJIT.to_owned()),
+            // A pack the launcher builds otherwise now: brought by the launcher update, not
+            // asked for, so the smaller button too - a rebuild can stop a game in progress
+            // loading, and players press the big one to play.
+            DeploymentState::OlderModpack => Some(REBUILD_THE_MODPACK.to_owned()),
             _ => None,
         };
         let play = (matches!(state, DeploymentState::Current) && !shared_unbuilt)
@@ -2128,6 +2145,7 @@ impl InstallerApp {
             DeploymentState::OtherChoices => "Apply changes".to_owned(),
             DeploymentState::NewerPatch64 { .. } => "Update the 64-bit patch".to_owned(),
             DeploymentState::NewerLuaJit => UPDATE_LUAJIT.to_owned(),
+            DeploymentState::OlderModpack => REBUILD_THE_MODPACK.to_owned(),
         };
         let label = match state {
             _ if self.busy() => match self.status {
@@ -2271,8 +2289,10 @@ impl InstallerApp {
                 } else {
                     None
                 };
-                // Only the engine is new: what is selected goes in again as it is.
+                // Only the engine is new, or only how the pack is built: what is selected goes
+                // in again as it is.
                 let engine_only = matches!(state, DeploymentState::NewerLuaJit);
+                let pack_only = matches!(state, DeploymentState::OlderModpack);
                 let button = deco::button(
                     ui,
                     why_not.is_none(),
@@ -2281,6 +2301,8 @@ impl InstallerApp {
                 .tip(why_not.unwrap_or_else(|| {
                     if engine_only {
                         UPDATE_LUAJIT_TIP.to_owned()
+                    } else if pack_only {
+                        REBUILD_THE_MODPACK_TIP.to_owned()
                     } else {
                         "Replaces what is installed now. A game in progress may not load with \
                          the new version: finish it first, or press 'Play' to go on with what \
@@ -7237,6 +7259,15 @@ pub const AFTER_AN_UPDATE: &str = "A game in progress may not load after the upd
 pub const UPDATE_LUAJIT: &str = "Update LuaJIT";
 /// Said after what is installed, when this installer brings a newer LuaJIT than the game has.
 pub const NEWER_LUAJIT: &str = "this installer brings a newer LuaJIT.";
+/// After what is installed, when an older launcher built the modpack.
+pub const OLDER_MODPACK: &str = "an older launcher built it, and this one builds it closer to how \
+    the game loads the mods: press 'Rebuild the modpack' above.";
+/// The smaller button under Play for [`OLDER_MODPACK`].
+pub const REBUILD_THE_MODPACK: &str = "Rebuild the modpack";
+const REBUILD_THE_MODPACK_TIP: &str = "Builds the modpack again from what is selected, as this \
+    launcher builds it. A game in progress may not load with the new pack: finish it first, or \
+    press 'Play' to go on with what is installed. Players who play it together in multiplayer \
+    rebuild it together: its code can change.";
 const UPDATE_LUAJIT_TIP: &str = "Puts this installer's LuaJIT in the game, with what is \
                                  selected installed again as it is.";
 /// The box that puts the original Lua engine of the game back in place of LuaJIT.

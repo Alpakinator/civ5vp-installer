@@ -37,6 +37,10 @@ publishes binaries for.
 
 ### Changed
 
+- **A modpack an older launcher built is offered a rebuild.** Fixes to how modpacks are built
+  reached only players who built theirs again, and the page said Play over the old pack. Now
+  'Rebuild the modpack' stands under Play, with a line saying why, whenever the launcher builds
+  packs differently from the one that built yours. Play still plays what is installed.
 - **A modpack whose mod re-adds rows that are already there leaves that file out**, as the game
   does; it kept the rest of the file before. Such a pack gets a new code, so players sharing a
   modpack for multiplayer need the same launcher version.

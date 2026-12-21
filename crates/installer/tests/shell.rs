@@ -1468,6 +1468,61 @@ fn a_luajit_an_older_launcher_put_in_is_updated_from_the_smaller_button() {
     assert!(next.query_by_label(civ5vp_installer::app::UPDATE_LUAJIT).is_none());
 }
 
+/// A modpack an older launcher built is rebuilt from the smaller button under Play (owner,
+/// 2026-12-21): the line over it says why, the big button still plays what is installed, and
+/// after the rebuild Play is all there is.
+#[test]
+fn a_modpack_an_older_launcher_built_is_rebuilt_from_the_smaller_button() {
+    let game = TempGame::new();
+    plant_what_a_modpack_build_needs(&game);
+    fs::create_dir_all(game.mods_folder().join("My Modmod")).unwrap();
+    fs::write(
+        game.mods_folder().join("My Modmod/My Modmod.modinfo"),
+        "<Mod id=\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\" version=\"1\"/>",
+    )
+    .unwrap();
+    let mut harness = harness_over(game.launch(&game.locations()));
+    harness.step();
+    harness.get_by_label(MODPACK).click_accesskit();
+    harness.step();
+    pick_flavor(&mut harness, "Neither - only other mods, as a modpack");
+    harness.step();
+    harness.get_by_label("My Modmod").click_accesskit();
+    harness.step();
+    click_install(&mut harness);
+    wait_for_label(&mut harness, "Done: the modpack is built.");
+    harness.step();
+    let rebuild = civ5vp_installer::app::REBUILD_THE_MODPACK;
+    assert!(harness.query_by_label(rebuild).is_none(), "built by this launcher");
+
+    // The record an older launcher left: no numbered rules.
+    let record = game.temp_path().join("app-data/deployed.txt");
+    let older: String = fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("pack-rules = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(&record, older).unwrap();
+    let mut next = harness_over(game.launch(&game.locations()));
+    next.step();
+    wait_for_label(&mut next, rebuild);
+    assert!(
+        next.query_all_by_label_contains(civ5vp_installer::app::OLDER_MODPACK)
+            .next()
+            .is_some(),
+        "the line says why: {:?}",
+        visible_labels(&mut next)
+    );
+    assert!(next.query_by_label("Play").is_some(), "the big button still plays");
+
+    next.get_by_label(rebuild).click_accesskit();
+    wait_for_label(&mut next, "Done: the modpack is built.");
+    settle(&mut next);
+    assert!(next.query_by_label(rebuild).is_none());
+    assert!(fs::read_to_string(&record).unwrap().contains("pack-rules = "));
+}
+
 /// The Install Configuration a launch left in the App Data Store.
 fn remembered_configuration(game: &TempGame) -> civ5vp_core::InstallConfiguration {
     let Ok(settings) = game.store().load() else {
