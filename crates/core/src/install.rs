@@ -158,6 +158,19 @@ impl Core {
         crate::launch::game_ticks(folders, self.modpack_assembler.as_ref())
     }
 
+    /// Where a player who never launched from the installer starts their Launch Picks: what
+    /// the game's Mods menu has ticked - or, with a modpack deployed, the player's mods it
+    /// holds. A tick beside a pack is a mod the player loads outside it, and taken in it would
+    /// go into the next pack unasked (ADR-0021). `None` without a mods database, as after a
+    /// cleared cache, and no modpack.
+    pub fn first_picks(&self, folders: &GameFolders) -> Option<Vec<String>> {
+        let list = crate::LaunchList::of(folders);
+        if list.modpack_deployed() {
+            return Some(list.own_mods_in_the_modpack());
+        }
+        self.game_ticks(folders)
+    }
+
     /// Of the Community Patch and Vox Populi, the ones the Mods menu has ticked while a
     /// modpack of the installer's is in the game - which holds them already, so a game
     /// started through Mods loads them twice, and new games end at once (a player's report,
@@ -177,9 +190,29 @@ impl Core {
             .collect()
     }
 
+    /// The mods ticked in the game's Mods menu beside a deployed modpack that does not hold
+    /// them, by the names the Mods menu shows, sorted by them: Play leaves them ticked, and they
+    /// load only when the game is started through 'Mods'
+    /// ([`LaunchList::ticked_outside_the_modpack`][crate::LaunchList::ticked_outside_the_modpack]).
+    /// Empty without a modpack, or without a mods database.
+    pub fn ticked_outside_the_modpack(
+        &self,
+        folders: &GameFolders,
+        list: &crate::LaunchList,
+    ) -> Vec<String> {
+        let ticked = self.game_ticks(folders).unwrap_or_default();
+        let outside = list.ticked_outside_the_modpack(&ticked);
+        list.mods()
+            .iter()
+            .filter(|listed| outside.contains(&listed.id))
+            .map(|listed| listed.name.clone())
+            .collect()
+    }
+
     /// Tick what a Launch ticks for `picks` in the game's Mods menu, and untick the rest
-    /// (ticket 25). The caller starts the game afterwards, and never calls this while the
-    /// game runs: the running game holds the database and writes it back.
+    /// (ticket 25); with a modpack deployed, untick only what it holds and what needs it. The
+    /// caller starts the game afterwards, and never calls this while the game runs: the
+    /// running game holds the database and writes it back.
     pub fn write_launch_ticks(
         &self,
         folders: &GameFolders,

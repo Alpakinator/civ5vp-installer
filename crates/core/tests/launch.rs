@@ -332,6 +332,152 @@ fn with_a_modpack_launch_ticks_nothing() {
     assert!(list.ticks(&ids(&[QUEST_LOG])).ticks.is_empty());
 }
 
+const FOR_VP: &str = "cccccccc-0000-0000-0000-000000000001";
+
+/// [`game_with_mods`] with a Modpack deployed: the Community Patch and Vox Populi in it, and
+/// the player's Quest Log baked in. In MODS beside them, a mod that needs Vox Populi.
+fn game_with_a_modpack() -> GameFixture {
+    let game = game_with_mods();
+    for (folder, id, version) in [
+        ("(1) Community Patch", CP, 152),
+        ("(2) Vox Populi", VP, 17),
+        ("Quest Log (v 2.9)", QUEST_LOG, 29),
+    ] {
+        game.plant(
+            &format!("DLC/VP_MODPACK/Mods/{folder}/{folder}.modinfo"),
+            &modinfo(id, version, folder, &[], &[]),
+        );
+    }
+    game.plant(
+        "MODS/For VP/For VP.modinfo",
+        &modinfo(FOR_VP, 1, "For VP", &[VP], &[]),
+    );
+    game
+}
+
+/// With a Modpack, Play unticks in the Mods menu only what the pack holds - ticked as well, it
+/// loads twice - and what needs it; every other tick is the player's, made in the game for a
+/// mod outside the pack, and stays (a player's report: the launcher "keeps overwriting" Really
+/// Advanced Setup, ticked in the Mods menu beside the pack as players advise). The installer's
+/// own mods count as held even where the pack has none of them: the EUI files here.
+#[test]
+fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
+    let game = game_with_a_modpack();
+    game.plant(
+        MODS_DATABASE,
+        &format!(
+            "{CP} 152 1\n{VP} 17 1\n{EUI} 1 1\n{QUEST_LOG} 29 1\n{BASE} 1 1\n{ADDON} 1 1\n\
+             {FOR_VP} 1 1\n{OLD_OVERHAUL} 3 0\n"
+        ),
+    );
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+    // Said before Play: what it will leave, by the names the Mods menu shows.
+    assert_eq!(
+        core.ticked_outside_the_modpack(&game.folders(), &list),
+        ["Addon Mod", "Base Mod"]
+    );
+
+    let outcome = core
+        .write_launch_ticks(&game.folders(), &list, &ids(&[QUEST_LOG]))
+        .unwrap();
+
+    assert!(outcome.ticks.ticks.is_empty(), "nothing is ticked: the pack loads by itself");
+    assert_eq!(outcome.unticked, ids(&[CP, VP, EUI, QUEST_LOG, FOR_VP]));
+    let tick = |id: &str| ModTick {
+        id: id.to_owned(),
+        version: 1,
+    };
+    assert_eq!(outcome.written.ticked, [tick(BASE), tick(ADDON)]);
+    assert!(outcome.written.registered.is_empty());
+    // Vox Populi and the baked Quest Log unticked, and For VP, which needs Vox Populi; Base
+    // Mod and Addon Mod as the game had them.
+    assert_eq!(
+        game.read(MODS_DATABASE),
+        format!(
+            "{CP} 152 0\n{VP} 17 0\n{EUI} 1 0\n{QUEST_LOG} 29 0\n{BASE} 1 1\n{ADDON} 1 1\n\
+             {FOR_VP} 1 0\n{OLD_OVERHAUL} 3 0\n"
+        )
+    );
+    assert_eq!(
+        core.ticked_outside_the_modpack(&game.folders(), &list),
+        ["Addon Mod", "Base Mod"]
+    );
+
+    // Without the pack, Play is as before: exactly the picks and Vox Populi, every other
+    // tick gone.
+    std::fs::remove_dir_all(game.game_root().join("DLC/VP_MODPACK")).unwrap();
+    let list = LaunchList::of(&game.folders());
+    assert!(core.ticked_outside_the_modpack(&game.folders(), &list).is_empty());
+    let outcome = core
+        .write_launch_ticks(&game.folders(), &list, &ids(&[QUEST_LOG]))
+        .unwrap();
+    assert!(outcome.unticked.is_empty());
+    assert_eq!(
+        game.read(MODS_DATABASE),
+        format!(
+            "{CP} 152 1\n{VP} 17 1\n{EUI} 1 1\n{QUEST_LOG} 29 1\n{BASE} 1 0\n{ADDON} 1 0\n\
+             {FOR_VP} 1 0\n{OLD_OVERHAUL} 3 0\n"
+        )
+    );
+}
+
+/// With a Modpack and no mods database - a cleared cache - Play has nothing to untick, and
+/// makes no database: the game makes its own at its start.
+#[test]
+fn with_a_modpack_and_no_mods_database_play_writes_nothing() {
+    let game = game_with_a_modpack();
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+
+    let outcome = core
+        .write_launch_ticks(&game.folders(), &list, &ids(&[QUEST_LOG]))
+        .unwrap();
+
+    assert_eq!(outcome, civ5vp_core::LaunchOutcome::default());
+    assert!(!game.game_root().join(MODS_DATABASE).exists());
+}
+
+/// A mod ticked in the Mods menu beside a Modpack is not taken into the picks: they are what
+/// the next pack holds, and it would go in unasked. Nor is it lost: Play leaves it ticked and
+/// records that it ticked nothing, so with the pack taken out by hand - the Mods menu what is
+/// played, the database the same - the tick is the player's, and joins the picks.
+#[test]
+fn a_mod_ticked_beside_a_modpack_stays_out_of_the_picks_and_is_not_lost() {
+    let game = game_with_a_modpack();
+    game.plant(MODS_DATABASE, &format!("{VP} 17 1\n{BASE} 1 1\n"));
+    let core = core_over(&game);
+    let list = LaunchList::of(&game.folders());
+    let picks = ids(&[QUEST_LOG]);
+    core.write_launch_ticks(&game.folders(), &list, &picks)
+        .unwrap();
+
+    assert_eq!(core.picks_from_the_game(&game.folders(), &list, &picks), None);
+    assert_eq!(game.read(MODS_DATABASE), format!("{VP} 17 0\n{BASE} 1 1\n"));
+
+    std::fs::remove_dir_all(game.game_root().join("DLC/VP_MODPACK")).unwrap();
+    let list = LaunchList::of(&game.folders());
+    assert_eq!(
+        core.picks_from_the_game(&game.folders(), &list, &picks),
+        Some(ids(&[BASE, QUEST_LOG]))
+    );
+}
+
+/// A player who never launched from the installer starts from what the game has ticked - but
+/// with a Modpack deployed, from the player's mods it holds: a tick beside it is a mod loaded
+/// outside it, and would go into the next pack unasked.
+#[test]
+fn the_first_picks_beside_a_modpack_are_what_it_holds() {
+    let game = game_with_a_modpack();
+    game.plant(MODS_DATABASE, &format!("{VP} 17 0\n{BASE} 1 1\n"));
+    let core = core_over(&game);
+
+    assert_eq!(core.first_picks(&game.folders()), Some(ids(&[QUEST_LOG])));
+
+    std::fs::remove_dir_all(game.game_root().join("DLC/VP_MODPACK")).unwrap();
+    assert_eq!(core.first_picks(&game.folders()), Some(ids(&[BASE])));
+}
+
 /// Launch writes exactly the picks and the installed Vox Populi, with the versions in MODS,
 /// into the game's mods database: ticked rows the game wrote keep their row, a mod it has not
 /// registered gets one, and every other tick goes.

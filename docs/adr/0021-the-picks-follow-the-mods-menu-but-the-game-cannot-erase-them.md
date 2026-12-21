@@ -66,3 +66,47 @@ The window says so when it happens: "Your mods follow what you ticked in the gam
 - After a wiped cache the game's Mods menu shows nothing ticked while the list here still has
   the picks; the next Play ticks them in the game again. Until then an untick made in that new
   database is not taken, a tick is.
+
+## Amended 2026-12-21: with a Modpack, the ticks outside it are the player's
+
+With a Modpack deployed, Play ticked nothing and, writing that, unticked every mod: the writer
+first sets `Enabled = 0` on every row (`crates/modpack/src/ticks.rs`), and the Core handed it no
+ticks. Players on the forum advise keeping some mods outside a pack - Really Advanced Setup was
+the example - ticked in the Mods menu beside it, and entering the game through Mods; every Play
+undid that, and a player reported that the launcher "keeps overwriting" his change. Without the
+launcher the game keeps a tick until the player takes it off.
+
+- **Play unticks only what the pack holds**, every version of it, by ID: the mods baked into it,
+  read from `VP_MODPACK/Mods`, and the installer's own mods (the Claimed Folders' mod IDs),
+  which count as held even where the pack lacks them - beside a pack they are what a Modpack
+  Deployment left of an earlier Mods Deployment, and the pack is how the installer's mods reach
+  the game, or with Own Mods Only how they do not. Ticked as well, what the pack holds loads
+  twice. With them goes what needs one of them, as the Mods menu unticks what needs a mod it
+  unticks: such a mod cannot run without it.
+- **Every other row keeps the `Enabled` the game has**, and is not written whole where the game
+  would scan it again (ADR-0019): what the game then does to it, it would do without the
+  launcher too. Its row is only put in folder order with the rest (ADR-0019, amended the same
+  day). No database, no write: the game makes its own.
+- **Still nothing is taken from the Mods menu into the picks** while a Modpack is deployed. The
+  picks are what the next pack holds; a mod ticked beside the pack is one the player loads
+  outside it, and taken in it would go into the next pack unasked. Nor is it lost: Play leaves it
+  ticked and records, as before, that it ticked nothing, so should the Mods menu become what is
+  played with the same database - the pack taken out by hand - the tick is the player's there and
+  joins the picks: a mod ticked in the game that was not written ticked. For the same reason a
+  player with no picks yet starts, with a Modpack deployed, from the player's mods it holds, not
+  from the Mods menu's ticks.
+- **Through the Mods menu nothing changes**: Play ticks exactly the picks and the installer's
+  own mods, and unticks the rest.
+- **The page names them**, in modpack mode, under "In the game, press 'Single Player', not
+  'Mods'": they are ticked outside the modpack and load only through 'Mods', then 'Next', and
+  Play has unticked there what the pack holds, so nothing loads twice. The main button's caption
+  while the game starts says 'Mods', then 'Next', with them ticked.
+
+Not covered:
+
+- A Deployment clears the cache, and these ticks with it, as any cleared cache does; the
+  launcher keeps no copy of them, because the picks are the pack's. The player ticks them in the
+  Mods menu again.
+- A mod outside the pack that names one inside it under `<Blocks>` is left ticked: the Mods menu
+  allows it, as what the pack holds is not ticked there, and the game would run it beside the
+  pack without the launcher too.

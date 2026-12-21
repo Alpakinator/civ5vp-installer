@@ -172,3 +172,19 @@ start of the game, as after a Play.
 
 A write that fails is said under Play, in red, until a later write puts the rows in order:
 Play puts them in order again before it starts the game, which a start from Steam does not.
+
+## Amended 2026-12-21: with a Modpack, only what it holds is unticked
+
+"Every other mod is unticked" holds through the Mods menu only. With a Modpack deployed, Play
+ticks nothing and writes no registration: it unticks every version of what the pack holds, and
+what needs it, and leaves every other row's `Enabled` as the game has it - the player's ticks
+for mods outside the pack, which load through 'Mods' (ADR-0021, amended the same day). A separate
+call of the modpack assembler does it, `untick_mods`, so the write above is unchanged.
+
+The ticks left are given their `RowID`s in folder order, as the ticks Play writes are, though
+Play did not tick them. That is the order the game's own scan writes, and a cleared cache -
+every Deployment clears it - gives it again; a ticked row leaves it only when the game scans
+its mod again after a change and appends it, which then loads after the mods listed after it.
+That is when the game scanned it, not anything the player chose, and folder order is the order
+the pack and the Mods menu's notes on shared files assume (2.1.8). Only the numbers of rows
+still ticked move, among themselves; a row not in the MODS folder keeps its number.

@@ -364,6 +364,15 @@ impl ModpackAssembler for SqliteModpackAssembler {
     fn order_mod_ticks(&self, mods_database: &Path) -> Result<bool, BoundaryError> {
         ticks::order(mods_database)
     }
+
+    fn untick_mods(
+        &self,
+        mods_database: &Path,
+        unticked: &[String],
+        kept: &[ModRegistration],
+    ) -> Result<TicksWritten, BoundaryError> {
+        ticks::untick(mods_database, unticked, kept)
+    }
 }
 
 /// Apply `job.updates[range]` in exact activation order while reading and XML-parsing files

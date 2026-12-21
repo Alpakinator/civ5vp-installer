@@ -781,10 +781,11 @@ pub trait ModpackAssembler: Send + Sync {
         Ok(None)
     }
 
-    /// Make `ticked` exactly what the Mods menu shows ticked: tick these, untick the rest. On a
-    /// mod whose scan the game would keep - its row there, its `ScannedFiles` row naming this
-    /// `.modinfo` with this time - only the tick changes; any other is written whole, as the
-    /// game's scan would write it (ticket 19). Never called while the game runs.
+    /// Make `ticked` exactly what the Mods menu shows ticked, as a Launch without a Modpack
+    /// does: tick these, untick the rest. On a mod whose scan the game would keep - its row
+    /// there, its `ScannedFiles` row naming this `.modinfo` with this time - only the tick
+    /// changes; any other is written whole, as the game's scan would write it (ticket 19).
+    /// Never called while the game runs.
     fn write_mod_ticks(
         &self,
         mods_database: &std::path::Path,
@@ -800,4 +801,18 @@ pub trait ModpackAssembler: Send + Sync {
     fn order_mod_ticks(&self, _mods_database: &std::path::Path) -> Result<bool, BoundaryError> {
         Ok(false)
     }
+
+    /// With a Modpack deployed: untick every version of each mod `unticked` names, by ID, and
+    /// leave every other tick as the game has it - mods outside the pack, which the player
+    /// ticked in the Mods menu to load through it. The rows of `kept` still ticked are put in
+    /// the order the game's own scan writes them, as [`Self::write_mod_ticks`] puts the rows it
+    /// ticks; nothing else of theirs changes, and nothing is registered. Where there is no
+    /// file, none is made: a database the game has not made yet has nothing ticked. Never
+    /// called while the game runs.
+    fn untick_mods(
+        &self,
+        mods_database: &std::path::Path,
+        unticked: &[String],
+        kept: &[ModRegistration],
+    ) -> Result<TicksWritten, BoundaryError>;
 }

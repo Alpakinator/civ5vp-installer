@@ -18,6 +18,16 @@ fn database_error(database: &Path, what: &str, error: &rusqlite::Error) -> Bound
     )
 }
 
+/// As [`database_error`], for [`untick`]: with a modpack there is nothing to tick, and the safe
+/// way into the game is the one that leaves the Mods menu alone.
+fn untick_error(database: &Path, what: &str, error: &rusqlite::Error) -> BoundaryError {
+    BoundaryError::new(
+        "Could not untick in the Mods menu what the modpack holds. Start the game and press \
+         'Single Player', not 'Mods'.",
+        format!("mods database {}: {what}: {error}", database.display()),
+    )
+}
+
 /// The ticked mods, sorted; `None` when there is no database.
 pub(crate) fn read(database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryError> {
     if !database.is_file() {
@@ -129,14 +139,7 @@ pub(crate) fn write(
             )
         })?;
     }
-    let mut connection =
-        Connection::open(database).map_err(|error| database_error(database, "open", &error))?;
-    // The game's schema declares foreign keys onto `Mods(ModID, Version)`, which has no unique
-    // key to refer to, so SQLite refuses every write with them on. The game runs with them
-    // off, SQLite's own default; this build of SQLite turns them on.
-    connection
-        .pragma_update(None, "foreign_keys", false)
-        .map_err(|error| database_error(database, "turn off foreign keys", &error))?;
+    let mut connection = open_for_writing(database, database_error)?;
     let transaction = connection
         .transaction()
         .map_err(|error| database_error(database, "begin", &error))?;
@@ -188,6 +191,76 @@ pub(crate) fn write(
         .map_err(|error| database_error(database, "commit", &error))?;
     registered.sort();
     Ok(TicksWritten { ticked, registered })
+}
+
+/// With a Modpack deployed: untick every version of each mod `unticked` names, and leave every
+/// other tick as the game has it. Those are the player's, made in the Mods menu for mods that
+/// are not in the pack and load through it - players keep Really Advanced Setup there beside a
+/// pack, and one reported the launcher "keeps overwriting" that while every Play unticked it.
+/// The rows of `kept` still ticked are put in the order the game's own scan writes them, as
+/// [`write`] puts its own; nothing else of theirs changes. No database, no write: one the game
+/// has not made has nothing ticked, and the game makes its own at its start.
+pub(crate) fn untick(
+    database: &Path,
+    unticked: &[String],
+    kept: &[ModRegistration],
+) -> Result<TicksWritten, BoundaryError> {
+    if !database.is_file() {
+        return Ok(TicksWritten::default());
+    }
+    let mut connection = open_for_writing(database, untick_error)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| untick_error(database, "begin", &error))?;
+    for id in unticked {
+        transaction
+            .execute(
+                "UPDATE Mods SET Enabled = 0 WHERE Enabled != 0 AND lower(ModID) = lower(?1)",
+                params![id],
+            )
+            .map_err(|error| untick_error(database, "untick", &error))?;
+    }
+    let mut still_ticked = Vec::new();
+    for mod_ in kept {
+        let ticked: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM Mods WHERE Enabled = 1 \
+                 AND lower(ModID) = lower(?1) AND CAST(Version AS INTEGER) = ?2",
+                params![mod_.id, mod_.version],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| untick_error(database, "read Mods", &error))?;
+        if ticked.is_some() {
+            still_ticked.push(mod_.clone());
+        }
+    }
+    in_scan_order(&transaction, &still_ticked)
+        .map_err(|error| untick_error(database, "order the mods", &error))?;
+    let ticked =
+        ticks_in(&transaction).map_err(|error| untick_error(database, "read back", &error))?;
+    transaction
+        .commit()
+        .map_err(|error| untick_error(database, "commit", &error))?;
+    Ok(TicksWritten {
+        ticked,
+        registered: Vec::new(),
+    })
+}
+
+/// `database`, opened to be written; a failure said by `said`.
+fn open_for_writing(
+    database: &Path,
+    said: fn(&Path, &str, &rusqlite::Error) -> BoundaryError,
+) -> Result<Connection, BoundaryError> {
+    let connection = Connection::open(database).map_err(|error| said(database, "open", &error))?;
+    // The game's schema declares foreign keys onto `Mods(ModID, Version)`, which has no unique
+    // key to refer to, so SQLite refuses every write with them on. The game runs with them
+    // off, SQLite's own default; this build of SQLite turns them on.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(|error| said(database, "turn off foreign keys", &error))?;
+    Ok(connection)
 }
 
 /// Gives the ticked mods' rows their `RowID`s in the order the game's own scan writes them: the

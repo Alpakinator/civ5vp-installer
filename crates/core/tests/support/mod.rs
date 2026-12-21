@@ -497,6 +497,44 @@ impl ModpackAssembler for FixtureModpackAssembler {
     fn order_mod_ticks(&self, mods_database: &Path) -> Result<bool, BoundaryError> {
         Ok(mods_database.is_file())
     }
+
+    fn untick_mods(
+        &self,
+        mods_database: &Path,
+        unticked: &[String],
+        _kept: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::TicksWritten, BoundaryError> {
+        // No order to keep: the fake's rows have no numbers.
+        let Ok(text) = fs::read_to_string(mods_database) else {
+            return Ok(civ5vp_core::TicksWritten::default());
+        };
+        let mut rows = fake_rows(&text);
+        for row in &mut rows {
+            if unticked.contains(&row.0) {
+                row.2 = false;
+            }
+        }
+        let text: String = rows
+            .iter()
+            .map(|(id, version, enabled)| format!("{id} {version} {}\n", u8::from(*enabled)))
+            .collect();
+        fs::write(mods_database, text).map_err(|err| {
+            BoundaryError::new(
+                "Could not untick the mods in the Mods menu.",
+                format!("fake assembler: {err}"),
+            )
+        })?;
+        let mut ticked: Vec<civ5vp_core::ModTick> = rows
+            .into_iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(id, version, _)| civ5vp_core::ModTick { id, version })
+            .collect();
+        ticked.sort();
+        Ok(civ5vp_core::TicksWritten {
+            ticked,
+            registered: Vec::new(),
+        })
+    }
 }
 
 /// The rows of a fake mods database: `<id> <version> <enabled 0|1>` per line.

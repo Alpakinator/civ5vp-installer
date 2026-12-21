@@ -343,6 +343,18 @@ impl civ5vp_core::ModpackAssembler for UnusedModpackAssembler {
             "UnusedModpackAssembler::write_mod_ticks called",
         ))
     }
+
+    fn untick_mods(
+        &self,
+        _mods_database: &std::path::Path,
+        _unticked: &[String],
+        _kept: &[civ5vp_core::ModRegistration],
+    ) -> Result<civ5vp_core::TicksWritten, civ5vp_core::BoundaryError> {
+        Err(civ5vp_core::BoundaryError::new(
+            "No mods database in this test.",
+            "UnusedModpackAssembler::untick_mods called",
+        ))
+    }
 }
 
 /// Live: the compare endpoint answers, the labels are numbered off the newest Release, and

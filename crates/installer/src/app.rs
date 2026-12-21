@@ -474,6 +474,10 @@ pub struct InstallerApp {
     /// is in the game: through Mods they load twice. Looked at when the page opens and when the
     /// game closes; Play unticks them.
     ticked_beside_pack: Vec<civ5vp_core::ClaimedFolder>,
+    /// The mods ticked in the Mods menu beside a modpack that does not hold them, by name: Play
+    /// leaves them ticked, and they load only through 'Mods', which the page says. Looked at
+    /// when `ticked_beside_pack` is, and after a run, which clears the cache.
+    ticked_outside_pack: Vec<String>,
     /// The ones a Modpack could bake in and the ones it cannot, as the Core rules for the
     /// current selection, and which of the first are ticked. Asked again whenever the list is
     /// drawn: which mods can be baked in depends on the Flavor and on the other ticks, and
@@ -570,9 +574,9 @@ pub struct InstallerApp {
     /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
     /// What Play started the game with, said on the main button's rules while the game starts
-    /// and runs: how many mods it ticked, and whether a modpack is in. `None` for a game
-    /// started some other way.
-    launched_with: Option<(usize, bool)>,
+    /// and runs: how many mods it ticked, whether a modpack is in, and whether mods outside
+    /// that modpack are ticked in the Mods menu. `None` for a game started some other way.
+    launched_with: Option<(usize, bool, bool)>,
     game_checked: Option<Instant>,
     /// The timers' work, off the thread that draws: whether the game runs, the Launch list,
     /// the extra mods and other packs, and the note of the game's cache.
@@ -947,12 +951,13 @@ impl InstallerApp {
             .map_err(|rejected| startup.explanation(&rejected));
 
         let first_run_note = core.first_run_expectation();
-        // A player who never launched from here starts from what the game itself has ticked.
+        // A player who never launched from here starts from what the game itself has ticked,
+        // or from what a modpack in the game holds.
         let launch_picks = startup.launch_picks.clone().or_else(|| {
             resolved
                 .as_ref()
                 .ok()
-                .and_then(|folders| core.game_ticks(folders))
+                .and_then(|folders| core.first_picks(folders))
         });
         // A Release remembered while the player followed "Latest release" is not a Release
         // picked by name: the page opens as following the newest, which is what makes a newer
@@ -996,6 +1001,7 @@ impl InstallerApp {
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             other_packs: Vec::new(),
             ticked_beside_pack: Vec::new(),
+            ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked,
             extra_mods_stated: false,
@@ -1164,6 +1170,7 @@ impl InstallerApp {
             extra_mods_scan: civ5vp_core::ExtraModScan::default(),
             other_packs: Vec::new(),
             ticked_beside_pack: Vec::new(),
+            ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
@@ -1879,10 +1886,19 @@ impl InstallerApp {
         // What to do in the game, said without a hover (owner, 2026-12-05: a player built a
         // modpack, missed Vox Populi in the Mods menu, ticked it there as well, and every new
         // game ended on its first turn). What either choice is stays in its tooltip.
-        let says = Some(match self.install_mode {
+        let in_the_game = match self.install_mode {
             InstallMode::Modpack if forced => format!("{ONLY_A_MODPACK} {IN_THE_GAME_MODPACK}"),
             InstallMode::Modpack => IN_THE_GAME_MODPACK.to_owned(),
             InstallMode::Mods => IN_THE_GAME_MODS.to_owned(),
+        };
+        // With a modpack in the game, the mods ticked in the Mods menu beside it come after:
+        // Play leaves them ticked, and the line above sends the player past them.
+        let outside = (self.install_mode == InstallMode::Modpack)
+            .then(|| ticked_outside_pack_says(&self.ticked_outside_pack))
+            .flatten();
+        let says = Some(match outside {
+            Some(outside) => format!("{in_the_game}\n{outside}"),
+            None => in_the_game,
         });
         crate::motion::reveal(ui, "mode-note", says.is_some(), |ui| {
             if let Some(says) = says {
@@ -2291,7 +2307,18 @@ impl InstallerApp {
         // the moment it is needed. While it runs, what it runs with.
         let (starting_left, starting_right, running_right, starting, running) =
             match self.launched_with {
-                Some((0, true)) => (
+                // Mods outside the pack ticked in the Mods menu, which Play left: the player
+                // ticked them there to play them, and only 'Mods' loads them.
+                Some((0, true, true)) => (
+                    "Starting with the modpack".to_owned(),
+                    "In the game: press 'Mods', then 'Next'".to_owned(),
+                    "with the modpack".to_owned(),
+                    " with the modpack. In the game, press 'Mods', then 'Next', for the mods \
+                     ticked there as well, or 'Single Player' for the modpack alone."
+                        .to_owned(),
+                    " It runs with the modpack.".to_owned(),
+                ),
+                Some((0, true, false)) => (
                     "Starting with the modpack".to_owned(),
                     "In the game: press 'Single Player'".to_owned(),
                     "with the modpack".to_owned(),
@@ -2299,14 +2326,14 @@ impl InstallerApp {
                         .to_owned(),
                     " It runs with the modpack.".to_owned(),
                 ),
-                Some((0, false)) => (
+                Some((0, false, _)) => (
                     "Starting the game".to_owned(),
                     "without mods".to_owned(),
                     "without mods".to_owned(),
                     " without mods.".to_owned(),
                     " It runs without mods.".to_owned(),
                 ),
-                Some((n, _)) => {
+                Some((n, _, _)) => {
                     let mods = if n == 1 { "1 mod".to_owned() } else { format!("{n} mods") };
                     let are = if n == 1 { "is" } else { "are" };
                     (
@@ -2461,11 +2488,16 @@ impl InstallerApp {
         });
     }
 
-    /// Read the Mods menu's ticks for what a modpack in the game holds already.
+    /// Read the Mods menu's ticks for what a modpack in the game holds already, and for the
+    /// mods ticked beside it that it does not hold.
     fn look_for_ticks_beside_the_pack(&mut self) {
-        self.ticked_beside_pack = match &self.resolved {
-            Ok(folders) if !self.game_running => self.core.ticked_beside_the_modpack(folders),
-            _ => Vec::new(),
+        (self.ticked_beside_pack, self.ticked_outside_pack) = match &self.resolved {
+            Ok(folders) if !self.game_running => (
+                self.core.ticked_beside_the_modpack(folders),
+                self.core
+                    .ticked_outside_the_modpack(folders, &self.launch_list),
+            ),
+            _ => (Vec::new(), Vec::new()),
         };
     }
 
@@ -5072,6 +5104,8 @@ impl InstallerApp {
                 (format!("Could not clear the game cache: {error}"), true)
             }
         });
+        // The Mods menu's ticks went with it.
+        self.look_for_ticks_beside_the_pack();
     }
 
     /// Write the Launch ticks into the game's Mods menu, then ask Steam to start the game.
@@ -5104,8 +5138,9 @@ impl InstallerApp {
         {
             Ok(outcome) => {
                 log_launch(&outcome);
-                // Play unticked everything the pack has.
-                self.ticked_beside_pack.clear();
+                // Play unticked everything the pack has, and left what is outside it: read
+                // again, from the database as written.
+                self.look_for_ticks_beside_the_pack();
                 // Directly when the player chose it and the Core can say how (ADR-0043): Steam
                 // spends seconds before the game exists, and asks which DirectX to use.
                 let direct = self.direct_start(&folders);
@@ -5113,8 +5148,11 @@ impl InstallerApp {
                     self.launch_started = Some(Instant::now());
                     // What it started with is said on the main button's rules; under it, only
                     // what Steam may ask.
-                    self.launched_with =
-                        Some((outcome.ticks.ticks.len(), self.launch_list.modpack_deployed()));
+                    self.launched_with = Some((
+                        outcome.ticks.ticks.len(),
+                        self.launch_list.modpack_deployed(),
+                        !self.ticked_outside_pack.is_empty(),
+                    ));
                     self.launch_note = (sixty_four && direct.is_none()).then(|| {
                         (
                             "The 64-bit patch runs in the DirectX 11 version: pick that one if \
@@ -6621,6 +6659,8 @@ impl InstallerApp {
                 if !mods_to_tick.is_empty() {
                     self.tick_deployed_mods(&mods_to_tick);
                 }
+                // The run cleared the cache, and with it the Mods menu's ticks.
+                self.look_for_ticks_beside_the_pack();
                 // A finished Deployment is the moment the first-run warning can stop
                 // being true - ask again rather than guess.
                 self.first_run_note = self.core.first_run_expectation();
@@ -6753,6 +6793,25 @@ fn log_launch(outcome: &civ5vp_core::LaunchOutcome) {
         .map(|tick| format!("{} v{}", tick.id, tick.version))
         .collect();
     crate::log_detail(&format!("launch: ticked {}", ticks.join(", ")));
+    if !outcome.unticked.is_empty() {
+        crate::log_detail(&format!(
+            "launch: unticked beside the modpack, which holds them or what they need: {}",
+            outcome.unticked.join(", ")
+        ));
+    }
+    // Ticks a write left, as the game has them: with a modpack, the mods outside it.
+    if outcome.ticks.ticks.is_empty() && !outcome.written.ticked.is_empty() {
+        let left: Vec<String> = outcome
+            .written
+            .ticked
+            .iter()
+            .map(|tick| format!("{} v{}", tick.id, tick.version))
+            .collect();
+        crate::log_detail(&format!(
+            "launch: left ticked in the Mods menu, as the game has them: {}",
+            left.join(", ")
+        ));
+    }
     for dropped in &outcome.ticks.dropped {
         crate::log_detail(&format!("launch: left unticked - {dropped}"));
     }
@@ -7039,6 +7098,28 @@ pub fn ticked_beside_pack_says(name: &str) -> String {
          loads twice and new games end at once. Press 'Play' here to start the game, which \
          unticks it, then press 'Single Player' in the game."
     )
+}
+
+/// Said under [`IN_THE_GAME_MODPACK`] for the mods ticked in the Mods menu beside a modpack
+/// that does not hold them - by name, and past three the first two and how many more: Play
+/// leaves them ticked, and through 'Single Player' they do not load. `None` for none.
+pub fn ticked_outside_pack_says(names: &[String]) -> Option<String> {
+    let (named, are, load) = match names {
+        [] => return None,
+        [one] => (one.clone(), "is", "it loads"),
+        [first, second] => (format!("{first} and {second}"), "are", "they load"),
+        [first, second, third] => (format!("{first}, {second} and {third}"), "are", "they load"),
+        [first, second, rest @ ..] => (
+            format!("{first}, {second} and {} more mods", rest.len()),
+            "are",
+            "they load",
+        ),
+    };
+    Some(format!(
+        "{named} {are} ticked in the Mods menu, outside the modpack: {load} only if you press \
+         'Mods', then 'Next', instead. 'Play' here unticks there what the modpack holds, so \
+         nothing loads twice."
+    ))
 }
 
 /// Under the two, always: what to do in the game, so nothing is ticked twice.

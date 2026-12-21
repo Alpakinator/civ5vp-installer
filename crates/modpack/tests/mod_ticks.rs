@@ -549,3 +549,126 @@ fn rows_put_in_order_leave_the_cache_clean() {
     );
     assert_eq!(assembler.cache_state(&gameplay).unwrap(), CacheState::Pristine);
 }
+
+const OUTSIDE: &str = "bbbbbbbb-0000-0000-0000-000000000001";
+
+/// With a Modpack deployed, Play unticks every version of what the pack holds and leaves every
+/// other tick as the game has it: a mod outside the pack, ticked in the Mods menu to load
+/// through it, keeps its tick and its rows, and nothing is written whole.
+#[test]
+fn with_a_modpack_only_what_it_holds_is_unticked() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let outside = registration(OUTSIDE, 3, "Outside the Pack");
+    assembler
+        .write_mod_ticks(
+            &database,
+            &[
+                registration(CP, 152, "(1) Community Patch"),
+                registration(VP, 17, "(2) Vox Populi"),
+                outside.clone(),
+            ],
+        )
+        .unwrap();
+    // An older version of Vox Populi the game still has ticked, and the rows of the mod outside
+    // the pack as the game wrote them, which an untick must not rewrite.
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO Mods (ModID, Version, Type, Installed, Enabled, Activated) \
+                 VALUES ('{}', '16', 1, 1, 1, 0)",
+                VP.to_uppercase()
+            ),
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE ModProperties SET Value = 'as the game wrote it' WHERE ModID = ?1",
+            [OUTSIDE],
+        )
+        .unwrap();
+    drop(connection);
+
+    let written = assembler
+        .untick_mods(
+            &database,
+            &[CP.to_owned(), VP.to_owned()],
+            std::slice::from_ref(&outside),
+        )
+        .unwrap();
+
+    assert_eq!(written.ticked, [tick(OUTSIDE, 3)]);
+    assert!(written.registered.is_empty());
+    assert_eq!(
+        query::<String>(
+            &database,
+            &format!("SELECT DISTINCT Value FROM ModProperties WHERE ModID = '{OUTSIDE}'")
+        ),
+        ["as the game wrote it"]
+    );
+    assert_eq!(
+        query::<i64>(&database, "SELECT count(*) FROM Mods WHERE Enabled = 1"),
+        [1]
+    );
+}
+
+/// The ticks left are put in the order of their folders, as a Launch without a Modpack puts
+/// its own: a mod the game scanned again after a change sits at the end of the table, and would
+/// otherwise load after the mods listed after it. The rows of the mods not given keep their
+/// numbers.
+#[test]
+fn with_a_modpack_the_ticks_left_are_in_folder_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let first = registration("00000000-0000-0000-0000-000000000001", 1, "Mod a");
+    let second = registration("00000000-0000-0000-0000-000000000002", 1, "Mod b");
+    assembler
+        .write_mod_ticks(
+            &database,
+            &[registration(VP, 17, "(2) Vox Populi"), first.clone(), second.clone()],
+        )
+        .unwrap();
+    // As the game's scan of a changed `.modinfo` leaves it: "Mod a" last.
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE Mods SET RowID = 10 WHERE ModID = '00000000-0000-0000-0000-000000000001'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    assert_eq!(ticked_in_row_order(&database), ["(2) Vox Populi", "Mod b", "Mod a"]);
+
+    assembler
+        .untick_mods(&database, &[VP.to_owned()], &[second, first])
+        .unwrap();
+
+    assert_eq!(ticked_in_row_order(&database), ["Mod a", "Mod b"]);
+    assert_eq!(
+        query::<i64>(
+            &database,
+            &format!("SELECT RowID FROM Mods WHERE ModID = '{VP}'")
+        ),
+        [1]
+    );
+}
+
+/// No database - a cleared cache - has nothing ticked: none is made, and the game makes its
+/// own at its start.
+#[test]
+fn with_a_modpack_and_no_database_none_is_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("cache/Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+
+    let written = assembler
+        .untick_mods(&database, &[VP.to_owned()], &[])
+        .unwrap();
+
+    assert_eq!(written, civ5vp_core::TicksWritten::default());
+    assert!(!database.exists());
+}

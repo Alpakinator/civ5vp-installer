@@ -6107,6 +6107,54 @@ fn vox_populi_ticked_beside_the_modpack_is_said() {
     wait_for_label(&mut beside, &warning);
 }
 
+/// A mod outside the modpack, ticked in the Mods menu beside it, is named under what to do in
+/// the game: Play leaves it ticked, and it loads only through 'Mods', which that line otherwise
+/// tells the player to pass by (a player's report: the launcher "keeps overwriting" a mod he
+/// kept ticked there beside the pack). Through the Mods menu nothing of it is said: there the
+/// Mods menu is what is played.
+#[test]
+fn a_mod_ticked_beside_the_modpack_is_named_under_what_to_do_in_the_game() {
+    use civ5vp_installer::app::{
+        IN_THE_GAME_MODPACK, IN_THE_GAME_MODS, MODPACK_CHOICE, MODS_MENU_CHOICE,
+        ticked_outside_pack_says,
+    };
+    const VOX_POPULI: &str = "8411a7a8-dad3-4622-a18e-fcc18324c799";
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    let pack = game.game_folder().join("Assets/DLC/VP_MODPACK/Mods/(2) Vox Populi");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(
+        pack.join("(2) Vox Populi.modinfo"),
+        format!(
+            "<Mod id=\"{VOX_POPULI}\" version=\"17\"><Properties><Name>(2) Vox Populi</Name>\
+             </Properties></Mod>"
+        ),
+    )
+    .unwrap();
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, format!("{VOX_POPULI} 17 0\n{BASE} 3 1\n")).unwrap();
+    let says = ticked_outside_pack_says(&["Base Mod".to_owned()]).unwrap();
+    assert_eq!(
+        says,
+        "Base Mod is ticked in the Mods menu, outside the modpack: it loads only if you press \
+         'Mods', then 'Next', instead. 'Play' here unticks there what the modpack holds, so \
+         nothing loads twice."
+    );
+
+    let mut harness = harness_over(game.launch(&game.locations()).with_notices_settled());
+    settle(&mut harness);
+    harness.get_by_label(MODPACK_CHOICE).click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, IN_THE_GAME_MODPACK);
+    wait_for_label(&mut harness, &says);
+
+    harness.get_by_label(MODS_MENU_CHOICE).click_accesskit();
+    settle(&mut harness);
+    wait_for_label(&mut harness, IN_THE_GAME_MODS);
+    assert!(harness.query_all_by_label_contains(&says).next().is_none());
+}
+
 /// Why the main button is off, and what to do, is in sight, not only under the pointer
 /// (owner, 2026-12-05: "if the player reads, they will never make a mistake"): an install
 /// offered while the game runs says to close the game, under the button.
