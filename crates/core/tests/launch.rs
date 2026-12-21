@@ -415,7 +415,13 @@ fn with_a_modpack_play_unticks_only_what_the_pack_holds() {
         core.ticked_outside_the_modpack(&game.folders(), &list),
         ["Addon Mod", "Base Mod", "For VP"]
     );
-    let mods = r"C:\users\steamuser\game\MODS";
+    // As the game spells the folder: under Proton the prefix shows it below `C:\`, on Windows it
+    // is where it lies.
+    let mods = if cfg!(windows) {
+        game.game_root().join("MODS").to_string_lossy().replace('/', "\\")
+    } else {
+        r"C:\users\steamuser\game\MODS".to_owned()
+    };
     let in_folder = |id: &str, folder: &str| (id.to_owned(), format!(r"{mods}\{folder}"));
     assert_eq!(
         *kept.lock().unwrap(),
