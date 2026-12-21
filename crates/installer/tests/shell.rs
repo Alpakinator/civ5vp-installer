@@ -5653,7 +5653,7 @@ fn hovering_a_failure_shows_what_can_fix_it() {
         .with_size(egui::Vec2::from(WINDOW))
         .build_ui_state(
             |ui, app: &mut InstallerApp| app.show(ui),
-            InstallerApp::preview(Screen::FailedInVoxPopuli),
+            InstallerApp::preview(Screen::BaseHoldsTheCommunityPatch),
         );
     harness.run();
     assert!(harness

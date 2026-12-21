@@ -211,10 +211,14 @@ pub enum Screen {
     /// An older release installed while a newer one is out: the big button still plays what
     /// is installed, and the update is the smaller button under it.
     NewRelease,
+    /// A modpack built with database files that fail, as they fail in the game (ADR-0046): a
+    /// file of a mod of the player and one of what the launcher installs, in red above the
+    /// findings of the check.
+    ModpackWithFailingFiles,
     /// A modpack build stopped before the files of Vox Populi, which would fail on the copy of
-    /// the game data it is built on (ADR-0046): the message says the step, and its hover all
-    /// the steps that can fix it.
-    FailedInVoxPopuli,
+    /// the game data it is built on, as it holds part of the Community Patch (ADR-0046): the
+    /// message says the step, and its hover all the steps that can fix it.
+    BaseHoldsTheCommunityPatch,
     /// "Report a bug" after a report was made: its size, where it goes, and the links to both
     /// places (ADR-0037).
     BugReportMade,
@@ -224,7 +228,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -240,7 +244,8 @@ impl Screen {
         Self::MoreOptions,
         Self::Patch64Options,
         Self::NewRelease,
-        Self::FailedInVoxPopuli,
+        Self::ModpackWithFailingFiles,
+        Self::BaseHoldsTheCommunityPatch,
         Self::BugReportMade,
         Self::BugReportTooLarge,
     ];
@@ -263,7 +268,8 @@ impl Screen {
             Self::MoreOptions => "more-options",
             Self::Patch64Options => "installed-64-bit-options",
             Self::NewRelease => "new-release",
-            Self::FailedInVoxPopuli => "failed-in-vox-populi",
+            Self::ModpackWithFailingFiles => "modpack-with-failing-files",
+            Self::BaseHoldsTheCommunityPatch => "base-holds-the-community-patch",
             Self::BugReportMade => "bug-report-made",
             Self::BugReportTooLarge => "bug-report-too-large",
         }
@@ -1498,7 +1504,40 @@ impl InstallerApp {
                     FileSystemChoice::Fake(placeholder::preview_file_system()),
                 ));
             }
-            Screen::FailedInVoxPopuli => {
+            Screen::ModpackWithFailingFiles => {
+                app.install_mode = InstallMode::Modpack;
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
+                // The wording of the Core, quoted: a file of a ticked mod that adds a row the
+                // game has, and WorkerPlanner.sql, which failed for a player on 1.0.0
+                // (2026-12-02).
+                app.status = Status::Installed {
+                    summary: "Done: the modpack is built.".to_owned(),
+                    validation: vec![
+                        "Missing Entry for UNIT_SUPERSETTLER in UnitGameplay2DScripts".to_owned(),
+                    ],
+                    causes: vec![
+                        "(qua) Supersettler (v 2) adds UNIT_SUPERSETTLER without a row in \
+                         UnitGameplay2DScripts."
+                            .to_owned(),
+                    ],
+                    overwritten: Vec::new(),
+                    failed_files: vec![
+                        "SupersettlerArt.xml in the mod \"(qua) Supersettler (v 2)\" failed: it \
+                         adds rows that are already there. The game leaves out the whole file, \
+                         and so does the pack. If the mod does not work as it should, untick it \
+                         or ask its author for an update."
+                            .to_owned(),
+                        "WorkerPlanner.sql in \"(1) Community Patch\" failed: it adds rows that \
+                         are already there. The game skips the rest of that file, and so does \
+                         the pack. That file is not from a mod you ticked: most often this means \
+                         the copy of the game data the pack is built on is not clean. Press \
+                         'Clear stored data' under 'More options', 'Storage', then build the \
+                         modpack again. If the file fails again, it fails in the game too."
+                            .to_owned(),
+                    ],
+                };
+            }
+            Screen::BaseHoldsTheCommunityPatch => {
                 // The wording of the assembler, quoted.
                 app.status = Status::Failed {
                     message: "The copy of the game data that the launcher keeps to build on \
