@@ -49,6 +49,13 @@ fn registration(id: &str, version: u32, folder: &str, name: &str) -> ModRegistra
     }
 }
 
+/// The two tests take turns. SQLite on Unix keeps the locks of one process in a table by device
+/// and inode number, and a temporary folder can give a new file the inode number of one another
+/// test still holds: the write lock of the other test then reads as a lock on this database, and
+/// its journal as not hot. The game is another process, which this cannot happen to; it failed
+/// one run in 30 with the two tests side by side (2026-12-21).
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The text of `mods-table.txt` in a report made of `game`, as the shell makes one.
 fn mods_table_text(game: &GameFixture) -> String {
     let core = Core::new(
@@ -91,6 +98,7 @@ fn write_ticked(database: &Path) {
 /// file is the same after.
 #[test]
 fn a_report_lists_the_mods_table_as_the_game_left_it() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let game = GameFixture::new();
     let database = game.game_root().join("cache/Civ5ModsDatabase.db");
     write_ticked(&database);
@@ -142,6 +150,7 @@ fn a_report_lists_the_mods_table_as_the_game_left_it() {
 /// journal copied while it was so, and no lock on the copies.
 #[test]
 fn a_database_left_mid_write_is_not_read_and_not_touched() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let elsewhere = tempfile::tempdir().unwrap();
     let writing = elsewhere.path().join("Civ5ModsDatabase.db");
     write_ticked(&writing);
