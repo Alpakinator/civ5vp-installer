@@ -31,16 +31,31 @@ pub(crate) fn read(database: &Path) -> Result<Option<Vec<ModTick>>, BoundaryErro
 }
 
 /// Every row of `Mods` in `RowID` order, with its name and `.modinfo`, for a bug report; `None`
-/// when there is no database. Read-only, and it waits a little for a game that is writing the
-/// file: the report is made while the game may run.
+/// when there is no database. The report is made while the game may run, so the file is
+/// opened read-only and never written, and the read waits a little for a game that is writing
+/// it. A `-journal` beside it that the game left mid-write - it crashed, or still writes - is
+/// one only the game may finish or undo: a connection that may write rolls it back on its
+/// first read, which changes the database of the game; a read-only one stops with "attempt to
+/// write a readonly database" and leaves both files as they are (checked with SQLite on a copy,
+/// 2026-12-21). That is said as why the table could not be read.
 pub(crate) fn mods_table(database: &Path) -> Result<Option<Vec<ModsTableRow>>, BoundaryError> {
     if !database.is_file() {
         return Ok(None);
     }
     let unread = |what: &str, error: &rusqlite::Error| {
+        let journal = std::path::PathBuf::from(format!("{}-journal", database.display()));
+        let why = if std::fs::metadata(&journal).is_ok_and(|meta| meta.len() > 0) {
+            " Civ5ModsDatabase.db-journal lies beside it: the game was writing the database \
+             when the report was made, or stopped while writing it, and only the game may \
+             finish or undo that. The report left both files as they are."
+        } else if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+            " The game was writing it when the report was made."
+        } else {
+            ""
+        };
         BoundaryError::new(
-            "The Mods table of the game's mods database could not be read.",
-            format!("mods database {}: {what}: {error}", database.display()),
+            "The Mods table could not be read.",
+            format!("{}: {what}: {error}.{why}", database.display()),
         )
     };
     let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -53,9 +68,9 @@ pub(crate) fn mods_table(database: &Path) -> Result<Option<Vec<ModsTableRow>>, B
         .map_err(|error| unread("read Mods", &error))
 }
 
-/// The name is the mod's `ModProperties` `Name`; the `.modinfo` the one file of its `ModFiles`
-/// that is one. `Version` is text in `Mods` and a number in the others, so it is compared as a
-/// number, as the game's own triggers compare it.
+/// The name is the `Name` among the `ModProperties` of the mod; the `.modinfo` the one file of
+/// its `ModFiles` that is one. `Version` is text in `Mods` and a number in the others, so it is
+/// compared as a number, as the triggers of the game compare it.
 fn mods_rows(connection: &Connection) -> Result<Vec<ModsTableRow>, rusqlite::Error> {
     let mut statement = connection.prepare(
         "SELECT m.RowID, m.ModID, CAST(m.Version AS TEXT), m.Enabled, \

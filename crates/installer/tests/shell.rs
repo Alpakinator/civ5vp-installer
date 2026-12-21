@@ -2166,6 +2166,10 @@ fn every_screen_matches_its_baseline() {
         if screen == Screen::OwnModsModpack {
             harness.set_size(egui::vec2(WINDOW[0], 1540.0));
         }
+        // So is "Report a bug", under the card and the mods.
+        if matches!(screen, Screen::BugReportMade | Screen::BugReportTooLarge) {
+            harness.set_size(egui::vec2(WINDOW[0], 1300.0));
+        }
         harness.run();
         results.add(harness.try_snapshot_options(screen.file_stem(), &options));
     }
@@ -4814,8 +4818,15 @@ fn a_crash_is_said_and_a_bug_report_made() {
         .get_by_label_contains("The report is in")
         .value()
         .unwrap_or_default();
-    assert!(said.contains(".zip (") && said.contains("). Attach it to a new issue"), "{said}");
-    assert!(said.contains("the launcher's for a problem with the launcher"), "{said}");
+    assert!(said.contains(".zip (") && said.contains(" MB). Attach it to a new issue"), "{said}");
+    assert!(
+        said.contains(&format!(
+            "in '{}' for a problem with the launcher, in '{}' for a bug in Vox Populi",
+            civ5vp_installer::LAUNCHER_ISSUES,
+            civ5vp_installer::VOX_POPULI_ISSUES
+        )),
+        "{said}"
+    );
     harness.get_by_label(civ5vp_installer::LAUNCHER_ISSUES);
     harness.get_by_label(civ5vp_installer::VOX_POPULI_ISSUES);
 
@@ -4830,6 +4841,71 @@ fn a_crash_is_said_and_a_bug_report_made() {
         again.step();
     }
     assert!(again.query_by_label_contains("The game crashed").is_none());
+}
+
+/// What a report needs larger than GitHub takes by itself - two saves of a long game that do
+/// not deflate, 25 MB - makes a report for a file host: the page says, in the colour of a
+/// warning, that it is over the limit, its size above the limit as both are shown, and how to
+/// send it instead (ADR-0037).
+#[test]
+fn a_bug_report_too_large_for_github_says_how_to_send_it() {
+    let game = TempGame::new();
+    let documents = game.documents_folder();
+    let saves = documents.join("ModdedSaves/single/auto");
+    fs::create_dir_all(&saves).unwrap();
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    for save in ["before", "last"] {
+        let noise: Vec<u8> = (0..12_500_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 24) as u8
+            })
+            .collect();
+        fs::write(saves.join(format!("{save}.Civ5Save")), noise).unwrap();
+    }
+    fs::create_dir_all(game.game_folder().join("crashlogs")).unwrap();
+    fs::write(game.game_folder().join("crashlogs/CvMiniDump_1.dmp"), "dump").unwrap();
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "The game crashed");
+    harness
+        .get_by_label(civ5vp_installer::MAKE_BUG_REPORT)
+        .click_accesskit();
+    // Packed twice - at its smallest, then for a file host - 25 MB that does not deflate takes
+    // a debug build far longer than a label does: over 30 s with the other tests running.
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while harness.query_all_by_label_contains("The report is in").next().is_none() {
+        assert!(std::time::Instant::now() < deadline, "{:?}", visible_labels(&mut harness));
+        harness.step();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let said = harness
+        .get_by_label_contains("The report is in")
+        .value()
+        .unwrap_or_default();
+    let limit = civ5vp_core::megabytes(civ5vp_core::BUG_REPORT_LIMIT);
+    let over = format!(
+        " MB): over the {limit} a report can have to be attached on GitHub, though it holds \
+         only what a bug report needs."
+    );
+    assert!(said.contains(&over), "{said}");
+    let size: f64 = said
+        .split(".zip (")
+        .nth(1)
+        .and_then(|after| after.split(" MB)").next())
+        .and_then(|size| size.parse().ok())
+        .unwrap_or_else(|| panic!("no size: {said}"));
+    let limit: f64 = limit.trim_end_matches(" MB").parse().unwrap();
+    assert!(size > limit, "{size} MB is said over {limit} MB: {said}");
+    for step in [
+        "Make a new issue without it",
+        "upload the zip to a file host",
+        "send its link in a private message on the CivFanatics forums",
+    ] {
+        assert!(said.contains(step), "{step}: {said}");
+    }
 }
 
 /// A file dropped on the window, as the desktop hands one over.

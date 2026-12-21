@@ -78,7 +78,7 @@ pub use share::{
 };
 pub use bug_report::{
     BUG_REPORT_LIMIT, Crash, LAUNCHER_ISSUES_URL, Packed, PackedReport, ReportPart,
-    VP_ISSUES_URL, bug_logging, crashes, set_bug_logging,
+    VP_ISSUES_URL, bug_logging, crashes, megabytes, set_bug_logging,
 };
 pub use boundaries::{
     BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,

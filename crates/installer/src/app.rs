@@ -212,10 +212,16 @@ pub enum Screen {
     /// A modpack build stopped by a file of Vox Populi's own: the message says whose, and its
     /// hover the steps that can fix it.
     FailedInVoxPopuli,
+    /// "Report a bug" after a report was made: its size, where it goes, and the links to both
+    /// places (ADR-0037).
+    BugReportMade,
+    /// "Report a bug" after a report whose needs alone are over the limit: in the colour of a
+    /// warning, how to send it through a file host instead.
+    BugReportTooLarge,
 }
 
 impl Screen {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::FoldersNeeded,
         Self::Ready,
         Self::Installing,
@@ -232,6 +238,8 @@ impl Screen {
         Self::Patch64Options,
         Self::NewRelease,
         Self::FailedInVoxPopuli,
+        Self::BugReportMade,
+        Self::BugReportTooLarge,
     ];
 
     /// Used to name the PNG this screen renders to.
@@ -253,6 +261,8 @@ impl Screen {
             Self::Patch64Options => "installed-64-bit-options",
             Self::NewRelease => "new-release",
             Self::FailedInVoxPopuli => "failed-in-vox-populi",
+            Self::BugReportMade => "bug-report-made",
+            Self::BugReportTooLarge => "bug-report-too-large",
         }
     }
 }
@@ -1493,6 +1503,26 @@ impl InstallerApp {
                     uninstall_first: false,
                     help: None,
                 };
+            }
+            // The sizes of reports made on the owner's machine: 15.8 MB from its 649 MB of
+            // Logs; and one over the limit, as two saves of a long game can make it.
+            Screen::BugReportMade | Screen::BugReportTooLarge => {
+                app.deployment_stated = Some(civ5vp_core::DeploymentState::Current);
+                app.bug_logging = Some(true);
+                app.report_open = true;
+                let fits = screen == Screen::BugReportMade;
+                app.report_result = Some(Ok((
+                    PathBuf::from(
+                        "/home/player/.local/share/civ5vp-installer/bug-reports/\
+                         VP bug report 2026-12-21 14-52-07.zip",
+                    ),
+                    civ5vp_core::PackedReport {
+                        size: if fits { 15_760_564 } else { 27_301_442 },
+                        fits,
+                        unreadable: Vec::new(),
+                        attempts: if fits { 1 } else { 2 },
+                    },
+                )));
             }
         }
         app
@@ -3807,8 +3837,14 @@ impl InstallerApp {
                 crate::log_file(),
                 civ5vp_core::BUG_REPORT_LIMIT,
                 &mut |parts| crate::report_zip::pack(parts, &path),
-            )?;
-            Ok((path, packed))
+            );
+            // Each attempt writes over the one before: one that failed after a zip over the
+            // limit was written - a full disk - would leave that zip while the page says no
+            // report was made.
+            if packed.is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+            Ok((path, packed?))
         });
     }
 
@@ -3874,7 +3910,12 @@ impl InstallerApp {
                         if packed.unreadable.is_empty() {
                             String::new()
                         } else {
-                            format!(", left out: {}", packed.unreadable.join("; "))
+                            let unreadable: Vec<String> = packed
+                                .unreadable
+                                .iter()
+                                .map(|(name, reason)| format!("{name}: {reason}"))
+                                .collect();
+                            format!(", left out: {}", unreadable.join("; "))
                         }
                     ));
                     Ok((path, packed))
@@ -3892,12 +3933,15 @@ impl InstallerApp {
         deco::fold(ui, REPORT_A_BUG, &mut open, |ui| {
             ui.label(
                 egui::RichText::new(
-                    "To fix a bug, its developers need the game logs, a save from the turn \
-                     before it, and after a crash, the crash files. This packs them into one \
-                     zip, with what is installed, to attach to an issue on GitHub: a problem \
-                     with the launcher - installing, building the modpack, or mods that behave \
-                     otherwise than without it - goes to the launcher's issues, a bug in Vox \
-                     Populi itself to Vox Populi's. Both are linked below.",
+                    format!(
+                        "To fix a bug, its developers need the game logs, a save from the turn \
+                         before it, and after a crash, the crash files. This packs them into \
+                         one zip, with what is installed, to attach to an issue on GitHub: a \
+                         problem with the launcher - installing, building the modpack, or mods \
+                         that behave otherwise than without it - goes to '{LAUNCHER_ISSUES}', \
+                         a bug in Vox Populi itself to '{VOX_POPULI_ISSUES}'. Both links are \
+                         below."
+                    ),
                 )
                 .small()
                 .color(theme::PARCHMENT_DIM),
@@ -3944,30 +3988,37 @@ impl InstallerApp {
                         .blocks_rays(ui);
                 }
                 Some(Ok((path, packed))) => {
+                    // In decimal megabytes, rounded up, as the limit is said: a report over it
+                    // never reads as less than it.
                     let made = format!(
                         "The report is in {} ({})",
                         path.display(),
-                        human_size(packed.size)
+                        civ5vp_core::megabytes(packed.size)
+                    );
+                    let places = format!(
+                        "in '{LAUNCHER_ISSUES}' for a problem with the launcher, in \
+                         '{VOX_POPULI_ISSUES}' for a bug in Vox Populi"
                     );
                     let (said, colour) = if packed.fits {
                         (
                             format!(
-                                "{made}. Attach it to a new issue - the launcher's for a problem \
-                                 with the launcher, Vox Populi's for a bug in Vox Populi - and \
-                                 say there what happened. Note that it contains file paths with \
-                                 your user name in them."
+                                "{made}. Attach it to a new issue - {places} - and say there \
+                                 what happened. Note that it contains file paths with your user \
+                                 name in them."
                             ),
                             theme::LAUREL,
                         )
                     } else {
                         (
                             format!(
-                                "{made}: larger than GitHub takes (25 MB), with only what a bug \
-                                 report needs in it. Make the issue without it, upload the zip to \
-                                 a file host such as Google Drive or Dropbox, and send its link \
-                                 in a private message on the CivFanatics forums to the developer \
-                                 who answers. Note that it contains file paths with your user \
-                                 name in them."
+                                "{made}: over the {} a report can have to be attached on \
+                                 GitHub, though it holds only what a bug report needs. Make a \
+                                 new issue without it - {places} - and say there what happened. \
+                                 Then upload the zip to a file host such as Google Drive or \
+                                 Dropbox, and send its link in a private message on the \
+                                 CivFanatics forums to the developer who answers. Note that it \
+                                 contains file paths with your user name in them.",
+                                civ5vp_core::megabytes(civ5vp_core::BUG_REPORT_LIMIT)
                             ),
                             theme::EMBER,
                         )

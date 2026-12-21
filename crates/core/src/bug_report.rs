@@ -1,13 +1,13 @@
 //! A bug report (ADR-0037): everything an issue needs that lies on the player's machine,
-//! gathered in one place - and the game's logging, which has to be on before the bug for the
-//! logs to say anything.
+//! gathered in one place - and the logging of the game, which has to be on before the bug for
+//! the logs to say anything.
 //!
 //! The Core decides what goes in and reads nothing but what it lists; the shell packs it. A
 //! report has to fit GitHub, which takes no attached file over 25 MB, while a player's Logs
-//! folder can hold far more: the owner's held 649 MB in 270 files (2026-12-21), most of it the
-//! 64-bit patch's logs of earlier sessions, and two reports made from it, of 98 and 110 MB,
+//! folder can hold far more: the owner's held 649 MB in 270 files (2026-12-21), most of it logs
+//! of earlier sessions of the 64-bit patch, and two reports made from it, of 98 and 110 MB,
 //! could not be attached. So what a report needs goes in first, a long log goes in as its start
-//! and its end, the rest goes in newest first while there is room, and a zip that still comes
+//! and its end, the rest goes in newest first where it still fits, and a zip that still comes
 //! out too large is made again with less.
 
 use std::io::{Read, Seek, SeekFrom};
@@ -53,33 +53,57 @@ const CRASH_NOTED_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 
 const CRASH_NOTED_FILE: &str = "crash-noted.txt";
 /// A file larger than this that is not a text is left out and named: no report could hold it.
 /// A text that large goes in cut, as every long one does.
-const LARGEST_FILE: u64 = 512 * 1024 * 1024;
+const LARGEST_FILE: u64 = 500_000_000;
 
 /// How long a text may be and still go in whole, the longest first: a report takes the first
 /// at which what it needs fits. A longer text keeps that many bytes, a quarter from its start
 /// and three quarters from its end - the start shows what failed to load, the end the bug -
-/// with a line between that says how much is left out. The longest keeps a test game's logs
-/// whole with the logging for bug reports on: Lua.log was 0.5 to 5.8 MB and Database.log 55 to
-/// 113 KB on the owner's machine (2026-12-21), while the 64-bit patch's render.log reached
-/// 224 MB.
-const KEEPS: [u64; 6] = [8 << 20, 4 << 20, 2 << 20, 1 << 20, 512 << 10, 256 << 10];
+/// with a line between that says how much is left out. The longest keeps the logs of a test
+/// game whole with the logging for bug reports on: Lua.log was 0.5 to 5.8 MB and Database.log 55 to
+/// 113 KB on the owner's machine (2026-12-21), while render.log of the 64-bit patch reached
+/// 224 MB. In decimal megabytes, as GitHub counts its limit and as the page and `report.txt`
+/// show sizes.
+const KEEPS: [u64; 6] = [8_000_000, 4_000_000, 2_000_000, 1_000_000, 500_000, 250_000];
 /// The least a long text keeps: a report whose needs do not fit at this cannot be made smaller.
 const SMALLEST_KEEP: u64 = KEEPS[KEEPS.len() - 1];
+/// The longest a text keeps: in a report for a file host, every one.
+const LONGEST_KEEP: u64 = KEEPS[0];
+/// The texts a bug is found in most often: they keep the longest cut at which what a report
+/// needs fits with every other text at its shortest, and only then are the others let longer.
+/// One cut for all let a long game with the AI logging on - 16 TacticalAILog files of 5.7 MiB
+/// directly in Logs - cut a 5.2 MiB Lua.log to 2 MB while 9 of the 24 MB went unused (review,
+/// 2026-12-21).
+const KEY_TEXTS: [&str; 5] = [
+    "Logs/Lua.log",
+    "Logs/Database.log",
+    "crashlogs/crashes.log",
+    "crashlogs/CvAssert.log",
+    "installer/installer.log",
+];
 /// What a text is expected to deflate to: a fifth. Measured on the owner's logs (2026-12-21):
 /// render.log and shell_composite.log came out 8 to 9 times smaller, server.log and vpproxy.log
 /// 5 to 6, the small logs and the `.tsv` tables 4 to 7.
 const TEXT_SHRINKS: u64 = 5;
 /// What another file is expected to deflate to: a third. A crash dump came out 9.6 times
-/// smaller, the 64-bit patch's database snapshots 5.8, its `.bin` traces 3.3.
+/// smaller, the database snapshots of the 64-bit patch 5.8, its `.bin` traces 3.3.
 const OTHER_SHRINKS: u64 = 3;
 /// What a zip member costs besides its data: two headers, and its name in each.
 const MEMBER_COST: u64 = 256;
 /// Kept for what is written after the files are chosen - `report.txt`, the Mods table - and the
-/// zip's directory.
+/// central directory of the zip.
 const TEXTS_ROOM: u64 = 64 * 1024;
-/// How many times a report is made at most. The second time takes the first one's measure, so
-/// a third is rare.
+/// How many times a report is made smaller by its measure before it is made at its smallest at
+/// once. The second time takes the measure of the first, so a third is rare.
 const ATTEMPTS: usize = 6;
+/// A zip that came out under this share of the limit, in percent, with a text cut short or a
+/// piece left out, is made once more with more in it. The guesses above are cautious: on the
+/// owner's Documents the first zip came out at 15.8 of the 24 MB with 13 pieces left out for
+/// no room, among them a 23 MB log that cut to 8 MB would have cost about 1 MB (review,
+/// 2026-12-21).
+const GROW_BELOW: u64 = 85;
+/// What a report aims at, in percent of the limit, when it is made again by its measure: the
+/// files deflate about as well the next time, not exactly as well.
+const AIM: u64 = 95;
 /// How far before or after a cut a line end is looked for, to cut between lines.
 const LINE_SEARCH: u64 = 64 * 1024;
 
@@ -91,7 +115,7 @@ const TEXT_EXTENSIONS: [&str; 12] = [
 const PACKED_EXTENSIONS: [&str; 10] =
     ["civ5save", "zip", "7z", "gz", "png", "jpg", "jpeg", "dds", "ogg", "mp3"];
 
-/// One thing in a report: a file as it lies, a long text file's start and end, or a text made
+/// One thing in a report: a file as it lies, the start and end of a long text file, or a text made
 /// for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReportPart {
@@ -118,12 +142,14 @@ impl ReportPart {
     }
 }
 
-/// What the shell's packing of a report came to: the zip's size, measured on the disk once it
-/// is written, and each part that could not be read, with why.
+/// What packing a report in the shell came to: the size of the zip, measured on the disk once
+/// it is written, and each part that could not be read, with why.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Packed {
     pub size: u64,
-    pub unreadable: Vec<String>,
+    /// The name of each part that could not be read, and why: a log the game holds open on
+    /// Windows, a file gone meanwhile.
+    pub unreadable: Vec<(String, String)>,
 }
 
 /// A report made: how large it came out, and whether GitHub takes it.
@@ -132,19 +158,20 @@ pub struct PackedReport {
     /// In bytes, measured on the disk.
     pub size: u64,
     /// Whether it is at most the limit it was made for. It is not only when what a report
-    /// needs is larger than that by itself: it then holds nothing else, and has to be sent
-    /// another way.
+    /// needs is larger than that by itself, at its shortest cut: it then holds only that, each
+    /// long text at its longest cut, for a file host, and `report.txt` says so.
     pub fits: bool,
-    /// Each part that could not be read, with why: a log the game holds open on Windows.
-    pub unreadable: Vec<String>,
-    /// How many times it was made: more than once when the first came out too large.
+    /// Each part left out because it could not be read, and why; `report.txt` names them.
+    pub unreadable: Vec<(String, String)>,
+    /// How many times it was made: more than once when the first came out too large, much
+    /// smaller than it could be, or with a part that could not be read.
     pub attempts: usize,
 }
 
 /// Every file the game left behind for a crash, newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crash {
-    /// The dump's file name: what a crash already seen is remembered by.
+    /// The file name of the dump: what a crash already seen is remembered by.
     pub dump: String,
     pub when: SystemTime,
 }
@@ -157,10 +184,10 @@ struct Candidate {
     size: u64,
 }
 
-/// Files that go in together or not at all: an earlier session's log, or a run of the 64-bit
-/// patch, whose logs say something only beside each other.
+/// Files that go in together or not at all: a log of an earlier session, or a run of the
+/// 64-bit patch, whose logs say something only beside each other.
 struct Unit {
-    /// What `report.txt` calls it when it is left out: the file, or the run's folder.
+    /// What `report.txt` calls it when it is left out: the file, or the folder of the run.
     label: String,
     files: Vec<Candidate>,
     /// When its newest file was written: the rest goes in newest first.
@@ -169,8 +196,8 @@ struct Unit {
 
 /// Everything a report could hold, looked for once for every size it is made at.
 struct Gathered {
-    /// `report.txt` up to its list of what is in the zip.
-    header: String,
+    /// What the installer knows of the install, for `report.txt` under where the report goes.
+    about: String,
     /// What a report needs, in the order it goes in: always in, a long text cut.
     needed: Vec<Candidate>,
     /// The texts made for the report: the Mods table.
@@ -179,7 +206,50 @@ struct Gathered {
     rest: Vec<Unit>,
     /// What no report could hold, named in `report.txt`.
     too_large: Vec<String>,
+    /// What could not be read when a report was packed, with why, named in `report.txt`.
+    unreadable: Vec<(String, String)>,
     documents_found: bool,
+}
+
+impl Gathered {
+    /// Take out each file named in `unreadable` and remember why; whether any was there.
+    fn leave_out(&mut self, unreadable: &[(String, String)]) -> bool {
+        let before = self.files();
+        for (name, reason) in unreadable {
+            self.needed.retain(|file| file.name != *name);
+            for unit in &mut self.rest {
+                unit.files.retain(|file| file.name != *name);
+            }
+            self.unreadable.push((name.clone(), reason.clone()));
+        }
+        self.rest.retain(|unit| !unit.files.is_empty());
+        self.files() < before
+    }
+
+    fn files(&self) -> usize {
+        self.needed.len() + self.rest.iter().map(|unit| unit.files.len()).sum::<usize>()
+    }
+}
+
+/// How much each text keeps at one budget: the key texts, and every other.
+#[derive(Debug, Clone, Copy)]
+struct Keeps {
+    key: u64,
+    other: u64,
+}
+
+impl Keeps {
+    fn of(self, file: &Candidate) -> u64 {
+        if is_key(&file.name) { self.key } else { self.other }
+    }
+}
+
+/// What a report is made for: GitHub, under its limit, or a file host, when what a report
+/// needs is too large for GitHub by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    GitHub,
+    FileHost,
 }
 
 /// A report at one budget: its parts, and what they are expected to deflate to.
@@ -188,10 +258,13 @@ struct Planned {
     expected: u64,
     /// Nothing is left to take out: only what a report needs, the long texts at their least.
     smallest: bool,
+    /// A text was cut shorter than the longest cut, or a piece left out for no room: a zip
+    /// that comes out well under the limit could hold more.
+    short: bool,
 }
 
 impl Core {
-    /// The game's newest crash, when it is recent and the player has not been told of it.
+    /// The newest crash of the game, when it is recent and the player has not been told of it.
     pub fn new_crash(&self, folders: &GameFolders) -> Option<Crash> {
         let newest = crashes(folders).into_iter().next()?;
         let recent = newest
@@ -208,30 +281,24 @@ impl Core {
         let _ = std::fs::write(self.work_dir.join(CRASH_NOTED_FILE), dump);
     }
 
-    /// What a report holds when it is to deflate to about `budget` bytes, `report.txt` first.
-    /// `about` is the shell's part of it - the installer's version, the system - and
-    /// `installer_log` its log.
-    ///
-    /// What a report needs is always in: `report.txt`, the Mods table of the game's mods
-    /// database, the game's current logs (the files directly in Logs, not an earlier session's
-    /// kept under a time stamp), the newest run of the 64-bit patch, `config.ini`,
-    /// `UserSettings.ini`, `VP64Options.ini`, the crash logs and newest dumps, the newest saves,
-    /// and the installer's record and log. A long text among them is cut the less, the more
-    /// room there is. The rest goes in newest first, each piece where it still fits.
-    pub fn bug_report(
-        &self,
-        folders: &GameFolders,
-        about: &str,
-        installer_log: Option<&Path>,
-        budget: u64,
-    ) -> Vec<ReportPart> {
-        plan(&self.gather(folders, about, installer_log), budget).parts
-    }
-
     /// Make a report with `pack`, which writes the parts it is given into one zip, replacing
-    /// the one before, and measures it. One that comes out over `limit` bytes is made again
-    /// with less - by the first one's measure of how well the files deflate - until it fits,
-    /// or holds only what a report needs.
+    /// the one before, and measures it. `about` is the part of `report.txt` the shell knows -
+    /// the version of the installer, the system - and `installer_log` the log of the installer.
+    ///
+    /// What a report needs is always in: `report.txt`, the Mods table of the mods database of
+    /// the game, the current logs of the game (the files directly in Logs, not those of an
+    /// earlier session kept under a time stamp), the newest run and the newest crash record of
+    /// the 64-bit patch, `config.ini`, `UserSettings.ini`, `VP64Options.ini`, the crash logs
+    /// and newest dumps, the newest saves, and the record and log of the installer. A long text
+    /// among them is cut the less, the more room there is, the key texts first. The rest goes
+    /// in newest first, each piece where it still fits.
+    ///
+    /// A zip over `limit` bytes is made again with less, by how far over it came, until it
+    /// fits or holds only what a report needs at the shortest cut; one well under it, with
+    /// something cut short or left out, once more with more, kept only if it still fits. When
+    /// what a report needs does not fit by itself, the report holds only that at the longest
+    /// cut, for a file host. A part that cannot be read is left out, the report made again
+    /// without it, and `report.txt` says why.
     pub fn pack_bug_report(
         &self,
         folders: &GameFolders,
@@ -240,28 +307,74 @@ impl Core {
         limit: u64,
         pack: &mut dyn FnMut(&[ReportPart]) -> Result<Packed, String>,
     ) -> Result<PackedReport, String> {
-        let gathered = self.gather(folders, about, installer_log);
+        let mut gathered = self.gather(folders, about, installer_log);
         let mut budget = limit;
+        let mut destination = Destination::GitHub;
         let mut attempts = 0;
+        let mut shrunk = 0;
+        // The budget of a zip that fit, while one with more in it is tried: made again when
+        // that one comes out over the limit. Grown once at most.
+        let mut fitted: Option<u64> = None;
+        let mut grown = false;
         loop {
             attempts += 1;
-            let planned = plan(&gathered, budget);
+            let planned = match destination {
+                Destination::GitHub => plan(&gathered, budget),
+                Destination::FileHost => for_file_host(&gathered),
+            };
             let packed = pack(&planned.parts)?;
-            if packed.size <= limit || planned.smallest || attempts >= ATTEMPTS {
-                return Ok(PackedReport {
-                    size: packed.size,
-                    fits: packed.size <= limit,
-                    unreadable: packed.unreadable,
-                    attempts,
-                });
+            // `report.txt` listed what could not be read: made again, it names it as left out.
+            if !packed.unreadable.is_empty() && gathered.leave_out(&packed.unreadable) {
+                continue;
             }
-            // What was expected, scaled by how far over the measure came out, and a little
-            // under that: the files deflate about as well the next time.
-            let scaled = u128::from(planned.expected) * u128::from(limit) * 95
-                / (u128::from(packed.size) * 100);
-            budget = u64::try_from(scaled)
-                .unwrap_or(u64::MAX)
-                .min(budget / 100 * 95);
+            let made = |fits: bool| PackedReport {
+                size: packed.size,
+                fits,
+                unreadable: gathered
+                    .unreadable
+                    .iter()
+                    .chain(
+                        packed
+                            .unreadable
+                            .iter()
+                            .filter(|part| !gathered.unreadable.contains(part)),
+                    )
+                    .cloned()
+                    .collect(),
+                attempts,
+            };
+            if destination == Destination::FileHost {
+                return Ok(made(false));
+            }
+            if packed.size <= limit {
+                let bigger = scaled(planned.expected, limit, packed.size);
+                let room_left = packed.size < limit / 100 * GROW_BELOW;
+                if planned.short && !grown && room_left && bigger > budget {
+                    grown = true;
+                    fitted = Some(budget);
+                    budget = bigger;
+                    continue;
+                }
+                return Ok(made(true));
+            }
+            if let Some(fit) = fitted.take() {
+                // Grown too far: the zip that fit, made again.
+                budget = fit;
+                continue;
+            }
+            if planned.smallest {
+                destination = Destination::FileHost;
+                continue;
+            }
+            shrunk += 1;
+            // What was expected, scaled by how far over the measure came out, and always less
+            // than the time before; past the last attempt, the smallest at once, so that a zip
+            // over the limit always holds only what a report needs.
+            budget = if shrunk >= ATTEMPTS {
+                0
+            } else {
+                scaled(planned.expected, limit, packed.size).min(budget / 100 * AIM)
+            };
         }
     }
 
@@ -293,7 +406,7 @@ impl Core {
         if let Some(documents) = &documents {
             let logs = documents.join("Logs");
             let run_folder = logs.join("VP64").join("run");
-            let newest_run = newest_run(&run_folder);
+            let newest_run = newest_folder(&run_folder);
             let mut runs: Vec<(String, Vec<Candidate>)> = Vec::new();
             for path in files_under(&logs) {
                 let Ok(inner) = path.strip_prefix(documents) else {
@@ -333,6 +446,28 @@ impl Core {
             for (stamp, files) in runs {
                 if !files.is_empty() {
                     rest.push(unit(format!("Logs/VP64/run/{stamp}/"), files));
+                }
+            }
+            // The 64-bit patch writes what it saw of a crash to a folder of its own,
+            // `VP64/reports/<stamp>/`: the record of the crash itself (`exe-crash.txt`), what
+            // the player was shown, and the last 64 KB of each log. On the owner's machine the
+            // crash of 2026-12-20 14:50 left no dump in crashlogs, only this (2026-12-21).
+            let reports = documents.join("VP64").join("reports");
+            let newest_report = newest_folder(&reports);
+            for folder in folders_in(&reports) {
+                let stamp = folder.file_name().map(|name| name.to_string_lossy().into_owned());
+                let mut files = Vec::new();
+                for path in files_under(&folder) {
+                    if let Ok(inner) = path.strip_prefix(documents) {
+                        file(slashed(inner), path.clone(), &mut files);
+                    }
+                }
+                match stamp {
+                    Some(stamp) if Some(&stamp) == newest_report.as_ref() => needed.extend(files),
+                    Some(stamp) if !files.is_empty() => {
+                        rest.push(unit(format!("VP64/reports/{stamp}/"), files));
+                    }
+                    _ => {}
                 }
             }
             for name in ["config.ini", "UserSettings.ini", crate::OPTIONS_FILE_NAME] {
@@ -381,52 +516,111 @@ impl Core {
         }
         rest.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.label.cmp(&b.label)));
         Gathered {
-            header: self.report_text(folders, about),
+            about: self.report_text(folders, about),
             needed,
             texts,
             rest,
             too_large,
+            unreadable: Vec::new(),
             documents_found: documents.is_some(),
         }
     }
 }
 
-/// What `gathered` comes to at `budget`: what a report needs, its long texts cut at the longest
-/// length at which all of it fits - at the least, when none does - then each of the rest, newest
-/// first, that still fits.
+/// `expected` scaled by how far `measured` came from `limit`, aiming a little under it.
+fn scaled(expected: u64, limit: u64, measured: u64) -> u64 {
+    let scaled = u128::from(expected) * u128::from(limit) * u128::from(AIM)
+        / (u128::from(measured.max(1)) * 100);
+    u64::try_from(scaled).unwrap_or(u64::MAX)
+}
+
+/// What `gathered` comes to at `budget`: what a report needs, the key texts cut at the longest
+/// length at which all of it fits with the other texts at their shortest, then the other texts
+/// at the longest at which it still does - at the least, when none does - then each of the
+/// rest, newest first, that still fits.
 fn plan(gathered: &Gathered, budget: u64) -> Planned {
     let room = budget.saturating_sub(TEXTS_ROOM);
-    let needs = |keep: u64| -> u64 {
-        gathered.needed.iter().map(|file| expected(file, keep)).sum()
+    let needs = |keeps: Keeps| -> u64 {
+        gathered.needed.iter().map(|file| expected(file, keeps.of(file))).sum()
     };
-    let keep = KEEPS
+    let key = KEEPS
         .into_iter()
-        .find(|&keep| needs(keep) <= room)
+        .find(|&key| needs(Keeps { key, other: SMALLEST_KEEP }) <= room)
         .unwrap_or(SMALLEST_KEEP);
-    let mut used = needs(keep);
+    let other = KEEPS
+        .into_iter()
+        .filter(|&other| other <= key)
+        .find(|&other| needs(Keeps { key, other }) <= room)
+        .unwrap_or(SMALLEST_KEEP);
+    let keeps = Keeps { key, other };
+    let mut used = needs(keeps);
     let mut taken = Vec::new();
     let mut no_room = Vec::new();
     for unit in &gathered.rest {
-        let cost: u64 = unit.files.iter().map(|file| expected(file, keep)).sum();
+        let cost: u64 = unit.files.iter().map(|file| expected(file, keeps.of(file))).sum();
         if used + cost <= room {
             used += cost;
             taken.push(unit);
         } else {
-            let size = unit.files.iter().map(|file| file.size).sum();
-            no_room.push(match unit.files.len() {
-                1 => format!("{} ({}, no room)", unit.label, megabytes(size)),
-                count => format!("{} ({count} files, {}, no room)", unit.label, megabytes(size)),
-            });
+            no_room.push(unit);
         }
     }
+    let short = !no_room.is_empty()
+        || gathered
+            .needed
+            .iter()
+            .chain(taken.iter().flat_map(|unit| &unit.files))
+            .any(|file| {
+                let keep = keeps.of(file);
+                is_text(&file.name) && file.size > keep && keep < LONGEST_KEEP
+            });
+    let (parts, texts) = assemble(gathered, keeps, &taken, &no_room, Destination::GitHub);
+    Planned {
+        parts,
+        expected: used + texts,
+        smallest: key == SMALLEST_KEEP && other == SMALLEST_KEEP && taken.is_empty(),
+        short,
+    }
+}
+
+/// What a report needs, every text at the longest cut, and nothing else: the report for a file
+/// host, made when that does not fit the limit even at the shortest cut. It goes the long way
+/// anyway, where the limit of GitHub does not hold, so it carries as much of the logs as a
+/// report for GitHub would at its most.
+fn for_file_host(gathered: &Gathered) -> Planned {
+    let keeps = Keeps {
+        key: LONGEST_KEEP,
+        other: LONGEST_KEEP,
+    };
+    let left: Vec<&Unit> = gathered.rest.iter().collect();
+    let (parts, _) = assemble(gathered, keeps, &[], &left, Destination::FileHost);
+    Planned {
+        parts,
+        expected: 0,
+        smallest: true,
+        short: false,
+    }
+}
+
+/// The parts of a report: `report.txt`, which says where the report goes and what is in it and
+/// what not, the texts made for it, what a report needs, and the pieces of the rest `taken`;
+/// and what the texts are expected to deflate to.
+fn assemble(
+    gathered: &Gathered,
+    keeps: Keeps,
+    taken: &[&Unit],
+    left: &[&Unit],
+    destination: Destination,
+) -> (Vec<ReportPart>, u64) {
     let files: Vec<ReportPart> = gathered
         .needed
         .iter()
         .chain(taken.iter().flat_map(|unit| &unit.files))
-        .map(|file| part(file, keep))
+        .map(|file| part(file, keeps.of(file)))
         .collect();
 
-    let mut text = gathered.header.clone();
+    let mut text = where_it_goes(destination);
+    text.push_str(&gathered.about);
     text.push_str("\nIn this zip:\n");
     for part in gathered.texts.iter().chain(&files) {
         match part {
@@ -451,14 +645,42 @@ fn plan(gathered: &Gathered, budget: u64) -> Planned {
              or saves.)\n",
         );
     }
-    if !no_room.is_empty() {
+    let why_left = match destination {
+        Destination::GitHub => "no room",
+        Destination::FileHost => "only what a bug report needs went in",
+    };
+    if destination == Destination::FileHost {
+        text.push_str(&format!(
+            "  (Made for a file host: what a bug report needs did not fit in {} even with every \
+             long log cut to {} KB, so this zip holds only that, each long log cut to {} at \
+             most.)\n",
+            megabytes(BUG_REPORT_LIMIT),
+            // In kilobytes: rounded up to a tenth of a megabyte it would read 0.3.
+            SMALLEST_KEEP / 1000,
+            megabytes(LONGEST_KEEP)
+        ));
+    } else if !left.is_empty() {
         text.push_str(
-            "  (What a bug report needs went in first, then the other logs newest first while \
-             the report stayed small enough to attach on GitHub.)\n",
+            "  (What a bug report needs went in first, then the other logs newest first, each \
+             where it still fits.)\n",
         );
     }
-    for skipped in gathered.too_large.iter().chain(&no_room) {
+    for skipped in &gathered.too_large {
         text.push_str(&format!("  left out: {skipped}\n"));
+    }
+    for unit in left {
+        let size = unit.files.iter().map(|file| file.size).sum();
+        text.push_str(&match unit.files.len() {
+            1 => format!("  left out: {} ({}, {why_left})\n", unit.label, megabytes(size)),
+            count => format!(
+                "  left out: {} ({count} files, {}, {why_left})\n",
+                unit.label,
+                megabytes(size)
+            ),
+        });
+    }
+    for (name, reason) in &gathered.unreadable {
+        text.push_str(&format!("  left out: {name} (could not be read: {reason})\n"));
     }
 
     let mut parts = vec![ReportPart::Text {
@@ -474,14 +696,36 @@ fn plan(gathered: &Gathered, budget: u64) -> Planned {
         })
         .sum();
     parts.extend(files);
-    Planned {
-        parts,
-        expected: used + texts,
-        smallest: keep == SMALLEST_KEEP && taken.is_empty(),
+    (parts, texts)
+}
+
+/// The top of `report.txt`: where the report goes, and for a file host, how.
+fn where_it_goes(destination: Destination) -> String {
+    let places = format!(
+        "- a problem with the launcher - installing, building the modpack, or mods that behave \
+         otherwise than without the launcher - at\n  {LAUNCHER_ISSUES_URL}\n\
+         - a bug in Vox Populi itself at\n  {VP_ISSUES_URL}\n"
+    );
+    match destination {
+        Destination::GitHub => format!(
+            "Vox Populi bug report\n\
+             Attach this zip to a new issue, and describe there what happened and how to make \
+             it happen again:\n{places}\n"
+        ),
+        Destination::FileHost => format!(
+            "Vox Populi bug report\n\
+             This zip is too large to attach on GitHub: what a bug report needs is over {} by \
+             itself. Make a new issue without it, and describe there what happened and how to \
+             make it happen again:\n{places}\
+             Then upload this zip to a file host such as Google Drive or Dropbox, and send its \
+             link in a private message on the CivFanatics forums to the developer who \
+             answers.\n\n",
+            megabytes(BUG_REPORT_LIMIT)
+        ),
     }
 }
 
-/// `file` as it goes in at `keep`: whole, or a long text's start and end.
+/// `file` as it goes in at `keep`: whole, or the start and end of a long text.
 fn part(file: &Candidate, keep: u64) -> ReportPart {
     if is_text(&file.name) && file.size > keep {
         cut(file, keep)
@@ -493,7 +737,7 @@ fn part(file: &Candidate, keep: u64) -> ReportPart {
     }
 }
 
-/// What `file` is expected to deflate to at `keep`, its member's headers with it.
+/// What `file` is expected to deflate to at `keep`, with the headers of its member.
 fn expected(file: &Candidate, keep: u64) -> u64 {
     MEMBER_COST
         + if is_text(&file.name) {
@@ -510,7 +754,7 @@ fn expected(file: &Candidate, keep: u64) -> u64 {
 
 /// A long text cut to `keep` bytes: its first quarter and its last three quarters, each ending
 /// or starting between two lines where a line ends near the cut, and a line between them that
-/// says how much is left out - in the file's own line endings.
+/// says how much is left out - in the line endings of the file.
 fn cut(file: &Candidate, keep: u64) -> ReportPart {
     let wanted_head = keep / 4;
     let wanted_tail = file.size.saturating_sub(keep - wanted_head);
@@ -529,8 +773,8 @@ fn cut(file: &Candidate, keep: u64) -> ReportPart {
         tail,
         end: file.size,
         note: format!(
-            "{lead}[Vox Populi Launcher: {} bytes left out here, to keep the bug report small \
-             enough to attach on GitHub. Above is the start of the file, below its end.]{ending}",
+            "{lead}[Vox Populi Launcher: {} bytes left out here, to keep the bug report small. \
+             Above is the start of the file, below its end.]{ending}",
             tail - head
         ),
     }
@@ -569,8 +813,12 @@ fn is_text(name: &str) -> bool {
         .any(|extension| has_extension(Path::new(name), extension))
 }
 
-/// Whether a log directly in Logs is an earlier session's, put aside under a name with the time
-/// in it: the 64-bit patch keeps each session's `shell_composite.log` as
+fn is_key(name: &str) -> bool {
+    KEY_TEXTS.iter().any(|key| key.eq_ignore_ascii_case(name))
+}
+
+/// Whether a log directly in Logs is one of an earlier session, put aside under a name with the
+/// time in it: the 64-bit patch keeps the `shell_composite.log` of each session as
 /// `shell_composite.20261219-104759.log`. A part of the name between dots that is a date - at
 /// least eight digits, with `-` or `_` between them - marks one.
 fn rotated(name: &str) -> bool {
@@ -583,15 +831,27 @@ fn rotated(name: &str) -> bool {
     })
 }
 
-/// The 64-bit patch's newest run in `run_folder`: the folder whose name sorts last, since each
-/// is named by the time the run began (`20261220-214345-300-1`).
-fn newest_run(run_folder: &Path) -> Option<String> {
-    std::fs::read_dir(run_folder)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+/// The newest folder in `folder`, of the runs or the crash records of the 64-bit patch: the
+/// one whose name sorts last, since each is named by the time it began
+/// (`20261220-214345-300-1`, `20261220-145011`).
+fn newest_folder(folder: &Path) -> Option<String> {
+    folders_in(folder)
+        .iter()
+        .filter_map(|inner| inner.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
         .max()
+}
+
+fn folders_in(folder: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn unit(label: String, files: Vec<Candidate>) -> Unit {
@@ -603,9 +863,10 @@ fn unit(label: String, files: Vec<Candidate>) -> Unit {
     }
 }
 
-/// A size as a report says it: megabytes to one decimal.
-fn megabytes(bytes: u64) -> String {
-    let tenths = (u128::from(bytes) * 10 + (1 << 19)) >> 20;
+/// A size as a report and the page say it: decimal megabytes, as GitHub counts its limit, to
+/// one decimal, rounded up - a report a byte over the limit never reads as the limit itself.
+pub fn megabytes(bytes: u64) -> String {
+    let tenths = bytes.div_ceil(100_000);
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
@@ -615,10 +876,10 @@ fn mods_table_text(
     table: Result<Option<Vec<ModsTableRow>>, BoundaryError>,
 ) -> String {
     let mut text = String::from(
-        "The Mods table of the game's mods database, cache/Civ5ModsDatabase.db, as it was when \
-         this report was made.\nEnabled 1 is a mod ticked in the Mods menu. The game reads the \
-         ticked mods' files in RowID order, and of two files with one name it uses the later \
-         mod's.\n\n",
+        "The Mods table in the mods database of the game, cache/Civ5ModsDatabase.db, as it \
+         was when this report was made.\nEnabled 1 is a mod ticked in the Mods menu. The game \
+         reads the files of the ticked mods in RowID order, and of two files with one name it \
+         uses the one from the later mod.\n\n",
     );
     match table {
         Ok(Some(rows)) => {
@@ -644,17 +905,13 @@ fn mods_table_text(
         }
         Ok(None) if exists => text.push_str("It cannot be read here.\n"),
         Ok(None) => text.push_str("There is no such file: the game writes it when it starts.\n"),
-        Err(error) => text.push_str(&format!(
-            "It could not be read: {} ({})\n",
-            error.message(),
-            error.detail()
-        )),
+        Err(error) => text.push_str(&format!("It could not be read: {}\n", error.detail())),
     }
     text
 }
 
-/// The folder of a mod's `.modinfo` as the game wrote its path, from inside MODS where it is in
-/// MODS: `Quest Log (v 2.9)`, `Assets\DLC\DLC_01\Scenarios\Mongol Scenario`.
+/// The folder of the `.modinfo` of a mod as the game wrote its path, from inside MODS where it
+/// is in MODS: `Quest Log (v 2.9)`, `Assets\DLC\DLC_01\Scenarios\Mongol Scenario`.
 fn folder_of(modinfo: &str) -> &str {
     let folder = modinfo.rsplit_once('\\').map_or("", |(folder, _)| folder);
     match folder.to_ascii_lowercase().find("\\mods\\") {
@@ -664,18 +921,10 @@ fn folder_of(modinfo: &str) -> &str {
 }
 
 impl Core {
-    /// Where the report goes, the template's first three answers in its own words, and the
-    /// rest of what the installer knows about the install.
+    /// The first three answers of the template in its own words, and the rest of what the
+    /// installer knows about the install.
     fn report_text(&self, folders: &GameFolders, about: &str) -> String {
-        let mut text = format!(
-            "Vox Populi bug report\n\
-             Attach this zip to a new issue, and describe there what happened and how to make \
-             it happen again:\n\
-             - a problem with the launcher - installing, building the modpack, or mods that \
-             behave otherwise than without the launcher - at\n  {LAUNCHER_ISSUES_URL}\n\
-             - a bug in Vox Populi itself at\n  {VP_ISSUES_URL}\n\n"
-        );
-        text.push_str(about.trim_end());
+        let mut text = about.trim_end().to_owned();
         text.push_str("\n\n");
         match crate::deployed::recorded(&self.work_dir, folders) {
             Some(installed) => {

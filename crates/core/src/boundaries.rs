@@ -628,11 +628,11 @@ pub struct ModTick {
     pub version: u32,
 }
 
-/// One row of the `Mods` table of the game's mods database, as a bug report lists it: what the
-/// game knows of a mod, and whether its Mods menu has it ticked (ADR-0037).
+/// One row of the `Mods` table in the mods database of the game, as a bug report lists it: what
+/// the game knows of a mod, and whether the Mods menu has it ticked (ADR-0037).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModsTableRow {
-    /// The order the game reads the ticked mods' files in (ADR-0019).
+    /// The order the game reads the files of the ticked mods in (ADR-0019).
     pub row_id: i64,
     /// As the game wrote it, case and all.
     pub id: String,
@@ -640,11 +640,11 @@ pub struct ModsTableRow {
     /// missing in a row the game did not write.
     pub version: Option<String>,
     pub enabled: Option<i64>,
-    /// The `Name` the mod's `ModProperties` give it, where they give one.
+    /// The `Name` the `ModProperties` of the mod give it, where they give one.
     pub name: Option<String>,
-    /// Where the game found the mod's `.modinfo`: its `ModFiles` row's `EvaluatedPath`, under
-    /// MODS for a player's mod, under the game's own folder (`Assets\DLC\...`) for one of its
-    /// scenarios.
+    /// Where the game found the `.modinfo` of the mod: the `EvaluatedPath` of its row in
+    /// `ModFiles`, under MODS for a mod of the player, under the folder of the game
+    /// (`Assets\DLC\...`) for one of its scenarios.
     pub modinfo: Option<String>,
 }
 
@@ -769,10 +769,11 @@ pub trait ModpackAssembler: Send + Sync {
         mods_database: &std::path::Path,
     ) -> Result<Option<Vec<ModTick>>, BoundaryError>;
 
-    /// Every row of the `Mods` table of `mods_database` (the game's `cache/Civ5ModsDatabase.db`)
-    /// in `RowID` order, for a bug report; `None` when there is no such file. Read-only, and
-    /// safe while the game runs and holds the file. An assembler with no SQLite engine has none
-    /// to give.
+    /// Every row of the `Mods` table of `mods_database` (`cache/Civ5ModsDatabase.db` of the
+    /// game) in `RowID` order, for a bug report; `None` when there is no such file. Opened
+    /// read-only, never written: safe while the game runs and holds the file, and a database
+    /// the game left mid-write is an error, not rolled back. An assembler with no SQLite engine
+    /// has none to give.
     fn mods_table(
         &self,
         _mods_database: &std::path::Path,

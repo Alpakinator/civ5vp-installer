@@ -1,10 +1,10 @@
 //! A bug report written as one .zip (ADR-0037): what the Core listed, deflated, read from where
-//! it lies a piece at a time - a Logs folder can be hundreds of megabytes - and a long log's
-//! start and end only, where the Core cut it.
+//! it lies a piece at a time - a Logs folder can be hundreds of megabytes - and only the start
+//! and the end of a long log, where the Core cut it.
 //!
-//! The plainest zip there is, which Windows' Explorer and every unzipper open: one local header
-//! and the deflated data for each member, the sizes and CRC-32 written back into the header once
-//! known, then the central directory. Names are UTF-8 (flag bit 11).
+//! The plainest zip there is, which the Explorer of Windows and every unzipper open: one local
+//! header and the deflated data for each member, the sizes and CRC-32 written back into the
+//! header once known, then the central directory. Names are UTF-8 (flag bit 11).
 
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -33,11 +33,11 @@ struct Written {
 
 /// Write `parts` into `to` - first as `to.partial`, so a report cut short is never mistaken for
 /// one. A file that cannot be read is left out and the rest still written; what it was is said
-/// in what comes back: each one left out, with why.
+/// in what comes back: the name of each one left out, and why.
 ///
 /// A write that fails takes its `.partial` with it: left, a report that filled the disk kept it
 /// full, each attempt under a new name and nothing ever clearing them (found 2026-12-05).
-pub fn write(parts: &[ReportPart], to: &Path) -> io::Result<Vec<String>> {
+pub fn write(parts: &[ReportPart], to: &Path) -> io::Result<Vec<(String, String)>> {
     let partial = PathBuf::from(format!("{}.partial", to.display()));
     let written = write_partial(parts, &partial).and_then(|skipped| {
         std::fs::rename(&partial, to)?;
@@ -59,7 +59,7 @@ pub fn pack(parts: &[ReportPart], to: &Path) -> Result<Packed, String> {
     Ok(Packed { size, unreadable })
 }
 
-fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>> {
+fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<(String, String)>> {
     let mut out = BufWriter::new(File::create(partial)?);
     let mut written = Vec::new();
     let mut skipped = Vec::new();
@@ -98,7 +98,7 @@ fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>
             // A log the game holds open on Windows, a file gone meanwhile: the report is still
             // worth having without it.
             Err(error) if error.kind() != io::ErrorKind::StorageFull => {
-                skipped.push(format!("{}: {error}", part.name()));
+                skipped.push((part.name().to_owned(), error.to_string()));
             }
             Err(error) => return Err(error),
         }
@@ -108,8 +108,8 @@ fn write_partial(parts: &[ReportPart], partial: &Path) -> io::Result<Vec<String>
     Ok(skipped)
 }
 
-/// A long text's two ends, each read through a handle of its own - one from its start, one
-/// from `tail` - and its time. One handle would not do: on Unix a clone shares its position.
+/// The two ends of a long text, each read through a handle of its own - one from its start,
+/// one from `tail` - and its time. One handle would not do: on Unix a clone shares its position.
 fn ends(path: &Path, tail: u64) -> io::Result<((u16, u16), File, File)> {
     let start = File::open(path)?;
     let mut from_tail = File::open(path)?;
@@ -260,8 +260,8 @@ fn dos_time(when: std::time::SystemTime) -> (u16, u16) {
 mod tests {
     use super::*;
 
-    /// What the zip says it holds, read back with the standard library's help only: the
-    /// central directory's names, and each member inflated and checked against its CRC.
+    /// What the zip says it holds, read back with the help of the standard library only: the
+    /// names in the central directory, and each member inflated and checked against its CRC.
     fn read_back(path: &Path) -> Vec<(String, Vec<u8>)> {
         let bytes = std::fs::read(path).unwrap();
         let end = bytes.len() - 22;
@@ -319,7 +319,7 @@ mod tests {
         let zip = dir.join("report.zip");
         let skipped = write(&parts, &zip).unwrap();
         assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].starts_with("crashlogs/gone.dmp"));
+        assert_eq!(skipped[0].0, "crashlogs/gone.dmp");
         let members = read_back(&zip);
         assert_eq!(members.len(), 2);
         assert_eq!(members[0].0, "report.txt");
@@ -362,7 +362,7 @@ mod tests {
     }
 
     /// Logs that deflate far worse than logs do - random bytes - make a first zip over the
-    /// limit; the second is made smaller by the first one's measure, fits, and holds what a
+    /// limit; the second is made smaller by the measure of the first, fits, and holds what a
     /// report needs.
     #[test]
     fn a_report_over_the_limit_is_made_again_until_it_fits() {
