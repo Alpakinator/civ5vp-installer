@@ -2931,8 +2931,9 @@ fn two_files_failed(job: &civ5vp_core::ModpackDatabaseJob) -> Vec<civ5vp_core::F
 
 /// A file that fails is loaded as the game loads it and the pack still installs (ADR-0046),
 /// and each such file is said, in the log and under the result: whose it is, why, and how much
-/// of it the game - and so the pack - loads. One of what the launcher installs comes with the
-/// step that rules out the copy of the game data the pack is built on.
+/// of it the game - and so the pack - loads, and what to do. One of what the launcher installs,
+/// from a checkout, is said as the change of a developer; what SQLite said of each goes to the
+/// log.
 #[test]
 fn files_that_fail_are_said_and_the_pack_still_installs() {
     let game = modpack_game();
@@ -2948,22 +2949,27 @@ fn files_that_fail_are_said_and_the_pack_still_installs() {
         .expect("a failing file does not stop the Deployment, as it does not stop the game");
 
     let said = [
-        "DefinesChanges.sql in \"(1) Community Patch\" failed: it adds rows that are already \
-         there. The game skips the rest of that file, and so does the pack. That file is not \
-         from a mod you ticked: most often this means the copy of the game data the pack is \
-         built on is not clean. Press 'Clear stored data' under 'More options', 'Storage', then \
-         build the modpack again. If the file fails again, it fails in the game too.",
+        "DefinesChanges.sql in \"(1) Community Patch\" of the checkout failed: it adds rows that \
+         are already there. The game skips the rest of that file, and so does the pack.",
         "MoreBonuses.sql in the mod \"Even More Bonuses\" failed: a table it needs is not there. \
-         The game skips the rest of that file, and so does the pack.",
+         The game skips the rest of that file, and so does the pack. If the mod does not work as \
+         it should, untick it or ask its author for an update.",
     ];
     assert_eq!(outcome.failed_files, said);
-    let heads_ups: Vec<String> = receiver
-        .try_iter()
-        .filter(|event| event.heads_up)
-        .map(|event| event.message)
-        .collect();
+    let events: Vec<_> = receiver.try_iter().collect();
     for line in said {
-        assert!(heads_ups.iter().any(|said| said == line), "{heads_ups:#?}");
+        assert!(
+            events.iter().any(|event| event.heads_up && event.message == line),
+            "{events:#?}"
+        );
+    }
+    // What SQLite said goes to the log, as Database.log has it: the file, then the message.
+    for file in ["DefinesChanges.sql", "MoreBonuses.sql"] {
+        assert!(
+            events.iter().any(|event| !event.heads_up
+                && event.message.ends_with(&format!("{file}: what SQLite said"))),
+            "{events:#?}"
+        );
     }
     assert!(game.game_root().join("DLC/VP_MODPACK/Override").is_dir());
 }

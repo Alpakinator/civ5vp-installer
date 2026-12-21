@@ -126,7 +126,8 @@ fn a_local_repo_deployment_says_what_the_games_check_would_find() {
 }
 
 /// A file of the checkout that fails is said by the check of a Mods Deployment, as the game
-/// loads it, and the Deployment goes on: the merge took it as the game does (ADR-0046).
+/// loads it, and the Deployment goes on: the merge took it as the game does (ADR-0046). In a
+/// checkout the usual cause is a change in it, so no step about the copy of the game data.
 #[test]
 fn a_file_that_fails_is_said_by_the_check() {
     let (game, checkout) = game_and_checkout();
@@ -151,17 +152,19 @@ fn a_file_that_fails_is_said_by_the_check() {
         &local_repo(&checkout, Eui::Disabled),
     );
 
-    let said = "BalanceChanges.sql in \"(2) Vox Populi\" failed. The game leaves out the whole \
-                file. That file is not from a mod you ticked: most often this means the copy of \
-                the game data the check starts from is not clean. Press 'Clear stored data' under \
-                'More options', 'Storage', then try again. If the file fails again, it fails in \
-                the game too.";
+    let said = "BalanceChanges.sql in \"(2) Vox Populi\" of the checkout failed. The game leaves \
+                out the whole file.";
     assert_eq!(outcome.failed_files, [said]);
     assert!(
         events
             .iter()
             .any(|event| event.stage == Stage::Check && event.heads_up && event.message == said),
         "{events:#?}"
+    );
+    assert!(
+        events.iter().any(|event| event.stage == Stage::Check
+            && event.message.ends_with("BalanceChanges.sql: what SQLite said")),
+        "what SQLite said goes to the log: {events:#?}"
     );
 }
 
@@ -357,6 +360,54 @@ fn a_published_version_is_checked_with_the_players_ticked_mods() {
           Combat of UNIT_SWORDSMAN (Units)."]
     );
     assert!(game.game_root().join("MODS/Alpha/alpha.sql").is_file());
+}
+
+/// A file of a published Version that fails, checked beside the ticked mods of the player, is
+/// not from anything the player ticked: the usual cause is the copy of the game data the check
+/// starts from, so the sentence gives the step that takes a new one (ADR-0046).
+#[test]
+fn a_failing_file_of_a_published_version_comes_with_the_step_for_the_copy() {
+    let (game, checkout) = game_and_checkout();
+    game.plant(
+        "MODS/Alpha/Alpha.modinfo",
+        "<Mod id=\"Alpha\" version=\"1\"><Actions><OnModActivated>\
+         <UpdateDatabase>alpha.sql</UpdateDatabase></OnModActivated></Actions></Mod>",
+    );
+    game.plant("MODS/Alpha/alpha.sql", "UPDATE Units SET Combat = 1;");
+    let failing = |job: &civ5vp_core::ModpackDatabaseJob| {
+        job.updates
+            .iter()
+            .filter(|path| path.ends_with("BalanceChanges.sql"))
+            .map(|path| civ5vp_core::FailedUpdate {
+                path: path.clone(),
+                owner: None,
+                kept_before: false,
+                reason: "it adds rows that are already there".to_owned(),
+                detail: "what SQLite said".to_owned(),
+            })
+            .collect()
+    };
+    let mut configuration = local_repo(&checkout, Eui::Disabled);
+    configuration.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-2.0".to_owned()),
+    };
+    configuration.extra_mods = vec!["Alpha".to_owned()];
+
+    let (outcome, _) = deploy(
+        &game,
+        &checkout,
+        FixtureModpackAssembler::failing(failing),
+        &configuration,
+    );
+
+    assert_eq!(
+        outcome.failed_files,
+        ["BalanceChanges.sql in \"(2) Vox Populi\" failed: it adds rows that are already there. \
+          The game leaves out the whole file. That file is not from a mod you ticked: most often \
+          this means the copy of the game data the check starts from is not clean. Press 'Clear \
+          stored data' under 'More options', 'Storage', then try again. If the file fails again, \
+          it fails in the game too."]
+    );
 }
 
 /// Through the Mods menu the causes speak of what is ticked: a ticked mod wrote the broken row,

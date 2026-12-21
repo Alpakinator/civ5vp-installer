@@ -823,15 +823,22 @@ fn overwritten_lines(overwritten: &[crate::OverwrittenValue], order_known: bool)
         .collect()
 }
 
-/// A sentence for each database file that failed (ADR-0046): whose it is, why, and that the
-/// game loads it only that far, as the pack does. A file of what the launcher installs comes
-/// with the step that rules out the copy of the game data the merge starts from - the usual
-/// cause, since a published Vox Populi has no such failure in the game. `installed` names the
+/// A sentence for each database file that failed (ADR-0046): whose it is, why, that the game
+/// loads it only that far, as the pack does, and what to do. Each goes to the log first as the
+/// game writes it in Database.log, the file and what SQLite or the reader said, for whoever
+/// fixes it.
+///
+/// A file of what the launcher installs, from a published Version, comes with the step that
+/// rules out the copy of the game data the merge starts from - the usual cause, since a
+/// published Vox Populi has no such failure in the game. From a checkout (`developing`), the
+/// usual cause is a change in the checkout, so there is no such step. `installed` names the
 /// folders of the installed mods by where their files are.
 fn failed_lines(
     failed: &[crate::FailedUpdate],
     installed: &[(&Path, &str)],
     stage: Stage,
+    developing: bool,
+    progress: &ProgressReporter,
 ) -> Vec<String> {
     let (pack_too, built_on, again) = match stage {
         Stage::Modpack => (
@@ -844,6 +851,7 @@ fn failed_lines(
     failed
         .iter()
         .map(|update| {
+            progress.report(stage, format!("{}: {}", update.path.display(), update.detail));
             let file = update.path.file_name().map_or_else(
                 || update.path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
@@ -859,9 +867,10 @@ fn failed_lines(
                 "The game leaves out the whole file"
             };
             match &update.owner {
-                Some(owner) => {
-                    format!("{file} in the mod \"{owner}\" failed{reason}. {game}{pack_too}.")
-                }
+                Some(owner) => format!(
+                    "{file} in the mod \"{owner}\" failed{reason}. {game}{pack_too}. If the mod \
+                     does not work as it should, untick it or ask its author for an update."
+                ),
                 None => {
                     let whose = installed
                         .iter()
@@ -870,13 +879,19 @@ fn failed_lines(
                             || "what the launcher installs".to_owned(),
                             |(_, name)| format!("\"{name}\""),
                         );
-                    format!(
-                        "{file} in {whose} failed{reason}. {game}{pack_too}. That file is not from \
-                         a mod you ticked: most often this means the copy of the game data \
-                         {built_on} is not clean. Press 'Clear stored data' under 'More options', \
-                         'Storage', then {again}. If the file fails again, it fails in the game \
-                         too."
-                    )
+                    if developing {
+                        format!(
+                            "{file} in {whose} of the checkout failed{reason}. {game}{pack_too}."
+                        )
+                    } else {
+                        format!(
+                            "{file} in {whose} failed{reason}. {game}{pack_too}. That file is not \
+                             from a mod you ticked: most often this means the copy of the game \
+                             data {built_on} is not clean. Press 'Clear stored data' under 'More \
+                             options', 'Storage', then {again}. If the file fails again, it fails \
+                             in the game too."
+                        )
+                    }
                 }
             }
         })
@@ -1727,7 +1742,11 @@ pub(crate) fn assemble(
         .filter(|m| m.owner.is_none())
         .map(|m| (m.source_root.as_path(), m.mod_name.as_str()))
         .collect();
-    let failed = failed_lines(&merged.failed, &installed, Stage::Modpack);
+    let developing = matches!(
+        plan.configuration.source,
+        crate::InstallationSource::LocalRepo { .. }
+    );
+    let failed = failed_lines(&merged.failed, &installed, Stage::Modpack, developing, progress);
     for line in &failed {
         progress.heads_up(Stage::Modpack, line.clone());
     }
@@ -2072,12 +2091,17 @@ fn run_data_check(
         .filter(|mod_| !mod_.player)
         .map(|mod_| (mod_.root.as_path(), mod_.name))
         .collect();
+    let developing = matches!(
+        plan.configuration.source,
+        crate::InstallationSource::LocalRepo { .. }
+    );
+    let failed = failed_lines(&merged.failed, &installed, Stage::Check, developing, progress);
     Ok(DataChecked {
         lines: merged.validation,
         causes,
         updates,
         overwritten: merged.overwritten,
-        failed: failed_lines(&merged.failed, &installed, Stage::Check),
+        failed,
     })
 }
 

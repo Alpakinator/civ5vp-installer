@@ -133,13 +133,10 @@ fn a_file_that_fails_is_said_and_the_checkout_is_not_clean() {
     .unwrap();
 
     assert_eq!(report.failed_files.len(), 1);
-    assert!(
-        report.failed_files[0].starts_with(
-            "DefinesChanges.sql in \"(1) Community Patch\" failed: a column it needs is not \
-             there. The game skips the rest of that file. That file is not from a mod you ticked"
-        ),
-        "{:?}",
-        report.failed_files
+    assert_eq!(
+        report.failed_files,
+        ["DefinesChanges.sql in \"(1) Community Patch\" of the checkout failed: a column it needs \
+          is not there. The game skips the rest of that file."]
     );
     assert!(!report.is_clean());
 }
