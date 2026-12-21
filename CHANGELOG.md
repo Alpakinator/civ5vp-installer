@@ -10,8 +10,11 @@ publishes binaries for.
 
 - **"Could not find the Steam settings" says why.** The Proton section now names the step that
   failed - no Steam folder with a `userdata` folder (and where it looked), no account, or a
-  `localconfig.vdf` it could not read - and with several Steam accounts and none marked as the
-  last signed in, it takes the one whose settings Steam wrote last instead of giving up.
+  `localconfig.vdf` it could not read.
+- **The Proton setup works on a computer with several Steam accounts.** Steam no longer marks
+  the account signed in last (`MostRecent`), so with more than one account in Steam's
+  `userdata` folder the setup gave up. It now goes by the time Steam notes for each sign-in,
+  and failing that, by the account whose settings Steam wrote last.
 
 ## 2.1.8 - 2026-12-21
 

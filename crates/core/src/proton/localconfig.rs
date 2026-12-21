@@ -51,12 +51,20 @@ pub(crate) fn of_the_current_account(steam_root: &Path) -> Result<PathBuf, Strin
     Ok(settings(&account))
 }
 
-/// The account number of the `MostRecent` user in `loginusers.vdf`.
+/// The account number of the user `loginusers.vdf` names as the last signed in: the one marked
+/// `MostRecent`, which older Steam clients write, or else the one with the latest `timestamp`,
+/// all the client of 2026-12 writes (seen here and on a player's CachyOS, where `userdata`
+/// held 16 accounts and nothing chose among them).
 fn most_recent_account(text: &str) -> Option<String> {
     let tokens = tokenize(text);
     let mut depth = 0usize;
     let mut user: Option<&str> = None;
+    let mut latest: Option<(u64, &str)> = None;
     let mut index = 0;
+    let account = |user: &str| -> Option<String> {
+        let id: u64 = user.parse().ok()?;
+        Some(id.checked_sub(STEAM_ID64_BASE)?.to_string())
+    };
     while index < tokens.len() {
         match &tokens[index].kind {
             Kind::Open => depth += 1,
@@ -69,8 +77,14 @@ fn most_recent_account(text: &str) -> Option<String> {
                 }
                 Some(Kind::Text(value)) => {
                     if depth == 2 && key.eq_ignore_ascii_case("MostRecent") && value == "1" {
-                        let id: u64 = user?.parse().ok()?;
-                        return Some(id.checked_sub(STEAM_ID64_BASE)?.to_string());
+                        return account(user?);
+                    }
+                    if depth == 2
+                        && key.eq_ignore_ascii_case("timestamp")
+                        && let (Some(user), Ok(at)) = (user, value.parse::<u64>())
+                        && latest.is_none_or(|(before, _)| at > before)
+                    {
+                        latest = Some((at, user));
                     }
                     index += 1;
                 }
@@ -79,7 +93,7 @@ fn most_recent_account(text: &str) -> Option<String> {
         }
         index += 1;
     }
-    None
+    account(latest?.1)
 }
 
 /// The launch options `text` holds for `app`; empty when it holds none.
@@ -356,5 +370,14 @@ mod tests {
     fn the_most_recent_user_names_the_account() {
         let users = "\"users\"\n{\n\t\"76561198099230165\"\n\t{\n\t\t\"AccountName\"\t\t\"a\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n\t\"76561197960265729\"\n\t{\n\t\t\"MostRecent\"\t\t\"0\"\n\t}\n}\n";
         assert_eq!(most_recent_account(users).as_deref(), Some("138964437"));
+    }
+
+    /// The Steam client of 2026-12 writes no `MostRecent`: the latest `timestamp` names the
+    /// account.
+    #[test]
+    fn without_most_recent_the_latest_timestamp_names_the_account() {
+        let users = "\"users\"\n{\n\t\"76561197960265729\"\n\t{\n\t\t\"AutoLogin\"\t\t\"0\"\n\t\t\"timestamp\"\t\t\"1700000000\"\n\t}\n\t\"76561198099230165\"\n\t{\n\t\t\"AutoLogin\"\t\t\"1\"\n\t\t\"timestamp\"\t\t\"1797753402\"\n\t}\n\t\"76561197960265730\"\n\t{\n\t\t\"timestamp\"\t\t\"1600000000\"\n\t}\n}\n";
+        assert_eq!(most_recent_account(users).as_deref(), Some("138964437"));
+        assert_eq!(most_recent_account("\"users\"\n{\n}\n"), None);
     }
 }
