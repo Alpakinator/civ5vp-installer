@@ -3081,6 +3081,105 @@ fn what_changed_in_the_game_while_the_installer_was_closed_is_taken_at_the_next_
     assert!(is_ticked(&mut next, "Solo Mod"));
 }
 
+/// The fake mods database, with its time of writing.
+fn database_and_time(database: &Path) -> (String, std::time::SystemTime) {
+    (
+        fs::read_to_string(database).unwrap(),
+        fs::metadata(database).unwrap().modified().unwrap(),
+    )
+}
+
+/// Outside Play the ticked mods are put in the order the game loads them, so that a game
+/// started from Steam loads them so too (ADR-0019): never while the game runs - it holds the
+/// database and writes it back - and once as it closes; a database already in that order is
+/// not written. The placeholder orders the fake rows by mod ID. A failure is said under Play,
+/// in red, with what to do: the ticks taken in at the same close do not write over it.
+#[test]
+fn the_ticked_mods_are_put_in_order_when_the_game_closes() {
+    use std::sync::atomic::Ordering;
+    let game = TempGame::new();
+    plant_mod(&game, "Base Mod", BASE, None);
+    plant_mod(&game, "Solo Mod", SOLO, None);
+    let (launcher, _, running) = recording_launcher();
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    let database = game.documents_folder().join("cache/Civ5ModsDatabase.db");
+    // The Community Patch, ticked by the install.
+    let community_patch = mods_database(&game);
+    assert!(community_patch.starts_with("d1b6328c-"), "{community_patch}");
+
+    // In the game: Solo Mod ticked after it, out of the order of their IDs.
+    running.store(true, Ordering::SeqCst);
+    // The launcher is looked at every two seconds.
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    fs::write(&database, format!("{community_patch}{SOLO} 3 1\n")).unwrap();
+    let written = database_and_time(&database);
+    std::thread::sleep(Duration::from_millis(2100));
+    settle(&mut harness);
+    assert_eq!(database_and_time(&database), written, "not while the game runs");
+
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_exact_label(&mut harness, "Play");
+    assert_eq!(mods_database(&game), format!("{SOLO} 3 1\n{community_patch}"));
+
+    // Already in order: not written at the next close.
+    fs::File::options()
+        .write(true)
+        .open(&database)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    let in_order = database_and_time(&database);
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_exact_label(&mut harness, "Play");
+    settle(&mut harness);
+    assert_eq!(database_and_time(&database), in_order);
+
+    // Base Mod ticked in the game too, and the rows out of order in a file that cannot be
+    // written: the ticks are taken in, and the failure to order them stays said under Play.
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    fs::write(&database, format!("{community_patch}{SOLO} 3 1\n{BASE} 3 1\n")).unwrap();
+    let mut permissions = fs::metadata(&database).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&database, permissions.clone()).unwrap();
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    let said = "Could not put the mods ticked in the Mods menu in the order the game loads them. \
+                Press Play to start the game: Play puts them in that order first.";
+    wait_for_label(&mut harness, said);
+    assert!(is_ticked(&mut harness, "Base Mod"));
+    assert!(is_ticked(&mut harness, "Solo Mod"));
+
+    // Writable again: the next close puts them in order, and the failure is no longer said.
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "a test file in a temporary folder, made read-only above"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(&database, permissions).unwrap();
+    running.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_label(&mut harness, "The game is running.");
+    running.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2100));
+    wait_for_exact_label(&mut harness, "Play");
+    settle(&mut harness);
+    assert_eq!(mods_database(&game), format!("{BASE} 3 1\n{SOLO} 3 1\n{community_patch}"));
+    assert!(harness.query_all_by_label_contains(said).next().is_none());
+}
+
 /// A game started with what is installed, from the quieter button, is the main button's too
 /// while it is on: the main button reads Starting…, off, in place of what it offered, and offers
 /// that again once the game has closed.

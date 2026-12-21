@@ -635,6 +635,40 @@ impl ModpackAssembler for PlaceholderModpackAssembler {
         registered.sort();
         Ok(civ5vp_core::TicksWritten { ticked, registered })
     }
+
+    /// The fake rows name no folder, so the order here is that of the IDs: the ticked lines
+    /// sorted by it, each into a place a ticked line held, the others where they were - as the
+    /// SQLite writer renumbers only the ticked rows. Written only when that moves a line, so a
+    /// shell test sees when the order is asked for and that one already in it is left alone.
+    fn order_mod_ticks(&self, mods_database: &Path) -> Result<bool, BoundaryError> {
+        let Ok(text) = fs::read_to_string(mods_database) else {
+            return Ok(false);
+        };
+        let rows = fake_rows(&text);
+        let mut ticked: Vec<&(String, u32, bool)> =
+            rows.iter().filter(|(_, _, enabled)| *enabled).collect();
+        ticked.sort();
+        let mut sorted = ticked.into_iter();
+        let ordered: Vec<&(String, u32, bool)> = rows
+            .iter()
+            .map(|row| if row.2 { sorted.next().unwrap_or(row) } else { row })
+            .collect();
+        if ordered.iter().copied().eq(rows.iter()) {
+            return Ok(false);
+        }
+        let text: String = ordered
+            .iter()
+            .map(|(id, version, enabled)| format!("{id} {version} {}\n", u8::from(*enabled)))
+            .collect();
+        fs::write(mods_database, text).map_err(|err| {
+            BoundaryError::new(
+                "Could not put the mods ticked in the Mods menu in the order the game loads \
+                 them. Press Play to start the game: Play puts them in that order first.",
+                format!("placeholder assembler: {err}"),
+            )
+        })?;
+        Ok(true)
+    }
 }
 
 /// The rows of a fake mods database: `<id> <version> <enabled 0|1>` per line.

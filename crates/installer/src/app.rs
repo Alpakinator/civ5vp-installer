@@ -669,6 +669,9 @@ pub struct InstallerApp {
     game_changes_due: bool,
     /// What the last Launch said: the sentence, and whether it went wrong.
     launch_note: Option<(String, bool)>,
+    /// What was said under Play when the ticked mods could not be put in the order the game
+    /// loads them, until a later try puts them in order and takes it away.
+    order_note: Option<String>,
     /// Force-close was pressed and its warning is open, waiting for the second click.
     force_close_asked: bool,
     /// When the game was force-closed, until it is seen closed.
@@ -1074,6 +1077,7 @@ impl InstallerApp {
             cache_comparison: None,
             game_changes_due: true,
             launch_note: None,
+            order_note: None,
             force_close_asked: false,
             force_closing: None,
             cache_note: None,
@@ -1254,6 +1258,7 @@ impl InstallerApp {
             cache_comparison: None,
             game_changes_due: false,
             launch_note: None,
+            order_note: None,
             force_close_asked: false,
             force_closing: None,
             cache_note: None,
@@ -4760,8 +4765,10 @@ impl InstallerApp {
             && !self.busy()
         {
             self.game_changes_due = false;
-            self.order_the_game_ticks();
             self.take_game_changes();
+            // After the ticks are taken in: that says what it took in under Play, and a
+            // failure to put them in order, said there too, must not be written over by it.
+            self.order_the_game_ticks();
         }
         if ui.ctx().input(|input| input.focused) {
             ui.ctx().request_repaint_after(GAME_POLL);
@@ -4860,10 +4867,20 @@ impl InstallerApp {
             return;
         }
         match self.core.order_the_game_ticks(&folders, &self.launch_list) {
-            Ok(true) => crate::log_detail(
-                "launch: put the mods ticked in the Mods menu in the order the game loads them",
-            ),
-            Ok(false) => {}
+            Ok(ordered) => {
+                if ordered {
+                    crate::log_detail(
+                        "launch: put the mods ticked in the Mods menu in the order the game \
+                         loads them",
+                    );
+                }
+                // In order now: an earlier failure no longer tells the player anything true.
+                if let Some(said) = self.order_note.take()
+                    && self.launch_note.as_ref().is_some_and(|(note, _)| *note == said)
+                {
+                    self.launch_note = None;
+                }
+            }
             Err(error) => {
                 crate::log_detail(&format!(
                     "launch: could not put the ticked mods in order: {}",
@@ -4871,6 +4888,7 @@ impl InstallerApp {
                 ));
                 // Said under Play, which writes the order again: a start from Steam would load
                 // them as they are.
+                self.order_note = Some(error.message().to_owned());
                 self.launch_note = Some((error.message().to_owned(), true));
             }
         }
