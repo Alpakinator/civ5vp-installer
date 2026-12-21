@@ -211,6 +211,29 @@ impl Core {
         )
     }
 
+    /// Put the mods ticked in the Mods menu in the order Play leaves them - the order of the scan
+    /// the game runs, by folder (ADR-0019) - and change nothing else: no tick, no untick.
+    /// `Ok(true)` when the order changed; a database already in that order is not written.
+    ///
+    /// Play has written that order since 2.1.8. A database last written by 2.1.7 or older holds
+    /// the mods in the order of their IDs, the Community Patch after Vox Populi, and a game
+    /// started from Steam loads them as the database holds them. Nothing with a Modpack
+    /// deployed: the Mods menu is not what is played then. Never call this while the game runs:
+    /// the running game holds the database and writes it back.
+    pub fn order_the_game_ticks(
+        &self,
+        folders: &GameFolders,
+        list: &crate::LaunchList,
+    ) -> Result<bool, crate::BoundaryError> {
+        if list.modpack_deployed() {
+            return Ok(false);
+        }
+        let Some(database) = crate::launch::mods_database(folders) else {
+            return Ok(false);
+        };
+        self.modpack_assembler.order_mod_ticks(&database)
+    }
+
     /// What the Version picker lists, straight from the source-provider boundary.
     pub fn available_versions(
         &self,

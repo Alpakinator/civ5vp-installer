@@ -353,3 +353,145 @@ fn the_folders_are_in_the_order_windows_lists_them() {
 
     assert_eq!(ticked_in_row_order(&database), ["Mod a", "Modz", "Mod_b"]);
 }
+
+/// Numbers the ticked rows as 2.1.7 wrote them: in the order of the mod IDs, Squads
+/// (`3645…`), Vox Populi (`8411…`), then the Community Patch (`d1b6…`).
+fn in_the_order_of_the_ids(database: &Path) {
+    let connection = Connection::open(database).unwrap();
+    connection.pragma_update(None, "foreign_keys", false).unwrap();
+    connection
+        .execute("UPDATE Mods SET RowID = -RowID WHERE Enabled = 1", [])
+        .unwrap();
+    for (number, id) in [(1, SQUADS), (2, VP), (3, CP)] {
+        connection
+            .execute(
+                "UPDATE Mods SET RowID = ?1 WHERE ModID = ?2",
+                rusqlite::params![number, id],
+            )
+            .unwrap();
+    }
+}
+
+/// Play has written the ticked rows in the order of the folders since 2.1.8, but a database
+/// 2.1.7 wrote holds them in the order of the mod IDs, the Community Patch after Vox Populi, and
+/// a game started from Steam loads them so. Outside Play the rows are put in order, and nothing
+/// else changes: not a tick, not a row of another table, not the number of a mod not ticked.
+#[test]
+fn rows_in_the_order_of_the_ids_are_put_in_the_order_of_the_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    let cp = registration(CP, 152, "(1) Community Patch");
+    let vp = registration(VP, 17, "(2) Vox Populi");
+    let squads = registration(SQUADS, 1, "(4a) Squads for VP");
+    let more_wonders = registration(MORE_WONDERS, 24, "(overhaul) More Wonders for VP");
+    assembler
+        .write_mod_ticks(&database, &[cp.clone(), vp.clone(), squads.clone(), more_wonders])
+        .unwrap();
+    assembler.write_mod_ticks(&database, &[cp, vp, squads]).unwrap();
+    in_the_order_of_the_ids(&database);
+    let ticks = assembler.read_mod_ticks(&database).unwrap();
+    let mods = "SELECT ModID || ' ' || Version || ' ' || Enabled || ' ' || Activated FROM Mods \
+                ORDER BY ModID";
+    let rows = query::<String>(&database, mods);
+    let not_mods = |digests: Vec<(String, String)>| -> Vec<(String, String)> {
+        digests.into_iter().filter(|(table, _)| table != "Mods").collect()
+    };
+    let tables = not_mods(assembler.table_digests(&database).unwrap());
+    assert_eq!(
+        ticked_in_row_order(&database),
+        ["(4a) Squads for VP", "(2) Vox Populi", "(1) Community Patch"]
+    );
+
+    assert!(assembler.order_mod_ticks(&database).unwrap());
+
+    assert_eq!(
+        ticked_in_row_order(&database),
+        ["(1) Community Patch", "(2) Vox Populi", "(4a) Squads for VP"]
+    );
+    assert_eq!(assembler.read_mod_ticks(&database).unwrap(), ticks);
+    assert_eq!(query::<String>(&database, mods), rows);
+    assert_eq!(not_mods(assembler.table_digests(&database).unwrap()), tables);
+    assert_eq!(
+        query::<i64>(
+            &database,
+            &format!("SELECT RowID FROM Mods WHERE ModID = '{MORE_WONDERS}'")
+        ),
+        [4]
+    );
+}
+
+/// Rows already in the order of the folders are left as they are: the file is not written at
+/// all, and no database is made where there is none.
+#[test]
+fn rows_in_order_are_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    let assembler = SqliteModpackAssembler::new();
+    assert!(!assembler.order_mod_ticks(&database).unwrap());
+    assert!(!database.exists());
+    assembler
+        .write_mod_ticks(
+            &database,
+            &[
+                registration(CP, 152, "(1) Community Patch"),
+                registration(VP, 17, "(2) Vox Populi"),
+            ],
+        )
+        .unwrap();
+    let bytes = std::fs::read(&database).unwrap();
+    let written = std::fs::metadata(&database).unwrap().modified().unwrap();
+
+    assert!(!assembler.order_mod_ticks(&database).unwrap());
+
+    assert_eq!(std::fs::read(&database).unwrap(), bytes);
+    assert_eq!(
+        std::fs::metadata(&database).unwrap().modified().unwrap(),
+        written
+    );
+}
+
+/// On rows the game wrote itself - `fixtures/mods-database`, the database Civilization V built
+/// from the MODS folder of the test copy, where `Mods.Version` is text and `ModFiles.Version` a
+/// number - with the Community Patch and Vox Populi ticked and numbered the other way round,
+/// and the Mongol scenario that comes with the game ticked too. The two mods are put back in
+/// the order of their folders; the scenario, outside MODS, keeps its number.
+#[test]
+fn rows_the_game_wrote_are_put_in_order_too() {
+    const MONGOL_SCENARIO: &str = "d565342c-f7b5-495e-9c1d-c05c2d55c8a3";
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("Civ5ModsDatabase.db");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mods-database/Civ5ModsDatabase.db"),
+        &database,
+    )
+    .unwrap();
+    let connection = Connection::open(&database).unwrap();
+    connection.pragma_update(None, "foreign_keys", false).unwrap();
+    connection
+        .execute_batch(&format!(
+            "UPDATE Mods SET Enabled = 1 WHERE ModID IN ('{CP}', '{VP}', '{MONGOL_SCENARIO}');
+             UPDATE Mods SET RowID = 100 WHERE ModID = '{CP}';"
+        ))
+        .unwrap();
+    drop(connection);
+    assert_eq!(
+        ticked_in_row_order(&database),
+        ["(2) Vox Populi", "Mongol Scenario", "(1) Community Patch"]
+    );
+
+    assert!(SqliteModpackAssembler::new().order_mod_ticks(&database).unwrap());
+
+    assert_eq!(
+        query::<String>(
+            &database,
+            "SELECT RowID || ' ' || ModID FROM Mods WHERE Enabled = 1 ORDER BY RowID"
+        ),
+        [
+            format!("2 {CP}"),
+            format!("17 {MONGOL_SCENARIO}"),
+            format!("100 {VP}")
+        ]
+    );
+}

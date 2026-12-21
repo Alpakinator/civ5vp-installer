@@ -152,23 +152,120 @@ fn in_scan_order(
             rows.push((windows_order(mod_), row));
         }
     }
+    renumber(connection, &moves(rows))
+}
+
+/// Puts the rows of the ticked mods in the order of the scan the game runs, as [`write`] leaves
+/// them, and changes nothing else: no tick, no untick, no other row. Whether it changed the
+/// order; a database already in it, or none, is not written at all.
+///
+/// Play has written that order since 2.1.8. A database last written by 2.1.7 or older holds the
+/// rows in the order of the mod IDs, the Community Patch after Vox Populi (ADR-0019), and a game
+/// started from Steam loads the mods as the rows stand.
+pub(crate) fn order(database: &Path) -> Result<bool, BoundaryError> {
+    let failed = |what: &str, error: &rusqlite::Error| {
+        BoundaryError::new(
+            "Could not put the mods ticked in the Mods menu in the order the game loads them. \
+             Press Play to start the game: Play puts them in that order first.",
+            format!("mods database {}: {what}: {error}", database.display()),
+        )
+    };
+    if !database.is_file() {
+        return Ok(false);
+    }
+    let reading = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| failed("open", &error))?;
+    let in_order = moves(
+        ticked_in_mods(&reading).map_err(|error| failed("read the ticked mods", &error))?,
+    )
+    .is_empty();
+    drop(reading);
+    if in_order {
+        return Ok(false);
+    }
+    let mut connection = Connection::open(database).map_err(|error| failed("open", &error))?;
+    // As in `write`: the foreign keys in the schema of the game name no unique key, and SQLite
+    // refuses every write with them on.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(|error| failed("turn off foreign keys", &error))?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| failed("begin", &error))?;
+    let moves = ticked_in_mods(&transaction)
+        .map(moves)
+        .map_err(|error| failed("read the ticked mods", &error))?;
+    renumber(&transaction, &moves).map_err(|error| failed("order the mods", &error))?;
+    transaction
+        .commit()
+        .map_err(|error| failed("commit", &error))?;
+    Ok(!moves.is_empty())
+}
+
+/// Each ticked mod in MODS, with its `RowID`, by where the scan of the game comes to its
+/// `.modinfo` ([`scan_place`]): of the files of the mod, the one `ScannedFiles` names, the link
+/// the trigger `OnDeleteScannedFile` of the game takes. A ticked row without one keeps its
+/// number, and so does one outside MODS: the scenarios that come with the game, which a
+/// database the game made lists after the mods in MODS.
+fn ticked_in_mods(connection: &Connection) -> Result<Vec<(Vec<String>, i64)>, rusqlite::Error> {
+    let mut statement = connection.prepare(
+        "SELECT m.RowID, min(f.EvaluatedPath) FROM Mods m \
+         JOIN ModFiles f ON f.ModID = m.ModID AND f.Version = m.Version \
+         JOIN ScannedFiles s ON s.FileName = f.EvaluatedPath \
+         WHERE m.Enabled = 1 GROUP BY m.RowID",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut placed = Vec::new();
+    for row in rows {
+        let (row, modinfo) = row?;
+        if let Some(place) = scan_place(&modinfo) {
+            placed.push((place, row));
+        }
+    }
+    Ok(placed)
+}
+
+/// Where the scan of the game comes to the `.modinfo` at `path`, a Windows path in the MODS
+/// folder: the folders below MODS and the file, in upper case, as [`windows_order`] gives them.
+/// `None` outside MODS.
+fn scan_place(path: &str) -> Option<Vec<String>> {
+    const MODS: &str = "\\mods\\";
+    let at = path.to_ascii_lowercase().find(MODS)?;
+    Some(
+        path[at + MODS.len()..]
+            .split('\\')
+            .map(str::to_uppercase)
+            .collect(),
+    )
+}
+
+/// Which `RowID`s move where so that `rows` come in the order of their places, each taking a
+/// number they already hold between them: `(from, to)`, none when they are in order.
+fn moves(mut rows: Vec<(Vec<String>, i64)>) -> Vec<(i64, i64)> {
     let mut numbers: Vec<i64> = rows.iter().map(|(_, row)| *row).collect();
     numbers.sort_unstable();
     rows.sort();
-    if rows.iter().map(|(_, row)| *row).eq(numbers.iter().copied()) {
-        return Ok(());
-    }
+    rows.into_iter()
+        .map(|(_, row)| row)
+        .zip(numbers)
+        .filter(|(from, to)| from != to)
+        .collect()
+}
+
+fn renumber(connection: &Connection, moves: &[(i64, i64)]) -> Result<(), rusqlite::Error> {
     // Through numbers no row has, so that no two rows hold one number on the way.
-    for (_, row) in &rows {
+    for (from, _) in moves {
         connection.execute(
             "UPDATE Mods SET RowID = ?1 WHERE RowID = ?2",
-            params![-row, row],
+            params![-from, from],
         )?;
     }
-    for ((_, row), number) in rows.iter().zip(numbers) {
+    for (from, to) in moves {
         connection.execute(
             "UPDATE Mods SET RowID = ?1 WHERE RowID = ?2",
-            params![number, -row],
+            params![to, -from],
         )?;
     }
     Ok(())

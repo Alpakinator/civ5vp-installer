@@ -620,6 +620,36 @@ fn with_a_modpack_nothing_is_taken_from_the_menu() {
     assert_eq!(core.picks_from_the_game(&game.folders(), &list, &[]), None);
 }
 
+/// Outside Play the ticked rows are put in the order the game loads them too (ADR-0019), from
+/// the database in the cache of the game - but not with a Modpack deployed, where the Mods menu
+/// is not what is played. The order itself is the SQLite writer's, tested in the modpack crate.
+#[test]
+fn the_ticks_are_put_in_order_but_not_beside_a_modpack() {
+    let game = game_with_mods();
+    let core = core_over(&game);
+    assert!(
+        !core
+            .order_the_game_ticks(&game.folders(), &LaunchList::of(&game.folders()))
+            .unwrap()
+    );
+    game.plant(MODS_DATABASE, &format!("{BASE} 1 1\n"));
+    assert!(
+        core.order_the_game_ticks(&game.folders(), &LaunchList::of(&game.folders()))
+            .unwrap()
+    );
+
+    game.plant(
+        "DLC/VP_MODPACK/Mods/Quest Log/Quest Log.modinfo",
+        &modinfo(QUEST_LOG, 29, "Quest Log", &[], &[]),
+    );
+
+    assert!(
+        !core
+            .order_the_game_ticks(&game.folders(), &LaunchList::of(&game.folders()))
+            .unwrap()
+    );
+}
+
 /// What the Mods menu shows beside a mod comes with it: its line, its description as the mod
 /// wrote it, who made it, what it does to saves, and the mods it names.
 #[test]

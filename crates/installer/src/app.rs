@@ -4760,6 +4760,7 @@ impl InstallerApp {
             && !self.busy()
         {
             self.game_changes_due = false;
+            self.order_the_game_ticks();
             self.take_game_changes();
         }
         if ui.ctx().input(|input| input.focused) {
@@ -4840,6 +4841,39 @@ impl InstallerApp {
             false,
         ));
         self.remember();
+    }
+
+    /// Put the mods ticked in the Mods menu in the order the game loads them, where the database
+    /// holds them otherwise - as 2.1.7 and older left it, the Community Patch after Vox Populi -
+    /// so that a game started from Steam loads them right too, not only one started with Play.
+    /// At start and each time the game closes, beside taking in the ticks; no tick changes.
+    fn order_the_game_ticks(&mut self) {
+        if self.launch_stated || self.busy() {
+            return;
+        }
+        let Ok(folders) = self.resolved.clone() else {
+            return;
+        };
+        // Looked at again now: the running game holds the database and writes it back.
+        self.look_for_the_game();
+        if self.game_running || self.game_starting() {
+            return;
+        }
+        match self.core.order_the_game_ticks(&folders, &self.launch_list) {
+            Ok(true) => crate::log_detail(
+                "launch: put the mods ticked in the Mods menu in the order the game loads them",
+            ),
+            Ok(false) => {}
+            Err(error) => {
+                crate::log_detail(&format!(
+                    "launch: could not put the ticked mods in order: {}",
+                    error.detail()
+                ));
+                // Said under Play, which writes the order again: a start from Steam would load
+                // them as they are.
+                self.launch_note = Some((error.message().to_owned(), true));
+            }
+        }
     }
 
     fn refresh_launch_list(&mut self) {

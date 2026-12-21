@@ -491,6 +491,12 @@ impl ModpackAssembler for FixtureModpackAssembler {
         registered.sort();
         Ok(civ5vp_core::TicksWritten { ticked, registered })
     }
+
+    /// The fake rows name no folder to order them by: whether there was a database to put in
+    /// order is all it says, so a test sees the Core ask for the one in the cache of the game.
+    fn order_mod_ticks(&self, mods_database: &Path) -> Result<bool, BoundaryError> {
+        Ok(mods_database.is_file())
+    }
 }
 
 /// The rows of a fake mods database: `<id> <version> <enabled 0|1>` per line.

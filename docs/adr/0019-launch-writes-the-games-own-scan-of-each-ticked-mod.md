@@ -137,3 +137,28 @@ still parallel. A folder already in MODS keeps its place: only a new entry can b
 Where Windows puts a new entry on such a drive when a deleted one left room before the end is
 unmeasured, so this is the order the folders are made in, not a promise of where Windows lists
 them.
+
+## Amended 2026-12-21: the order is kept outside Play too
+
+Play has written the ticked rows in the order above since 2.1.8. A database last written by
+2.1.7 or older keeps them in the order of the mod IDs until the next Play - the Community Patch
+after Vox Populi: no Optimize buttons, a squad moving one unit at a time, Communitas failing -
+so a player who updates the launcher and then starts the game from Steam keeps all of it.
+
+So when the launcher reads the ticks of the game, at its start and each time it sees the game
+close (ADR-0021), and the game is not running - looked for again just before - it puts the
+ticked rows in that order if they are not in it, and changes nothing else: no tick, no untick,
+no row of another table, no number of a row not ticked. A database already in that order is not
+opened for writing. Nothing with a Modpack deployed, as in ADR-0021: the Mods menu is not what
+is played then.
+
+The order is read from the database alone. The `.modinfo` of each ticked mod is the file of the
+mod that `ScannedFiles` names, the link the trigger `OnDeleteScannedFile` of the game takes, and
+its path below MODS gives the place Play gives the mod. A ticked row without one keeps its
+number, and so does one outside MODS: the scenarios that come with the game, which the database
+the game built (`fixtures/mods-database`) lists after the mods in MODS.
+
+Like a Play, the write leaves the mods database newer than the gameplay database, which
+ADR-0011 rule 3 reads as a modded cache until the game next starts; it happens once for a
+database out of order. A write that fails is said under Play, which puts the rows in order
+again before it starts the game.
