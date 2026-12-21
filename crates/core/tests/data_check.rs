@@ -402,3 +402,42 @@ fn the_check_merges_each_ticked_mod_after_the_mods_it_names() {
         .collect();
     assert_eq!(named, ["Beta.sql", "Alpha.sql"]);
 }
+
+/// The game starts from every folder by name, the install's too (ADR-0042): a ticked mod whose
+/// folder sorts between the Community Patch's and Vox Populi's, and names neither, runs between
+/// them.
+#[test]
+fn the_check_merges_a_ticked_mod_among_the_installs_by_folder_name() {
+    let (game, checkout) = game_and_checkout();
+    game.plant(
+        "MODS/(1b) Early/(1b) Early.modinfo",
+        "<Mod id=\"early\" version=\"1\"><Actions><OnModActivated>\
+         <UpdateDatabase>Early.sql</UpdateDatabase></OnModActivated></Actions></Mod>",
+    );
+    game.plant("MODS/(1b) Early/Early.sql", "UPDATE Units SET Combat = 1;");
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let mut configuration = local_repo(&checkout, Eui::Disabled);
+    configuration.source = InstallationSource::UpstreamCache {
+        version: Version::Release("Release-2.0".to_owned()),
+    };
+    configuration.extra_mods = vec!["(1b) Early".to_owned()];
+
+    deploy(&game, &checkout, assembler, &configuration);
+
+    let jobs = jobs.lock().unwrap();
+    let names: Vec<String> = jobs[0]
+        .updates
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    let at = |name: &str| {
+        names
+            .iter()
+            .position(|found| found == name)
+            .unwrap_or_else(|| panic!("{name}: {names:#?}"))
+    };
+    assert!(at("DefinesChanges.sql") < at("Early.sql"), "{names:#?}");
+    assert!(at("Early.sql") < at("BalanceChanges.sql"), "{names:#?}");
+    let owner = &jobs[0].owners[at("Early.sql")];
+    assert_eq!(owner.as_deref(), Some("(1b) Early"));
+}

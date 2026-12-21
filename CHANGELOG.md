@@ -19,6 +19,16 @@ publishes binaries for.
   Windows code page rather than UTF-8 stopped the modpack ("did not contain valid UTF-8"); the
   game runs them, and now so does the modpack.
 
+### Changed
+
+- **A modpack orders the mods as the game does.** It put Vox Populi's folders first and the
+  player's mods after them; the game takes every folder by its name, as Windows sorts names.
+  The two differed for a mod whose folder name sorts before one of Vox Populi's, such as
+  `!My Mod` or `(1b) My Mod`, and for names in mixed case: there the game uses Vox Populi's
+  copy of a file they share, and runs the mod's database changes first unless it depends on
+  Vox Populi. A modpack now does the same, whatever order the mods were ticked in, and the
+  notes under mods ticked for the Mods menu now say which copy the game uses.
+
 ## 2.1.7 - 2026-12-15
 
 ### Fixed

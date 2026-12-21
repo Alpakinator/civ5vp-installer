@@ -284,7 +284,8 @@ pub struct InstallConfiguration {
     /// Mods in the MODS folder, or one baked Modpack in the game's DLC.
     pub install_mode: InstallMode,
     /// Folder names of the player's own MODS-folder mods to bake into the Modpack, applied
-    /// after the managed set in this order. Offered by
+    /// with the managed set in the game's order, whatever the order here: every folder by name
+    /// as Windows sorts it, each mod after the mods it names (ADR-0042). Offered by
     /// [`crate::ExtraModScan::offer`]. In a Mods-mode install those mods are already in MODS
     /// and the game's own Mods menu governs them: there they are the ones ticked, only
     /// checked with the install (their database updates merged beside it), never written.

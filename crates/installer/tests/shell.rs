@@ -898,9 +898,9 @@ fn a_note_appears_under_ticked_mods_that_share_a_file() {
     assert!(harness.query_by_label(note).is_none());
 }
 
-/// Through the Mods menu too, two ticked mods with a UI file of the same name get a note -
-/// one that says only one copy is used, since the order is the game's. A database update of
-/// the same name is no clash at all: each mod's runs.
+/// Through the Mods menu too, two ticked mods with a UI file of the same name get a note: the
+/// game uses the later folder's copy, as Launch writes their rows in folder order. A database
+/// update of the same name is no clash at all: each mod's runs.
 #[test]
 fn through_the_mods_menu_a_shared_file_gets_a_note_too() {
     let game = TempGame::new();
@@ -916,7 +916,7 @@ fn through_the_mods_menu_a_shared_file_gets_a_note_too() {
         fs::write(mods.join(name).join("Changes.sql"), "UPDATE Units SET Cost = 1;").unwrap();
         fs::write(mods.join(name).join("Units.xml"), "<GameData><Units/></GameData>").unwrap();
     }
-    let note = "It shares Shared.lua with Beta: only one copy is used";
+    let note = "It shares Shared.lua with Beta: the copy from Beta wins";
 
     let mut harness = harness_over(game.launch(&game.locations()));
     harness.step();

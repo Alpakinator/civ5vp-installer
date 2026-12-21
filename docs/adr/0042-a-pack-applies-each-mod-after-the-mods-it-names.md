@@ -58,4 +58,23 @@ is in `docs/modpack-audit.md`.
 - Which of two mods a mod names goes first, when neither names the other, has not been seen in
   the game: the order the mod names them is taken, as a depth-first walk takes it.
 - After a cleared cache the game's rows follow folder names; a Mods-menu player who added mods
-  one by one has other rows, and so another file order. A pack is built after a cleared cache.
+  one by one has other rows, and so another file order. A pack is built after a cleared cache,
+  and Launch writes the ticked mods' rows in folder order too (ADR-0019, 2026-12-20).
+
+## Vox Populi's folders in the same order (2026-12-21)
+
+The pack still started from Vox Populi's folders first and the player's after them, sorted by
+their bytes, where the game starts from every folder by name as Windows sorts them, in upper
+case. The two differ for a player's folder that sorts before one of Vox Populi's - `!Mod`,
+`(1b) Mod`, `(3) Mod` - and for names in mixed case (`alpha` before `Beta` in the game, after
+it by bytes). In the game, Vox Populi's copy of a file such a mod shares wins, and its database
+updates run before Vox Populi's unless it names Vox Populi; in the pack the mod's won and ran
+after.
+
+The owner's decision: the same order as the game everywhere, for one predictable behaviour that
+players who know the game expect. The pack, its notes and the Mods-menu data check now start
+from all the folders, Vox Populi's among them, by Windows' order, and move each mod after the
+mods it names; the order the player ticked them in no longer counts. The notes of the Mods menu
+name the winning copy too, as the pack's do, since Launch writes the rows in that order. A pack
+with such a mod is built differently from 2.1.7.
+

@@ -1826,8 +1826,8 @@ fn notes_for(game: &GameFixture, configuration: &InstallConfiguration) -> Vec<St
 }
 
 /// Mods often replace files on purpose, so this is a note and nothing more: both stay
-/// tickable, and each says who the other is and whose copy wins - the later in the selection,
-/// matched by bare name at any depth, ignoring case.
+/// tickable, and each says who the other is and whose copy wins - the later folder by name, as
+/// the game takes them, matched by bare name at any depth, ignoring case.
 #[test]
 fn two_ticked_mods_with_a_same_named_file_get_a_note_and_nothing_else() {
     let game = modpack_game();
@@ -1851,10 +1851,27 @@ fn two_ticked_mods_with_a_same_named_file_get_a_note_and_nothing_else() {
     assert_eq!(
         notes_for(&game, &neither(&["Beta", "Alpha"])),
         [
-            "Beta: it shares Shared.lua with Alpha: the copy from Alpha wins",
-            "Alpha: it shares Shared.lua with Beta: the copy from Alpha wins",
+            "Alpha: it shares SHARED.LUA with Beta: the copy from Beta wins",
+            "Beta: it shares SHARED.LUA with Alpha: the copy from Beta wins",
         ],
-        "the selection's order decides"
+        "the folders' order decides, not the selection's"
+    );
+}
+
+/// Windows sorts folder names as if in upper case, so `alpha` comes before `Beta` though its
+/// bytes sort after - and the game takes Beta's copy.
+#[test]
+fn folders_go_in_the_order_windows_lists_them() {
+    let game = modpack_game();
+    plant_mod_with_files(&game, "alpha", &["Shared.lua"]);
+    plant_mod_with_files(&game, "Beta", &["Shared.lua"]);
+
+    assert_eq!(
+        notes_for(&game, &neither(&["Beta", "alpha"])),
+        [
+            "alpha: it shares Shared.lua with Beta: the copy from Beta wins",
+            "Beta: it shares Shared.lua with alpha: the copy from Beta wins",
+        ]
     );
 }
 
@@ -2144,6 +2161,98 @@ fn a_mod_whose_modinfo_lists_files_it_lacks_is_baked_in_without_them() {
              Pikes/PikePanel.lua, Pikes/PikeSetup.xml"
         ]
     );
+}
+
+/// The pack takes the mods in the order the game does (ADR-0042): every folder by name, Vox
+/// Populi's too, as Windows sorts them, then each mod after the mods it names. "(1b) Early
+/// Tweaks" sorts between the Community Patch and Vox Populi and names neither, so its update
+/// runs before Vox Populi's, and Vox Populi's copy of a file they share is the one the game
+/// uses. "!Needs CP" sorts before them all, but needs the Community Patch, so its update runs
+/// after the Community Patch's.
+#[test]
+fn a_mod_whose_folder_sorts_before_vox_populi_goes_before_it() {
+    let game = modpack_game();
+    let plant = |folder: &str, needs: &str, sql: &str| {
+        game.plant(
+            &format!("MODS/{folder}/{folder}.modinfo"),
+            &format!(
+                "<Mod id=\"{sql}\" version=\"1\">\n{needs}\
+                 \t<Actions><OnModActivated>\n\
+                 \t\t<UpdateDatabase>Data/{sql}</UpdateDatabase>\n\
+                 \t</OnModActivated></Actions>\n\
+                 </Mod>"
+            ),
+        );
+        game.plant(&format!("MODS/{folder}/Data/{sql}"), "-- fixture");
+    };
+    plant("(1b) Early Tweaks", "", "Early.sql");
+    game.plant("MODS/(1b) Early Tweaks/LUA/PlotHelpManager.lua", "-- Early Tweaks");
+    plant(
+        "!Needs CP",
+        "\t<Dependencies><Mod id=\"D1B6328C-FF44-4B0D-AAD7-C657F83610CD\" \
+         title=\"(1) Community Patch\"/></Dependencies>\n",
+        "NeedsCP.sql",
+    );
+    let mut configuration = vox_populi_modpack();
+    configuration.extra_mods = ["(1b) Early Tweaks", "!Needs CP"].map(str::to_owned).to_vec();
+    let (assembler, jobs) = FixtureModpackAssembler::new();
+    let core = core_over(&game, assembler);
+
+    let scan = core.extra_mod_scan(&game.folders().mods, &configuration.source);
+    assert_eq!(
+        scan.offer(&configuration).notes,
+        [civ5vp_core::ModNote {
+            name: "(1b) Early Tweaks".to_owned(),
+            note: "it shares PlotHelpManager.lua with Vox Populi: the copy from Vox Populi wins"
+                .to_owned(),
+        }]
+    );
+
+    let plan = core.plan(&configuration, &game.folders()).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    core.execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+
+    let jobs = jobs.lock().unwrap();
+    let updates: Vec<String> = jobs[0]
+        .updates
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        updates,
+        [
+            "VPUI_tips_en_us.xml",
+            "DefinesChanges.sql",
+            "NeedsCP.sql",
+            "Early.sql",
+            "BalanceChanges.sql",
+        ]
+    );
+    assert_eq!(
+        jobs[0].owners,
+        [
+            None,
+            None,
+            Some("!Needs CP".to_owned()),
+            Some("(1b) Early Tweaks".to_owned()),
+            None
+        ]
+    );
+    let heads_ups: Vec<String> = receiver
+        .try_iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(
+        heads_ups,
+        ["(1b) Early Tweaks and Vox Populi both have PlotHelpManager.lua: Vox Populi's copy wins."]
+    );
+    let mods = game.game_root().join("DLC/VP_MODPACK/Mods");
+    assert!(!mods.join("(1b) Early Tweaks/LUA/PlotHelpManager.lua").exists());
+    let mut left = Vec::new();
+    collect_named(&mods.join(ClaimedFolder::VoxPopuli.folder_name()), "plothelpmanager.lua", &mut left);
+    assert_eq!(left.len(), 1, "Vox Populi's copy stays: {left:?}");
 }
 
 /// A picked extra mod is baked into the pack - copied inside, its database updates applied

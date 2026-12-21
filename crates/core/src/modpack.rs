@@ -326,6 +326,7 @@ impl ExtraModScan {
                     .find(|managed| managed.claimed == deployment.claimed)?;
                 Some(Carrier {
                     name: without_load_order(deployment.claimed.folder_name()),
+                    folder: deployment.claimed.folder_name(),
                     managed: true,
                     parts: scanned
                         .by_top_level
@@ -375,9 +376,9 @@ impl ExtraModScan {
             }
         }
 
-        let managed = self.managed_carriers(configuration);
-        let kept = settled.carriers();
-        for overlap in overlaps(&managed, &kept) {
+        let mut carriers = self.managed_carriers(configuration);
+        carriers.extend(settled.carriers());
+        for overlap in overlaps(carriers.iter()) {
             offer.notes.extend(overlap.notes());
         }
         offer
@@ -385,37 +386,35 @@ impl ExtraModScan {
 
     /// For mods ticked in the Mods menu rather than baked into a pack: the same notes on files
     /// of the same name, between the `ticked` MODS folders and what `configuration` installs.
-    /// Which copy the game uses is its own choice there, by an order it does not show, so
-    /// the notes say only that one is.
+    /// The copy the game uses is the later folder's there too: Launch writes the ticked mods'
+    /// rows in folder order, as the game's scan does (ADR-0019).
     pub fn mods_menu_notes(
         &self,
         configuration: &InstallConfiguration,
         ticked: &[String],
     ) -> Vec<ModNote> {
-        let managed = self.managed_carriers(configuration);
-        let kept: Vec<Carrier> = self
-            .mods
-            .iter()
-            .filter(|scanned| ticked.contains(&scanned.name))
-            .map(|scanned| Carrier {
-                name: &scanned.name,
-                managed: false,
-                parts: vec![&scanned.files],
-            })
-            .collect();
-        overlaps(&managed, &kept)
-            .iter()
-            .flat_map(Overlap::menu_notes)
-            .collect()
+        let mut carriers = self.managed_carriers(configuration);
+        carriers.extend(
+            self.mods
+                .iter()
+                .filter(|scanned| ticked.contains(&scanned.name))
+                .map(|scanned| Carrier {
+                    name: &scanned.name,
+                    folder: &scanned.name,
+                    managed: false,
+                    parts: vec![&scanned.files],
+                }),
+        );
+        overlaps(carriers.iter()).iter().flat_map(Overlap::notes).collect()
     }
 }
 
 /// What [`ExtraModScan::offer`] found for a configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtraModOffer {
-    /// The mods a Modpack can bake in whole, by folder name, sorted. They are applied after
-    /// the managed set, which is what a modmod patching Vox Populi expects, from this order,
-    /// each after the mods it names (ADR-0042).
+    /// The mods a Modpack can bake in whole, by folder name, sorted. The pack applies them with
+    /// the managed set in the order the game does: every folder by name as Windows sorts it,
+    /// each mod after the mods it names (ADR-0042).
     pub offered: Vec<String>,
     /// The mods it cannot, sorted by folder name.
     pub refused: Vec<RefusedMod>,
@@ -718,6 +717,7 @@ impl<'a> Settled<'a> {
             .iter()
             .map(|(name, facts)| Carrier {
                 name,
+                folder: name,
                 managed: false,
                 parts: vec![&facts.files],
             })
@@ -728,6 +728,8 @@ impl<'a> Settled<'a> {
 /// A mod going into the pack, as far as same-named files go.
 struct Carrier<'a> {
     name: &'a str,
+    /// Its folder in MODS, which puts it in the game's order.
+    folder: &'a str,
     managed: bool,
     parts: Vec<&'a ShadowingFiles>,
 }
@@ -742,8 +744,10 @@ struct Overlap<'a> {
 
 impl Overlap<'_> {
     /// One note for each of the two, leaving out a managed mod, which has no row to put it
-    /// under. The later copy wins: for a database update it is the one applied last, and of the
-    /// rest it is the only copy in the pack ([`leave_out_replaced_copies`]).
+    /// under. The later folder's copy wins: the game finds these files by name, and of two it
+    /// takes the one of the mod whose row comes later - in folder order, after a cleared cache
+    /// and from every Launch (ADR-0019) - and a pack holds only that copy
+    /// ([`leave_out_replaced_copies`]).
     fn notes(&self) -> Vec<ModNote> {
         let (copies, win) = if self.files.len() == 1 {
             ("copy", "wins")
@@ -759,33 +763,11 @@ impl Overlap<'_> {
                 other.name
             ),
         };
-        let mut notes = Vec::new();
-        if !self.earlier.managed {
-            notes.push(note(self.earlier, self.later));
-        }
-        notes.push(note(self.later, self.earlier));
-        notes
-    }
-
-    /// As [`Self::notes`], for the Mods menu, whose order is the game's: one copy is used,
-    /// and which is not known.
-    fn menu_notes(&self) -> Vec<ModNote> {
-        let files = named_list(&self.files, 3);
-        let one = if self.files.len() == 1 {
-            "only one copy is used"
-        } else {
-            "only one copy of each is used"
-        };
-        let note = |this: &Carrier, other: &Carrier| ModNote {
-            name: this.name.to_owned(),
-            note: format!("it shares {files} with {}: {one}", other.name),
-        };
-        let mut notes = Vec::new();
-        if !self.earlier.managed {
-            notes.push(note(self.earlier, self.later));
-        }
-        notes.push(note(self.later, self.earlier));
-        notes
+        [(self.earlier, self.later), (self.later, self.earlier)]
+            .into_iter()
+            .filter(|(this, _)| !this.managed)
+            .map(|(this, other)| note(this, other))
+            .collect()
     }
 
     /// The whole of it, for the log.
@@ -873,13 +855,19 @@ pub(crate) fn named_list(names: &[&str], limit: usize) -> String {
     }
 }
 
-/// Every pair going into the pack that shares a file name, in the order they are applied: each
-/// player's mod against the managed mods and the player's mods before it. Two managed mods
-/// sharing a name is how upstream is built, and nothing a player can act on.
-fn overlaps<'a>(managed: &'a [Carrier<'a>], kept: &'a [Carrier<'a>]) -> Vec<Overlap<'a>> {
+/// Every pair going into the pack that shares a file name, but for two managed mods: sharing a
+/// name is how upstream is built, and nothing a player can act on. The `carriers` go in the
+/// game's order, their folders by name as Windows sorts them, so of each pair the later is the
+/// one whose copy the game uses.
+fn overlaps<'a>(carriers: impl Iterator<Item = &'a Carrier<'a>>) -> Vec<Overlap<'a>> {
+    let mut carriers: Vec<&Carrier> = carriers.collect();
+    carriers.sort_by_cached_key(|carrier| windows_order(Path::new(carrier.folder)));
     let mut found = Vec::new();
-    for (index, later) in kept.iter().enumerate() {
-        for earlier in managed.iter().chain(&kept[..index]) {
+    for (index, later) in carriers.iter().enumerate() {
+        for earlier in &carriers[..index] {
+            if earlier.managed && later.managed {
+                continue;
+            }
             let files: Vec<&str> = later
                 .parts
                 .iter()
@@ -1380,7 +1368,7 @@ pub(crate) fn assemble(
             .flat_map(|part| part.keys())
             .map(String::as_str)
             .collect();
-        let managed_files: Vec<(String, ShadowingFiles)> = packed_managed
+        let managed_files: Vec<(&str, ShadowingFiles)> = packed_managed
             .iter()
             .map(|folder| {
                 let mut files = ShadowingFiles::new();
@@ -1390,21 +1378,19 @@ pub(crate) fn assemble(
                     Some(&wanted_names),
                     &mut files,
                 );
-                (
-                    without_load_order(folder.deployment.claimed.folder_name()).to_owned(),
-                    files,
-                )
+                (folder.deployment.claimed.folder_name(), files)
             })
             .collect();
         let managed_carriers: Vec<Carrier> = managed_files
             .iter()
-            .map(|(name, files)| Carrier {
-                name,
+            .map(|(folder, files)| Carrier {
+                name: without_load_order(folder),
+                folder,
                 managed: true,
                 parts: vec![files],
             })
             .collect();
-        for overlap in overlaps(&managed_carriers, &kept_carriers) {
+        for overlap in overlaps(managed_carriers.iter().chain(&kept_carriers)) {
             progress.heads_up(Stage::Modpack, overlap.log_line());
         }
     }
@@ -1452,7 +1438,6 @@ pub(crate) fn assemble(
             modinfo_text,
         });
     }
-    let first_pick = all_mods.len();
     for (name, from, roots, _) in &picks {
         for root in roots {
             say_what_the_mod_lacks(name, root, progress);
@@ -1476,6 +1461,13 @@ pub(crate) fn assemble(
             });
         }
     }
+    // The game's order (ADR-0042): every mod's folder by name, as Windows sorts it - the
+    // order of the rows after a cleared cache, and from every Launch (ADR-0019). Of two files
+    // the game finds by name, the later mod's is used; the database updates start from this
+    // order too, each mod moved after the ones it names.
+    all_mods.sort_by_cached_key(|m| {
+        windows_order(m.staged_root.strip_prefix(&mods_dir).unwrap_or(&m.staged_root))
+    });
 
     let blocked = crate::blocked_dlc::blocked_by(
         all_mods
@@ -1516,16 +1508,11 @@ pub(crate) fn assemble(
         None => Vec::new(),
     };
     let mut owners: Vec<Option<String>> = vec![None; updates.len()];
-    let activated: Vec<modinfo::Activated> = all_mods[first_pick..]
+    let activated: Vec<modinfo::Activated> = all_mods
         .iter()
         .map(|m| activated_of(m.modinfo_text.as_deref().unwrap_or("")))
         .collect();
-    let applied = (0..first_pick).chain(
-        modinfo::activation_order(&activated)
-            .into_iter()
-            .map(|at| first_pick + at),
-    );
-    for at in applied {
+    for at in modinfo::activation_order(&activated) {
         let m = &all_mods[at];
         if let Some(text) = &m.modinfo_text {
             let deployed = |relative: &Path| is_deployed(&m.selection, relative);
@@ -1880,50 +1867,35 @@ fn run_data_check(
         .iter()
         .map(|(_, from)| from.clone())
         .collect();
+    // Every mod the game will activate: the managed ones the configuration deploys, with the
+    // parts of them it takes, and the player's ticked mods, each named for the value check -
+    // every mod in each folder, as the Mods menu lists every one; a folder since removed is no
+    // longer ticked anywhere.
+    struct Active<'a> {
+        /// Its folder in MODS, down to its modinfo's.
+        folder: PathBuf,
+        root: PathBuf,
+        text: String,
+        name: &'a str,
+        player: bool,
+        selection: Option<&'a crate::plan::SourceSelection>,
+    }
+    let mut active: Vec<Active> = Vec::new();
     for crate::plan::ResolvedFolder { deployment, from } in &resolved.folders {
-        let Some(modinfo) = modinfos
+        if let Some(modinfo) = modinfos
             .iter()
             .find(|modinfo| modinfo.claimed == deployment.claimed)
-        else {
-            continue;
-        };
-        // What `tree::copy_selected` would copy: a top-level entry the selection admits, and
-        // no part of the path among the standard exclusions.
-        let deployed = |relative: &Path| {
-            let mut parts = relative
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy());
-            parts
-                .next()
-                .is_some_and(|top| deployment.selection.admits(&top) && !tree::is_excluded(&top))
-                && parts.all(|part| !tree::is_excluded(&part))
-        };
-        database_updates_of(
-            from,
-            &modinfo.text,
-            deployment.claimed.folder_name(),
-            &deployed,
-            Stage::Check,
-            &mut updates,
-            progress,
-        );
+        {
+            active.push(Active {
+                folder: PathBuf::from(deployment.claimed.folder_name()),
+                root: from.clone(),
+                text: modinfo.text.clone(),
+                name: deployment.claimed.folder_name(),
+                player: false,
+                selection: Some(&deployment.selection),
+            });
+        }
     }
-    // The player's ticked mods, each named for the value check. Every mod in each folder, as
-    // the Mods menu lists every one; a folder since removed is no longer ticked anywhere.
-    let mut owners: Vec<Option<String>> = vec![None; updates.len()];
-    // Every modinfo the game will activate, for the DLC they block (ADR-0039).
-    let mut active_modinfos: Vec<String> = resolved
-        .folders
-        .iter()
-        .filter_map(|folder| {
-            modinfos
-                .iter()
-                .find(|modinfo| modinfo.claimed == folder.deployment.claimed)
-        })
-        .map(|modinfo| modinfo.text.clone())
-        .collect();
-    // Each after the ones it names, as the game activates them.
-    let mut ticked: Vec<(&String, PathBuf, String)> = Vec::new();
     for name in players {
         if is_claimed_name(name) {
             continue;
@@ -1935,28 +1907,47 @@ fn run_data_check(
             else {
                 continue;
             };
-            ticked.push((name, root.to_path_buf(), text));
+            active.push(Active {
+                folder: root.strip_prefix(&plan.folders.mods).unwrap_or(root).to_path_buf(),
+                root: root.to_path_buf(),
+                text,
+                name,
+                player: true,
+                selection: None,
+            });
         }
     }
+    // In the game's order, as `assemble` takes it (ADR-0042): every folder by name as Windows
+    // sorts it, each mod after the ones it names.
+    active.sort_by_cached_key(|mod_| windows_order(&mod_.folder));
     let activated: Vec<modinfo::Activated> =
-        ticked.iter().map(|(_, _, text)| activated_of(text)).collect();
+        active.iter().map(|mod_| activated_of(&mod_.text)).collect();
+    let mut owners: Vec<Option<String>> = vec![None; updates.len()];
+    // Every modinfo the game will activate, for the DLC they block (ADR-0039).
+    let mut active_modinfos: Vec<String> = Vec::new();
     for at in modinfo::activation_order(&activated) {
-        let (name, root, text) = &ticked[at];
-        active_modinfos.push(text.clone());
+        let mod_ = &active[at];
+        active_modinfos.push(mod_.text.clone());
+        // What `tree::copy_selected` would copy: a top-level entry the selection admits, and
+        // no part of the path among the standard exclusions.
+        let deployed = |relative: &Path| {
+            let mut parts = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy());
+            mod_.selection.is_none_or(|selection| {
+                parts.next().is_some_and(|top| selection.admits(&top) && !tree::is_excluded(&top))
+            }) && parts.all(|part| !tree::is_excluded(&part))
+        };
         database_updates_of(
-            root,
-            text,
-            name,
-            &|relative| {
-                relative
-                    .components()
-                    .all(|part| !tree::is_excluded(&part.as_os_str().to_string_lossy()))
-            },
+            &mod_.root,
+            &mod_.text,
+            mod_.name,
+            &deployed,
             Stage::Check,
             &mut updates,
             progress,
         );
-        owners.resize(updates.len(), Some((*name).clone()));
+        owners.resize(updates.len(), mod_.player.then(|| mod_.name.to_owned()));
     }
     let blocked = crate::blocked_dlc::blocked_by(
         active_modinfos.iter().map(String::as_str),
