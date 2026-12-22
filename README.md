@@ -73,7 +73,7 @@ Installing a release downloads the mod and nothing else - no build tools, becaus
 release brings a built DLL.
 
 The build tools arrive the first time something actually has to be compiled: an unofficial
-version, a branch or commit you type in, your own checkout, or the LuaJIT engine. That is
+version, a branch or commit you type in, or your own checkout (and LuaJIT, only in a launcher you built yourself). That is
 about **1.1 GB** once (**1.6 GB** more for compiling the 64-bit DLL yourself, 0.8 GB on
 Windows), and the page says so before you click.
 

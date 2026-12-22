@@ -4,7 +4,7 @@ The invariants that make this project's architecture hold. Each one traces to `d
 
 `/code-review`'s **Standards** axis reads this file. Violations are review findings, not style nits.
 
-> **Status:** drafted from the spec before any code exists. Rules will need adjusting once ticket 01 lands and reality pushes back - amend this file rather than quietly working around it.
+> **Status:** in force; `scripts/check.sh` enforces part of it. When a rule no longer fits, amend this file rather than quietly working around it.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ _Spec: "development and routine verification happen on EndeavourOS (Arch) only�
 Assume the user's machine has **nothing**: no git, no Python, no Docker, no wine, no 7-Zip, no msitools, no compiler, no Rust. The executable is a lone file that works on a fresh machine with no admin rights (user story 34). ISO/MSI/CAB extraction and build orchestration happen in-process. `Command::new` is a clippy error (`clippy.toml`) except at the three permitted exceptions, which carry an `#[expect]`: invoking the bootstrapped clang/lld from the Toolchain Cache (through the toolchain-runner boundary), and the desktop's own file opener (`explorer`/`open`/`xdg-open`) behind the "Open log" and "Open" buttons and Launch's `steam://` link - best-effort, present on any machine with a desktop, and never on the install path (user story 20 asks for the button; a failure to open costs nothing but the click). The third is the game itself, started at the player's Play by the Core's plan (ADR-0043): the game's EXE on Windows, Steam's own command for it through `sh` on Linux.
 _ADR-0001; spec: "no Visual Studio, no Docker, no Python on the user's machine… UDF + MSI + CAB parsing inside the installer."_
 
-Git is the one open question the spec leaves deliberately open: the preference is an embedded library doing a blobless partial clone, but the spec names "shipping a static git" as an accepted fallback if library support proves unreliable. If that fallback is taken, the binary the installer executes must be one it ships or bootstraps itself - never the user's `git` - and the decision needs an ADR.
+Git is `gix`, embedded, one shallow fetch per Version (ADR-0004). History: the spec left this open; the preference was an embedded library doing a blobless partial clone, but the spec names "shipping a static git" as an accepted fallback if library support proves unreliable. If that fallback is taken, the binary the installer executes must be one it ships or bootstraps itself - never the user's `git` - and the decision needs an ADR.
 _Spec, Further Notes: "blobless partial clone support in embeddable git libraries (fallbacks: full clone, or shipping a static git)."_
 
 ## Safety of the user's game
@@ -36,7 +36,7 @@ _Spec, Further Notes: "blobless partial clone support in embeddable git librarie
 **6. Nothing outside the Claimed Folders and Claimed Files is ever written, moved, or deleted.**
 Every path the installer writes to must be derived from a Claimed Folder root or be a Claimed File. Code that constructs a destination path any other way is a defect regardless of what it does. The game's `cache` folder is the one additional path the installer may clear, and the mods database inside it, `cache/Civ5ModsDatabase.db`, one of the few files outside them it may write: the ticks Launch writes, and the order of the ticked rows, put right at start and when the game closes, never while the game runs (ADR-0019). The others are the 64-bit patch's Switch Files in the Documents Folder - `config.ini` (only the patch's `[DisableSystems]` keys), `VP64Options.ini` and the two side files - written only by the patch's switch and its options, never while the game runs (ADR-0022). On Linux, Proton Setup writes the game's launch options in Steam's `localconfig.vdf` (only while Steam is closed) and `msimg32.dll` in the Game Installation, only when the player presses its button (ADR-0024). Play writes `steam_appid.txt` beside the game's EXE when it starts the game directly (ADR-0043). In the MODS Folder, at the player's click only: the Catalogue's downloads (ADR-0028), a `.modinfo` whose parts are left out (ADR-0029), and, on Linux, a removed mod's folder, moved to the system's trash - never deleted (ADR-0031). `ModUserData` is never touched.
 
-Both sets are closed and both live in `CONTEXT.md`; `crates/standards/tests/claimed.rs` fails when the code claims a name `CONTEXT.md` does not list. Claimed Files exist because the Text Folder belongs to the game - the installer deploys one file into it and cannot replace the folder wholesale the way it does its own.
+Both sets are closed and both live in `CONTEXT.md`; `crates/standards/tests/claimed.rs` fails when the code claims a name `CONTEXT.md` does not list. Claimed Files exist because the Text Folder belongs to the game - the installer deploys two files into it and cannot replace the folder wholesale the way it does its own.
 
 _Spec: "never touches anything else"; user stories 22, 23. `CONTEXT.md`'s Text Folder entry - "Receives `VPUI_tips_en_us.xml`… The third deployment target alongside the MODS and DLC Folders."_
 
@@ -66,7 +66,7 @@ The log is the support channel - full detail, stable line shapes, no swallowed e
 Given a fixture repository and temporary MODS/DLC/Text directories, run an Install Configuration and assert the resulting file tree. No test reaches into Core internals, asserts on private structs, or exists only to pin an implementation detail. Items are not made `pub` for testing. Because the Core is a separate crate (rule 1), integration tests under `tests/` can only see its public API - the boundary is enforced, not merely agreed.
 _Spec: "No test reaches into Core internals; the egui shell is not unit-tested."_
 
-**13. The two boundaries are faked in the fast suite.**
+**13. The source and toolchain boundaries are faked in the fast suite.**
 A fake source provider serves fixture trees; a fake toolchain runner emits a marker artifact as the Built DLL. The per-commit suite never downloads the 1.45 GiB SDK image and never invokes a real compiler.
 _Spec: "This keeps the suite free of the 1.45 GiB SDK download and multi-minute compiles."_
 

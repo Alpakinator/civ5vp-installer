@@ -1,10 +1,10 @@
 # Pinned Artifacts
 
-Everything the installer downloads from the internet, with the exact URLs and the checks that prove the download is the right one. Nothing else may be fetched at runtime.
+The installer's pinned downloads, with the exact URLs and the checks that prove the download is the right one. Fetched without a pin: Vox Populi's sources, the mods catalogue and its mods, 64-bit Patch releases and launcher updates.
 
 **Source of truth:** the `docker` branch of **`Alpakinator/Vox-Populi`** - <https://github.com/Alpakinator/Vox-Populi/tree/docker>.
 
-> **Do not take build settings from upstream `master` or any other branch.** Only the `docker` branch's clang configuration produces a DLL the game accepts; the Release configuration on other branches is wrong and yields a broken DLL. Upstream `LoneGazebo/Community-Patch-DLL` has no `docker` branch at all - `build_vp_clang.py` and `build_vp_clang_sdk.py` exist on its `master`, but the Linux build (`build_vp_clang_linux.py`, `Dockerfile`, `setup_sdk.sh`, `fix_lib_case.sh`, `docker-build.sh`, `scripts/deploy_ingame.py`) exists only on the fork's `docker` branch. This is what ADR-0001 and the spec mean by "the docker-branch build".
+> **Build settings come from the `docker` branch, except the Release optimisation flags**, which are `/Ox /Ob2` with ThinLTO (measured; `flags.rs` says why). Upstream `LoneGazebo/Community-Patch-DLL` has no `docker` branch at all - `build_vp_clang.py` and `build_vp_clang_sdk.py` exist on its `master`, but the Linux build (`build_vp_clang_linux.py`, `Dockerfile`, `setup_sdk.sh`, `fix_lib_case.sh`, `docker-build.sh`, `scripts/deploy_ingame.py`) exists only on the fork's `docker` branch. This is what ADR-0001 and the spec mean by "the docker-branch build".
 
 ## 1. Windows SDK 7.0 ISO - the only mandatory download
 
@@ -166,7 +166,7 @@ substitution is where fidelity is lost:
   loader refuses to start `clang-18` and `lld`. An `LD_LIBRARY_PATH` shim onto `libtinfo.so.6`
   fails on ncurses 5's versioned symbols.
 
-So the compiler pin is an open question, and it blocks ticket 06 rather than ticket 05 -
+**Solved** by shipping `libtinfo.so.5` beside it (section 2b, ADR-0005). History: the compiler pin was an open question, blocking ticket 06 rather than ticket 05 -
 everything around it (download, checksum, xz decode, tar, keep-filter, Toolchain identity) is
 verified against the artifact and unaffected by changing it. Swapping it is one constant and one
 checksum; choosing the replacement deserves an ADR. The closest-to-proven option is Ubuntu
@@ -237,12 +237,12 @@ These appear in the reference repo's documentation for the **Windows / Visual St
 
 ## 6. Mod sources
 
-The Community Patch / Vox Populi sources come from the Upstream Cache - an incremental clone of `VoxPopuliTeam/Vox-Populi` (`LoneGazebo/Community-Patch-DLL` until 2026) (~4.5 GB of history; see ticket 04 for the transfer budget) - or from a Local Repo. No other network source exists.
+The Community Patch / Vox Populi sources come from the Upstream Cache - an incremental clone of `VoxPopuliTeam/Vox-Populi` (`LoneGazebo/Community-Patch-DLL` until 2026) (~4.5 GB of history; see ticket 04 for the transfer budget) - or from a Local Repo.
 
 ## 7. LuaJIT - the replacement Lua engine (only when opted into)
 
-Fetched and built only when the player turns the LuaJIT engine on; a stock-engine install never
-touches it. Reasoning in **ADR-0006**.
+Built by the release workflow and carried in the launcher; built locally only by a launcher without
+it (one you compiled yourself). Reasoning in **ADR-0006**.
 
 | | |
 | --- | --- |

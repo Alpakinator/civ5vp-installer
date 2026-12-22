@@ -88,8 +88,7 @@ made for the CLI, the VDF parser and the settings format.
 
 ## Status
 
-Decided and verified by hand; **not yet implemented in code**. What exists today is the pinned
-LLVM that does not start. Implementing this means: add the artifact to `pinned.rs`, parse the
+Implemented: `pinned.rs`, `deb.rs`, `bootstrap.rs`. The plan was: add the artifact to `pinned.rs`, parse the
 `ar` container, decompress `data.tar.xz` with the existing `lzma-rs`, and place the library with
 its symlink. The test that would prove it is one that compiles a `windows.h` translation unit -
 the same test that would have caught the fix-up bug recorded in ticket 05.

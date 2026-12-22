@@ -1,5 +1,7 @@
 # Always build the DLL locally, with a first-run bootstrapped toolchain
 
+**Corrected below: a Release deploys the DLL it ships.**
+
 The upstream repository's checked-in `CvGameCore_Expansion2.dll` is stale except at release commits, and users routinely install non-release versions of master - so the installer always compiles the DLL itself and never deploys a checked-in one, even for releases. The toolchain (pinned portable LLVM clang/lld + Windows SDK 7.0 / VC9 CRT extracted from Microsoft's ISO via the pinned archive.org URL) is downloaded and unpacked on first build into the app-data cache - never bundled in the executable (Microsoft redistribution license; ~700 MB) and never taken from the system (untested clang versions have produced DLLs Civ5 rejects).
 
 ## Considered Options

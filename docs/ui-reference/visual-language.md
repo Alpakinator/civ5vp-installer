@@ -159,7 +159,7 @@ staying put while the page scrolls under it. A rule (below) runs whole across it
 at the foot, the top one turned over so each has its bright row toward the bar, and its
 contents sit centred between them (the Civilopedia, 2026-11-24 and 25: the rule no longer fades
 out, and the bar has a rule at its top too). The tile on the window's centre, the wordmark set out from it either side:
-"CIVILIZATION 5", the hex tile with the emblem, "INSTALLER", 7 px between word and tile - set
+"CIVILIZATION 5", the hex tile with the emblem, "LAUNCHER", 7 px between word and tile - set
 the way the Civilopedia's logo sets its VP inside the word. The tile is the Civilopedia logo's
 badge (`civpedia-logo.svg`, owner, 2026-11-27), flat as it is, scaled from its 52.464 units
 centre to point:
