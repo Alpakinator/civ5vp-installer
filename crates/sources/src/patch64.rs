@@ -29,6 +29,8 @@ use civ5vp_core::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::disk::{could_not_save, patiently, remove_folder};
+
 pub(crate) const API_BASE: &str = "https://api.github.com";
 const RAW_BASE: &str = "https://raw.githubusercontent.com";
 
@@ -140,8 +142,8 @@ impl Patch64Cache {
             return Ok(None);
         };
         let folder = self.root.join(cache_folder_name(release));
-        fs::create_dir_all(&folder)
-            .map_err(|error| cache_unwritable(format!("create {}: {error}", folder.display())))?;
+        patiently(|| fs::create_dir_all(&folder))
+            .map_err(|error| cache_unwritable(&folder, "create", &folder, &error))?;
         let path = folder.join(safe_file_name(&profile.asset_name));
         let kept = sha256_of_file(&path)
             .is_ok_and(|sha| sha.eq_ignore_ascii_case(expected));
@@ -176,13 +178,8 @@ impl Patch64Cache {
                 ),
             ));
         }
-        fs::rename(&partial, &path).map_err(|error| {
-            cache_unwritable(format!(
-                "rename {} to {}: {error}",
-                partial.display(),
-                path.display()
-            ))
-        })?;
+        patiently(|| fs::rename(&partial, &path))
+            .map_err(|error| cache_unwritable(&folder, "rename into place", &path, &error))?;
         Ok(Some(path))
     }
 
@@ -213,8 +210,8 @@ impl Patch64Cache {
             }
         };
         let folder = self.root.join(cache_folder_name(release));
-        fs::create_dir_all(&folder)
-            .map_err(|error| cache_unwritable(format!("create {}: {error}", folder.display())))?;
+        patiently(|| fs::create_dir_all(&folder))
+            .map_err(|error| cache_unwritable(&folder, "create", &folder, &error))?;
 
         let installer = folder.join(safe_file_name(&release.asset_name));
         let installer_sha = self.settle_installer(release, &installer, progress)?;
@@ -332,12 +329,9 @@ impl Patch64Cache {
                 ),
             ));
         }
-        fs::rename(&partial, path).map_err(|error| {
-            cache_unwritable(format!(
-                "rename {} to {}: {error}",
-                partial.display(),
-                path.display()
-            ))
+        patiently(|| fs::rename(&partial, path)).map_err(|error| {
+            let folder = path.parent().unwrap_or(path);
+            cache_unwritable(folder, "rename into place", path, &error)
         })?;
         Ok(sha)
     }
@@ -1104,10 +1098,8 @@ fn unpack(
         )
     };
     let staging = folder.join("packs.unpacking");
-    if staging.exists() {
-        fs::remove_dir_all(&staging)
-            .map_err(|error| cache_unwritable(format!("remove {}: {error}", staging.display())))?;
-    }
+    remove_folder(&staging)
+        .map_err(|error| cache_unwritable(folder, "remove", &staging, &error))?;
     let mut inno = inno::Inno::open(installer)
         .map_err(|error| failed(format!("open {}: {error}", installer.display())))?;
     let mut files = inno.streaming_files(|entry| {
@@ -1129,16 +1121,15 @@ fn unpack(
         };
         let target = staging.join(&pack).join(&path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                cache_unwritable(format!("create {}: {error}", parent.display()))
-            })?;
+            patiently(|| fs::create_dir_all(parent))
+                .map_err(|error| cache_unwritable(folder, "create", parent, &error))?;
         }
-        let mut out = fs::File::create(&target)
-            .map_err(|error| cache_unwritable(format!("create {}: {error}", target.display())))?;
+        let mut out = patiently(|| fs::File::create(&target))
+            .map_err(|error| cache_unwritable(folder, "create", &target, &error))?;
         io::copy(&mut reader, &mut out)
             .map_err(|error| failed(format!("extract {pack}/{path}: {error}")))?;
         out.sync_all()
-            .map_err(|error| cache_unwritable(format!("flush {}: {error}", target.display())))?;
+            .map_err(|error| cache_unwritable(folder, "flush", &target, &error))?;
     }
     drop(files);
     verify_packs(&staging, lists).map_err(|detail| {
@@ -1149,19 +1140,12 @@ fn unpack(
             detail,
         )
     })?;
-    fs::write(staging.join(UNPACKED_MARKER), format!("{installer_sha}\n"))
-        .map_err(|error| cache_unwritable(format!("write marker: {error}")))?;
-    if packs.exists() {
-        fs::remove_dir_all(packs)
-            .map_err(|error| cache_unwritable(format!("remove {}: {error}", packs.display())))?;
-    }
-    fs::rename(&staging, packs).map_err(|error| {
-        cache_unwritable(format!(
-            "rename {} to {}: {error}",
-            staging.display(),
-            packs.display()
-        ))
-    })
+    let marker = staging.join(UNPACKED_MARKER);
+    fs::write(&marker, format!("{installer_sha}\n"))
+        .map_err(|error| cache_unwritable(folder, "write", &marker, &error))?;
+    remove_folder(packs).map_err(|error| cache_unwritable(folder, "remove", packs, &error))?;
+    patiently(|| fs::rename(&staging, packs))
+        .map_err(|error| cache_unwritable(folder, "rename into place", packs, &error))
 }
 
 /// `payload/std/VP64/server.exe` (the installer's `{tmp}\payload\std\VP64\server.exe`) → the
@@ -1401,10 +1385,11 @@ fn safe_file_name(name: &str) -> String {
         .collect()
 }
 
-fn cache_unwritable(detail: String) -> BoundaryError {
+/// `action` on `path` failed in `folder`, the release's folder in the cache.
+fn cache_unwritable(folder: &Path, action: &str, path: &Path, error: &io::Error) -> BoundaryError {
     BoundaryError::new(
-        "Could not save the 64-bit patch. Check that the disk is not full.",
-        detail,
+        could_not_save(folder, error),
+        format!("{action} {}: {error}", path.display()),
     )
 }
 

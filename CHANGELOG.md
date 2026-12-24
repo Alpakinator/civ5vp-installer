@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Fixed
+
+- **"Could not save the 64-bit patch. Check that the disk is not full" with room on the disk.**
+  The launcher said so whatever Windows refused, and gave up at the first refusal - which an
+  antivirus causes for a moment, while it scans the files just unpacked. It now waits up to
+  eight seconds for the files to be let go, calls the disk full only when it is, and otherwise
+  names the folder to allow in the antivirus.
+
 ## 2.2.0 - 2026-12-21
 
 ### Fixed

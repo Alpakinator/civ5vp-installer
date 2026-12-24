@@ -41,6 +41,7 @@
     reason = "rule 18: `unsafe` only in a platform adapter, under #[expect(unsafe_code)] and a // SAFETY: comment"
 )]
 
+mod disk;
 mod error;
 mod https;
 mod local;

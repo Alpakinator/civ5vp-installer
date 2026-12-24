@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use civ5vp_core::{BoundaryError, Patch64Release, ProgressReporter, Stage};
 use sha2::{Digest, Sha256};
 
+use crate::disk::patiently;
 use crate::error::SourceError;
 use crate::patch64::Patch64Cache;
 use crate::upstream::UpstreamCache;
@@ -209,7 +210,7 @@ pub(crate) fn materialize(
     let recorded = recorded_as(tools_tag);
 
     remove(&folder).map_err(unpack_failed)?;
-    fs::rename(&staging, &folder)
+    patiently(|| fs::rename(&staging, &folder))
         .map_err(|error| {
             format!(
                 "rename {} to {}: {error}",
