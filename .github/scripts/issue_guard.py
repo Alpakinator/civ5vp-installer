@@ -277,6 +277,10 @@ def main():
     if name in ("issues", "issue_comment"):
         with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
             guard.event(name, json.load(file))
+    elif True:
+        for i in (8078823519, 8078823767):
+            status, c = guard.github.call("GET", f"/issues/comments/{i}")
+            guard.comment(c | {"author_association": "NONE"}, 1, False)
     else:
         since = datetime.now(timezone.utc) - timedelta(hours=SWEEP_HOURS)
         guard.sweep(since.strftime("%Y-%m-%dT%H:%M:%SZ"))
