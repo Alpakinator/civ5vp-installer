@@ -1,0 +1,52 @@
+# Takes malware lures out of the issues within seconds of being posted: comments that pose as a fix
+# and tell the reader to run a command or fetch a file. The rules, and why they are what they are:
+# .github/scripts/issue_guard.py.
+#
+# These events run the default branch's files with a token that may write to issues, so what a
+# stranger wrote must never be part of this file's own text: no ${{ }} with a title, a body or a
+# name. The script gets two numbers and fetches the text itself, as data.
+name: Issue guard
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  # For an event GitHub dropped or delayed, and for review comments on pull requests.
+  schedule:
+    - cron: "43 * * * *"
+  workflow_dispatch:
+  push:
+    paths: [".github/scripts/**", ".github/workflows/issue-guard.yml"]
+
+permissions: {}
+
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_issue_guard.py
+
+  guard:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: python3 .github/scripts/issue_guard.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

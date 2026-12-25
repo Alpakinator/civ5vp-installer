@@ -91,6 +91,10 @@ delete it in one click - your game is never touched by that.
 If anything goes wrong, the failure message has buttons that copy a ready-to-paste report
 and open the log file.
 
+Bots post fake fixes on GitHub issues that install malware. Nobody from this project will ever
+ask you to run a command, or to download a fix from anywhere but the
+[Releases page](https://github.com/Alpakinator/civ5vp-installer/releases).
+
 ## Building from source
 
 ```bash
