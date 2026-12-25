@@ -13,6 +13,12 @@ publishes binaries for.
   antivirus causes for a moment, while it scans the files just unpacked. It now waits up to
   eight seconds for the files to be let go, calls the disk full only when it is, and otherwise
   names the folder to allow in the antivirus.
+- **A modpack no longer takes a file from a mod that keeps it to itself.** A mod marks the files
+  the game may use in place of others (`import="1"`), and the modpack did not read the mark: a map
+  with its own unmarked `AssignStartingPlots.lua` took Vox Populi's out of the pack, and maps
+  that need Vox Populi's could start with no players and an instant defeat. Such a file no longer
+  replaces another mod's, and the notes on shared files no longer count it. 'Rebuild the
+  modpack' is offered once; players sharing a modpack update and rebuild together.
 
 ## 2.2.0 - 2026-12-21
 

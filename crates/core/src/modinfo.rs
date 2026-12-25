@@ -380,6 +380,28 @@ pub(crate) fn listed_files(modinfo: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every `<File import="…">` and whether the game imports it, so that it is found by its name
+/// from anywhere: `import="1"`. Without the attribute it is not, as the game's scan has it.
+pub(crate) fn imports(modinfo: &str) -> Vec<(String, bool)> {
+    use crate::xml_scan;
+    let masked = xml_scan::mask_comments(modinfo.strip_prefix('\u{feff}').unwrap_or(modinfo));
+    let xml = masked.as_str();
+    xml_scan::first(xml, 0..xml.len(), "Mod")
+        .and_then(|root| xml_scan::first(xml, root.inner, "Files"))
+        .map(|files| {
+            xml_scan::elements(xml, files.inner, "File")
+                .iter()
+                .map(|file| {
+                    let imported = xml_scan::raw_attribute(xml, file, "import")
+                        .and_then(|import| import.trim().parse::<i64>().ok())
+                        .is_some_and(|import| import != 0);
+                    (unescape_xml(xml_scan::text(xml, file)), imported)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Comments often contain disabled actions or examples. They are not manifest data.
 fn without_comments(xml: &str) -> std::borrow::Cow<'_, str> {
     if !xml.contains("<!--") {

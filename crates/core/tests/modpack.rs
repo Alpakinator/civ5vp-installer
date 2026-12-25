@@ -2044,6 +2044,90 @@ fn the_pack_holds_one_copy_of_every_file_the_game_finds_by_name() {
     }
 }
 
+/// A mod with these files, each with the `import` its `.modinfo` gives it; none: not listed.
+fn plant_mod_importing(game: &GameFixture, folder: &str, files: &[(&str, Option<u8>)]) {
+    let listed: String = files
+        .iter()
+        .filter_map(|(file, import)| {
+            Some(format!("<File md5=\"0\" import=\"{}\">{file}</File>", (*import)?))
+        })
+        .collect();
+    game.plant(
+        &format!("MODS/{folder}/{folder}.modinfo"),
+        &format!(
+            "<Mod id=\"{folder}\" version=\"1\"><Files>{listed}</Files><EntryPoints>\
+             <EntryPoint type=\"InGameUIAddin\" file=\"UI/Panel.lua\"/></EntryPoints></Mod>"
+        ),
+    );
+    for (file, _) in files {
+        game.plant(&format!("MODS/{folder}/{file}"), &format!("-- {folder}"));
+    }
+}
+
+/// The game finds a mod's file by its name only where the `.modinfo` says `import="1"`. In a
+/// pack it finds every file, so a map's own `AssignStartingPlots.lua`, not imported or not even
+/// listed, must not take the place of the one the other mods use, though its folder comes
+/// later: without that one, maps start with no civilization. An addin's files are not imported
+/// either, and the pack needs them; those go by the folder order, as before.
+#[test]
+fn a_file_a_mod_does_not_import_replaces_no_other_mods_file() {
+    let game = modpack_game();
+    plant_mod_importing(
+        &game,
+        "Alpha",
+        &[
+            ("Lua/AssignStartingPlots.lua", Some(1)),
+            ("Helper.lua", Some(1)),
+            ("MapGenerator.lua", Some(1)),
+            ("UI/Panel.lua", Some(0)),
+            ("UI/Panel.xml", Some(0)),
+        ],
+    );
+    plant_mod_importing(
+        &game,
+        "Beta Map",
+        &[
+            ("assignstartingplots.lua", Some(0)),
+            ("Helper.lua", None),
+            ("MapGenerator.lua", Some(0)),
+            ("UI/Panel.lua", Some(0)),
+            ("UI/Panel.xml", Some(0)),
+            ("Own.lua", Some(0)),
+        ],
+    );
+    let both = ["Alpha", "Beta Map"];
+
+    assert_eq!(
+        notes_for(&game, &neither(&both)),
+        [
+            "Alpha: it shares Panel.lua and Panel.xml with Beta Map: the copies from Beta Map win",
+            "Beta Map: it shares Panel.lua and Panel.xml with Alpha: the copies from Beta Map win",
+        ]
+    );
+    let core = core_over(&game, FixtureModpackAssembler::ignored());
+    let plan = core.plan(&neither(&both), &game.folders()).unwrap();
+    core.execute(&plan, &ProgressReporter::silent()).unwrap();
+
+    let mods = game.game_root().join("DLC/VP_MODPACK/Mods");
+    for (file, kept) in [
+        ("Alpha/Lua/AssignStartingPlots.lua", true),
+        ("Beta Map/assignstartingplots.lua", false),
+        ("Alpha/Helper.lua", true),
+        ("Beta Map/Helper.lua", false),
+        ("Alpha/UI/Panel.lua", false),
+        ("Beta Map/UI/Panel.lua", true),
+        ("Beta Map/UI/Panel.xml", true),
+        ("Beta Map/Own.lua", true),
+        ("Beta Map/MapGenerator.lua", false),
+    ] {
+        assert_eq!(mods.join(file).exists(), kept, "{file}");
+    }
+    assert!(
+        game.read("DLC/VP_MODPACK/UI/MapGenerator.lua").contains("-- Alpha"),
+        "a MapGenerator.lua that is not imported replaces none"
+    );
+}
+
 fn collect_named(dir: &std::path::Path, lowercase: &str, found: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

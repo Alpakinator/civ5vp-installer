@@ -57,7 +57,9 @@ pub enum DeploymentState {
 ///   of a file that a later mod replaces, 2.1.8 ordered the mods as the game does.
 /// - 1, 2.2.0: a database file that fails is loaded as far as the game loads it, and an .xml
 ///   is read as the game reads it (ADR-0046).
-pub(crate) const MODPACK_RULES: u32 = 1;
+/// - 2, the release after 2.2.0: a file a mod does not import no longer replaces another mod's
+///   file of the same name.
+pub(crate) const MODPACK_RULES: u32 = 2;
 
 /// The line of the record that says by which [`MODPACK_RULES`] the installed pack was built.
 const MODPACK_RULES_KEY: &str = "pack-rules = ";

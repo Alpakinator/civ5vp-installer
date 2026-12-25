@@ -136,11 +136,12 @@ fn can_shadow(name: &str) -> bool {
 /// Every file under `dir` (respecting top-level `selection`) that [`can_shadow`] whose
 /// lowercase bare name appears in `only_names` (if `Some`), leaving out what a Deployment
 /// leaves out. Filtering by `only_names` avoids opening thousands of managed XML files when
-/// checking overlaps against a handful of player mods.
+/// checking overlaps against a handful of player mods. A file in `not_imported` shadows nothing.
 fn add_shadowing_files_filtered(
     dir: &Path,
     selection: &crate::plan::SourceSelection,
     only_names: Option<&BTreeSet<&str>>,
+    not_imported: Option<&NotImported>,
     files: &mut ShadowingFiles,
 ) {
     for entry in sorted_dir(dir).unwrap_or_default() {
@@ -155,9 +156,10 @@ fn add_shadowing_files_filtered(
                 &entry,
                 &crate::plan::SourceSelection::Everything,
                 only_names,
+                not_imported,
                 files,
             );
-        } else if can_shadow(name) {
+        } else if can_shadow(name) && !not_imported.is_some_and(|files| files.has(&entry)) {
             let lower = name.to_ascii_lowercase();
             if only_names.is_some_and(|wanted| !wanted.contains(lower.as_str())) {
                 continue;
@@ -170,13 +172,80 @@ fn add_shadowing_files_filtered(
 }
 
 /// Every file under `dir` that [`can_shadow`], leaving out what a Deployment leaves out.
-fn add_shadowing_files(dir: &Path, files: &mut ShadowingFiles) {
+fn add_shadowing_files(
+    dir: &Path,
+    not_imported: Option<&NotImported>,
+    files: &mut ShadowingFiles,
+) {
     add_shadowing_files_filtered(
         dir,
         &crate::plan::SourceSelection::Everything,
         None,
+        not_imported,
         files,
     );
+}
+
+/// The files of one mod that the game does not find by their names: those its `.modinfo` lists
+/// without `import="1"`, and those it does not list at all.
+///
+/// A pack is a DLC, where the game finds every file by its name, so there the mark says nothing
+/// unless the build reads it. The files of an entry point are not among these, imported or not:
+/// Vox Populi's own addins are not, the game loads them by path, and the pack loads them by
+/// name. A `.modinfo` without a single `<File>` says nothing about any file, so there is none.
+struct NotImported {
+    root: PathBuf,
+    /// Relative path in lower case with `/`, and whether it is imported.
+    listed: BTreeMap<String, bool>,
+    /// The entry points' files, without their extension: a context is a `.lua` and an `.xml`.
+    entry_stems: BTreeSet<String>,
+}
+
+impl NotImported {
+    /// For the mod at `root`, by its own `.modinfo`.
+    fn of(root: &Path) -> Result<Self, InstallError> {
+        let text = match modinfo::find(root)? {
+            Some(path) => read_file(&path)?,
+            None => String::new(),
+        };
+        Ok(Self::by(root, &text))
+    }
+
+    fn by(root: &Path, modinfo: &str) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            listed: modinfo::imports(modinfo)
+                .into_iter()
+                .map(|(file, imported)| (as_listed(&file), imported))
+                .collect(),
+            entry_stems: modinfo::entry_points(modinfo)
+                .iter()
+                .map(|point| file_stem_of(&point.file).to_lowercase())
+                .collect(),
+        }
+    }
+
+    fn has(&self, path: &Path) -> bool {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        if self.listed.is_empty()
+            || path
+                .file_stem()
+                .is_some_and(|stem| self.entry_stems.contains(&stem.to_string_lossy().to_lowercase()))
+        {
+            return false;
+        }
+        !self
+            .listed
+            .get(&as_listed(&relative.to_string_lossy()))
+            .is_some_and(|imported| *imported)
+    }
+}
+
+/// A path as [`NotImported`] compares it: the game takes either slash and any case.
+fn as_listed(relative: &str) -> String {
+    relative.trim().replace('\\', "/").to_lowercase()
 }
 
 /// Does this copy of an entry file do anything with the hooks appended to it?
@@ -262,7 +331,14 @@ impl ExtraModScan {
                 Ok(facts) => facts.files.clone(),
                 Err(_) => {
                     let mut files = ShadowingFiles::new();
-                    add_shadowing_files(&path, &mut files);
+                    // By each mod in the folder; without a readable one, every file counts.
+                    let roots = modinfo::mod_roots(&path).unwrap_or_default();
+                    for root in &roots {
+                        add_shadowing_files(root, NotImported::of(root).ok().as_ref(), &mut files);
+                    }
+                    if roots.is_empty() {
+                        add_shadowing_files(&path, None, &mut files);
+                    }
                     files
                 }
             };
@@ -299,7 +375,7 @@ impl ExtraModScan {
                 };
                 let mut files = ShadowingFiles::new();
                 if entry.is_dir() {
-                    add_shadowing_files(&entry, &mut files);
+                    add_shadowing_files(&entry, None, &mut files);
                 } else if can_shadow(name) && !tree::is_excluded(name) && !holds_gamedata(&entry)
                 {
                     files.insert(name.to_ascii_lowercase(), name.to_owned());
@@ -638,6 +714,7 @@ impl Selection {
             selection.add_targets(&ui_files_brought_by_selected(
                 from,
                 &deployment.selection,
+                None,
                 &targets,
             ));
             let text = match modinfos
@@ -1172,8 +1249,9 @@ fn why_not_bakeable(root: &Path) -> Result<ModFacts, Unbakeable> {
             facts.plugs_into.push((point.file.clone(), ui_file));
         }
     }
-    facts.brings = ui_files_brought_by(root, &brought);
-    add_shadowing_files(root, &mut facts.files);
+    let not_imported = NotImported::by(root, &text);
+    facts.brings = ui_files_brought_by(root, &not_imported, &brought);
+    add_shadowing_files(root, Some(&not_imported), &mut facts.files);
     Ok(facts)
 }
 
@@ -1218,11 +1296,15 @@ fn say_what_the_mod_lacks(name: &str, root: &Path, progress: &ProgressReporter) 
 fn ui_files_brought_by_selected(
     dir: &Path,
     selection: &crate::plan::SourceSelection,
+    not_imported: Option<&NotImported>,
     wanted: &[&'static str],
 ) -> Vec<&'static str> {
     let mut found = Vec::new();
     if find_files_named_selected(dir, selection, wanted, &mut found).is_err() {
         return Vec::new();
+    }
+    if let Some(not_imported) = not_imported {
+        found.retain(|path| !not_imported.has(path));
     }
     wanted
         .iter()
@@ -1240,9 +1322,18 @@ fn ui_files_brought_by_selected(
 }
 
 /// Which of `wanted` (canonical names) are somewhere under `dir` in a form that takes hooks,
-/// matched the way the pack copies them into `UI/`: at any depth, ignoring case.
-fn ui_files_brought_by(dir: &Path, wanted: &[&'static str]) -> Vec<&'static str> {
-    ui_files_brought_by_selected(dir, &crate::plan::SourceSelection::Everything, wanted)
+/// matched the way the pack copies them into `UI/`: at any depth, ignoring case, imported.
+fn ui_files_brought_by(
+    dir: &Path,
+    not_imported: &NotImported,
+    wanted: &[&'static str],
+) -> Vec<&'static str> {
+    ui_files_brought_by_selected(
+        dir,
+        &crate::plan::SourceSelection::Everything,
+        Some(not_imported),
+        wanted,
+    )
 }
 
 /// The sentence for a pick the build cannot carry whole. The game is untouched when it is
@@ -1453,6 +1544,7 @@ pub(crate) fn assemble(
                     &folder.from,
                     &folder.deployment.selection,
                     Some(&wanted_names),
+                    None,
                     &mut files,
                 );
                 (folder.deployment.claimed.folder_name(), files)
@@ -2435,7 +2527,8 @@ fn ensure_base_snapshot(
     }
 }
 
-/// The `UI/` folder: base entry files, mod overrides of them, then the addin hooks.
+/// The `UI/` folder: base entry files, mod overrides of them, then the addin hooks. A copy the
+/// mod does not import overrides nothing in the game, so it is only taken out of the pack.
 fn stage_ui(
     stage: &Path,
     staged_mods: &[PathBuf],
@@ -2462,6 +2555,7 @@ fn stage_ui(
     }
 
     for staged in staged_mods {
+        let not_imported = NotImported::of(staged)?;
         let mut found = Vec::new();
         find_files_named(staged, &UI_ENTRY_FILES.map(|(name, _)| name), &mut found)?;
         for file in found {
@@ -2474,7 +2568,9 @@ fn stage_ui(
             else {
                 continue;
             };
-            tree::copy_file(&file, &ui.join(canonical_name))?;
+            if !not_imported.has(&file) {
+                tree::copy_file(&file, &ui.join(canonical_name))?;
+            }
             tree::remove_file_if_present(&file)?;
         }
     }
@@ -2558,6 +2654,11 @@ fn stage_ui(
 /// rebasing of trade units by right-click (2026-12-13): the Community Patch's copies of
 /// `CultureOverview` and `WorldView` had won. The UI entry files are already one copy each
 /// ([`stage_ui`]), and this runs after it, whose hooks look for each mod's files in the mod.
+///
+/// A copy the game does not find in its own mod ([`NotImported`]) never replaces one it does,
+/// however late its mod comes: a map with an `AssignStartingPlots.lua` of its own marked
+/// `import="0"` took Vox Populi's out of the pack, and maps that need Vox Populi's could start
+/// with no civilization on them (2026-12-25).
 fn leave_out_replaced_copies(
     staged_mods: &[PathBuf],
     progress: &ProgressReporter,
@@ -2569,11 +2670,17 @@ fn leave_out_replaced_copies(
         let mut files = Vec::new();
         found_by_name(staged, &mut files)?;
         files.sort_by_cached_key(|(_, path)| windows_order(path));
-        in_order.extend(files);
+        let not_imported = NotImported::of(staged)?;
+        in_order.extend(files.into_iter().map(|(name, path)| {
+            let imported = !not_imported.has(&path);
+            (imported, name, path)
+        }));
     }
+    // Stable: the copies the game finds come after all it does not, each in the order above.
+    in_order.sort_by_key(|(imported, _, _)| *imported);
     let mut later: BTreeSet<String> = BTreeSet::new();
     let mut left_out = 0;
-    for (name, path) in in_order.into_iter().rev() {
+    for (_, name, path) in in_order.into_iter().rev() {
         if later.contains(&name) {
             tree::remove_file_if_present(&path)?;
             left_out += 1;
@@ -2585,8 +2692,8 @@ fn leave_out_replaced_copies(
         progress.report(
             Stage::Modpack,
             format!(
-                "Left out {left_out} files that a later mod in the modpack replaces, so the \
-                 game finds only the later copy."
+                "Left out {left_out} files that another copy in the modpack replaces, so the \
+                 game finds only the copy it uses."
             ),
         );
     }
