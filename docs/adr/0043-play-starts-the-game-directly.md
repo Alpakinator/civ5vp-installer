@@ -54,3 +54,19 @@ without the line, every one before it, reads as through Steam). Checked on Windo
 day, in the test VM with the GPU passed through: the launcher wrote `steam_appid.txt`, started
 `CivilizationV_DX11.exe` as its own child, Steam reported the game running (`RunningAppID`
 8930) and no second copy came up.
+
+## Amended 2026-12-29: through Steam is DirectX 11 too
+
+Steam's own choice can be remembered, and a player who once picked DirectX 9 got it at every
+Play, with nothing on screen saying so or how to change it. Play now opens
+`steam://launch/8930/Option2` instead of `steam://rungameid/8930`: `option2` is the type of the
+`CivilizationV_DX11.exe` entry in Steam's data for the game (`option1` is DirectX 9, `option3`
+Touch). Steam still makes the start.
+
+Read on the owner's Linux machine: Steam's logs held 388 starts by that link, and none reached
+`ShowLaunchOption`, the step that asks or uses the remembered answer; all 102 starts by
+`rungameid` did. Not seen: a start with DirectX 9 remembered, and Steam on Windows.
+
+The remembered answer itself (`DefaultLaunchOption` in `localconfig.vdf`) is not edited: its key
+is a hash of the list Steam offers, and Steam has to be closed for it. So a start from Steam's
+library still follows it.

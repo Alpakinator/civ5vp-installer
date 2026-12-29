@@ -17,6 +17,11 @@ publishes binaries for.
 
 ### Fixed
 
+- **Play always starts the DirectX 11 version.** Steam remembers a DirectX 9 choice once made,
+  and Play followed it from then on, without a word. The 64-bit patch does not run there. Play
+  now asks Steam for the DirectX 11 version by name, so Steam no longer asks and what it
+  remembers makes no difference; nothing has to be changed in Steam. Starting the game from
+  Steam itself still follows Steam's own choice.
 - **"Could not save the 64-bit patch. Check that the disk is not full" with room on the disk.**
   The launcher said so whatever Windows refused, and gave up at the first refusal - which an
   antivirus causes for a moment, while it scans the files just unpacked. It now waits up to

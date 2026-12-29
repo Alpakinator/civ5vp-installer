@@ -5276,11 +5276,6 @@ impl InstallerApp {
         // The 64-bit patch's settings whole again, should the game have made its first
         // config.ini since the install.
         self.settle_patch64_switch();
-        let sixty_four = matches!(
-            self.patch64_status(),
-            civ5vp_core::Patch64Status::On { .. }
-                | civ5vp_core::Patch64Status::WaitingForTheGame { .. }
-        );
         let picks = self.launch_picks.clone().unwrap_or_default();
         match self
             .core
@@ -5292,25 +5287,17 @@ impl InstallerApp {
                 // again, from the database as written.
                 self.look_for_ticks_beside_the_pack();
                 // Directly when the player chose it and the Core can say how (ADR-0043): Steam
-                // spends seconds before the game exists, and asks which DirectX to use.
+                // spends seconds before the game exists. DirectX 11 either way.
                 let direct = self.direct_start(&folders);
                 if (self.launcher.start)(direct.as_ref()) {
                     self.launch_started = Some(Instant::now());
-                    // What it started with is said on the main button's rules; under it, only
-                    // what Steam may ask.
+                    // What it started with is said on the main button's rules.
                     self.launched_with = Some((
                         outcome.ticks.ticks.len(),
                         self.launch_list.modpack_deployed(),
                         !self.ticked_outside_pack.is_empty(),
                     ));
-                    self.launch_note = (sixty_four && direct.is_none()).then(|| {
-                        (
-                            "The 64-bit patch runs in the DirectX 11 version: pick that one if \
-                             Steam asks."
-                                .to_owned(),
-                            false,
-                        )
-                    });
+                    self.launch_note = None;
                 } else {
                     self.launch_note = Some((
                         "Could not ask Steam to start the game. Start it from Steam: the mods \
@@ -7212,8 +7199,8 @@ pub const START_THROUGH_STEAM: &str = "Start the game through Steam";
 const START_THROUGH_STEAM_TIP: &str = "Play asks Steam to start the game, as Steam's own Play \
      button does: Steam's overlay works (Shift+Tab, F12 screenshots, the game's 'Invite \
      friends'). Untick it to start the game directly: several seconds faster, without the \
-     overlay, and always the DirectX 11 version. It needs Steam open: with Steam closed, Play \
-     goes through Steam anyway. Steam counts the time played either way.";
+     overlay. It needs Steam open: with Steam closed, Play goes through Steam anyway. The \
+     game runs in DirectX 11 and Steam counts the time played either way.";
 
 /// What the second button says on screen. Like `Browse`, its accessible name adds the folder,
 /// because three `Open`s stacked read as a column rather than as three separate offers.
