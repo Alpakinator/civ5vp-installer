@@ -46,6 +46,12 @@ player's computer (ADR-0001, ADR-0023).
   their build needs is not published. The mod brings them in `DllSource/parts`, each named with
   its SHA-256 in `dll-mod.txt`. They replace those of one release only, so such a mod installs
   only with the release it is made for, and only one such mod at a time.
+- **"Latest" is then the release that mod is made for.** The patch has a new release every week
+  or two, and each would otherwise lock the mod until its author built it again. The page says
+  which release goes in and for which mod, offers no newer one over it, and goes back to the
+  latest once the mod is unticked or updated. Only a release for the Vox Populi version being
+  installed is taken: for another one the page says which version to pick. A release picked by
+  name is never changed, and the page says what to pick instead.
 - **The table of audited functions is emptied.** The patch's 32-bit proxy treats the functions
   listed in `purity.tsv` as ones that change nothing, which was checked for the release's source
   and not for a merged one. Beside a merged DLL the table lists none: slower at worst. What the

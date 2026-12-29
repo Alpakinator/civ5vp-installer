@@ -496,7 +496,12 @@ impl Core {
                 format!("patch64_releases: {}", error.log_detail()),
             )
         })?;
-        let release = match super::offer::offer(configuration, Some(&catalog)) {
+        // A mod with programs of its own takes the release they are made for (ADR-0048).
+        let mut configuration = configuration.clone();
+        if let Some((_, choice)) = crate::dll_mods::release_for(mods, &configuration, &catalog) {
+            configuration.patch64 = choice;
+        }
+        let release = match super::offer::offer(&configuration, Some(&catalog)) {
             Patch64Offer::Offered(release) => release,
             Patch64Offer::NotOffered(reason) => {
                 return Err(refusal(
@@ -511,7 +516,7 @@ impl Core {
                 ));
             }
         };
-        crate::dll_mods::check_release(mods, &release.label)?;
+        crate::dll_mods::check_release(mods, &configuration, &catalog)?;
         let Some(dll) = dll else {
             return Err(refusal(
                 format!("The 64-bit patch needs the DLL of the Community Patch.{pick_32}"),

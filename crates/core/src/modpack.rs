@@ -272,6 +272,20 @@ pub fn extra_mod_offer(mods_folder: &Path, configuration: &InstallConfiguration)
     ExtraModScan::of(mods_folder).offer(configuration)
 }
 
+/// The release of the 64-bit patch that goes in because a mod is made for it
+/// ([`ExtraModScan::patch64_for_a_mod`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch64ForMod {
+    /// The mod's folder in MODS.
+    pub folder: String,
+    /// The mod, as the Mods menu shows it.
+    pub name: String,
+    /// The patch's own version (`0.1b9h3`).
+    pub release: String,
+    /// The same, as an install takes it.
+    pub choice: crate::Patch64Choice,
+}
+
 /// Everything the extra-mod picker needs to know about the MODS folder, read from disk once:
 /// every folder holding a mod - its `.modinfo` at the top or further down - minus the
 /// Claimed Folders, which are the managed set governed by the configuration. Each comes with
@@ -430,17 +444,17 @@ impl ExtraModScan {
     /// supports - its provider unticked, or the Community Patch dropped - comes back refused,
     /// which is the picker's cue to untick it.
     pub fn offer(&self, configuration: &InstallConfiguration) -> ExtraModOffer {
-        self.offer_with(configuration, None)
+        self.offer_with(configuration, crate::Patch64Lookup::Pending)
     }
 
-    /// [`Self::offer`], knowing the release of the 64-bit patch that goes in (`0.1b9h3`), which
-    /// a DLL mod can be made for.
+    /// [`Self::offer`], knowing the releases of the 64-bit patch, one of which a DLL mod can be
+    /// made for.
     pub fn offer_with(
         &self,
         configuration: &InstallConfiguration,
-        patch64_release: Option<&str>,
+        patch64_lookup: crate::Patch64Lookup<'_>,
     ) -> ExtraModOffer {
-        let dll_refusals = self.dll_mod_refusals(configuration, patch64_release);
+        let dll_refusals = self.dll_mod_refusals(configuration, patch64_lookup);
         let candidates: Vec<(&str, &ModFacts)> = self
             .mods
             .iter()
@@ -488,16 +502,9 @@ impl ExtraModScan {
     pub fn dll_mod_refusals(
         &self,
         configuration: &InstallConfiguration,
-        patch64_release: Option<&str>,
+        patch64_lookup: crate::Patch64Lookup<'_>,
     ) -> Vec<RefusedMod> {
-        let ticked: Vec<(&str, &DllMod)> = configuration
-            .extra_mods
-            .iter()
-            .filter_map(|name| {
-                let scanned = self.mods.iter().find(|scanned| scanned.name == *name)?;
-                Some((scanned.name.as_str(), scanned.dll.as_ref()?.as_ref().ok()?))
-            })
-            .collect();
+        let ticked = self.ticked_dll_mods(configuration);
         self.mods
             .iter()
             .filter_map(|scanned| {
@@ -509,7 +516,12 @@ impl ExtraModScan {
                             .take_while(|(name, _)| *name != scanned.name)
                             .map(|(_, other)| *other)
                             .collect();
-                        crate::dll_mods::why_not(dll, &before, configuration, patch64_release)?
+                        crate::dll_mods::why_not(
+                            dll,
+                            &before,
+                            configuration,
+                            patch64_lookup.catalog(),
+                        )?
                     }
                 };
                 Some(RefusedMod {
@@ -518,6 +530,40 @@ impl ExtraModScan {
                 })
             })
             .collect()
+    }
+
+    /// The usable DLL mods among those `configuration` has ticked, by folder.
+    fn ticked_dll_mods(&self, configuration: &InstallConfiguration) -> Vec<(&str, &DllMod)> {
+        configuration
+            .extra_mods
+            .iter()
+            .filter_map(|name| {
+                let scanned = self.mods.iter().find(|scanned| scanned.name == *name)?;
+                Some((scanned.name.as_str(), scanned.dll.as_ref()?.as_ref().ok()?))
+            })
+            .collect()
+    }
+
+    /// The older release of the 64-bit patch that goes in instead of the newest, because a
+    /// ticked mod brings programs made for it (ADR-0048). `None` where the newest does, and
+    /// where the player picked a release by name.
+    pub fn patch64_for_a_mod(
+        &self,
+        configuration: &InstallConfiguration,
+        lookup: crate::Patch64Lookup<'_>,
+    ) -> Option<Patch64ForMod> {
+        let ticked = self.ticked_dll_mods(configuration);
+        let (this, choice) = crate::dll_mods::release_for(
+            ticked.iter().map(|(_, this)| *this),
+            configuration,
+            lookup.catalog()?,
+        )?;
+        Some(Patch64ForMod {
+            folder: this.folder.clone(),
+            name: this.name.clone(),
+            release: this.made_for.clone(),
+            choice,
+        })
     }
 
     /// The folders in MODS that hold a mod that changes the game's DLL, usable or not.

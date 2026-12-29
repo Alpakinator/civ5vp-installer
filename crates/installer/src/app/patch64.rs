@@ -112,9 +112,10 @@ impl InstallerApp {
     /// chosen: the button is offered or greyed by that.
     fn patch64_offer_here(&self) -> Patch64Offer {
         let mut configuration = self.configuration();
-        configuration.patch64 = match &self.patch64 {
-            Patch64Choice::ThirtyTwoBit => Patch64Choice::newest(),
-            chosen => chosen.clone(),
+        configuration.patch64 = match (&self.patch64, self.patch64_for_a_mod()) {
+            (Patch64Choice::ThirtyTwoBit, _) => Patch64Choice::newest(),
+            (_, Some(taken)) => taken.choice,
+            (chosen, None) => chosen.clone(),
         };
         self.core
             .patch64_offer(&configuration, self.patch64_lookup())
@@ -183,7 +184,15 @@ impl InstallerApp {
         // version list is under More options, which a player need never open.
         let says = match &offer {
             Patch64Offer::NotOffered(reason) => Some(format!("32-bit: {reason}")),
-            _ => self.patch64_release_news(),
+            _ => self.patch64_release_news().or_else(|| {
+                self.patch64_for_a_mod().map(|taken| {
+                    format!(
+                        "This installs the 64-bit patch {}, not the latest: your mod {} is made \
+                         for it.",
+                        taken.release, taken.name
+                    )
+                })
+            }),
         };
         crate::motion::reveal(ui, "bitness-says", says.is_some(), |ui| {
             if let Some(says) = &says {
@@ -360,9 +369,13 @@ impl InstallerApp {
             .cloned()
             .collect();
         let newest = releases.first().map(|release| release.label.clone());
+        let offered_for_a_mod = self
+            .patch64_for_a_mod()
+            .map(|taken| format!("{}, for {}", taken.release, taken.name));
         ui.label(egui::RichText::new("Which 64-bit patch").color(theme::GOLD_BRIGHT));
         let selected = match &self.patch64 {
             Patch64Choice::SixtyFourBit { release } if !release.is_empty() => release.clone(),
+            _ if offered_for_a_mod.is_some() => offered_for_a_mod.unwrap_or_default(),
             _ => format!("Latest {}", newest.clone().unwrap_or_default()),
         };
         let mut changed = false;

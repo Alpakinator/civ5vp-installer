@@ -2863,6 +2863,7 @@ impl InstallerApp {
         let mut mod_asked: Option<(String, ModAsk)> = None;
         let mut removal_asked: Option<String> = None;
         let mut removal_answer: Option<bool> = None;
+        let older_patch = self.patch64_for_a_mod();
         for listed in &mods {
             let mut ticked = picks.contains(&listed.id);
             let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
@@ -3050,6 +3051,16 @@ impl InstallerApp {
             } else if ticked {
                 if self.extra_mods_scan.dll_mods().contains(&folder) {
                     note_under_mod(ui, DLL_MOD_NOTE);
+                }
+                if let Some(taken) = older_patch.as_ref().filter(|taken| taken.folder == folder) {
+                    note_under_mod(
+                        ui,
+                        &format!(
+                            "It is made for the 64-bit patch {}, so that one is installed and \
+                             not the latest.",
+                            taken.release
+                        ),
+                    );
                 }
                 for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
                     note_under_mod(ui, &note.note);
@@ -5426,17 +5437,12 @@ impl InstallerApp {
         self.extra_mods_picked = candidates;
         let configuration = self.configuration();
         // Which release of the 64-bit patch goes in decides whether a DLL mod fits it.
-        let release = self
-            .core
-            .patch64_offer(&configuration, self.patch64_lookup())
-            .release()
-            .map(|release| release.label.clone());
         self.extra_mods = self
             .extra_mods_scan
-            .offer_with(&configuration, release.as_deref());
+            .offer_with(&configuration, self.patch64_lookup());
         self.dll_mod_refusals = self
             .extra_mods_scan
-            .dll_mod_refusals(&configuration, release.as_deref());
+            .dll_mod_refusals(&configuration, self.patch64_lookup());
         if self.install_mode == InstallMode::Mods {
             // No pack to carry them: every ticked mod loads through the Mods menu, folder
             // mates or not, and what they share is said all the same.
@@ -6351,7 +6357,23 @@ impl InstallerApp {
         self.source_choice == SourceChoice::OwnCheckout
     }
 
+    /// What an install takes: the choices as the Core settles them.
     fn configuration(&self) -> InstallConfiguration {
+        let mut configuration = self.settled_choices();
+        // "Latest" is the release a ticked mod is made for, where it brings programs for one.
+        if let Some(taken) = self.patch64_for_a_mod() {
+            configuration.patch64 = taken.choice;
+        }
+        configuration
+    }
+
+    /// The release of the 64-bit patch taken instead of the latest for a ticked mod.
+    fn patch64_for_a_mod(&self) -> Option<civ5vp_core::Patch64ForMod> {
+        self.extra_mods_scan
+            .patch64_for_a_mod(&self.settled_choices(), self.patch64_lookup())
+    }
+
+    fn settled_choices(&self) -> InstallConfiguration {
         let source = match self.source_choice {
             SourceChoice::OwnCheckout => InstallationSource::LocalRepo {
                 path: PathBuf::from(self.source_folder.trim()),

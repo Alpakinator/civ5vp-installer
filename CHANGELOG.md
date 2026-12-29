@@ -13,7 +13,8 @@ publishes binaries for.
   changed, in a folder `DllSource`: the launcher merges the changes of every ticked one into Vox
   Populi's source and compiles one DLL, which takes about 10 minutes. Mods whose changes cannot be
   merged are named, with the files, and the game is left as it was. Works with the 64-bit patch
-  only. The format is in `docs/adr/0048-dll-mods-are-merged-in-their-source.md`.
+  only. When a mod works only with an older release of the 64-bit patch, "Latest" installs that
+  release and the page says so. The format is in `docs/adr/0048-dll-mods-are-merged-in-their-source.md`.
 
 ### Fixed
 

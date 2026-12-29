@@ -340,12 +340,10 @@ fn a_game_never_started_gets_the_switch_once_it_has_its_config_ini() {
 fn the_deployment_state_knows_32_bit_from_64_bit_and_a_newer_patch() {
     let setup = setup();
     let folders = setup.game.folders();
-    let older = release_2_0(Patch64Choice::SixtyFourBit {
-        release: "0.1b5h1".to_owned(),
+    let by_name = release_2_0(Patch64Choice::SixtyFourBit {
+        release: "0.1b5h2".to_owned(),
     });
-    install(&setup, &older).unwrap();
-    // The fixture's notice names 0.1b5h2 whatever was asked, as one installer stands in for
-    // both: what counts is what the notice in the game says.
+    install(&setup, &by_name).unwrap();
     let newest = release_2_0(Patch64Choice::newest());
     let catalog = catalog();
     assert_eq!(

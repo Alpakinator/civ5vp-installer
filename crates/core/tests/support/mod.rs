@@ -206,10 +206,27 @@ impl SourceProvider for FixtureSourceProvider {
             format!("Fixture 64-bit patch {}.", release.label),
         );
         match &self.patch64 {
-            Some((_, payload)) => Ok(civ5vp_core::Patch64Payload {
-                release: release.clone(),
-                ..payload.clone()
-            }),
+            Some((_, payload)) => {
+                let mut payload = payload.clone();
+                // Its notice names the release, as a real one's does.
+                if release.label != payload.release.label {
+                    let version = release.vp_release.trim_start_matches("Release-");
+                    let notice = format!(
+                        "Vox Populi 64-bit patch {}, for Vox Populi {version}\n",
+                        release.label
+                    );
+                    for pack in &mut payload.packs {
+                        fs::write(pack.root.join("VP64-NOTICE.txt"), &notice).unwrap();
+                        for (name, hash) in &mut pack.files {
+                            if name == "VP64-NOTICE.txt" {
+                                *hash = sha256_of(notice.as_bytes());
+                            }
+                        }
+                    }
+                }
+                payload.release = release.clone();
+                Ok(payload)
+            }
             None => Err(BoundaryError::new(
                 "Could not download the 64-bit patch.",
                 "fixture provider: no patch64",

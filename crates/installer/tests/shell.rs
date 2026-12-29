@@ -3527,6 +3527,61 @@ fn a_dll_mod_needs_64_bit_and_says_what_installing_it_means() {
     harness.snapshot_options("dll-mod-ticked", &options);
 }
 
+/// A mod that brings programs for an older release of the 64-bit patch can be ticked, and that
+/// release is then the one installed: said under the mod, under the 64-bit choice, and in the
+/// release picker. Unticked, it is the latest again.
+#[test]
+fn a_mod_made_for_an_older_patch_takes_that_one_and_the_page_says_so() {
+    let game = TempGame::new();
+    let source = game.mods_folder().join("Forts/DllSource");
+    fs::create_dir_all(source.join("CvGameCoreDLL_Expansion2")).unwrap();
+    fs::create_dir_all(source.join("parts")).unwrap();
+    fs::write(
+        source.join("../Forts.modinfo"),
+        "<Mod id=\"forts\" version=\"1\"><Properties><Name>Forts</Name></Properties></Mod>",
+    )
+    .unwrap();
+    let older = "0.1b5h1";
+    fs::write(
+        source.join("dll-mod.txt"),
+        format!(
+            "format = 1\nmade-for = {older}\n\
+             commit = 27ff3693a29a572ec31d1f96c1fa042b9eacd459\nneeds-64-bit = yes\n\
+             part = VP64Server.exe {}\n",
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    fs::write(source.join("parts/VP64Server.exe"), "s").unwrap();
+    fs::write(source.join("CvGameCoreDLL_Expansion2/CvForts.cpp"), "").unwrap();
+    let under_the_mod = format!("It is made for the 64-bit patch {older}, so that one is");
+    let on_the_card = format!("This installs the 64-bit patch {older}, not the latest");
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
+    harness.run_steps(4);
+    assert!(harness.query_by_label_contains(&on_the_card).is_none());
+    harness.get_by_label("Forts").click_accesskit();
+    harness.run_steps(4);
+    assert!(is_ticked(&mut harness, "Forts"));
+    harness.get_by_label_contains(&under_the_mod);
+    harness.get_by_label_contains(&on_the_card);
+    assert_eq!(
+        remembered_configuration(&game).patch64,
+        civ5vp_core::Patch64Choice::newest(),
+        "the player's own choice stays the latest"
+    );
+    harness.set_size(egui::vec2(WINDOW[0], 1540.0));
+    harness.run_steps(4);
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("dll-mod-for-an-older-patch", &options);
+
+    harness.get_by_label("Forts").click_accesskit();
+    harness.run_steps(30);
+    assert!(harness.query_by_label_contains(&on_the_card).is_none());
+}
+
 /// A checkout's DLL is compiled here, and the patch runs only a release's own: the page says
 /// so, installs 32-bit, and keeps the 64-bit preference for when a release is picked again.
 #[test]

@@ -127,7 +127,7 @@ pub use menu_entry::{
     remove_menu_entry,
 };
 pub use modpack::{
-    ExtraModOffer, ExtraModScan, ModNote, RefusedMod, extra_mod_offer, other_packs,
+    ExtraModOffer, ExtraModScan, ModNote, Patch64ForMod, RefusedMod, extra_mod_offer, other_packs,
 };
 pub use patch64::{
     KEPT_DLL_FILE_NAME, KnownExeBuild, OPTIONS_FILE_NAME, OptionSetting, PATCH64_ISSUES_PAGE,

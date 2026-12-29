@@ -18,9 +18,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::boundaries::{SourceMerge, SourceProvider};
-use crate::configuration::InstallConfiguration;
+use crate::configuration::{InstallConfiguration, Patch64Choice};
 use crate::error::InstallError;
 use crate::modinfo;
+use crate::patch64::offer::{offer, vp_version};
+use crate::patch64::{Patch64Catalog, Patch64Offer};
 use crate::progress::{ProgressReporter, Stage};
 use crate::tree;
 
@@ -334,13 +336,13 @@ pub(crate) fn chosen(mods: &Path, folders: &[String]) -> Vec<(String, Result<Dll
 }
 
 /// Why `this` cannot go into an install of `configuration`, as a clause, from what is known
-/// before anything is downloaded. `release` is the 64-bit patch's that goes in, when known;
+/// before anything is downloaded. `catalog` holds the 64-bit patch's releases, when known;
 /// `before` are the other chosen DLL mods, which keep their place.
 pub(crate) fn why_not(
     this: &DllMod,
     before: &[&DllMod],
     configuration: &InstallConfiguration,
-    release: Option<&str>,
+    catalog: Option<&Patch64Catalog>,
 ) -> Option<String> {
     if !configuration.flavor.includes_community_patch() {
         return Some("it changes the DLL of the Community Patch, which is not chosen".to_owned());
@@ -360,13 +362,87 @@ pub(crate) fn why_not(
             other.name
         ));
     }
-    // Its programs replace those of the release it was made for, not of another.
-    release.filter(|label| *label != this.made_for).map(|label| {
-        format!(
-            "it is made for the 64-bit patch {}, and this installs {label}",
-            this.made_for
-        )
+    why_not_its_release(this, configuration, catalog?)
+}
+
+/// `configuration` with the 64-bit patch `label`.
+fn with_release(configuration: &InstallConfiguration, label: &str) -> InstallConfiguration {
+    let mut with = configuration.clone();
+    with.patch64 = Patch64Choice::SixtyFourBit {
+        release: label.to_owned(),
+    };
+    with
+}
+
+/// Why the release of the 64-bit patch that `this` brings programs for cannot go in, and what
+/// the player can do about it. Its programs replace those of that release and of no other.
+fn why_not_its_release(
+    this: &DllMod,
+    configuration: &InstallConfiguration,
+    catalog: &Patch64Catalog,
+) -> Option<String> {
+    let Patch64Offer::Offered(goes_in) = offer(configuration, Some(catalog)) else {
+        // No patch goes in at all, which is said where 64-bit is chosen.
+        return None;
+    };
+    let made_for = &this.made_for;
+    if goes_in.label == *made_for {
+        return None;
+    }
+    let theirs = catalog.find(&goes_in.vp_release, made_for);
+    let elsewhere = catalog.releases().iter().find(|release| release.label == *made_for);
+    Some(match (theirs, elsewhere) {
+        (Some(_), _) => {
+            if let Patch64Offer::NotOffered(_) =
+                offer(&with_release(configuration, made_for), Some(catalog))
+            {
+                format!(
+                    "it is made for the 64-bit patch {made_for}, which has no 43-civ version"
+                )
+            } else if !configuration.patch64.is_the_newest() {
+                format!(
+                    "it is made for the 64-bit patch {made_for}, and {} is picked: under More \
+                     options, pick {made_for} or the latest as the 64-bit patch",
+                    goes_in.label
+                )
+            } else {
+                // The newest was asked for, and this mod's goes in instead: [`release_for`].
+                return None;
+            }
+        }
+        (None, Some(other)) => {
+            let version = vp_version(&other.vp_release);
+            format!(
+                "it is made for the 64-bit patch {made_for}, which is for Vox Populi {version}: \
+                 under More options, pick {version} as the Version"
+            )
+        }
+        (None, None) => format!(
+            "it is made for the 64-bit patch {made_for}, which cannot be downloaded: look for \
+             another version of the mod"
+        ),
     })
+}
+
+/// The release of the 64-bit patch that goes in for the sake of one of `mods`, and that mod:
+/// where the player takes the newest, and the mod brings programs made for an older one. A
+/// release picked by name stays as picked.
+pub(crate) fn release_for<'a>(
+    mods: impl IntoIterator<Item = &'a DllMod>,
+    configuration: &InstallConfiguration,
+    catalog: &Patch64Catalog,
+) -> Option<(&'a DllMod, Patch64Choice)> {
+    if !configuration.patch64.is_the_newest() {
+        return None;
+    }
+    let this = mods.into_iter().find(|this| this.brings_programs())?;
+    let newest = offer(configuration, Some(catalog));
+    if newest.release()?.label == this.made_for {
+        return None;
+    }
+    let with = with_release(configuration, &this.made_for);
+    offer(&with, Some(catalog)).release()?;
+    Some((this, with.patch64))
 }
 
 /// The DLL mods of a Deployment, or the refusal of the first that cannot go in: what is known
@@ -395,16 +471,14 @@ pub(crate) fn for_deployment(
 
 /// The same once the release of the 64-bit patch is known, and the hash of each program a mod
 /// brings.
-pub(crate) fn check_release(mods: &[DllMod], release: &str) -> Result<(), InstallError> {
+pub(crate) fn check_release(
+    mods: &[DllMod],
+    configuration: &InstallConfiguration,
+    catalog: &Patch64Catalog,
+) -> Result<(), InstallError> {
     for this in mods.iter().filter(|this| this.brings_programs()) {
-        if this.made_for != release {
-            return Err(cannot(
-                &this.name,
-                &format!(
-                    "it is made for the 64-bit patch {}, and this installs {release}",
-                    this.made_for
-                ),
-            ));
+        if let Some(reason) = why_not_its_release(this, configuration, catalog) {
+            return Err(cannot(&this.name, &reason));
         }
         for part in &this.parts {
             let found = crate::sha256::sha256_hex_of_file(&part.path).map_err(|cause| {

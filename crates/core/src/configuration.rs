@@ -252,6 +252,11 @@ impl Patch64Choice {
         matches!(self, Self::SixtyFourBit { .. })
     }
 
+    /// Whether it is the 64-bit patch in its newest release, whichever that is.
+    pub fn is_the_newest(&self) -> bool {
+        matches!(self, Self::SixtyFourBit { release } if release.is_empty())
+    }
+
     /// The one token the settings file writes: `off`, `newest`, or the patch's version.
     pub(crate) fn token(&self) -> String {
         match self {

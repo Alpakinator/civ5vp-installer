@@ -8,7 +8,7 @@ use std::fs;
 use civ5vp_core::{
     BuildConfiguration, Core, DeploymentState, DllSource, ExtraModScan, Flavor, FortyThreeCivs,
     InstallConfiguration, InstallMode, InstallationSource, LuaJitEngine, Patch64Catalog,
-    Patch64Choice, ProgressReporter, Version,
+    Patch64Choice, Patch64Lookup, ProgressReporter, Version,
 };
 use support::{
     FIXTURE_EXE_STAMP, FixtureModpackAssembler, FixtureSourceProvider, GameFixture,
@@ -25,6 +25,15 @@ struct Setup {
     game: GameFixture,
     core: Core,
     _packs: tempfile::TempDir,
+}
+
+/// Two releases of the 64-bit patch for Vox Populi 2.0, and an older one for 1.9.
+fn releases() -> Patch64Catalog {
+    Patch64Catalog::new(vec![
+        patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+        patch64_release("0.1b5h1", "Release-2.0", "2026-11-28T06:35:59Z"),
+        patch64_release("0.1b4", "Release-1.9", "2026-11-20T06:35:59Z"),
+    ])
 }
 
 fn setup() -> Setup {
@@ -65,11 +74,7 @@ fn setup() -> Setup {
     }
     let core = Core::new(
         Box::new(FixtureSourceProvider::at_a_release_commit(repo).with_patch64(
-            Patch64Catalog::new(vec![patch64_release(
-                "0.1b5h2",
-                "Release-2.0",
-                "2026-11-29T06:35:59Z",
-            )]),
+            releases(),
             payload,
         )),
         Box::new(MarkerToolchainRunner),
@@ -286,7 +291,7 @@ fn the_programs_a_mod_brings_replace_the_patchs_and_are_stamped() {
 
 fn refusal(setup: &Setup, configuration: &InstallConfiguration, name: &str) -> Option<String> {
     ExtraModScan::of(&setup.game.folders().mods)
-        .dll_mod_refusals(configuration, Some("0.1b5h2"))
+        .dll_mod_refusals(configuration, Patch64Lookup::Ready(&releases()))
         .into_iter()
         .find(|refused| refused.name == name)
         .map(|refused| refused.reason)
@@ -298,13 +303,14 @@ fn a_mod_that_cannot_go_in_is_refused_with_the_reason() {
     let part = format!("part = VP64Server.exe {}\n", sha256_of(b"s"));
     /// Made for, more descriptor lines, files, and the reason expected.
     type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a str);
-    let cases: [Case<'_>; 7] = [
+    let cases: [Case<'_>; 8] = [
         ("0.1b5h2", "", &[("README.md", "x")], "which the DLL is not built from"),
         ("0.1b5h2", "delete = CvGameCoreDLL_Expansion2/../../x\n", &[], "which the DLL is not built from"),
         ("0.1b5h2", "shape = round\n", &[(PLOT, "x")], "unknown line \"shape\""),
         ("0.1b5h2", "", &[("CvGameCoreDLLUtil/include/CvEnums.h", "x")], "does not bring those programs"),
         ("0.1b5h2", "part = VP64Server.exe 00\n", &[(PLOT, "x")], "has no VP64Server.exe"),
-        ("0.1b5h1", &part, &[("parts/VP64Server.exe", "s")], "made for the 64-bit patch 0.1b5h1"),
+        ("0.1b4", &part, &[("parts/VP64Server.exe", "s")], "for Vox Populi 1.9: under More options, pick 1.9"),
+        ("0.1b3", &part, &[("parts/VP64Server.exe", "s")], "cannot be downloaded"),
         ("0.1b5h2", "", &[], "changes nothing"),
     ];
     for (made_for, more, files, expected) in cases {
@@ -317,6 +323,43 @@ fn a_mod_that_cannot_go_in_is_refused_with_the_reason() {
         assert!(error.contains(expected), "{expected}: {error}");
         assert_untouched(&setup);
     }
+}
+
+/// A mod with programs for an older release than the newest: "Latest" takes that release, the
+/// game is up to date with it, and a release picked by name stays as picked.
+#[test]
+fn the_latest_patch_is_the_one_a_mod_with_programs_is_made_for() {
+    let setup = setup();
+    let part = format!("part = VP64Server.exe {}\n", sha256_of(b"s"));
+    plant_mod(&setup, "Forts", "aaaa", "0.1b5h1", &part, &[("parts/VP64Server.exe", "s")]);
+    let releases = releases();
+    let lookup = Patch64Lookup::Ready(&releases);
+    let mods = &setup.game.folders().mods;
+    let mut chosen = configuration(&["Forts"]);
+
+    let taken = ExtraModScan::of(mods).patch64_for_a_mod(&chosen, lookup).unwrap();
+    assert_eq!((taken.folder.as_str(), taken.release.as_str()), ("Forts", "0.1b5h1"));
+    assert_eq!(refusal(&setup, &chosen, "Forts"), None);
+    assert_eq!(ExtraModScan::of(mods).patch64_for_a_mod(&configuration(&[]), lookup), None);
+    assert_eq!(ExtraModScan::of(mods).patch64_for_a_mod(&chosen, Patch64Lookup::Pending), None);
+
+    chosen.patch64 = Patch64Choice::SixtyFourBit { release: "0.1b5h2".to_owned() };
+    assert_eq!(ExtraModScan::of(mods).patch64_for_a_mod(&chosen, lookup), None);
+    let expected = "0.1b5h2 is picked: under More options, pick 0.1b5h1 or the latest";
+    assert!(refusal(&setup, &chosen, "Forts").unwrap().contains(expected));
+    assert!(install(&setup, &chosen).unwrap_err().contains(expected));
+    assert_untouched(&setup);
+
+    install(&setup, &configuration(&["Forts"])).unwrap();
+    let installed = setup.core.installed_configuration(&setup.game.folders()).unwrap();
+    assert_eq!(installed.extra_mods, ["Forts"]);
+    assert_eq!(installed.patch64, taken.choice, "an install that takes the latest does the same");
+    chosen.patch64 = taken.choice;
+    assert_eq!(
+        setup.core.deployment_state_with(&chosen, &setup.game.folders(), Some(&releases)),
+        DeploymentState::Current,
+        "the newer release is not offered over it"
+    );
 }
 
 #[test]
