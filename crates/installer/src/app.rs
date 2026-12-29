@@ -503,6 +503,8 @@ pub struct InstallerApp {
     /// drawn: which mods can be baked in depends on the Flavor and on the other ticks, and
     /// asking is cheap once the scan is in hand.
     extra_mods: civ5vp_core::ExtraModOffer,
+    /// The mods last logged as breaking what is installed.
+    breaking_logged: Vec<civ5vp_core::ModNote>,
     extra_mods_picked: Vec<String>,
     /// Whether the scan above is stated rather than read - a preview's, whose MODS path is
     /// illustrative - so the timer must not replace it with the empty listing of a folder that
@@ -1023,6 +1025,7 @@ impl InstallerApp {
             ticked_beside_pack: Vec::new(),
             ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
+            breaking_logged: Vec::new(),
             extra_mods_picked,
             extra_mods_stated: false,
             activity: Vec::new(),
@@ -1192,6 +1195,7 @@ impl InstallerApp {
             ticked_beside_pack: Vec::new(),
             ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
+            breaking_logged: Vec::new(),
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
             activity: Vec::new(),
@@ -1806,6 +1810,9 @@ impl InstallerApp {
             crate::motion::morph(ui, "other-packs", |ui| self.other_packs_notice(ui));
             crate::motion::morph(ui, "ticked-beside-pack", |ui| {
                 self.ticked_beside_pack_notice(ui);
+            });
+            chosen |= crate::motion::morph(ui, "breaking-mods", |ui| {
+                self.breaking_mods_notice(ui)
             });
             crate::motion::morph(ui, "status", |ui| self.status_area(ui));
             ui.add_space(10.0);
@@ -2600,6 +2607,53 @@ impl InstallerApp {
         });
     }
 
+    /// The ticked mods that break Vox Populi (ADR-0049), under the button that would start the
+    /// game with them: which, why, and the way out. In red, as a game that ends at once is what
+    /// the player gets otherwise; Play stays, since the mod is theirs to keep. Whether one was
+    /// unticked here.
+    fn breaking_mods_notice(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut unticked = None;
+        for broken in &self.extra_mods.breaking {
+            let mods: Vec<&civ5vp_core::LaunchMod> = self
+                .launch_list
+                .own_mods()
+                .filter(|own| self.launch_list.top_folder(&own.id) == Some(broken.name.as_str()))
+                .collect();
+            let name = match mods[..] {
+                [only] => only.name.as_str(),
+                _ => broken.name.as_str(),
+            };
+            ui.add_space(4.0);
+            deco::blocking_rays(ui, |ui| {
+                deco::notice(ui, theme::NEGATIVE, |ui| {
+                    ui.label(
+                        egui::RichText::new(breaking_mod_says(name, &broken.note))
+                            .color(theme::NEGATIVE),
+                    );
+                    if !mods.is_empty()
+                        && deco::button(ui, true, egui::Button::new(format!("Untick {name}")))
+                            .clicked()
+                    {
+                        unticked = Some(
+                            mods.iter().map(|own| own.id.clone()).collect::<Vec<String>>(),
+                        );
+                    }
+                });
+            });
+        }
+        let Some(ids) = unticked else {
+            return false;
+        };
+        let mut picks = self.launch_picks.clone().unwrap_or_default();
+        for id in &ids {
+            picks = self.launch_list.untick(&picks, id);
+        }
+        self.launch_picks = Some(picks);
+        self.launch_note = None;
+        ui.ctx().request_discard("the ticks follow the notice");
+        true
+    }
+
     /// What the last run said, under the button.
     fn status_area(&mut self, ui: &mut egui::Ui) {
         self.build_tools_question(ui);
@@ -3035,6 +3089,9 @@ impl InstallerApp {
             if let Some(why) = &why {
                 note_under_mod(ui, why);
             } else if ticked {
+                if self.extra_mods.breaking.iter().any(|broken| broken.name == folder) {
+                    note_under_mod(ui, BREAKS_VOX_POPULI);
+                }
                 for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
                     note_under_mod(ui, &note.note);
                 }
@@ -5394,6 +5451,16 @@ impl InstallerApp {
             self.extra_mods.notes = self
                 .extra_mods_scan
                 .mods_menu_notes(&self.configuration(), &ticked);
+            self.extra_mods.breaking = self
+                .extra_mods_scan
+                .breaking(&self.configuration(), &ticked);
+        }
+        // Once each time it changes: this runs every frame.
+        if self.breaking_logged != self.extra_mods.breaking {
+            self.breaking_logged.clone_from(&self.extra_mods.breaking);
+            for broken in &self.extra_mods.breaking {
+                crate::log_detail(&format!("The mod \"{}\": {}", broken.name, broken.note));
+            }
         }
         self.extra_mods_picked
             .retain(|name| self.extra_mods.offered.contains(name));
@@ -7213,6 +7280,19 @@ fn named_in_a_line(names: &[String]) -> Option<(String, bool)> {
         .map(|first| first.to_uppercase().chain(letters).collect())
         .unwrap_or_default();
     Some((capitalised, names.len() > 1))
+}
+
+/// Under a ticked mod the notice under the main button is about.
+pub const BREAKS_VOX_POPULI: &str =
+    "it breaks the Vox Populi chosen here: the red notice at the top says how";
+
+/// The warning for the mod `name`, whose copy of one of Vox Populi's files does not fit:
+/// `note` says which and how ([`civ5vp_core::ExtraModScan::breaking`]).
+pub fn breaking_mod_says(name: &str, note: &str) -> String {
+    format!(
+        "\"{name}\" breaks Vox Populi: {note} Untick it before you play, until its author updates \
+         it."
+    )
 }
 
 /// The warning for `names` ticked in the Mods menu beside a modpack that has them

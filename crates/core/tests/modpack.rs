@@ -1967,6 +1967,147 @@ fn a_file_shared_with_a_managed_mod_gets_a_note_when_the_source_is_on_disk() {
     assert_eq!(not_fetched.offer(&vox_populi).notes, Vec::new());
 }
 
+/// Vox Populi's map files as far as the breaking mods go: the map utilities use what `Shuffle`
+/// returns, and the start plots call one of the utilities.
+fn plant_map_files(game: &GameFixture) {
+    for (file, lua) in [
+        (
+            "MapGenerator.lua",
+            "include(\"AssignStartingPlots\");\nfunction GenerateMap() end",
+        ),
+        (
+            "AssignStartingPlots.lua",
+            "include(\"MapmakerUtilities\");\n\
+             AssignStartingPlots = {};\n\
+             function AssignStartingPlots.Create() return GetShuffledCopyOfTable({}); end",
+        ),
+        (
+            "MapmakerUtilities.lua",
+            "--- Shuffle(t) in place\n\
+             function Shuffle(t)\n\tfor i = 1, #t do local x = i; end\n\treturn t;\nend\n\
+             function GetShuffledCopyOfTable(t)\n\treturn Shuffle(Copy(t));\nend",
+        ),
+    ] {
+        game.plant(&format!("MODS/(1) Community Patch/Core Files/{file}"), lua);
+    }
+}
+
+/// A mod in MODS with one Lua file, imported or not.
+fn plant_lua_mod(game: &GameFixture, folder: &str, import: u8, file: &str, lua: &str) {
+    game.plant(
+        &format!("MODS/{folder}/{folder}.modinfo"),
+        &format!(
+            "<Mod id=\"{folder}\" version=\"1\"><Files>\
+             <File import=\"{import}\">Lua/{file}</File></Files></Mod>"
+        ),
+    );
+    game.plant(&format!("MODS/{folder}/Lua/{file}"), lua);
+}
+
+/// The old `Shuffle`, as Mapscript Compendium's MapGenerator.lua has it: in place, with nothing
+/// returned - though a function in it returns something, and a comment and a text say `return`.
+const OLD_MAP_GENERATOR: &str = "include(\"AssignStartingPlots\");\n\
+    function Shuffle(t)\n\
+    \t-- return t\n\
+    \tlocal pick = function(i) return i; end\n\
+    \tif #t == 0 then return end\n\
+    \tprint(\"return t\");\n\
+    end\n\
+    function GenerateMap() end";
+
+/// What the ticked mods break in the map files of [`plant_map_files`], as `mod: note`, in a
+/// pack and through the Mods menu, which must agree.
+fn breaking_for(game: &GameFixture, ticked: &[&str]) -> Vec<String> {
+    // The source is the planted map files, not the fixture repository's.
+    let scan = Core::new(
+        Box::new(FixtureSourceProvider::new(game.folders().mods)),
+        Box::new(MarkerToolchainRunner),
+        Box::new(FixtureModpackAssembler::ignored()),
+        game.work_dir(),
+    )
+    .extra_mod_scan(&game.folders().mods, &modpack_with(&[]).source);
+    let configuration = modpack_with(ticked);
+    let breaking = scan.offer(&configuration).breaking;
+    assert_eq!(scan.breaking(&configuration, ticked), breaking);
+    breaking
+        .iter()
+        .map(|broken| format!("{}: {}", broken.name, broken.note))
+        .collect()
+}
+
+/// A player's report (2026-12-25): Mapscript Compendium's MapGenerator.lua replaces Vox
+/// Populi's and has a `Shuffle` that returns nothing, which the map utilities return as a list;
+/// the maps started with nobody on them. Said while the mod is ticked, and it stays tickable.
+#[test]
+fn a_mod_whose_copy_returns_nothing_where_vox_populi_needs_it_is_said_to_break_it() {
+    let game = modpack_game();
+    plant_map_files(&game);
+    plant_lua_mod(&game, "Compendium", 1, "MapGenerator.lua", OLD_MAP_GENERATOR);
+
+    assert_eq!(breaking_for(&game, &[]), Vec::<String>::new());
+    assert_eq!(
+        breaking_for(&game, &["Compendium"]),
+        [
+            "Compendium: it replaces Vox Populi's MapGenerator.lua with one that does not fit \
+             this version: Shuffle, which MapmakerUtilities.lua needs, returns nothing in it. New \
+             games on some maps can start with no players and end at once."
+        ]
+    );
+    let (offered, _) = offer_for(&game, &modpack_with(&["Compendium"]));
+    assert!(offered.contains(&"Compendium".to_owned()), "{offered:?}");
+}
+
+#[test]
+fn a_mod_whose_copy_lacks_what_vox_populi_calls_is_said_to_break_it() {
+    let game = modpack_game();
+    plant_map_files(&game);
+    plant_lua_mod(
+        &game,
+        "Old Utilities",
+        1,
+        "mapmakerutilities.lua",
+        "function Shuffle(t) return t; end",
+    );
+    assert_eq!(
+        breaking_for(&game, &["Old Utilities"]),
+        [
+            "Old Utilities: it replaces Vox Populi's MapmakerUtilities.lua with one that does not \
+             fit this version: GetShuffledCopyOfTable, which AssignStartingPlots.lua needs, is \
+             missing from it. New games on some maps can start with no players and end at once."
+        ]
+    );
+}
+
+/// Replacing a file is what many mods are for: a copy that does all that is asked of it, one
+/// the game never takes, and a function kept local are nothing to warn about.
+#[test]
+fn a_mod_whose_copy_still_works_is_not_said_to_break_anything() {
+    for (import, lua) in [
+        (1, "include('AssignStartingPlots')\nfunction GenerateMap() return 1 end"),
+        (1, "function Shuffle(t) return t end function GenerateMap() end"),
+        (1, "local function Shuffle(t) end function GenerateMap() end"),
+        // Nothing of Vox Populi's calls GenerateMap: the game does, and only that is missing.
+        (1, "print('nothing here')"),
+        (0, OLD_MAP_GENERATOR),
+    ] {
+        let game = modpack_game();
+        plant_map_files(&game);
+        plant_lua_mod(&game, "Map", import, "MapGenerator.lua", lua);
+        assert_eq!(breaking_for(&game, &["Map"]), Vec::<String>::new(), "{lua}");
+    }
+}
+
+/// Of two mods with the file, the game uses the later folder's.
+#[test]
+fn only_the_copy_the_game_uses_can_break_vox_populi() {
+    let game = modpack_game();
+    plant_map_files(&game);
+    plant_lua_mod(&game, "Alpha", 1, "MapGenerator.lua", OLD_MAP_GENERATOR);
+    plant_lua_mod(&game, "Beta", 1, "MapGenerator.lua", "function GenerateMap() end");
+    assert_eq!(breaking_for(&game, &["Alpha", "Beta"]), Vec::<String>::new());
+    assert_eq!(breaking_for(&game, &["Alpha"]).len(), 1);
+}
+
 /// The build goes ahead, bakes both, and leaves the note in the log - against the managed mods
 /// too, whose files are in hand by then. The earlier copy is left out of the pack: with both
 /// there, which one the game took followed the order the drive lists folders in.

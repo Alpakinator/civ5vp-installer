@@ -6,6 +6,15 @@ publishes binaries for.
 
 ## Unreleased
 
+### Added
+
+- **A mod that breaks Vox Populi is named before you play.** Some mods replace a file of Vox
+  Populi with a copy made for an older version, and new games then fail with no word of why:
+  with Mapscript Compendium ticked, maps can start with no players and an instant defeat. The
+  launcher now reads the ticked mods' copies, and where one lacks what the rest of Vox Populi
+  needs, a red notice under the main button names the mod and the file, with a button to untick
+  it. Mods whose copies still fit are left alone.
+
 ### Fixed
 
 - **"Could not save the 64-bit patch. Check that the disk is not full" with room on the disk.**

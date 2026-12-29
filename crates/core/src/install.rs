@@ -151,8 +151,15 @@ impl Core {
         mods_folder: &Path,
         source: &crate::InstallationSource,
     ) -> crate::ExtraModScan {
+        // With the download cleared, what an install put into MODS says the same.
+        let source_root = self.source_provider.on_disk(source).or_else(|| {
+            mods_folder
+                .join(ClaimedFolder::CommunityPatch.folder_name())
+                .is_dir()
+                .then(|| mods_folder.to_path_buf())
+        });
         crate::ExtraModScan::of(mods_folder)
-            .with_managed_files(self.source_provider.on_disk(source).as_deref())
+            .with_managed_files(mods_folder, source_root.as_deref())
     }
 
     /// The mods the game's Mods menu has ticked now, by ID, sorted - where a player who never

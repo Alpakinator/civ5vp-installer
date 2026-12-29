@@ -49,6 +49,7 @@ mod fingerprint;
 mod install;
 mod launch;
 mod layout;
+mod lua_replacements;
 mod md5;
 mod menu_entry;
 mod mod_groups;

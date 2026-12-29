@@ -6,7 +6,8 @@
 //!   cargo test -p civ5vp-core --test real_offer -- --ignored --nocapture
 //! ```
 //!
-//! `CIV5VP_REAL_SOURCE` is optional, and adds the notes about files shared with managed mods.
+//! `CIV5VP_REAL_SOURCE` is optional, and adds the notes about files shared with managed mods, and
+//! the mods whose copies of them break Vox Populi.
 
 mod support;
 
@@ -69,8 +70,18 @@ fn the_offer_for_each_flavor_on_this_machine() {
             Some(core) => core.extra_mod_scan(&mods, &everything.source),
             None => civ5vp_core::ExtraModScan::of(&mods),
         };
-        for note in scan.offer(&everything).notes {
+        let offer = scan.offer(&everything);
+        for note in offer.notes {
             println!("  note: {}: {}", note.name, note.note);
+        }
+        for broken in offer.breaking {
+            println!("  breaking: {}: {}", broken.name, broken.note);
+        }
+        // Each on its own too: of several mods with one file, only the last is used.
+        for alone in &everything.extra_mods {
+            for broken in scan.breaking(&everything, &[alone]) {
+                println!("  breaking alone: {}: {}", broken.name, broken.note);
+            }
         }
     }
 }
