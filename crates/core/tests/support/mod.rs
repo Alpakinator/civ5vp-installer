@@ -81,6 +81,9 @@ impl FixtureSourceProvider {
     }
 }
 
+/// The one file of the fixture's DLL source.
+pub const FIXTURE_PLOT_CPP: &str = "first\nsecond\nthird\nlast\n";
+
 impl SourceProvider for FixtureSourceProvider {
     fn patch64_releases(
         &self,
@@ -95,7 +98,50 @@ impl SourceProvider for FixtureSourceProvider {
         }
     }
 
-    /// A stand-in for the patch's source: a folder holding only the fork commit's name.
+    /// The source a DLL mod was made from, for another release than the installed one: the
+    /// fixture source before [`FIXTURE_PLOT_CPP`]'s last line changed.
+    fn materialize_patch64_files(
+        &self,
+        _commit: &str,
+        paths: &[String],
+        into: &Path,
+        _progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        for path in paths.iter().filter(|path| path.ends_with("CvPlot.cpp")) {
+            let to = into.join(path);
+            fs::create_dir_all(to.parent().unwrap())
+                .and_then(|()| fs::write(&to, FIXTURE_PLOT_CPP.replace("last", "last before")))
+                .map_err(|err| BoundaryError::new("The fixture failed.", err.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Line by line, for files whose sides have as many lines as each other: enough to tell a
+    /// merge from a conflict. The real one is tested where it is (`civ5vp-sources`).
+    fn merge_source(
+        &self,
+        base: &[u8],
+        ours: &[u8],
+        theirs: &[u8],
+    ) -> Result<civ5vp_core::SourceMerge, BoundaryError> {
+        let lines = |text: &[u8]| -> Vec<Vec<u8>> {
+            text.split_inclusive(|byte| *byte == b'\n').map(<[u8]>::to_vec).collect()
+        };
+        let (base, ours, theirs) = (lines(base), lines(ours), lines(theirs));
+        assert!(base.len() == ours.len() && base.len() == theirs.len());
+        let mut merged = Vec::new();
+        for (index, line) in base.iter().enumerate() {
+            let (our, their) = (&ours[index], &theirs[index]);
+            if our != line && their != line && our != their {
+                return Ok(civ5vp_core::SourceMerge::Conflict { line: index + 1 });
+            }
+            merged.extend_from_slice(if our == line { their } else { our });
+        }
+        Ok(civ5vp_core::SourceMerge::Merged(merged))
+    }
+
+    /// A stand-in for the patch's source: a folder holding the fork commit's name and
+    /// [`FIXTURE_PLOT_CPP`], with a Windows checkout's line ends.
     fn materialize_patch64_source(
         &self,
         release: &civ5vp_core::Patch64Release,
@@ -109,7 +155,20 @@ impl SourceProvider for FixtureSourceProvider {
                 std::process::id()
             ))
             .join(&release.tag);
+        // Shared by the tests of one process: written once, never while another reads it.
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITING.lock();
+        if fs::read_to_string(root.join("FORK_COMMIT")).is_ok_and(|text| text == fork_commit) {
+            return Ok(root);
+        }
         fs::create_dir_all(&root)
+            .and_then(|()| fs::create_dir_all(root.join("CvGameCoreDLL_Expansion2")))
+            .and_then(|()| {
+                fs::write(
+                    root.join("CvGameCoreDLL_Expansion2/CvPlot.cpp"),
+                    FIXTURE_PLOT_CPP.replace('\n', "\r\n"),
+                )
+            })
             .and_then(|()| fs::write(root.join("FORK_COMMIT"), fork_commit))
             .map_err(|err| BoundaryError::new("The fixture source failed.", err.to_string()))?;
         Ok(root)
@@ -640,10 +699,23 @@ impl ToolchainRunner for MarkerToolchainRunner {
             .and_then(|path| path.file_name())
             .map(|name| format!(" with {}", name.to_string_lossy()))
             .unwrap_or_default();
+        // With mods, their changes and what they added.
+        let mods = request.mods.as_ref().map_or_else(String::new, |mods| {
+            let plot = request.source_root.join("CvGameCoreDLL_Expansion2/CvPlot.cpp");
+            format!(
+                "\nmods {} added {:?}\n{}",
+                mods.tag,
+                mods.added_sources,
+                fs::read_to_string(plot).unwrap_or_default()
+            )
+        });
+        if mods.contains("does not compile") {
+            return Err(BoundaryError::new("A source file does not compile.", "CvPlot.cpp(2)"));
+        }
         fs::write(
             &request.output_path,
             format!(
-                "{PATCH64_DLL_MARKER} {fork} {}{profile}",
+                "{PATCH64_DLL_MARKER} {fork} {}{profile}{mods}",
                 request.cpp_standard.token()
             ),
         )

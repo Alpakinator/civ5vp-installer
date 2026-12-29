@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use civ5vp_core::FortyThreeCivs;
+use civ5vp_core::{FortyThreeCivs, MergedMods};
 use sha2::{Digest, Sha256};
 
 use crate::error::{ToolchainError, io_error};
@@ -116,7 +116,10 @@ pub struct LockedSource {
 }
 
 /// Check that `source_root` is the commit its lock names, as `build.py` does for a plain copy.
-pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> {
+///
+/// With `merged`, the source is that commit with the changes of DLL mods in it (ADR-0048), and
+/// nothing vouches for it but the merge: the lock is only read for what the commit was.
+pub fn check_locked(source_root: &Path, merged: bool) -> Result<LockedSource, ToolchainError> {
     let lock_path = source_root.join(LOCK_FILE);
     let text = fs::read_to_string(&lock_path).map_err(|error| {
         ToolchainError::new(
@@ -150,7 +153,7 @@ pub fn check_locked(source_root: &Path) -> Result<LockedSource, ToolchainError> 
         ));
     };
     let (hash, files) = fingerprint(source_root)?;
-    if hash != *want_hash || files != want_files {
+    if !merged && (hash != *want_hash || files != want_files) {
         return Err(ToolchainError::new(
             "The source code of the 64-bit patch does not match its release, so it is not built.",
             format!(
@@ -276,12 +279,39 @@ pub fn resolve_major_civs(
 /// `CURRENT_GAMECORE_VERSION` for a plain copy of the locked commit: `"<describe> Copy"`, with
 /// `+m43` after the describe for the 43-civ DLL, so it never reports itself as the other one
 /// (the save carries the string).
-pub fn version_string(locked: &LockedSource, major: &MajorCivs) -> String {
-    if major.tag.is_empty() {
-        format!("{} Copy", locked.describe)
-    } else {
-        format!("{}+{} Copy", locked.describe, major.tag)
+///
+/// A DLL with mods merged in says so the same way: `+mods.<tag>` (ADR-0048).
+pub fn version_string(
+    locked: &LockedSource,
+    major: &MajorCivs,
+    mods: Option<&MergedMods>,
+) -> String {
+    let mut version = locked.describe.clone();
+    if !major.tag.is_empty() {
+        version.push('+');
+        version.push_str(major.tag);
     }
+    if let Some(mods) = mods {
+        version.push_str("+mods.");
+        version.push_str(&mods.tag);
+    }
+    version.push_str(" Copy");
+    version
+}
+
+/// [`source_list`] with the files DLL mods added, each once.
+pub fn with_added(
+    mut sources: Vec<String>,
+    source_root: &Path,
+    mods: Option<&MergedMods>,
+) -> Result<Vec<String>, ToolchainError> {
+    for added in mods.map(|mods| mods.added_sources.as_slice()).unwrap_or_default() {
+        let added = resolve_case(source_root, added)?;
+        if !sources.iter().any(|listed| listed.eq_ignore_ascii_case(&added)) {
+            sources.push(added);
+        }
+    }
+    Ok(sources)
 }
 
 /// The marker defines this source has the headers for, in the patch's order.
@@ -460,7 +490,7 @@ mod tests {
             &format!("commit = abc\ndescribe = Release-9-1-gabc\nfingerprint = v1 {hash} 1 files\n"),
         );
         assert_eq!(
-            check_locked(root).unwrap(),
+            check_locked(root, false).unwrap(),
             LockedSource {
                 describe: "Release-9-1-gabc".into(),
                 commit: "abc".into(),
@@ -469,7 +499,9 @@ mod tests {
         );
 
         write(root, "CvGameCoreDLL_Expansion2/a.cpp", "int a = 1;\n");
-        let error = check_locked(root).unwrap_err();
+        // The same source with mods merged in is not held to the fingerprint.
+        assert!(check_locked(root, true).is_ok());
+        let error = check_locked(root, false).unwrap_err();
         assert!(error.message().contains("does not match"), "{}", error.message());
         assert!(error.detail().contains(&hash), "{}", error.detail());
     }
@@ -496,8 +528,13 @@ mod tests {
             commit: String::new(),
             files: 0,
         };
-        assert_eq!(version_string(&locked, &standard), "Release-5.5-38-g8459e414dd Copy");
-        assert_eq!(version_string(&locked, &large), "Release-5.5-38-g8459e414dd+m43 Copy");
+        assert_eq!(version_string(&locked, &standard, None), "Release-5.5-38-g8459e414dd Copy");
+        assert_eq!(version_string(&locked, &large, None), "Release-5.5-38-g8459e414dd+m43 Copy");
+        let mods = MergedMods { tag: "0a1b2c3d".to_owned(), added_sources: Vec::new() };
+        assert_eq!(
+            version_string(&locked, &large, Some(&mods)),
+            "Release-5.5-38-g8459e414dd+m43+mods.0a1b2c3d Copy"
+        );
     }
 
     #[test]

@@ -117,6 +117,42 @@ fn changed_packed_mods(work_dir: &Path, folders: &GameFolders) -> Vec<String> {
         .collect()
 }
 
+/// A line of the record for each DLL mod built into the installed DLL, in a modpack or as mods:
+/// its fingerprint ([`mod_fingerprint`]) as the build took it, then its folder (ADR-0048).
+const DLL_MOD_KEY: &str = "dll-mod = ";
+
+/// Whether the DLL mods among `chosen`'s are others than the installed DLL was built with, or
+/// have changed in MODS since, for mods ticked in the Mods menu: like other mods they load from
+/// MODS, but their DLL is installed. A modpack holds its mods, DLL mods too, and is compared as one.
+fn dll_mods_differ(
+    work_dir: &Path,
+    chosen: &InstallConfiguration,
+    folders: &GameFolders,
+) -> bool {
+    if chosen.install_mode == InstallMode::Modpack {
+        return false;
+    }
+    let text = std::fs::read_to_string(record_path(work_dir)).unwrap_or_default();
+    let mut built: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(DLL_MOD_KEY))
+        .filter_map(|rest| rest.split_once(' '))
+        .map(|(fingerprint, folder)| (folder, fingerprint))
+        .collect();
+    let mut wanted: Vec<&str> = chosen
+        .extra_mods
+        .iter()
+        .map(String::as_str)
+        .filter(|folder| crate::dll_mods::is_dll_mod(&folders.mods.join(folder)))
+        .collect();
+    built.sort_unstable();
+    wanted.sort_unstable();
+    !built.iter().map(|(folder, _)| *folder).eq(wanted)
+        || built.iter().any(|(folder, built)| {
+            mod_fingerprint(&folders.mods.join(folder)).is_none_or(|now| now != *built)
+        })
+}
+
 pub(crate) fn record_path(work_dir: &Path) -> PathBuf {
     work_dir.join(RECORD_FILE_NAME)
 }
@@ -137,6 +173,14 @@ pub(crate) fn record(
             if let Some(fingerprint) = mod_fingerprint(&folders.mods.join(folder)) {
                 text.push_str(&format!("{PACKED_MOD_KEY}{fingerprint} {folder}\n"));
             }
+        }
+    }
+    for folder in &configuration.extra_mods {
+        let path = folders.mods.join(folder);
+        if crate::dll_mods::is_dll_mod(&path)
+            && let Some(fingerprint) = mod_fingerprint(&path)
+        {
+            text.push_str(&format!("{DLL_MOD_KEY}{fingerprint} {folder}\n"));
         }
     }
     if let Some(mods) = folders.mods.to_str() {
@@ -520,6 +564,9 @@ fn state_without_newer_patch(
             };
         }
         return if same_choices(&installed, chosen) {
+            if dll_mods_differ(work_dir, chosen, folders) {
+                return DeploymentState::OtherChoices;
+            }
             match (&installed.source, checkout_read(work_dir)) {
                 (InstallationSource::LocalRepo { path }, Some(read_at))
                     if checkout_changed_since(path, read_at) =>

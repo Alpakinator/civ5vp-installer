@@ -146,8 +146,22 @@ impl InstallerApp {
     /// compiles, the tools are not here, and the question was never answered yes.
     pub(super) fn build_tools_need_agreeing(&self) -> bool {
         !self.notices.build_tools_agreed
-            && self.first_run_note.is_some()
-            && self.core.needs_the_toolchain(&self.configuration())
+            && self.build_tools_note().is_some()
+    }
+
+    /// What an install now would download to compile with, when it compiles and the tools are
+    /// not here: the 32-bit DLL's and LuaJIT's, or the 64-bit DLL's for mods that change it.
+    pub(super) fn build_tools_note(&self) -> Option<&str> {
+        let configuration = self.configuration();
+        if self.first_run_note.is_some() && self.core.needs_the_toolchain(&configuration) {
+            return self.first_run_note.as_deref();
+        }
+        self.patch64_first_run_note.as_deref().filter(|_| {
+            self.extra_mods_scan
+                .dll_mods()
+                .iter()
+                .any(|folder| configuration.extra_mods.iter().any(|ticked| ticked == folder))
+        })
     }
 
     /// The question about the build tools, under the main button, once an install was asked

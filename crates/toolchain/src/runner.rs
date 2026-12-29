@@ -66,16 +66,6 @@ impl BootstrappedToolchain {
         Ok(X64Bootstrap::new(self.cache.root()).ensure(progress)?)
     }
 
-    /// The sentence to show before the first 64-bit compile, while the 64-bit toolchain still
-    /// costs a download (about 1.6 GB on Linux, 0.8 GB on Windows); `None` once it is set up.
-    ///
-    /// Not on the `ToolchainRunner` boundary, which has the 32-bit build's
-    /// `first_run_expectation` only: a Core that offers the 64-bit compile reaches it through
-    /// a boundary method of its own.
-    pub fn patch64_first_run_expectation(&self) -> Option<String> {
-        x64::first_run_expectation(&X64Cache::inside(self.cache.root()))
-    }
-
     /// Make the Toolchain exist and build the LuaJIT engine from `source_root`, checked against
     /// no game: the engine the release workflow attaches to each launcher's release
     /// ([`luajit::released`]), whose launchers check it against the player's game.
@@ -217,6 +207,10 @@ impl ToolchainRunner for BootstrappedToolchain {
              takes 10 to 25 minutes. Later installs take seconds to minutes."
         ))
     }
+
+    fn patch64_first_run_expectation(&self) -> Option<String> {
+        x64::first_run_expectation(&X64Cache::inside(self.cache.root()))
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +260,7 @@ mod tests {
             source_root: dir.path().join("empty-source"),
             runtime_dir: dir.path().join("VP64"),
             forty_three_civs: FortyThreeCivs::Disabled,
+            mods: None,
             cpp_standard: civ5vp_core::CppStandard::Cpp14,
             profile: None,
             output_path: dir.path().join("out/CvGameCore_Expansion2_x64.dll"),

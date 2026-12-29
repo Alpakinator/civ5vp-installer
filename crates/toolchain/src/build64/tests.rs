@@ -220,6 +220,7 @@ fn request(
         source_root: fixture.root.join("source"),
         runtime_dir: fixture.root.join("VP64"),
         forty_three_civs: civs,
+        mods: None,
         cpp_standard: standard,
         profile: None,
         output_path: fixture.root.join("out/CvGameCore_Expansion2_x64.dll"),

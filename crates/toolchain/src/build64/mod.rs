@@ -153,21 +153,30 @@ impl<'a> Patch64Build<'a> {
         let mut log = BuildLog::create(build_dir.join("build.log"))?;
 
         progress.report(Stage::Build, "Checking the source code of the 64-bit patch.");
-        let locked = source::check_locked(source_root)?;
+        let locked = source::check_locked(source_root, request.mods.is_some())?;
         let major = source::resolve_major_civs(source_root, request.forty_three_civs)?;
-        let version = source::version_string(&locked, &major);
+        let version = source::version_string(&locked, &major, request.mods.as_ref());
         let markers = source::marker_defines(source_root);
-        let sources = source::source_list(source_root)?;
+        let sources = source::with_added(
+            source::source_list(source_root)?,
+            source_root,
+            request.mods.as_ref(),
+        )?;
         let release = read_runtime(&request.runtime_dir)?;
         log.section(
             "source",
             &format!(
-                "source {}\ncommit {} ({} files, fingerprint matches {})\nversion string {version}\n\
+                "source {}\ncommit {} ({} files, fingerprint {} {})\nversion string {version}\n\
                  major civilizations {} ({})\nmarker defines {}\nC++ standard {}\n\
                  toolchain {}\nSOURCE_DATE_EPOCH {SOURCE_DATE_EPOCH}\nsources 1 PCH + {}\n",
                 source_root.display(),
                 locked.commit,
                 locked.files,
+                if request.mods.is_some() {
+                    "not compared, mods are merged in, with"
+                } else {
+                    "matches"
+                },
                 source::LOCK_FILE,
                 major.count,
                 major.define.as_deref().unwrap_or("no /D"),

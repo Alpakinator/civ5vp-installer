@@ -44,6 +44,7 @@ mod configuration;
 mod deployed;
 mod detect;
 mod direct_launch;
+mod dll_mods;
 mod error;
 mod fingerprint;
 mod install;
@@ -81,10 +82,10 @@ pub use bug_report::{
     VP_ISSUES_URL, bug_logging, crashes, megabytes, set_bug_logging,
 };
 pub use boundaries::{
-    BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest,
+    BoundaryError, BuildRequest, CacheState, CppStandard, LocalizedText, LuaJitBuildRequest, MergedMods,
     DllPostProcessing, FailedUpdate, MaterializedSource, MergeReport, OverwrittenValue, ModRegistration, ModTick, ModpackAssembler, ModsTableRow,
     ModpackDatabaseJob, ModsUnticked, AudioOverrides, Patch64BuildRequest, RegisteredEntryPoint,
-    RegisteredFile, RegisteredRelationship, SourceProvider, TicksWritten, ToolchainRunner,
+    RegisteredFile, RegisteredRelationship, SourceMerge, SourceProvider, TicksWritten, ToolchainRunner,
 };
 pub use cache_check::{
     CHECKED_DATABASES, CacheComparison, CacheStarts, DatabaseComparison, DatabaseVerdict,

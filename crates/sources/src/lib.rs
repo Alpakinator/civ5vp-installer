@@ -46,6 +46,7 @@ mod error;
 mod https;
 mod local;
 mod luajit;
+mod merge;
 mod mods;
 mod patch64;
 mod patch64_source;

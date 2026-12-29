@@ -475,6 +475,8 @@ impl Core {
         &self,
         plan: &Plan,
         dll: Option<&Path>,
+        // The mods whose source goes into the x64 DLL (ADR-0048).
+        mods: &[crate::dll_mods::DllMod],
         // The list of the patch's releases, when it was asked for already.
         catalog: Option<Result<Patch64Catalog, InstallError>>,
         progress: &ProgressReporter,
@@ -509,6 +511,7 @@ impl Core {
                 ));
             }
         };
+        crate::dll_mods::check_release(mods, &release.label)?;
         let Some(dll) = dll else {
             return Err(refusal(
                 format!("The 64-bit patch needs the DLL of the Community Patch.{pick_32}"),
@@ -600,8 +603,12 @@ impl Core {
         if let Some(shortfall) = runtime_shortfall(payload.runtime_minimum.as_deref()) {
             progress.heads_up(Stage::Fetch, shortfall);
         }
-        let built = if configuration.dll_source == crate::DllSource::AlwaysCompile {
-            match self.compile_patch64(plan, &payload.release, pack, progress) {
+        let built = if !mods.is_empty() {
+            // The mods are only in a DLL compiled here: the release's in its place would be an
+            // install without them, so a failure ends it.
+            Some(self.compile_patch64(plan, &payload.release, pack, mods, progress)?)
+        } else if configuration.dll_source == crate::DllSource::AlwaysCompile {
+            match self.compile_patch64(plan, &payload.release, pack, &[], progress) {
                 Ok(built) => Some(built),
                 // A compile the player cancelled is not one that failed: nothing falls back.
                 Err(error) if progress.is_cancelled() => return Err(error),
@@ -650,6 +657,7 @@ impl Core {
         plan: &Plan,
         release: &super::Patch64Release,
         pack: &super::Patch64Pack,
+        mods: &[crate::dll_mods::DllMod],
         progress: &ProgressReporter,
     ) -> Result<super::built::Built, InstallError> {
         let Some(fork_commit) = pack.fork_commit.as_deref() else {
@@ -682,11 +690,28 @@ impl Core {
             .and(release.profile.as_ref())
             .and_then(|profile| profile.sha256.clone())
             .unwrap_or_else(|| "no profile".to_owned());
+        let merged = if mods.is_empty() {
+            None
+        } else {
+            Some(crate::dll_mods::merge(
+                self.source_provider.as_ref(),
+                mods,
+                &source_root,
+                &release.label,
+                &self.work_dir.join("build").join("dll-mods"),
+                progress,
+            )?)
+        };
+        // Nothing in the key without mods, so a DLL compiled before there were any is used again.
+        let mods_key = merged
+            .as_ref()
+            .map(|merged| format!("\nmods.{}", merged.tag))
+            .unwrap_or_default();
         let cpp_standard = crate::CppStandard::default();
         let identity = self.toolchain_runner.patch64_toolchain_identity();
         let key = crate::sha256::sha256_hex(
             format!(
-                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}",
+                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}{mods_key}",
                 release.tag,
                 cpp_standard.token(),
                 pack.forty_three_civs
@@ -707,28 +732,58 @@ impl Core {
             );
         } else {
             crate::tree::create_dir_all(&build_dir)?;
+            let why = if mods.is_empty() {
+                "as asked".to_owned()
+            } else {
+                format!("with {}", crate::dll_mods::names(mods))
+            };
             progress.report(
                 Stage::Build,
                 format!(
-                    "Compiling the DLL of the 64-bit patch from its source code, as asked ({}). \
+                    "Compiling the DLL of the 64-bit patch from its source code, {why} ({}). \
                      The 32-bit DLL it falls back to is still the one from Vox Populi {}.",
                     cpp_standard.token(),
                     vp_version(&release.vp_release)
                 ),
             );
             let request = crate::Patch64BuildRequest {
-                source_root,
+                source_root: merged
+                    .as_ref()
+                    .map_or(source_root, |merged| merged.root.clone()),
                 runtime_dir: pack.root.join("VP64"),
                 forty_three_civs: plan.configuration.forty_three_civs,
                 cpp_standard,
+                mods: merged.as_ref().map(|merged| crate::MergedMods {
+                    tag: merged.tag.clone(),
+                    added_sources: merged.added_sources.clone(),
+                }),
                 profile,
                 output_path: output_path.clone(),
             };
             self.toolchain_runner
                 .build_patch64_dll(&request, progress)
-                .map_err(InstallError::Build)?;
+                .map_err(|error| {
+                    if mods.is_empty() || progress.is_cancelled() {
+                        return InstallError::Build(error);
+                    }
+                    refusal(
+                        format!(
+                            "The game's DLL could not be built with {}. {} If the DLL builds \
+                             without {}, the fault is in the source code of the mod: tell its \
+                             author. The game is unchanged.",
+                            crate::dll_mods::names(mods),
+                            error.message(),
+                            if mods.len() == 1 { "it" } else { "one of them" },
+                        ),
+                        error.detail().to_owned(),
+                    )
+                })?;
         }
-        let built = super::built::restamp(pack, &output_path).map_err(|detail| {
+        let changed = merged.as_ref().map(|merged| super::built::Changed {
+            tag: &merged.tag,
+            mods,
+        });
+        let built = super::built::restamp(pack, &output_path, changed.as_ref()).map_err(|detail| {
             refusal(
                 format!(
                     "The 64-bit DLL compiled here could not be put into the pack of the patch \

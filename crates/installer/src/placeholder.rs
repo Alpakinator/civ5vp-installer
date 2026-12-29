@@ -528,6 +528,13 @@ impl ToolchainRunner for PlaceholderToolchainRunner {
         )
     }
 
+    /// Only a mod that changes the game's DLL has these downloaded without being asked for.
+    fn patch64_first_run_expectation(&self) -> Option<String> {
+        Some(
+            "The first 64-bit build downloads about 1 GB of build tools, once.".to_owned(),
+        )
+    }
+
     /// Nothing here reads a flag file, so there is never an override to report.
     fn dll_flag_override(&self) -> Option<String> {
         None

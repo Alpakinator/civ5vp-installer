@@ -41,6 +41,9 @@ gix = { version = "0.74", default-features = false, features = [
     "revision",
     # `is_dirty`, for the Clean/Dirty half of a Local Repo's name (`local.rs`).
     "status",
+    # Laying the source of a DLL mod over the source it is built with (`merge.rs`, ADR-0048): the
+    # merge git itself does, rather than one of our own.
+    "merge",
 ] }
 # The `Http` trait `https.rs` implements. Kept at the version `gix` itself uses.
 gix-transport = { version = "0.49", features = ["http-client"] }

@@ -18,6 +18,7 @@ use crate::boundaries::{CacheState, LocalizedText, ModpackAssembler, ModpackData
 use crate::claimed::{ClaimedFolder, GameFolders};
 use crate::completion::ManagedModinfo;
 use crate::configuration::InstallConfiguration;
+use crate::dll_mods::DllMod;
 use crate::error::InstallError;
 use crate::modinfo;
 use crate::plan::Plan;
@@ -305,6 +306,8 @@ struct ScannedMod {
     /// Its files that can shadow another mod's - also of a mod no pack can carry, which the
     /// Mods menu still loads.
     files: ShadowingFiles,
+    /// What it changes in the game's DLL, or why that cannot be used (ADR-0048).
+    dll: Option<Result<DllMod, String>>,
 }
 
 impl ExtraModScan {
@@ -342,7 +345,8 @@ impl ExtraModScan {
                     files
                 }
             };
-            mods.push(ScannedMod { name, facts, files });
+            let dll = crate::dll_mods::read(mods_folder, &name);
+            mods.push(ScannedMod { name, facts, files, dll });
         }
         mods.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         Self {
@@ -426,6 +430,17 @@ impl ExtraModScan {
     /// supports - its provider unticked, or the Community Patch dropped - comes back refused,
     /// which is the picker's cue to untick it.
     pub fn offer(&self, configuration: &InstallConfiguration) -> ExtraModOffer {
+        self.offer_with(configuration, None)
+    }
+
+    /// [`Self::offer`], knowing the release of the 64-bit patch that goes in (`0.1b9h3`), which
+    /// a DLL mod can be made for.
+    pub fn offer_with(
+        &self,
+        configuration: &InstallConfiguration,
+        patch64_release: Option<&str>,
+    ) -> ExtraModOffer {
+        let dll_refusals = self.dll_mod_refusals(configuration, patch64_release);
         let candidates: Vec<(&str, &ModFacts)> = self
             .mods
             .iter()
@@ -441,7 +456,13 @@ impl ExtraModScan {
                 Ok(facts) => settled
                     .reason_dropped(&scanned.name)
                     .map(str::to_owned)
-                    .or_else(|| facts.missing(&scanned.name, &settled.selection)),
+                    .or_else(|| facts.missing(&scanned.name, &settled.selection))
+                    .or_else(|| {
+                        dll_refusals
+                            .iter()
+                            .find(|refused| refused.name == scanned.name)
+                            .map(|refused| refused.reason.clone())
+                    }),
             };
             match refusal {
                 None => offer.offered.push(scanned.name.clone()),
@@ -458,6 +479,54 @@ impl ExtraModScan {
             offer.notes.extend(overlap.notes());
         }
         offer
+    }
+
+    /// The mods that change the game's DLL and cannot in an install of `configuration`, each
+    /// with the reason: for a pack and for the Mods menu alike, since either way the DLL is
+    /// built with them (ADR-0048). Whether two of them change the same code shows only when
+    /// their source is merged, in the install.
+    pub fn dll_mod_refusals(
+        &self,
+        configuration: &InstallConfiguration,
+        patch64_release: Option<&str>,
+    ) -> Vec<RefusedMod> {
+        let ticked: Vec<(&str, &DllMod)> = configuration
+            .extra_mods
+            .iter()
+            .filter_map(|name| {
+                let scanned = self.mods.iter().find(|scanned| scanned.name == *name)?;
+                Some((scanned.name.as_str(), scanned.dll.as_ref()?.as_ref().ok()?))
+            })
+            .collect();
+        self.mods
+            .iter()
+            .filter_map(|scanned| {
+                let reason = match scanned.dll.as_ref()? {
+                    Err(reason) => reason.clone(),
+                    Ok(dll) => {
+                        let before: Vec<&DllMod> = ticked
+                            .iter()
+                            .take_while(|(name, _)| *name != scanned.name)
+                            .map(|(_, other)| *other)
+                            .collect();
+                        crate::dll_mods::why_not(dll, &before, configuration, patch64_release)?
+                    }
+                };
+                Some(RefusedMod {
+                    name: scanned.name.clone(),
+                    reason,
+                })
+            })
+            .collect()
+    }
+
+    /// The folders in MODS that hold a mod that changes the game's DLL, usable or not.
+    pub fn dll_mods(&self) -> Vec<&str> {
+        self.mods
+            .iter()
+            .filter(|scanned| scanned.dll.is_some())
+            .map(|scanned| scanned.name.as_str())
+            .collect()
     }
 
     /// For mods ticked in the Mods menu rather than baked into a pack: the same notes on files
@@ -1165,6 +1234,13 @@ fn bakeable_mod_roots(folder: &Path) -> Result<(Vec<PathBuf>, ModFacts), Unbakea
     let mut dlls = Vec::new();
     find_files_named(folder, &[BUILT_DLL_FILE_NAME], &mut dlls)
         .map_err(|error| Unbakeable::Refused(error.user_message()))?;
+    // The 64-bit patch's proxy among a DLL mod's programs has the game DLL's name, and is not one.
+    dlls.retain(|dll| {
+        !dll.components().any(|part| {
+            part.as_os_str()
+                .eq_ignore_ascii_case(crate::dll_mods::DLL_SOURCE_FOLDER)
+        })
+    });
     if dlls.len() > 1 {
         return Err(Unbakeable::Refused(
             "it carries more than one copy of the game core DLL, and only one can load".to_owned(),

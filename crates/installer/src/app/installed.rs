@@ -139,7 +139,14 @@ fn installed_lines(
 
 /// What installing what is selected on the page would change in what is installed, in a few
 /// words each.
-fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> Vec<String> {
+///
+/// `dll_mods`: the MODS folders whose mod changes the game's DLL. Those are installed with it
+/// however the mods reach the game (ADR-0048).
+fn changes(
+    installed: &InstallConfiguration,
+    chosen: &InstallConfiguration,
+    dll_mods: &[&str],
+) -> Vec<String> {
     let mut changes = Vec::new();
     let version_unknown = matches!(
         &chosen.source,
@@ -190,18 +197,21 @@ fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> V
             mode_words(chosen.install_mode),
             mode_words(installed.install_mode)
         ));
-    } else if chosen.install_mode == InstallMode::Modpack {
-        // A Mods install ticks the player's mods at Play: only a pack has them built in.
+    } else {
+        // A Mods install ticks the player's mods at Play: only a pack has them built in, and
+        // the DLL those that change it.
+        let modpack = chosen.install_mode == InstallMode::Modpack;
+        let counts = |folder: &&String| modpack || dll_mods.contains(&folder.as_str());
         let added: Vec<&str> = chosen
             .extra_mods
             .iter()
-            .filter(|folder| !installed.extra_mods.contains(folder))
+            .filter(|folder| counts(folder) && !installed.extra_mods.contains(folder))
             .map(String::as_str)
             .collect();
         let removed: Vec<&str> = installed
             .extra_mods
             .iter()
-            .filter(|folder| !chosen.extra_mods.contains(folder))
+            .filter(|folder| counts(folder) && !chosen.extra_mods.contains(folder))
             .map(String::as_str)
             .collect();
         if !added.is_empty() {
@@ -210,7 +220,11 @@ fn changes(installed: &InstallConfiguration, chosen: &InstallConfiguration) -> V
         if !removed.is_empty() {
             changes.push(format!("leaves out {}", removed.join(", ")));
         }
-        if added.is_empty() && removed.is_empty() && installed.extra_mods != chosen.extra_mods {
+        if modpack
+            && added.is_empty()
+            && removed.is_empty()
+            && installed.extra_mods != chosen.extra_mods
+        {
             changes.push("the order of your mods".to_owned());
         }
     }
@@ -310,7 +324,11 @@ impl InstallerApp {
             }
             _ => None,
         };
-        let changes = changes(&installed, &self.configuration());
+        let changes = changes(
+            &installed,
+            &self.configuration(),
+            &self.extra_mods_scan.dll_mods(),
+        );
         ui.add_space(4.0);
         let (heading, main, lines) = installed_lines(&installed, changed_options.as_deref());
         if let Some(heading) = heading {
@@ -416,9 +434,21 @@ mod tests {
         let mut chosen = pack(&["IGE", "Elephant"]);
         chosen.patch64 = Patch64Choice::ThirtyTwoBit;
         assert_eq!(
-            changes(&installed, &chosen),
+            changes(&installed, &chosen, &[]),
             ["64-bit to 32-bit", "adds Elephant", "leaves out Quest Log (v 2.9)"]
         );
-        assert!(changes(&installed, &installed).is_empty());
+        assert!(changes(&installed, &installed, &[]).is_empty());
+    }
+
+    /// Through the Mods menu a mod is ticked at Play and changes nothing installed, unless it
+    /// changes the DLL, which is.
+    #[test]
+    fn as_mods_only_a_dll_mod_changes_what_is_installed() {
+        let mut installed = pack(&["Quest Log (v 2.9)"]);
+        installed.install_mode = InstallMode::Mods;
+        let mut chosen = pack(&["Elephant", "Forts"]);
+        chosen.install_mode = InstallMode::Mods;
+        assert_eq!(changes(&installed, &chosen, &["Forts"]), ["adds Forts"]);
+        assert_eq!(changes(&chosen, &installed, &["Forts"]), ["leaves out Forts"]);
     }
 }

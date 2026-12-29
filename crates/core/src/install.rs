@@ -334,6 +334,12 @@ impl Core {
         self.toolchain_runner.first_run_expectation()
     }
 
+    /// [`Self::first_run_expectation`] for an install that compiles the 64-bit DLL only, as one
+    /// with DLL mods does (ADR-0048).
+    pub fn patch64_first_run_expectation(&self) -> Option<String> {
+        self.toolchain_runner.patch64_first_run_expectation()
+    }
+
     /// The unofficial versions spanning `releases` (newest-first tag names) and everything
     /// after the newest of them, from the same boundary.
     pub fn unofficial_versions(
@@ -402,6 +408,10 @@ impl Core {
         // Before anything of the source is read: a checkout file changed from here on may not
         // be in what is installed.
         let read_at = std::time::SystemTime::now();
+        // The mods that change the DLL, before anything is downloaded: one that cannot go in is
+        // refused at once.
+        let dll_mods =
+            crate::dll_mods::for_deployment(&plan.folders.mods, &plan.configuration)?;
         // A Modpack of only the player's own mods takes nothing from the Installation Source:
         // no Version is downloaded and no DLL is built, so neither can cost the player a
         // download or fail the install.
@@ -429,6 +439,7 @@ impl Core {
         let patch64 = self.prepare_patch64(
             plan,
             from_source.as_ref().map(|from| from.dll.as_path()),
+            &dll_mods,
             patch64_catalog,
             progress,
         )?;

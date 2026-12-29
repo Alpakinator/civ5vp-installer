@@ -503,6 +503,8 @@ pub struct InstallerApp {
     /// drawn: which mods can be baked in depends on the Flavor and on the other ticks, and
     /// asking is cheap once the scan is in hand.
     extra_mods: civ5vp_core::ExtraModOffer,
+    /// The mods that change the game's DLL and cannot in what is selected, in either way to play.
+    dll_mod_refusals: Vec<civ5vp_core::RefusedMod>,
     extra_mods_picked: Vec<String>,
     /// Whether the scan above is stated rather than read - a preview's, whose MODS path is
     /// illustrative - so the timer must not replace it with the empty listing of a folder that
@@ -530,6 +532,8 @@ pub struct InstallerApp {
     /// still bootstrap the toolchain. Refreshed when a Deployment finishes - that is the
     /// moment it can stop being true.
     first_run_note: Option<String>,
+    /// The same for the 64-bit DLL's build tools, which mods that change the DLL need.
+    patch64_first_run_note: Option<String>,
     /// The launch-time update ping's channel and answer. Wired only by the
     /// real binary - the shell tests and previews never open a socket.
     /// The installer's own releases (ADR-0030): asked whether there is a later version, and
@@ -971,6 +975,7 @@ impl InstallerApp {
             .map_err(|rejected| startup.explanation(&rejected));
 
         let first_run_note = core.first_run_expectation();
+        let patch64_first_run_note = core.patch64_first_run_expectation();
         // A player who never launched from here starts from what the game itself has ticked,
         // or from what a modpack in the game holds.
         let launch_picks = startup.launch_picks.clone().or_else(|| {
@@ -1023,6 +1028,7 @@ impl InstallerApp {
             ticked_beside_pack: Vec::new(),
             ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
+            dll_mod_refusals: Vec::new(),
             extra_mods_picked,
             extra_mods_stated: false,
             activity: Vec::new(),
@@ -1035,6 +1041,7 @@ impl InstallerApp {
             art: ArtState::default(),
             store_size: None,
             first_run_note,
+            patch64_first_run_note,
             installed_version: None,
             installed_version_for: None,
             extra_mods_listed: None,
@@ -1192,6 +1199,7 @@ impl InstallerApp {
             ticked_beside_pack: Vec::new(),
             ticked_outside_pack: Vec::new(),
             extra_mods: civ5vp_core::ExtraModOffer::default(),
+            dll_mod_refusals: Vec::new(),
             extra_mods_picked: Vec::new(),
             extra_mods_stated: false,
             activity: Vec::new(),
@@ -1207,6 +1215,7 @@ impl InstallerApp {
             },
             store_size: None,
             first_run_note: None,
+            patch64_first_run_note: None,
             installed_version: None,
             installed_version_for: None,
             extra_mods_listed: None,
@@ -2605,14 +2614,13 @@ impl InstallerApp {
         self.build_tools_question(ui);
         // The Core's up-front cost warning: the 1.1 GB first-run bootstrap must be known
         // before the click, and the sentence disappears once it is untrue.
-        if self.core.needs_the_toolchain(&self.configuration())
-            && !matches!(self.status, Status::Installing | Status::Installed { .. })
-            && let Some(note) = &self.first_run_note
+        if !matches!(self.status, Status::Installing | Status::Installed { .. })
+            && let Some(note) = self.build_tools_note()
         {
             ui.add_space(4.0);
             deco::centered_note(
                 ui,
-                egui::RichText::new(note.as_str())
+                egui::RichText::new(note)
                     .small()
                     .color(theme::PARCHMENT_DIM),
             );
@@ -2883,7 +2891,12 @@ impl InstallerApp {
                         })
                     })
             } else {
-                self.launch_list.why_not(&picks, &listed.id)
+                self.launch_list.why_not(&picks, &listed.id).or_else(|| {
+                    self.dll_mod_refusals
+                        .iter()
+                        .find(|refused| refused.name == folder)
+                        .map(|refused| refused.reason.clone())
+                })
             };
             // A pick a pack cannot carry is kept, not lost - it is still the player's for the
             // Mods menu, and comes back ticked when the pack can carry it again - but it is
@@ -3035,6 +3048,9 @@ impl InstallerApp {
             if let Some(why) = &why {
                 note_under_mod(ui, why);
             } else if ticked {
+                if self.extra_mods_scan.dll_mods().contains(&folder) {
+                    note_under_mod(ui, DLL_MOD_NOTE);
+                }
                 for note in self.extra_mods.notes.iter().filter(|n| n.name == folder) {
                     note_under_mod(ui, &note.note);
                 }
@@ -5224,7 +5240,7 @@ impl InstallerApp {
             civ5vp_core::Patch64Status::On { .. }
                 | civ5vp_core::Patch64Status::WaitingForTheGame { .. }
         );
-        let picks = self.launch_picks.clone().unwrap_or_default();
+        let picks = self.picks_the_dll_has();
         match self
             .core
             .write_launch_ticks(&folders, &self.launch_list, &picks)
@@ -5270,14 +5286,36 @@ impl InstallerApp {
         }
     }
 
+    /// The Launch Picks without the mods that change the game's DLL and are not in the installed
+    /// one: their Lua and database would run without the code they need (ADR-0048). They stay
+    /// picked here, for the next install.
+    fn picks_the_dll_has(&self) -> Vec<String> {
+        let mut picks = self.launch_picks.clone().unwrap_or_default();
+        let installed = self
+            .resolved
+            .as_ref()
+            .ok()
+            .and_then(|folders| self.core.installed_configuration(folders))
+            .map(|installed| installed.extra_mods)
+            .unwrap_or_default();
+        let dll_mods = self.extra_mods_scan.dll_mods();
+        picks.retain(|id| {
+            self.launch_list.top_folder(id).is_none_or(|folder| {
+                !dll_mods.contains(&folder) || installed.iter().any(|name| name == folder)
+            })
+        });
+        picks
+    }
+
     /// After a Mods Deployment: tick what it put in the MODS folder, and write the ticks now
     /// too, so the game shows them ticked even when started from Steam rather than from here.
     fn tick_deployed_mods(&mut self, mods_to_tick: &[String]) {
         // Its mods are ticked at every Launch while installed; the player's picks start
         // from none rather than from nothing remembered.
         let _ = mods_to_tick;
-        let picks = self.launch_picks.get_or_insert_with(Vec::new).clone();
+        self.launch_picks.get_or_insert_with(Vec::new);
         self.refresh_launch_list();
+        let picks = self.picks_the_dll_has();
         let Ok(folders) = self.resolved.clone() else {
             return;
         };
@@ -5386,7 +5424,19 @@ impl InstallerApp {
         candidates.sort_unstable();
         candidates.dedup();
         self.extra_mods_picked = candidates;
-        self.extra_mods = self.extra_mods_scan.offer(&self.configuration());
+        let configuration = self.configuration();
+        // Which release of the 64-bit patch goes in decides whether a DLL mod fits it.
+        let release = self
+            .core
+            .patch64_offer(&configuration, self.patch64_lookup())
+            .release()
+            .map(|release| release.label.clone());
+        self.extra_mods = self
+            .extra_mods_scan
+            .offer_with(&configuration, release.as_deref());
+        self.dll_mod_refusals = self
+            .extra_mods_scan
+            .dll_mod_refusals(&configuration, release.as_deref());
         if self.install_mode == InstallMode::Mods {
             // No pack to carry them: every ticked mod loads through the Mods menu, folder
             // mates or not, and what they share is said all the same.
@@ -6761,6 +6811,7 @@ impl InstallerApp {
                 // A finished Deployment is the moment the first-run warning can stop
                 // being true - ask again rather than guess.
                 self.first_run_note = self.core.first_run_expectation();
+                self.patch64_first_run_note = self.core.patch64_first_run_expectation();
                 // An install has just changed what is deployed, so the cached label is stale.
                 self.installed_version_for = None;
                 // The configuration that worked is the one worth starting from next time.
@@ -7295,6 +7346,9 @@ pub fn mods_changed_line(mods: &[String]) -> String {
          {held}: press 'Rebuild the modpack' above."
     )
 }
+/// Under a ticked mod that changes the game's DLL (ADR-0048).
+pub const DLL_MOD_NOTE: &str = "It changes the game's DLL: installing builds a new one with it, \
+                                which takes about 10 minutes";
 /// The smaller button under Play for [`OLDER_MODPACK`].
 pub const REBUILD_THE_MODPACK: &str = "Rebuild the modpack";
 const REBUILD_THE_MODPACK_TIP: &str = "Builds the modpack again from what is selected, as this \

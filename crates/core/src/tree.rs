@@ -28,7 +28,9 @@ const EXCLUDED_NAMES: &[&str] = &[
 
 /// Should this entry of the Installation Source be left out of every Deployment?
 pub(crate) fn is_excluded(name: &str) -> bool {
-    if name.eq_ignore_ascii_case(BUILT_DLL_FILE_NAME) {
+    if name.eq_ignore_ascii_case(BUILT_DLL_FILE_NAME)
+        || name.eq_ignore_ascii_case(crate::dll_mods::DLL_SOURCE_FOLDER)
+    {
         return true;
     }
     if EXCLUDED_NAMES

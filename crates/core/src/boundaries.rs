@@ -240,6 +240,36 @@ pub trait SourceProvider: Send + Sync {
         ))
     }
 
+    /// The files `paths` of the patch's source as they are at `commit` of its repository, written
+    /// under `into` at the same paths: what a DLL mod made for another release changed is told
+    /// from them (ADR-0048). A path the commit does not have is left out.
+    fn materialize_patch64_files(
+        &self,
+        _commit: &str,
+        _paths: &[String],
+        _into: &std::path::Path,
+        _progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        Err(BoundaryError::new(
+            "The source code of the 64-bit patch cannot be downloaded here.",
+            "materialize_patch64_files: this source provider has none",
+        ))
+    }
+
+    /// What `ours` and `theirs` each changed in `base`, in one text, as git merges them: never a
+    /// guess where both changed the same lines. Line ends are `\n` in all of them.
+    fn merge_source(
+        &self,
+        _base: &[u8],
+        _ours: &[u8],
+        _theirs: &[u8],
+    ) -> Result<SourceMerge, BoundaryError> {
+        Err(BoundaryError::new(
+            "The source code of mods cannot be merged here.",
+            "merge_source: this source provider has none",
+        ))
+    }
+
     /// The optimisation profile `release`'s DLL was compiled with, downloaded once into the App
     /// Data Store and checked against the release's checksum, for compiling the DLL from the
     /// source at `fork_commit` as the release's was (ADR-0023). `None` where the release
@@ -252,6 +282,23 @@ pub trait SourceProvider: Send + Sync {
     ) -> Result<Option<PathBuf>, BoundaryError> {
         Ok(None)
     }
+}
+
+/// What [`SourceProvider::merge_source`] made of a file two sides changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceMerge {
+    Merged(Vec<u8>),
+    /// Both changed the same lines, the first of them at about this line of the merged file.
+    Conflict { line: usize },
+}
+
+/// What the DLL mods of a build did to its source (ADR-0048).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedMods {
+    /// Goes into the DLL's version string, so a saved game says which DLL made it.
+    pub tag: String,
+    /// `.cpp` files the mods added, compiled whether or not the source's own list names them.
+    pub added_sources: Vec<String>,
 }
 
 /// What the Core asks the toolchain runner to compile.
@@ -343,6 +390,8 @@ pub struct Patch64BuildRequest {
     /// The 43-civ pack's DLL (`MOD_GLOBAL_MAX_MAJOR_CIVS=43`), or the standard one.
     pub forty_three_civs: FortyThreeCivs,
     pub cpp_standard: CppStandard,
+    /// The source holds the changes of DLL mods: it is then not the one its lock vouches for.
+    pub mods: Option<MergedMods>,
     /// The release's own optimisation profile ([`SourceProvider::patch64_profile`]): the DLL is
     /// then compiled as the release's is, from what its training games ran most. `None`
     /// compiles without one, as a release that publishes none is.
@@ -431,6 +480,11 @@ pub trait ToolchainRunner: Send + Sync {
     /// surprise, and the warning must stop being said the moment it stops being true). The
     /// default is `None`: a runner with nothing to warn about says nothing.
     fn first_run_expectation(&self) -> Option<String> {
+        None
+    }
+
+    /// The same for the 64-bit DLL, which has a toolchain of its own.
+    fn patch64_first_run_expectation(&self) -> Option<String> {
         None
     }
 }

@@ -3483,6 +3483,50 @@ fn choose_64_bit(harness: &mut Harness<'_, InstallerApp>) {
     assert!(is_ticked(harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE));
 }
 
+/// A mod that changes the game's DLL is built into it by the install, in either way to play, so
+/// the list judges it through the Mods menu too: refused with 32-bit, and with 64-bit tickable,
+/// with what ticking it means under it and the build tools said beside the button (ADR-0048).
+#[test]
+fn a_dll_mod_needs_64_bit_and_says_what_installing_it_means() {
+    use egui_kittest::kittest::NodeT as _;
+    let game = TempGame::new();
+    let source = game.mods_folder().join("Forts/DllSource");
+    fs::create_dir_all(source.join("CvGameCoreDLL_Expansion2")).unwrap();
+    fs::write(
+        source.join("../Forts.modinfo"),
+        "<Mod id=\"forts\" version=\"1\"><Properties><Name>Forts</Name></Properties></Mod>",
+    )
+    .unwrap();
+    fs::write(
+        source.join("dll-mod.txt"),
+        "format = 1\nmade-for = 0.1b5h2\ncommit = 27ff3693a29a572ec31d1f96c1fa042b9eacd459\n\
+         needs-64-bit = yes\n",
+    )
+    .unwrap();
+    fs::write(source.join("CvGameCoreDLL_Expansion2/CvForts.cpp"), "").unwrap();
+    let needs = "It changes the game's DLL, which works only with the 64-bit patch: choose 64-bit";
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    wait_for_label(&mut harness, needs);
+    assert!(harness.get_by_label("Forts").accesskit_node().is_disabled());
+
+    choose_64_bit(&mut harness);
+    harness.step();
+    assert!(harness.query_by_label(needs).is_none());
+    assert!(harness.query_by_label(civ5vp_installer::DLL_MOD_NOTE).is_none());
+    harness.get_by_label("Forts").click_accesskit();
+    harness.step();
+    harness.step();
+    assert!(is_ticked(&mut harness, "Forts"));
+    harness.get_by_label(civ5vp_installer::DLL_MOD_NOTE);
+    harness.get_by_label_contains("The first 64-bit build downloads");
+    harness.set_size(egui::vec2(WINDOW[0], 1540.0));
+    harness.run_steps(4);
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("dll-mod-ticked", &options);
+}
+
 /// A checkout's DLL is compiled here, and the patch runs only a release's own: the page says
 /// so, installs 32-bit, and keeps the 64-bit preference for when a release is picked again.
 #[test]

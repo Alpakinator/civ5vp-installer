@@ -1,9 +1,10 @@
 # Several DLL mods in one game: merged at the source, compiled as one DLL
 
-Status: **planned, not started** (decided 2026-12-05). For the future: no DLL mod made for Vox
-Populi exists yet, because no tool has ever let two of them run together; this would be the
-first. Such mods would be listed in the mods catalogue beside the others (ADR-0028, ADR-0036),
-in Mods mode and in a Modpack alike.
+Status: **built 2026-12-29 for the 64-bit DLL**; ADR-0048 says how it works, and wins where this
+plan differs: a mod brings whole source files and not a git repository, the 64-bit patch's source
+is the base and not a layer on top, and a clash is found by the install. Still open from this
+plan: the mods catalogue saying that a mod is a DLL mod, the clash shown in the picker, 32-bit
+DLLs, and proof that two computers compile the same bytes.
 
 ## Why a merge, and not several DLLs at once
 

@@ -226,6 +226,51 @@ pub(crate) fn materialize(
     Ok(folder)
 }
 
+/// The files `paths` of the patch's repository at `commit`, written under `into`; one the commit
+/// does not have is left out. What a DLL mod changed is told from them (ADR-0048).
+pub(crate) fn materialize_files(
+    upstream: &UpstreamCache,
+    cache: &Patch64Cache,
+    commit: &str,
+    paths: &[String],
+    into: &Path,
+    progress: &ProgressReporter,
+) -> Result<(), BoundaryError> {
+    if !is_full_commit_id(commit) {
+        return Err(BoundaryError::new(
+            "A mod does not say which source code it was made from.",
+            format!("commit {commit:?} is not 40 lowercase hex digits"),
+        ));
+    }
+    progress.report(
+        Stage::Fetch,
+        "Downloading the source code a mod was made from.",
+    );
+    let found = upstream
+        .fetch_foreign_commit(
+            cache.fork_url(),
+            commit,
+            &format!("refs/civ5vp/patch64/{commit}"),
+            &format!("the source a mod was made from, at {commit}"),
+        )
+        .map_err(|error| {
+            BoundaryError::new(
+                "The source code a mod was made from could not be downloaded. Check the \
+                 internet connection and try again.",
+                error.log_detail(),
+            )
+        })?;
+    let wanted: Vec<&str> = paths.iter().map(String::as_str).collect();
+    upstream
+        .write_files_of(found, &wanted, into)
+        .map_err(|detail| {
+            BoundaryError::new(
+                "The source code a mod was made from could not be unpacked.",
+                format!("{commit} into {}: {detail}", into.display()),
+            )
+        })
+}
+
 /// Whether the lock in `folder` names `fork_commit` and fingerprints `folder`'s sources as they
 /// are.
 fn check_against_the_lock(

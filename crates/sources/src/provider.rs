@@ -179,6 +179,38 @@ impl SourceProvider for InstallationSources {
         }
     }
 
+    fn materialize_patch64_files(
+        &self,
+        commit: &str,
+        paths: &[String],
+        into: &std::path::Path,
+        progress: &ProgressReporter,
+    ) -> Result<(), BoundaryError> {
+        match &self.patch64 {
+            Some(cache) => crate::patch64_source::materialize_files(
+                &self.upstream,
+                cache,
+                commit,
+                paths,
+                into,
+                progress,
+            ),
+            None => Err(BoundaryError::new(
+                "The source code of the 64-bit patch cannot be downloaded here.",
+                "materialize_patch64_files: no Patch64Cache given to InstallationSources",
+            )),
+        }
+    }
+
+    fn merge_source(
+        &self,
+        base: &[u8],
+        ours: &[u8],
+        theirs: &[u8],
+    ) -> Result<civ5vp_core::SourceMerge, BoundaryError> {
+        crate::merge::merge(base, ours, theirs)
+    }
+
     fn patch64_profile(
         &self,
         release: &civ5vp_core::Patch64Release,
