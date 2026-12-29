@@ -339,40 +339,48 @@ pub(crate) struct Unmet<'a> {
     pub(crate) needed_by: &'a str,
 }
 
-impl Unmet<'_> {
-    /// Said to the player after the mod's name.
-    pub(crate) fn note(&self) -> String {
-        /// The files that make a new map: without one of them the game starts all the same, with
-        /// nobody on the map.
-        const MAKES_THE_MAP: [&str; 6] = [
-            "assignstartingplots.lua",
-            "featuregenerator.lua",
-            "mapgenerator.lua",
-            "mapmakerutilities.lua",
-            "naturalwonderscustommethods.lua",
-            "terraingenerator.lua",
-        ];
-        let Self {
-            file,
-            function,
-            needed_by,
-            ..
-        } = self;
-        let breaks = if MAKES_THE_MAP.contains(&file.to_lowercase().as_str()) {
-            "New games on some maps can start with no players and end at once"
-        } else {
-            "Parts of the game that use that file can stop working"
-        };
-        let why = if self.returns_nothing {
-            "returns nothing in it"
-        } else {
-            "is missing from it"
-        };
-        format!(
-            "it replaces Vox Populi's {file} with one that does not fit this version: {function}, \
-             which {needed_by} needs, {why}. {breaks}."
-        )
-    }
+/// What is `unmet` of one mod, said to the player after the mod's name.
+pub(crate) fn note(unmet: &[&Unmet<'_>]) -> String {
+    /// The files that make a new map: without one of them the game starts all the same, with
+    /// nobody on the map.
+    const MAKES_THE_MAP: [&str; 6] = [
+        "assignstartingplots.lua",
+        "featuregenerator.lua",
+        "mapgenerator.lua",
+        "mapmakerutilities.lua",
+        "naturalwonderscustommethods.lua",
+        "terraingenerator.lua",
+    ];
+    let files: Vec<&str> = unmet.iter().map(|one| one.file).collect();
+    let copies = if files.len() == 1 {
+        "a copy that does"
+    } else {
+        "copies that do"
+    };
+    let reasons: Vec<String> = unmet
+        .iter()
+        .map(|one| {
+            let why = if one.returns_nothing {
+                "returns nothing in it"
+            } else {
+                "is missing from it"
+            };
+            format!("{}, which {} needs, {why}", one.function, one.needed_by)
+        })
+        .collect();
+    let breaks = if files
+        .iter()
+        .any(|file| MAKES_THE_MAP.contains(&file.to_lowercase().as_str()))
+    {
+        "New games on some maps can start with no players and end at once"
+    } else {
+        "Parts of the game that use that can stop working"
+    };
+    format!(
+        "it replaces Vox Populi's {} with {copies} not fit this version: {}. {breaks}.",
+        crate::modpack::named_list(&files, files.len()),
+        reasons.join("; "),
+    )
 }
 
 /// Everything unmet among `files`, which come in the order the game takes them: of two with

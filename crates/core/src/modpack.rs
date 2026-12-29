@@ -601,11 +601,16 @@ impl ExtraModScan {
                 })
             })
             .collect();
-        lua_replacements::unmet(&files)
+        let mut by_mod: BTreeMap<&str, Vec<&lua_replacements::Unmet>> = BTreeMap::new();
+        let unmet = lua_replacements::unmet(&files);
+        for one in &unmet {
+            by_mod.entry(one.owner).or_default().push(one);
+        }
+        by_mod
             .iter()
-            .map(|unmet| ModNote {
-                name: unmet.owner.to_owned(),
-                note: unmet.note(),
+            .map(|(name, unmet)| ModNote {
+                name: (*name).to_owned(),
+                note: lua_replacements::note(unmet),
             })
             .collect()
     }

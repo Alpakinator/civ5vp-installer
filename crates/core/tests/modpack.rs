@@ -2048,8 +2048,8 @@ fn a_mod_whose_copy_returns_nothing_where_vox_populi_needs_it_is_said_to_break_i
     assert_eq!(
         breaking_for(&game, &["Compendium"]),
         [
-            "Compendium: it replaces Vox Populi's MapGenerator.lua with one that does not fit \
-             this version: Shuffle, which MapmakerUtilities.lua needs, returns nothing in it. New \
+            "Compendium: it replaces Vox Populi's MapGenerator.lua with a copy that does not \
+             fit this version: Shuffle, which MapmakerUtilities.lua needs, returns nothing in it. New \
              games on some maps can start with no players and end at once."
         ]
     );
@@ -2071,9 +2071,41 @@ fn a_mod_whose_copy_lacks_what_vox_populi_calls_is_said_to_break_it() {
     assert_eq!(
         breaking_for(&game, &["Old Utilities"]),
         [
-            "Old Utilities: it replaces Vox Populi's MapmakerUtilities.lua with one that does not \
-             fit this version: GetShuffledCopyOfTable, which AssignStartingPlots.lua needs, is \
+            "Old Utilities: it replaces Vox Populi's MapmakerUtilities.lua with a copy that does \
+             not fit this version: GetShuffledCopyOfTable, which AssignStartingPlots.lua needs, is \
              missing from it. New games on some maps can start with no players and end at once."
+        ]
+    );
+}
+
+/// The Compendium's re-release breaks two files: one note, so one notice and one way out.
+#[test]
+fn a_mod_that_breaks_two_files_is_said_once() {
+    let game = modpack_game();
+    plant_map_files(&game);
+    plant_lua_mod(&game, "Both", 1, "MapGenerator.lua", OLD_MAP_GENERATOR);
+    game.plant(
+        "MODS/(1) Community Patch/Core Files/FeatureGenerator.lua",
+        "function FeatureGenerator:AddSalt() end",
+    );
+    game.plant(
+        "MODS/(1) Community Patch/Maps/Amazon.lua",
+        "include('MapGenerator'); include('FeatureGenerator');\n\
+         local features = FeatureGenerator.Create();\nfeatures:AddSalt();",
+    );
+    game.plant(
+        "MODS/Both/Both.modinfo",
+        "<Mod id=\"Both\" version=\"1\"><Files><File import=\"1\">Lua/MapGenerator.lua</File>\
+         <File import=\"1\">Lua/FeatureGenerator.lua</File></Files></Mod>",
+    );
+    game.plant("MODS/Both/Lua/FeatureGenerator.lua", "FeatureGenerator = {};");
+    assert_eq!(
+        breaking_for(&game, &["Both"]),
+        [
+            "Both: it replaces Vox Populi's FeatureGenerator.lua and MapGenerator.lua with copies \
+             that do not fit this version: FeatureGenerator.AddSalt, which Amazon.lua needs, is \
+             missing from it; Shuffle, which MapmakerUtilities.lua needs, returns nothing in it. \
+             New games on some maps can start with no players and end at once."
         ]
     );
 }
