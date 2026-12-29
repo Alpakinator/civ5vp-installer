@@ -17,6 +17,10 @@ publishes binaries for.
 
 ### Fixed
 
+- **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
+  grow out of the button and then a pattern is drawn inside them, but it began about a second
+  after the last ray had arrived: it waited for lines that ran on unseen past the edge of the
+  card. It now begins a tenth of a second after the rays, as it was meant to.
 - **Play always starts the DirectX 11 version.** Steam remembers a DirectX 9 choice once made,
   and Play followed it from then on, without a word. The 64-bit patch does not run there. Play
   now asks Steam for the DirectX 11 version by name, so Steam no longer asks and what it

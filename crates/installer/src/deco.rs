@@ -3403,6 +3403,21 @@ fn ray_feather(
     }
 }
 
+/// How far it is from `origin`, inside `room`, to its edge along `towards`.
+fn way_out(origin: Pos2, towards: egui::Vec2, room: Rect) -> f32 {
+    let along = |at: f32, step: f32, low: f32, high: f32| {
+        if step > 0.0 {
+            (high - at) / step
+        } else if step < 0.0 {
+            (low - at) / step
+        } else {
+            f32::INFINITY
+        }
+    };
+    along(origin.x, towards.x, room.left(), room.right())
+        .min(along(origin.y, towards.y, room.top(), room.bottom()))
+}
+
 /// The rays from `origin` over `bounds`, each stopping where it meets one of `blocks`: every
 /// ray a fan of thin slices on lines from `origin`, each slice from the edge of `sun` - the
 /// button, which is see-through while it cannot be pressed, and shows no ray through it - as
@@ -3445,6 +3460,8 @@ fn ray_mesh(
         .iter()
         .map(|block| Shadow::of(block, origin))
         .collect();
+    // Where the tracery's lines end: just past the panel's rim, so that it cuts them clean.
+    let room = bounds.expand(TRACERY_EDGE_LINE);
     let direction = |angle: f32| vec2(angle.sin(), -angle.cos());
     // The way a direction turns as its angle grows: clockwise.
     let clockwise = |angle: f32| vec2(angle.cos(), angle.sin());
@@ -3527,6 +3544,8 @@ fn ray_mesh(
             }
             // The tracery is drawn on the whole ray, but only as far as the ray has reached:
             // grown into new room, its lines follow it there.
+            // And no further than the panel: the insides wait for the longest edge, and would
+            // wait for a line running on out of sight.
             rays.push(RayDrawn {
                 from,
                 to,
@@ -3534,9 +3553,9 @@ fn ray_mesh(
                 edges: whole
                     .iter()
                     .zip(&edges)
-                    .map(|((_, leaves, clear), (_, _, shown))| {
+                    .map(|((at, leaves, clear), (_, _, shown))| {
                         let reached = if *shown < clear.min(grown) { *shown } else { *clear };
-                        (*leaves, reached)
+                        (*leaves, reached.min(way_out(origin, direction(*at), room)).max(*leaves))
                     })
                     .collect(),
             });
@@ -5636,7 +5655,31 @@ fn ink_of(galley: &egui::Galley) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::{RayReach, TRACERY_EDGE_SPEED};
+    use super::{MEDAL_RADIUS, RayBlock, RayReach, TRACERY_EDGE_SPEED, ray_mesh};
+    use egui::{Color32, Rect, pos2};
+
+    /// The tracery's lines end at the panel's rim, on the page as large as the window's own:
+    /// its insides begin when the longest edge has arrived, so an edge running on out of sight
+    /// is a pause with nothing to see - a second of it, before this.
+    #[test]
+    fn a_rays_lines_end_at_the_panels_rim() {
+        let bounds = Rect::from_min_max(pos2(30.0, 58.0), pos2(870.0, 834.0));
+        let origin = pos2(450.0, 164.0);
+        let sun = RayBlock::disc(origin, MEDAL_RADIUS);
+        // Nothing in the way of any ray, and all of them fully grown.
+        let mut reach = RayReach::default();
+        let (_, rays) = ray_mesh(origin, &sun, bounds, &[], Color32::WHITE, 1.0, 1e4, &mut reach);
+        assert!(!rays.is_empty());
+        for ray in &rays {
+            for angle in [ray.from, ray.to] {
+                let (_, far) = ray.span(angle);
+                let end = origin + far * egui::vec2(angle.sin(), -angle.cos());
+                // At the rim, short of it by nothing and past it by no more than a line's width.
+                assert!(bounds.expand(2.1).contains(end), "{angle}: past the rim, at {end:?}");
+                assert!(!bounds.contains(end), "{angle}: short of the rim, at {end:?}");
+            }
+        }
+    }
 
     /// A slice the page opens room for grows into it at the rays' speed, one frame after
     /// another; one that something comes in front of stops at it at once; and a frame laid out
