@@ -67,7 +67,9 @@ Read on the owner's Linux machine: Steam's logs held 388 starts by that link, an
 `ShowLaunchOption`, the step that asks or uses the remembered answer; all 102 starts by
 `rungameid` did. Tested there the same day with DirectX 9 remembered: the link started
 `CivilizationV_DX11.exe`, again without that step, and Steam loaded its overlay into the game.
-Not seen: the overlay opening after such a start, and Steam on Windows.
+In a Windows 11 VM, also with DirectX 9 remembered, the link started `CivilizationV_DX11.exe`
+without the step, and `rungameid` started `CivilizationV.exe` without asking. Not seen: the
+overlay opening after such a start.
 
 The remembered answer itself (`DefaultLaunchOption` in `localconfig.vdf`) is not edited: its key
 is a hash of the list Steam offers, and Steam has to be closed for it. So a start from Steam's
