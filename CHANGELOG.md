@@ -15,9 +15,24 @@ publishes binaries for.
   merged are named, with the files, and the game is left as it was. Works with the 64-bit patch
   only. When a mod works only with an older release of the 64-bit patch, "Latest" installs that
   release and the page says so. The format is in `docs/adr/0048-dll-mods-are-merged-in-their-source.md`.
+- **A mod that breaks Vox Populi is named before you play.** Some mods replace a file of Vox
+  Populi with a copy made for an older version, and new games then fail with no word of why:
+  with Mapscript Compendium ticked, maps can start with no players and an instant defeat. The
+  launcher now reads the ticked mods' copies, and where one lacks what the rest of Vox Populi
+  needs, a red notice under the main button names the mod and the file, with a button to untick
+  it. Mods whose copies still fit are left alone.
 
 ### Fixed
 
+- **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
+  grow out of the button and then a pattern is drawn inside them, but it began about a second
+  after the last ray had arrived: it waited for lines that ran on unseen past the edge of the
+  card. It now begins a tenth of a second after the rays, as it was meant to.
+- **Play always starts the DirectX 11 version.** Steam remembers a DirectX 9 choice once made,
+  and Play followed it from then on, without a word. The 64-bit patch does not run there. Play
+  now asks Steam for the DirectX 11 version by name, so Steam no longer asks and what it
+  remembers makes no difference; nothing has to be changed in Steam. Starting the game from
+  Steam itself still follows Steam's own choice.
 - **"Could not save the 64-bit patch. Check that the disk is not full" with room on the disk.**
   The launcher said so whatever Windows refused, and gave up at the first refusal - which an
   antivirus causes for a moment, while it scans the files just unpacked. It now waits up to

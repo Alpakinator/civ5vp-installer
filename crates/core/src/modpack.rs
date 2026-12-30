@@ -20,6 +20,7 @@ use crate::completion::ManagedModinfo;
 use crate::configuration::InstallConfiguration;
 use crate::dll_mods::DllMod;
 use crate::error::InstallError;
+use crate::lua_replacements::{self, LuaFacts, LuaFile};
 use crate::modinfo;
 use crate::plan::Plan;
 use crate::progress::{ProgressReporter, Stage};
@@ -302,6 +303,51 @@ pub struct ExtraModScan {
     managed: Vec<ManagedFiles>,
     /// How that source lays its mods out; the current way when none was on disk.
     layout: crate::layout::SourceLayout,
+    /// What the Lua files say, by the folder in MODS they are in: only of the mods that have a
+    /// file of a managed mod's name. The managed mods' are in [`Self::managed`], and read only
+    /// when there is such a mod: most players have none, and they are hundreds of files.
+    lua: BTreeMap<String, LuaFiles>,
+}
+
+/// Lua files by bare name in lower case: the name as spelled, and what the file says.
+type LuaFiles = BTreeMap<String, (String, LuaFacts)>;
+
+/// Every Lua file under `dir` that the game finds by its name, by that name in lower case.
+fn lua_files(dir: &Path, not_imported: Option<&NotImported>, found: &mut Vec<PathBuf>) {
+    for entry in sorted_dir(dir).unwrap_or_default() {
+        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if tree::is_excluded(name) {
+            continue;
+        }
+        if entry.is_dir() {
+            lua_files(&entry, not_imported, found);
+        } else if name.to_ascii_lowercase().ends_with(".lua")
+            && !not_imported.is_some_and(|files| files.has(&entry))
+        {
+            found.push(entry);
+        }
+    }
+}
+
+/// The bare name of `path`, as spelled.
+fn bare_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn read_lua(files: &[PathBuf]) -> LuaFiles {
+    files
+        .iter()
+        .filter_map(|path| {
+            let bytes = std::fs::read(path).ok()?;
+            let name = bare_name(path);
+            let facts = LuaFacts::of(&String::from_utf8_lossy(&bytes));
+            Some((name.to_lowercase(), (name, facts)))
+        })
+        .collect()
 }
 
 /// One managed mod's files as they sit at the source, by top-level entry: which entries a
@@ -310,6 +356,8 @@ pub struct ExtraModScan {
 struct ManagedFiles {
     claimed: ClaimedFolder,
     by_top_level: Vec<(String, ShadowingFiles)>,
+    /// The same for what the Lua files say; empty when no mod has a file of their names.
+    lua: Vec<(String, LuaFiles)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,16 +415,23 @@ impl ExtraModScan {
             mods,
             managed: Vec::new(),
             layout: crate::layout::SourceLayout::Current,
+            lua: BTreeMap::new(),
         }
     }
 
-    /// Add the managed mods' file names from a source already on disk.
-    pub(crate) fn with_managed_files(mut self, source_root: Option<&Path>) -> Self {
+    /// Add the managed mods' file names from a source already on disk, and what the Lua files
+    /// say where a mod in `mods_folder` has one of a managed mod's name.
+    pub(crate) fn with_managed_files(
+        mut self,
+        mods_folder: &Path,
+        source_root: Option<&Path>,
+    ) -> Self {
         let Some(source_root) = source_root else {
             return self;
         };
         let layout = crate::layout::SourceLayout::of(source_root);
         self.layout = layout;
+        let mut managed_lua: Vec<Vec<(String, Vec<PathBuf>)>> = Vec::new();
         for claimed in ClaimedFolder::ALL {
             let folder = layout
                 .sources_of(claimed)
@@ -387,14 +442,24 @@ impl ExtraModScan {
                 continue;
             };
             let mut by_top_level = Vec::new();
+            let mut lua_by_top_level = Vec::new();
             for entry in sorted_dir(&folder).unwrap_or_default() {
                 let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
                     continue;
                 };
                 let mut files = ShadowingFiles::new();
+                let mut lua = Vec::new();
                 if entry.is_dir() {
                     add_shadowing_files(&entry, None, &mut files);
-                } else if can_shadow(name) && !tree::is_excluded(name) && !holds_gamedata(&entry)
+                    lua_files(&entry, None, &mut lua);
+                } else if name.to_ascii_lowercase().ends_with(".lua") {
+                    lua.push(entry.clone());
+                }
+                lua_by_top_level.push((name.to_owned(), lua));
+                if entry.is_file()
+                    && can_shadow(name)
+                    && !tree::is_excluded(name)
+                    && !holds_gamedata(&entry)
                 {
                     files.insert(name.to_ascii_lowercase(), name.to_owned());
                 }
@@ -403,7 +468,36 @@ impl ExtraModScan {
             self.managed.push(ManagedFiles {
                 claimed,
                 by_top_level,
+                lua: Vec::new(),
             });
+            managed_lua.push(lua_by_top_level);
+        }
+
+        let managed_names: BTreeSet<String> = managed_lua
+            .iter()
+            .flatten()
+            .flat_map(|(_, files)| files)
+            .map(|path| bare_name(path).to_lowercase())
+            .collect();
+        for scanned in &self.mods {
+            let mut files = Vec::new();
+            for root in modinfo::mod_roots(&mods_folder.join(&scanned.name)).unwrap_or_default() {
+                lua_files(&root, NotImported::of(&root).ok().as_ref(), &mut files);
+            }
+            if files
+                .iter()
+                .any(|path| managed_names.contains(&bare_name(path).to_lowercase()))
+            {
+                self.lua.insert(scanned.name.clone(), read_lua(&files));
+            }
+        }
+        if !self.lua.is_empty() {
+            for (managed, lua) in self.managed.iter_mut().zip(managed_lua) {
+                managed.lua = lua
+                    .into_iter()
+                    .map(|(entry, files)| (entry, read_lua(&files)))
+                    .collect();
+            }
         }
         self
     }
@@ -492,6 +586,8 @@ impl ExtraModScan {
         for overlap in overlaps(carriers.iter()) {
             offer.notes.extend(overlap.notes());
         }
+        let kept: Vec<&str> = settled.kept.iter().map(|(name, _)| *name).collect();
+        offer.breaking = self.breaking(configuration, &kept);
         offer
     }
 
@@ -540,6 +636,65 @@ impl ExtraModScan {
             .filter_map(|name| {
                 let scanned = self.mods.iter().find(|scanned| scanned.name == *name)?;
                 Some((scanned.name.as_str(), scanned.dll.as_ref()?.as_ref().ok()?))
+            })
+            .collect()
+    }
+
+    /// Those of the `ticked` MODS folders that replace a Lua file of what `configuration`
+    /// installs with a copy the rest of it cannot work with, each with what is wrong
+    /// (ADR-0049). The same in a pack and through the Mods menu: the later folder's copy is
+    /// the one used in both.
+    pub fn breaking(
+        &self,
+        configuration: &InstallConfiguration,
+        ticked: &[impl AsRef<str>],
+    ) -> Vec<ModNote> {
+        let mut folders: Vec<(&str, bool, Vec<&LuaFiles>)> = ticked
+            .iter()
+            .filter_map(|name| self.lua.get_key_value(name.as_ref()))
+            .map(|(name, files)| (name.as_str(), false, vec![files]))
+            .collect();
+        if folders.is_empty() {
+            return Vec::new();
+        }
+        for deployment in crate::plan::deployments_for(configuration, self.layout) {
+            if let Some(managed) = self
+                .managed
+                .iter()
+                .find(|managed| managed.claimed == deployment.claimed)
+            {
+                let files = managed
+                    .lua
+                    .iter()
+                    .filter(|(entry, _)| deployment.selection.admits(entry))
+                    .map(|(_, files)| files)
+                    .collect();
+                folders.push((deployment.claimed.folder_name(), true, files));
+            }
+        }
+        folders.sort_by_cached_key(|(folder, ..)| windows_order(Path::new(folder)));
+        let files: Vec<LuaFile> = folders
+            .iter()
+            .flat_map(|(owner, managed, files)| {
+                files.iter().copied().flatten().map(|(name, (spelled, facts))| LuaFile {
+                    owner,
+                    managed: *managed,
+                    name,
+                    spelled,
+                    facts,
+                })
+            })
+            .collect();
+        let mut by_mod: BTreeMap<&str, Vec<&lua_replacements::Unmet>> = BTreeMap::new();
+        let unmet = lua_replacements::unmet(&files);
+        for one in &unmet {
+            by_mod.entry(one.owner).or_default().push(one);
+        }
+        by_mod
+            .iter()
+            .map(|(name, unmet)| ModNote {
+                name: (*name).to_owned(),
+                note: lua_replacements::note(unmet),
             })
             .collect()
     }
@@ -612,6 +767,9 @@ pub struct ExtraModOffer {
     /// Things worth knowing about the ticked mods, which change nothing about what can be
     /// ticked: mods often replace each other's files on purpose.
     pub notes: Vec<ModNote>,
+    /// The ticked mods that break what is installed ([`ExtraModScan::breaking`]). They stay
+    /// tickable, as the game takes them too, but the player is told before playing.
+    pub breaking: Vec<ModNote>,
 }
 
 /// Something to say under a ticked mod.

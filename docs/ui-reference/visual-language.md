@@ -324,7 +324,7 @@ within it, a frame round finer leading.
    the tracery's gold as they arrive. Nothing else is drawn until they have.
 1. A line along each edge of each ray, out from the button's centre, all at one speed (370 px a
    second), across the face, along the marks on the frames, and on.
-2. When the longest has arrived, and 0.12 s more: a line up the middle of each ray (370 px a
+2. When the longest has arrived - at the panel's rim, or at what stops it - and 0.12 s more: a line up the middle of each ray (370 px a
    second). As it passes each ring - 24 px from the button's centre, then each 9% further and no
    less than 7 px, the same on every ray - a chevron is drawn back from it. From 70 px out, where
    a ray is wide enough, the whole pattern: two arms sweep back at 35 degrees to halfway to the

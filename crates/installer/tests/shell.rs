@@ -2614,6 +2614,53 @@ fn another_modpack_in_the_dlc_folder_is_said_on_the_card() {
     harness.snapshot_options("other_pack", &options);
 }
 
+/// A ticked mod whose copy of a Vox Populi file breaks new games is said under the main button
+/// before the player plays (a player's report, 2026-12-25: maps with nobody on them), and
+/// unticked from there. Read against what is in MODS when nothing is downloaded.
+#[test]
+fn a_mod_that_breaks_vox_populi_is_said_and_unticked_from_the_notice() {
+    let game = TempGame::new();
+    let community_patch = game.mods_folder().join("(1) Community Patch");
+    fs::create_dir_all(&community_patch).unwrap();
+    for (file, lua) in [
+        ("MapGenerator.lua", "include('MapmakerUtilities')"),
+        (
+            "MapmakerUtilities.lua",
+            "function Shuffle(t) return t end\n\
+             function GetShuffledCopyOfTable(t) return Shuffle(t) end",
+        ),
+    ] {
+        fs::write(community_patch.join(file), lua).unwrap();
+    }
+    plant_mod(&game, "Old Maps", BASE, None);
+    fs::write(
+        game.mods_folder().join("Old Maps/MapGenerator.lua"),
+        "include('MapmakerUtilities')\nfunction Shuffle(t) t[1] = t[2] end",
+    )
+    .unwrap();
+
+    const WARNING: &str = "\"Old Maps\" breaks Vox Populi: it replaces Vox Populi's MapGenerator.lua";
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, "Old Maps");
+    assert!(
+        harness.query_all_by_label_contains(WARNING).next().is_none(),
+        "not ticked, it breaks nothing"
+    );
+
+    harness.get_by_label("Old Maps").click_accesskit();
+    wait_for_label(&mut harness, WARNING);
+    assert!(is_ticked(&mut harness, "Old Maps"));
+    harness.run();
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("mod_that_breaks_vox_populi", &options);
+
+    harness.get_by_label("Untick Old Maps").click_accesskit();
+    harness.step();
+    harness.run();
+    assert!(!is_ticked(&mut harness, "Old Maps"));
+    assert!(harness.query_all_by_label_contains(WARNING).next().is_none());
+}
+
 /// A new player reads once what the installer is and what it changes: the notice heads the
 /// page until its OK, takes nothing else off the page, and is not shown again.
 #[test]

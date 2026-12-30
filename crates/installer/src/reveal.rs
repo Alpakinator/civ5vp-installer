@@ -101,6 +101,14 @@ pub fn select(path: &Path) -> bool {
 /// Civilization V's Steam app ID.
 pub(crate) const CIVILIZATION_V_APP_ID: u32 = 8930;
 
+/// The link that has Steam start the DirectX 11 version (ADR-0043, amended 2026-12-29).
+/// `Option2` is the type Steam's own entry for `CivilizationV_DX11.exe` carries. A start that
+/// names it never reaches Steam's DirectX choice, asked or remembered; `steam://rungameid/`
+/// does, and a player who once picked DirectX 9 there would get it at every Play.
+fn steam_dx11_url() -> String {
+    format!("steam://launch/{CIVILIZATION_V_APP_ID}/Option2")
+}
+
 /// Start Civilization V: by the Core's plan when there is one (ADR-0043), else through Steam.
 /// Returns whether a start could be made.
 pub fn start_game(direct: Option<&civ5vp_core::DirectLaunch>) -> bool {
@@ -157,15 +165,14 @@ fn start_directly(plan: &civ5vp_core::DirectLaunch) -> bool {
 }
 
 /// Ask Steam to start Civilization V, through the desktop's handler for `steam://` links -
-/// the way a desktop shortcut to the game does. Steam then shows its own launch choices
-/// (DirectX 9 or 10/11) as a Play from the library would. Returns whether the command
+/// the way a desktop shortcut to the game does, in DirectX 11. Returns whether the command
 /// could be started; whether Steam took it is not something anything here can know.
 #[expect(
     clippy::disallowed_methods,
     reason = "rule 5's second exception: the desktop's own opener, off the install path"
 )]
 fn ask_steam_to_start_the_game() -> bool {
-    let url = format!("steam://rungameid/{CIVILIZATION_V_APP_ID}");
+    let url = steam_dx11_url();
     let (program, args) = opener();
     match Command::new(program)
         .args(args)
@@ -256,6 +263,13 @@ mod tests {
         let file = dir.path().join("CvGameCore_Expansion2.dll");
         std::fs::write(&file, "not a folder").unwrap();
         assert!(!folder(&file));
+    }
+
+    /// Steam is asked for the DirectX 11 entry by its type, never for the game in general:
+    /// that would follow a DirectX 9 choice Steam remembers.
+    #[test]
+    fn steam_is_asked_for_the_directx_11_version() {
+        assert_eq!(steam_dx11_url(), "steam://launch/8930/Option2");
     }
 
     /// The platform gets the opener its desktop actually provides.
