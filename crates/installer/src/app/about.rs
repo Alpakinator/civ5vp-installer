@@ -158,9 +158,7 @@ impl InstallerApp {
         }
         self.patch64_first_run_note.as_deref().filter(|_| {
             self.extra_mods_scan
-                .dll_mods()
-                .iter()
-                .any(|folder| configuration.extra_mods.iter().any(|ticked| ticked == folder))
+                .compiles_for_dll_mods(&configuration, self.patch64_lookup())
         })
     }
 

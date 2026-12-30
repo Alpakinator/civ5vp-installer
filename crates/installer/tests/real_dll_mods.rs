@@ -9,6 +9,10 @@
 //! CIV5VP_TEST_DOCUMENTS=<its Documents folder> CIV5VP_DLL_MODS="Mod A|Mod B" \
 //!   cargo test -p civ5vp-installer --test real_dll_mods -- --ignored --nocapture
 //! ```
+//!
+//! For the author of a DLL mod, `a_mod_gets_its_ready_made_dll` compiles the DLL with that mod
+//! alone and puts it into the mod (`DllSource/ready` and its line in `dll-mod.txt`), so that
+//! players need not. It does not touch the game. `CIV5VP_43_CIVS=1` makes the 43-civ one.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -26,9 +30,15 @@ fn from_env(name: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("set {name}: see the top of this file"))
 }
 
-#[test]
-#[ignore = "compiles the 64-bit DLL and installs into the game folders named in the environment"]
-fn dll_mods_are_built_and_installed() {
+struct Setting {
+    core: civ5vp_core::Core,
+    folders: GameFolders,
+    configuration: InstallConfiguration,
+    progress: ProgressReporter,
+    printer: std::thread::JoinHandle<()>,
+}
+
+fn setting() -> Setting {
     let game_root = from_env("CIV5VP_TEST_GAME");
     let documents = from_env("CIV5VP_TEST_DOCUMENTS");
     let folders = GameFolders {
@@ -55,7 +65,11 @@ fn dll_mods_are_built_and_installed() {
         flavor: Flavor::VoxPopuli {
             eui: civ5vp_core::Eui::Disabled,
         },
-        forty_three_civs: FortyThreeCivs::Disabled,
+        forty_three_civs: if std::env::var_os("CIV5VP_43_CIVS").is_some() {
+            FortyThreeCivs::Enabled
+        } else {
+            FortyThreeCivs::Disabled
+        },
         build_configuration: BuildConfiguration::Release,
         install_mode: InstallMode::Mods,
         extra_mods: mods
@@ -68,6 +82,28 @@ fn dll_mods_are_built_and_installed() {
         dll_source: DllSource::ShippedWhenCurrent,
         patch64: Patch64Choice::newest(),
     };
+    Setting { core, folders, configuration, progress, printer }
+}
+
+#[test]
+#[ignore = "compiles the 64-bit DLL and writes it into the mod named in the environment"]
+fn a_mod_gets_its_ready_made_dll() {
+    let Setting { core, folders, configuration, progress, printer } = setting();
+    let made = core
+        .plan(&configuration, &folders)
+        .and_then(|plan| core.make_ready_dll(&plan, &progress));
+    drop(progress);
+    let _ = printer.join();
+    match made {
+        Ok(path) => println!("{}", path.display()),
+        Err(error) => panic!("{}\n  {}", error.user_message(), error.log_detail()),
+    }
+}
+
+#[test]
+#[ignore = "compiles the 64-bit DLL and installs into the game folders named in the environment"]
+fn dll_mods_are_built_and_installed() {
+    let Setting { core, folders, configuration, progress, printer } = setting();
     let installed = core
         .plan(&configuration, &folders)
         .and_then(|plan| core.execute(&plan, &progress));

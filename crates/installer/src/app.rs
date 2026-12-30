@@ -2918,6 +2918,9 @@ impl InstallerApp {
         let mut removal_asked: Option<String> = None;
         let mut removal_answer: Option<bool> = None;
         let older_patch = self.patch64_for_a_mod();
+        let compiles = self
+            .extra_mods_scan
+            .compiles_for_dll_mods(&self.configuration(), self.patch64_lookup());
         for listed in &mods {
             let mut ticked = picks.contains(&listed.id);
             let folder = self.launch_list.top_folder(&listed.id).unwrap_or_default();
@@ -3104,7 +3107,7 @@ impl InstallerApp {
                 note_under_mod(ui, why);
             } else if ticked {
                 if self.extra_mods_scan.dll_mods().contains(&folder) {
-                    note_under_mod(ui, DLL_MOD_NOTE);
+                    note_under_mod(ui, if compiles { DLL_MOD_NOTE } else { READY_DLL_MOD_NOTE });
                 }
                 if let Some(taken) = older_patch.as_ref().filter(|taken| taken.folder == folder) {
                     note_under_mod(
@@ -7435,7 +7438,10 @@ pub fn mods_changed_line(mods: &[String]) -> String {
          {held}: press 'Rebuild the modpack' above."
     )
 }
-/// Under a ticked mod that changes the game's DLL (ADR-0048).
+/// Under a ticked mod that changes the game's DLL and brings that DLL ready-made (ADR-0048).
+pub const READY_DLL_MOD_NOTE: &str = "It changes the game's DLL and brings it ready-made: \
+                                      installing puts it in, with nothing to build";
+/// Under a ticked mod that changes the game's DLL, when it has to be built (ADR-0048).
 pub const DLL_MOD_NOTE: &str = "It changes the game's DLL: installing builds a new one with it, \
                                 which takes about 10 minutes";
 /// The smaller button under Play for [`OLDER_MODPACK`].

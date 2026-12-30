@@ -26,7 +26,7 @@ const PROXY: &str = "CvGameCore_Expansion2.dll";
 const COMPOSITOR: &str = "shell_composite.dll";
 const PAIRING: &str = "shell_composite.sha256";
 
-/// The compiled DLL and the two files rewritten for it.
+/// The compiled DLL - here, or by the author of a DLL mod - and the two files rewritten for it.
 #[derive(Debug, Clone)]
 pub(crate) struct Built {
     pub dll: PathBuf,
@@ -36,6 +36,8 @@ pub(crate) struct Built {
     programs: Vec<(&'static str, PathBuf)>,
     /// The compositor's pairing file, rewritten when one of the pair is a mod's.
     pairing: Option<String>,
+    /// [`Changed::tag`], with mods.
+    tag: Option<String>,
 }
 
 /// What DLL mods change in a pack beside the DLL itself.
@@ -46,6 +48,10 @@ pub(crate) struct Changed<'a> {
 }
 
 impl Built {
+    pub(crate) fn tag(&self) -> Option<&str> {
+        self.tag.as_deref()
+    }
+
     /// What goes in at `relative` instead of the pack's own file, if anything.
     pub(crate) fn replacement(&self, relative: &str) -> Option<Replacement<'_>> {
         if let Some((_, program)) = self.programs.iter().find(|(place, _)| *place == relative) {
@@ -150,6 +156,7 @@ pub(crate) fn restamp(
         purity,
         programs,
         pairing,
+        tag: changed.map(|changed| changed.tag.to_owned()),
     })
 }
 

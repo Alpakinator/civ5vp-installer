@@ -609,9 +609,12 @@ impl Core {
             progress.heads_up(Stage::Fetch, shortfall);
         }
         let built = if !mods.is_empty() {
-            // The mods are only in a DLL compiled here: the release's in its place would be an
-            // install without them, so a failure ends it.
-            Some(self.compile_patch64(plan, &payload.release, pack, mods, progress)?)
+            // The mods are only in a DLL compiled here or by the mod's author: the release's in
+            // its place would be an install without them, so a failure ends it.
+            match self.ready_patch64(&configuration, &payload.release, pack, mods, progress)? {
+                Some(built) => Some(built),
+                None => Some(self.compile_patch64(plan, &payload.release, pack, mods, progress)?),
+            }
         } else if configuration.dll_source == crate::DllSource::AlwaysCompile {
             match self.compile_patch64(plan, &payload.release, pack, &[], progress) {
                 Ok(built) => Some(built),
@@ -651,6 +654,47 @@ impl Core {
             pack: index,
             built,
         }))
+    }
+
+    /// The DLL the author of the only DLL mod compiled, with the pack's hashes rewritten for it,
+    /// where it is exactly the one this Deployment would compile (ADR-0048). `None`: compile.
+    fn ready_patch64(
+        &self,
+        configuration: &crate::InstallConfiguration,
+        release: &super::Patch64Release,
+        pack: &super::Patch64Pack,
+        mods: &[crate::dll_mods::DllMod],
+        progress: &ProgressReporter,
+    ) -> Result<Option<super::built::Built>, InstallError> {
+        let all: Vec<&crate::dll_mods::DllMod> = mods.iter().collect();
+        let (Some(this), Some(ready)) = (
+            mods.first(),
+            crate::dll_mods::ready_dll(&all, configuration, &release.label),
+        ) else {
+            return Ok(None);
+        };
+        if !crate::dll_mods::ready_is_current(this, ready)? {
+            progress.report(
+                Stage::Build,
+                format!(
+                    "The source code of \"{}\" was changed after its ready-made DLL was \
+                     compiled, so the DLL is compiled here.",
+                    this.name
+                ),
+            );
+            return Ok(None);
+        }
+        let changed = super::built::Changed { tag: &ready.tag, mods };
+        let built = restamped(pack, &ready.path, Some(&changed), release)?;
+        progress.report(
+            Stage::Build,
+            format!(
+                "The DLL that \"{}\" brings ready-made for the 64-bit patch {} is used: \
+                 nothing has to be compiled.",
+                this.name, release.label
+            ),
+        );
+        Ok(Some(built))
     }
 
     /// "Compile the DLL myself" with the patch: its x64 DLL compiled from the patch's own source
@@ -788,16 +832,7 @@ impl Core {
             tag: &merged.tag,
             mods,
         });
-        let built = super::built::restamp(pack, &output_path, changed.as_ref()).map_err(|detail| {
-            refusal(
-                format!(
-                    "The 64-bit DLL compiled here could not be put into the pack of the patch \
-                     {}.",
-                    release.label
-                ),
-                format!("patch64 restamp: {detail}"),
-            )
-        })?;
+        let built = restamped(pack, &output_path, changed.as_ref(), release)?;
         progress.report(Stage::Build, "The 64-bit DLL is compiled and checked.");
         Ok(built)
     }
@@ -944,6 +979,23 @@ impl Core {
         }
         Ok(())
     }
+}
+
+fn restamped(
+    pack: &super::Patch64Pack,
+    dll: &Path,
+    changed: Option<&super::built::Changed<'_>>,
+    release: &super::Patch64Release,
+) -> Result<super::built::Built, InstallError> {
+    super::built::restamp(pack, dll, changed).map_err(|detail| {
+        refusal(
+            format!(
+                "The compiled 64-bit DLL could not be put into the pack of the patch {}.",
+                release.label
+            ),
+            format!("patch64 restamp: {detail}"),
+        )
+    })
 }
 
 /// The configuration a Deployment records: `chosen` with the patch's release named, so the

@@ -19,10 +19,11 @@ player's computer (ADR-0001, ADR-0023).
   needs-64-bit = yes
   delete = CvGameCoreDLL_Expansion2/CvGone.cpp
   part = VP64Server.exe <sha256>
+  dll = 22 <tag> <source digest> <sha256>
   ```
 
   `made-for` is the 64-bit patch release the source was taken from and `commit` its commit.
-  `delete` and `part` may repeat. A line with an unknown key is refused: a rule this launcher
+  `delete`, `part` and `dll` may repeat. A line with an unknown key is refused: a rule this launcher
   does not know could be the one that matters. Copies and not a diff, because the author has the
   files anyway, a diff cannot be read without its base, and git merges files.
 - **64-bit only, for now.** The mods go into the 64-bit patch's DLL. The 32-bit DLL kept beside
@@ -52,6 +53,17 @@ player's computer (ADR-0001, ADR-0023).
   latest once the mod is unticked or updated. Only a release for the Vox Populi version being
   installed is taken: for another one the page says which version to pick. A release picked by
   name is never changed, and the page says what to pick instead.
+- **A mod can bring its DLL ready-made** (2026-12-30), so that nobody compiles for 10 minutes and
+  downloads 1 GB of build tools to play with one DLL mod. `DllSource/ready` holds the DLL with
+  that mod alone, for 22 civilizations and, if made, for 43. It goes in only when it is the DLL
+  the install would compile: the mod is the only DLL mod ticked, the release is the one it is
+  made for, the number of civilizations is the DLL's, and the source beside it has the digest it
+  was compiled from. In every other case the source is merged and compiled as above, and the page
+  says beforehand which of the two it will be. "Compile the DLL myself" compiles always. The
+  author makes it with the launcher's own build (`a_mod_gets_its_ready_made_dll` in
+  `crates/installer/tests/real_dll_mods.rs`), so its version carries the same tag as a DLL
+  compiled by a player, and saved games name the same one. It must be made last: any later change
+  of the source, another commit included, leaves it unused.
 - **The table of audited functions is emptied.** The patch's 32-bit proxy treats the functions
   listed in `purity.tsv` as ones that change nothing, which was checked for the release's source
   and not for a merged one. Beside a merged DLL the table lists none: slower at worst. What the

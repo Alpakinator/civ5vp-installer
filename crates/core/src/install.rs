@@ -625,6 +625,41 @@ impl Core {
         crate::deployed::installed(&self.work_dir, folders)
     }
 
+    /// For the author of a DLL mod: compile the DLL of `plan`, whose only DLL mod is theirs, and
+    /// put it into the mod as its ready-made one. The game is not touched. Returns where it is.
+    pub fn make_ready_dll(
+        &self,
+        plan: &Plan,
+        progress: &ProgressReporter,
+    ) -> Result<PathBuf, InstallError> {
+        let mut plan = plan.clone();
+        plan.configuration.dll_source = crate::DllSource::AlwaysCompile;
+        let mods = crate::dll_mods::for_deployment(&plan.folders.mods, &plan.configuration)?;
+        let [this] = mods.as_slice() else {
+            return Err(InstallError::UnsupportedConfiguration {
+                message: "A ready-made DLL holds one mod: tick exactly one that changes the DLL.".to_owned(),
+                detail: format!("make_ready_dll: {} DLL mods", mods.len()),
+            });
+        };
+        // Its own release, whatever is the newest: a ready-made DLL is used with that one only.
+        plan.configuration.patch64 = crate::Patch64Choice::SixtyFourBit {
+            release: this.made_for.clone(),
+        };
+        // The compile is what is wanted, so the 32-bit DLL is the release's.
+        let mut shipped = plan.clone();
+        shipped.configuration.dll_source = crate::DllSource::ShippedWhenCurrent;
+        let dll = self.fetch_and_settle_dll(&shipped, progress)?.dll;
+        let prepared = self.prepare_patch64(&plan, Some(&dll), &mods, None, progress)?;
+        let built = prepared.and_then(|prepared| prepared.built);
+        let Some((built, tag)) = built.as_ref().and_then(|built| Some((built, built.tag()?))) else {
+            return Err(InstallError::UnsupportedConfiguration {
+                message: "No DLL was compiled.".to_owned(),
+                detail: "make_ready_dll: prepare_patch64 built none".to_owned(),
+            });
+        };
+        crate::dll_mods::write_ready(this, plan.configuration.forty_three_civs, tag, &built.dll)
+    }
+
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one
     /// already deployed, the Shipped one, or a fresh build.
     fn fetch_and_settle_dll(

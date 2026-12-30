@@ -14,7 +14,8 @@ publishes binaries for.
   Populi's source and compiles one DLL, which takes about 10 minutes. Mods whose changes cannot be
   merged are named, with the files, and the game is left as it was. Works with the 64-bit patch
   only. When a mod works only with an older release of the 64-bit patch, "Latest" installs that
-  release and the page says so. The format is in `docs/adr/0048-dll-mods-are-merged-in-their-source.md`.
+  release and the page says so. A mod can bring its DLL ready-made: as the only such mod ticked it
+  installs without building anything. The format is in `docs/adr/0048-dll-mods-are-merged-in-their-source.md`.
 - **A mod that breaks Vox Populi is named before you play.** Some mods replace a file of Vox
   Populi with a copy made for an older version, and new games then fail with no word of why:
   with Mapscript Compendium ticked, maps can start with no players and an instant defeat. The

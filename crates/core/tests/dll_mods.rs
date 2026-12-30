@@ -289,6 +289,147 @@ fn the_programs_a_mod_brings_replace_the_patchs_and_are_stamped() {
     assert!(error.contains("is damaged"), "{error}");
 }
 
+/// Compile the ready-made DLL of the mod `name`, as its author does, and put one in its place
+/// that no compile here makes.
+fn plant_ready_dll(setup: &Setup, name: &str) {
+    let plan = setup.core.plan(&configuration(&[name]), &setup.game.folders()).unwrap();
+    let ready = setup.core.make_ready_dll(&plan, &ProgressReporter::silent()).unwrap();
+    assert_untouched(setup);
+    let compiled = fs::read(&ready).unwrap();
+    fs::write(&ready, READY).unwrap();
+    let descriptor = format!("MODS/{name}/DllSource/dll-mod.txt");
+    let text = setup.game.read(&descriptor);
+    assert!(text.contains("\ndll = 22 "), "{text}");
+    let text = text.replace(&sha256_of(&compiled), &sha256_of(READY.as_bytes()));
+    setup.game.plant(&descriptor, &text);
+}
+
+const READY: &str = "the DLL the mod's author compiled";
+
+fn compiles(setup: &Setup, configuration: &InstallConfiguration) -> bool {
+    ExtraModScan::of(&setup.game.folders().mods)
+        .compiles_for_dll_mods(configuration, Patch64Lookup::Ready(&releases()))
+}
+
+/// The DLL a mod brings ready-made is exactly the one with that mod, for the release it is made
+/// for. With that and nothing else ticked nobody compiles.
+#[test]
+fn a_ready_made_dll_goes_in_when_it_is_the_one_an_install_would_compile() {
+    let setup = setup();
+    // For the older release, which "Latest" takes for a mod with programs of its own.
+    let part = format!("part = VP64Server.exe {}\n", sha256_of(b"s"));
+    let files = [(PLOT, "FIRST\nsecond\nthird\nlast\n"), ("parts/VP64Server.exe", "s")];
+    plant_mod(&setup, "Forts", "aaaa", "0.1b5h1", &part, &files);
+    let chosen = configuration(&["Forts"]);
+    assert!(compiles(&setup, &chosen));
+    plant_ready_dll(&setup, "Forts");
+    assert!(!compiles(&setup, &chosen));
+    assert!(!compiles(&setup, &configuration(&[])), "no DLL mod, nothing to compile for");
+
+    install(&setup, &chosen).unwrap();
+    assert_eq!(setup.game.read(X64), READY);
+    let purity = setup.game.read(&format!("{HOME}/VP64/purity.tsv"));
+    assert!(purity.contains(&sha256_of(READY.as_bytes())), "{purity}");
+    let manifest = setup.game.read(&format!("{HOME}/VP64/manifest.json"));
+    assert!(manifest.contains(&sha256_of(READY.as_bytes())), "{manifest}");
+    assert_eq!(setup.game.read(&format!("{HOME}/VP64/VP64Server.exe")), "s");
+    assert_eq!(
+        setup.core.installed_configuration(&setup.game.folders()).unwrap().extra_mods,
+        ["Forts"]
+    );
+}
+
+/// In every other case it would be another DLL, so that one is compiled.
+#[test]
+fn a_ready_made_dll_stays_out_when_an_install_would_compile_another() {
+    let mod_text = "FIRST\nsecond\nthird\nlast\n";
+    let with_ready = || {
+        let setup = setup();
+        plant_mod(&setup, "Forts", "aaaa", "0.1b5h2", "", &[(PLOT, mod_text)]);
+        plant_ready_dll(&setup, "Forts");
+        setup
+    };
+    let compiled = |setup: &Setup, chosen: &InstallConfiguration| {
+        install(setup, chosen).unwrap();
+        let dll = setup.game.read(X64);
+        assert!(dll.starts_with(PATCH64_DLL_MARKER) && dll.contains("FIRST"), "{dll}");
+        dll
+    };
+
+    let setup = with_ready();
+    install(&setup, &configuration(&["Forts"])).unwrap();
+    assert_eq!(setup.game.read(X64), READY, "what the cases below differ from");
+
+    let setup = with_ready();
+    plant_mod(&setup, "Walls", "bbbb", "0.1b5h2", "", &[(PLOT, "first\nsecond\nTHIRD\nlast\n")]);
+    let both = configuration(&["Forts", "Walls"]);
+    assert!(compiles(&setup, &both));
+    assert!(compiled(&setup, &both).contains("THIRD"));
+
+    let setup = with_ready();
+    let mut chosen = configuration(&["Forts"]);
+    chosen.dll_source = DllSource::AlwaysCompile;
+    assert!(compiles(&setup, &chosen));
+    compiled(&setup, &chosen);
+
+    // Only the DLL for 22 civilizations was made.
+    let setup = with_ready();
+    let mut chosen = configuration(&["Forts"]);
+    chosen.forty_three_civs = FortyThreeCivs::Enabled;
+    assert!(compiles(&setup, &chosen));
+    compiled(&setup, &chosen);
+
+    let setup = with_ready();
+    let mut chosen = configuration(&["Forts"]);
+    chosen.patch64 = Patch64Choice::SixtyFourBit { release: "0.1b5h1".to_owned() };
+    assert!(compiles(&setup, &chosen));
+
+    // The source was changed after the DLL was made from it; other line ends are no change.
+    let setup = with_ready();
+    let plot = format!("MODS/Forts/DllSource/{PLOT}");
+    setup.game.plant(&plot, &mod_text.replace('\n', "\r\n"));
+    install(&setup, &configuration(&["Forts"])).unwrap();
+    assert_eq!(setup.game.read(X64), READY);
+    setup.game.plant(&plot, "FIRST\nSECOND\nthird\nlast\n");
+    assert!(compiled(&setup, &configuration(&["Forts"])).contains("SECOND"));
+}
+
+#[test]
+fn a_damaged_ready_made_dll_is_refused() {
+    let setup = setup();
+    plant_mod(&setup, "Forts", "aaaa", "0.1b5h2", "", &[(PLOT, "FIRST\nsecond\nthird\nlast\n")]);
+    plant_ready_dll(&setup, "Forts");
+    let ready = "MODS/Forts/DllSource/ready/CvGameCore_Expansion2_x64.dll";
+    setup.game.plant(ready, "cut short");
+    let error = install(&setup, &configuration(&["Forts"])).unwrap_err();
+    assert!(error.contains("is damaged"), "{error}");
+    assert_untouched(&setup);
+    fs::remove_file(setup.game.game_root().join(ready)).unwrap();
+    let reason = refusal(&setup, &configuration(&["Forts"]), "Forts").unwrap();
+    assert!(reason.contains("has no CvGameCore_Expansion2_x64.dll"), "{reason}");
+}
+
+/// Made again, a ready-made DLL replaces its line and leaves the other's.
+#[test]
+fn both_ready_made_dlls_are_named_once() {
+    let setup = setup();
+    plant_mod(&setup, "Forts", "aaaa", "0.1b5h2", "", &[(PLOT, "FIRST\nsecond\nthird\nlast\n")]);
+    for civs in [FortyThreeCivs::Disabled, FortyThreeCivs::Enabled, FortyThreeCivs::Disabled] {
+        let mut chosen = configuration(&["Forts"]);
+        chosen.forty_three_civs = civs;
+        let plan = setup.core.plan(&chosen, &setup.game.folders()).unwrap();
+        setup.core.make_ready_dll(&plan, &ProgressReporter::silent()).unwrap();
+    }
+    let text = setup.game.read("MODS/Forts/DllSource/dll-mod.txt");
+    assert_eq!(text.matches("dll = ").count(), 2, "{text}");
+    for civs in [FortyThreeCivs::Disabled, FortyThreeCivs::Enabled] {
+        let mut chosen = configuration(&["Forts"]);
+        chosen.forty_three_civs = civs;
+        assert!(!compiles(&setup, &chosen));
+        install(&setup, &chosen).unwrap();
+    }
+}
+
 fn refusal(setup: &Setup, configuration: &InstallConfiguration, name: &str) -> Option<String> {
     ExtraModScan::of(&setup.game.folders().mods)
         .dll_mod_refusals(configuration, Patch64Lookup::Ready(&releases()))

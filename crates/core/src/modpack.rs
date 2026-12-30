@@ -721,6 +721,18 @@ impl ExtraModScan {
         })
     }
 
+    /// Whether an install of `configuration` compiles a DLL for the sake of its ticked DLL mods:
+    /// not without any, and not where the only one brings the very DLL ready-made (ADR-0048).
+    pub fn compiles_for_dll_mods(
+        &self,
+        configuration: &InstallConfiguration,
+        lookup: crate::Patch64Lookup<'_>,
+    ) -> bool {
+        let ticked = self.ticked_dll_mods(configuration);
+        let mods: Vec<&DllMod> = ticked.iter().map(|(_, this)| *this).collect();
+        !mods.is_empty() && crate::dll_mods::compiles(&mods, configuration, lookup.catalog())
+    }
+
     /// The folders in MODS that hold a mod that changes the game's DLL, usable or not.
     pub fn dll_mods(&self) -> Vec<&str> {
         self.mods

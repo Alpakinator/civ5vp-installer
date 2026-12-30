@@ -9,7 +9,8 @@
 //! source files it changed or added, at their paths in the source; and, when it changes how the
 //! DLL talks to the 64-bit patch's own programs, those programs in [`PARTS_FOLDER`], built from
 //! the same source. Players cannot build them: their build needs things the patch does not
-//! publish.
+//! publish. And, so that nobody has to compile while it is the only such mod, the DLL its author
+//! compiled from that source, in [`READY_FOLDER`].
 //!
 //! Nothing is resolved beyond what git's own merge resolves. What it cannot merge is refused with
 //! the mods and the file named, before the game is touched.
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::boundaries::{SourceMerge, SourceProvider};
-use crate::configuration::{InstallConfiguration, Patch64Choice};
+use crate::configuration::{DllSource, FortyThreeCivs, InstallConfiguration, Patch64Choice};
 use crate::error::InstallError;
 use crate::modinfo;
 use crate::patch64::offer::{offer, vp_version};
@@ -31,6 +32,13 @@ pub(crate) const DLL_SOURCE_FOLDER: &str = "DllSource";
 /// `key = value` lines, `#` comments.
 const DESCRIPTOR: &str = "dll-mod.txt";
 const PARTS_FOLDER: &str = "parts";
+const READY_FOLDER: &str = "ready";
+/// The ready-made DLLs in [`READY_FOLDER`]: the number of civilizations each is compiled for, as
+/// the descriptor names it, and its file.
+const READY_DLLS: [(&str, FortyThreeCivs, &str); 2] = [
+    ("22", FortyThreeCivs::Disabled, "CvGameCore_Expansion2_x64.dll"),
+    ("43", FortyThreeCivs::Enabled, "CvGameCore_Expansion2_x64_43_civs.dll"),
+];
 /// The descriptor's format this launcher reads.
 const FORMAT: &str = "1";
 
@@ -84,6 +92,21 @@ pub(crate) struct DllMod {
     /// The files it takes out.
     deleted: Vec<String>,
     parts: Vec<Part>,
+    ready: Vec<Ready>,
+}
+
+/// The DLL with this mod and no other in it, compiled by the mod's author for the release the mod
+/// is made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ready {
+    civs: FortyThreeCivs,
+    /// [`Merged::tag`] of the source it was compiled from, which is in its version: the same as
+    /// in a DLL a player compiles from that source.
+    pub tag: String,
+    /// [`source_digest`] of the mod it was compiled from.
+    source: String,
+    pub path: PathBuf,
+    sha256: String,
 }
 
 /// A program of the 64-bit patch, built by the mod's author.
@@ -185,6 +208,7 @@ fn read_root(folder: &str, mod_root: &Path) -> Result<DllMod, String> {
     }
     let mut deleted = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
+    let mut ready: Vec<Ready> = Vec::new();
     for (key, value) in &lines {
         match *key {
             "delete" => {
@@ -198,6 +222,13 @@ fn read_root(folder: &str, mod_root: &Path) -> Result<DllMod, String> {
                     return Err(format!("its {DESCRIPTOR} names {} twice", part.place));
                 }
                 parts.push(part);
+            }
+            "dll" => {
+                let this = read_ready(&root, value)?;
+                if ready.iter().any(|other| other.civs == this.civs) {
+                    return Err(format!("its {DESCRIPTOR} names two ready-made DLLs of one kind"));
+                }
+                ready.push(this);
             }
             // For the player to read, and for this launcher to know already: every DLL mod
             // needs the 64-bit patch for now.
@@ -239,7 +270,138 @@ fn read_root(folder: &str, mod_root: &Path) -> Result<DllMod, String> {
         files,
         deleted,
         parts,
+        ready,
     })
+}
+
+/// `dll = <22 or 43> <tag> <digest of the mod's source> <SHA-256 of the DLL>`, as
+/// [`write_ready`] writes it.
+fn read_ready(root: &Path, value: &str) -> Result<Ready, String> {
+    let unreadable = || format!("its {DESCRIPTOR} has a \"dll\" line that cannot be read: {value}");
+    let words: Vec<&str> = value.split_whitespace().collect();
+    let [civs, tag, source, sha256] = words.as_slice() else {
+        return Err(unreadable());
+    };
+    let hexadecimal = |text: &str, length: usize| {
+        text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    // The tag goes into the pack's manifest as it is.
+    if !(hexadecimal(tag, 8) && hexadecimal(source, 64) && hexadecimal(sha256, 64)) {
+        return Err(unreadable());
+    }
+    let (_, civs, name) = READY_DLLS
+        .into_iter()
+        .find(|(known, ..)| known == civs)
+        .ok_or_else(unreadable)?;
+    let path = modinfo::resolve_case_insensitive(&root.join(READY_FOLDER), name)
+        .ok_or_else(|| format!("its {READY_FOLDER} folder has no {name}"))?;
+    Ok(Ready {
+        civs,
+        tag: tag.to_ascii_lowercase(),
+        source: source.to_ascii_lowercase(),
+        path,
+        sha256: sha256.to_ascii_lowercase(),
+    })
+}
+
+/// What a ready-made DLL was compiled from: the mod's source, whatever line ends it is kept in,
+/// and the commit its changes are told against.
+fn source_digest(this: &DllMod) -> Result<String, InstallError> {
+    let mut lines = Vec::new();
+    for file in &this.files {
+        let text = unix_ends(&read_file(&this.file(file))?);
+        let hash = crate::sha256::sha256_hex(&text);
+        lines.push(format!("{}\t{hash}\n", file.to_ascii_lowercase()));
+    }
+    for file in &this.deleted {
+        lines.push(format!("{}\tdeleted\n", file.to_ascii_lowercase()));
+    }
+    lines.sort_unstable();
+    let whole = format!("{}\n{}", this.commit, lines.concat());
+    Ok(crate::sha256::sha256_hex(whole.as_bytes()))
+}
+
+/// The ready-made DLL an install of `configuration` with exactly `mods` takes, going by what the
+/// mod says of it: only where the mod is the only one that changes the DLL, `release` is the one
+/// it is made for, and the player did not ask to compile. With anything else in it the DLL would
+/// be another, so it is compiled.
+pub(crate) fn ready_dll<'a>(
+    mods: &[&'a DllMod],
+    configuration: &InstallConfiguration,
+    release: &str,
+) -> Option<&'a Ready> {
+    let [this] = mods else {
+        return None;
+    };
+    if configuration.dll_source == DllSource::AlwaysCompile || this.made_for != release {
+        return None;
+    }
+    this.ready.iter().find(|ready| ready.civs == configuration.forty_three_civs)
+}
+
+/// Whether the DLL of an install of `configuration` with exactly `mods` has to be compiled, as
+/// far as `catalog` tells.
+pub(crate) fn compiles(
+    mods: &[&DllMod],
+    configuration: &InstallConfiguration,
+    catalog: Option<&Patch64Catalog>,
+) -> bool {
+    let Some(catalog) = catalog else {
+        return true;
+    };
+    let mut configuration = configuration.clone();
+    if let Some((_, choice)) = release_for(mods.iter().copied(), &configuration, catalog) {
+        configuration.patch64 = choice;
+    }
+    offer(&configuration, Some(catalog))
+        .release()
+        .is_none_or(|release| ready_dll(mods, &configuration, &release.label).is_none())
+}
+
+/// Whether `ready` is what the author of `this` packed and was compiled from the source beside
+/// it. A changed source is no fault: it is compiled, as with no ready-made DLL.
+pub(crate) fn ready_is_current(this: &DllMod, ready: &Ready) -> Result<bool, InstallError> {
+    check_packed(this, &ready.path, &ready.sha256)?;
+    Ok(source_digest(this)? == ready.source)
+}
+
+/// Put `dll`, compiled from the source of `this` alone, into the mod as its ready-made DLL, with
+/// its line in the descriptor.
+pub(crate) fn write_ready(
+    this: &DllMod,
+    civs: FortyThreeCivs,
+    tag: &str,
+    dll: &Path,
+) -> Result<PathBuf, InstallError> {
+    let (word, _, name) = READY_DLLS
+        .into_iter()
+        .find(|(_, known, _)| *known == civs)
+        .ok_or_else(|| cannot(&this.name, "no DLL is made for its number of civilizations"))?;
+    let folder = this.root.join(READY_FOLDER);
+    let to = folder.join(name);
+    let bytes = read_file(dll)?;
+    tree::create_dir_all(&folder)?;
+    tree::write_file(&to, &bytes)?;
+    let descriptor = this.root.join(DESCRIPTOR);
+    let text = String::from_utf8(read_file(&descriptor)?)
+        .map_err(|_| cannot(&this.name, "its dll-mod.txt is not UTF-8"))?;
+    let of_this = |line: &&str| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim() == "dll" && value.split_whitespace().next() == Some(word)
+        })
+    };
+    let mut kept: String = text
+        .lines()
+        .filter(|line| !of_this(line))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    kept.push_str(&format!(
+        "dll = {word} {tag} {} {}\n",
+        source_digest(this)?,
+        crate::sha256::sha256_hex(&bytes)
+    ));
+    tree::write_file(&descriptor, kept.as_bytes())?;
+    Ok(to)
 }
 
 /// `part = <file name> <sha256>`.
@@ -263,7 +425,7 @@ fn read_part(root: &Path, value: &str) -> Result<Part, String> {
     })
 }
 
-/// Every file under `dir` but the descriptor and the parts, relative to the source folder.
+/// Every file under `dir` but the descriptor, the parts and the ready-made DLLs, relative to the source folder.
 fn source_files(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<(), String> {
     let unreadable = || format!("its {DLL_SOURCE_FOLDER} folder cannot be read");
     for entry in std::fs::read_dir(dir).map_err(|_| unreadable())? {
@@ -274,7 +436,9 @@ fn source_files(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<(),
             .into_string()
             .map_err(|_| "a file name in its source is not readable text".to_owned())?;
         if prefix.is_empty()
-            && (name.eq_ignore_ascii_case(PARTS_FOLDER) || name.eq_ignore_ascii_case(DESCRIPTOR))
+            && [PARTS_FOLDER, READY_FOLDER, DESCRIPTOR]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
         {
             continue;
         }
@@ -481,30 +645,33 @@ pub(crate) fn check_release(
             return Err(cannot(&this.name, &reason));
         }
         for part in &this.parts {
-            let found = crate::sha256::sha256_hex_of_file(&part.path).map_err(|cause| {
-                InstallError::Deployment {
-                    action: "read",
-                    path: part.path.clone(),
-                    cause,
-                }
-            })?;
-            if found != part.sha256 {
-                return Err(InstallError::UnsupportedConfiguration {
-                    message: format!(
-                        "The mod \"{}\" is damaged: its {} is not the one its author packed. \
-                         Download the mod again. The game is unchanged.",
-                        this.name, part.place
-                    ),
-                    detail: format!(
-                        "{} has SHA-256 {found}, {DESCRIPTOR} names {}",
-                        part.path.display(),
-                        part.sha256
-                    ),
-                });
-            }
+            check_packed(this, &part.path, &part.sha256)?;
         }
     }
     Ok(())
+}
+
+/// That the file at `path` is the one the descriptor of `this` names.
+fn check_packed(this: &DllMod, path: &Path, sha256: &str) -> Result<(), InstallError> {
+    let found = crate::sha256::sha256_hex_of_file(path).map_err(|cause| {
+        InstallError::Deployment {
+            action: "read",
+            path: path.to_path_buf(),
+            cause,
+        }
+    })?;
+    if found == sha256 {
+        return Ok(());
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Err(InstallError::UnsupportedConfiguration {
+        message: format!(
+            "The mod \"{}\" is damaged: its {name} is not the one its author packed. Download \
+             the mod again. The game is unchanged.",
+            this.name
+        ),
+        detail: format!("{} has SHA-256 {found}, {DESCRIPTOR} names {sha256}", path.display()),
+    })
 }
 
 fn cannot(name: &str, reason: &str) -> InstallError {

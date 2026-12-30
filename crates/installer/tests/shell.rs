@@ -3574,6 +3574,48 @@ fn a_dll_mod_needs_64_bit_and_says_what_installing_it_means() {
     harness.snapshot_options("dll-mod-ticked", &options);
 }
 
+/// A mod that brings its DLL ready-made has nothing built: said under it, and the build tools
+/// are not asked for.
+#[test]
+fn a_mod_with_a_ready_made_dll_needs_no_build_tools() {
+    let game = TempGame::new();
+    let source = game.mods_folder().join("Forts/DllSource");
+    fs::create_dir_all(source.join("CvGameCoreDLL_Expansion2")).unwrap();
+    fs::create_dir_all(source.join("ready")).unwrap();
+    fs::write(
+        source.join("../Forts.modinfo"),
+        "<Mod id=\"forts\" version=\"1\"><Properties><Name>Forts</Name></Properties></Mod>",
+    )
+    .unwrap();
+    let hash = "0".repeat(64);
+    fs::write(
+        source.join("dll-mod.txt"),
+        format!(
+            "format = 1\nmade-for = 0.1b5h2\n\
+             commit = 27ff3693a29a572ec31d1f96c1fa042b9eacd459\nneeds-64-bit = yes\n\
+             dll = 22 00000000 {hash} {hash}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(source.join("ready/CvGameCore_Expansion2_x64.dll"), "d").unwrap();
+    fs::write(source.join("CvGameCoreDLL_Expansion2/CvForts.cpp"), "").unwrap();
+
+    let mut harness = harness_over(game.launch(&game.locations()));
+    wait_for_label(&mut harness, civ5vp_installer::SIXTY_FOUR_BIT_CHOICE);
+    choose_64_bit(&mut harness);
+    harness.run_steps(4);
+    harness.get_by_label("Forts").click_accesskit();
+    harness.run_steps(4);
+    assert!(is_ticked(&mut harness, "Forts"));
+    harness.get_by_label(civ5vp_installer::READY_DLL_MOD_NOTE);
+    assert!(harness.query_by_label(civ5vp_installer::DLL_MOD_NOTE).is_none());
+    assert!(harness.query_by_label_contains("The first 64-bit build downloads").is_none());
+    harness.set_size(egui::vec2(WINDOW[0], 1540.0));
+    harness.run_steps(4);
+    let options = egui_kittest::SnapshotOptions::new().max_failed_pixels(SNAPSHOT_PIXEL_SLACK);
+    harness.snapshot_options("dll-mod-ready-made", &options);
+}
+
 /// A mod that brings programs for an older release of the 64-bit patch can be ticked, and that
 /// release is then the one installed: said under the mod, under the 64-bit choice, and in the
 /// release picker. Unticked, it is the latest again.
