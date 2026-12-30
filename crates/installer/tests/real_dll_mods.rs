@@ -117,3 +117,16 @@ fn dll_mods_are_built_and_installed() {
         DeploymentState::Current
     );
 }
+
+/// The way back: with the same folders, once a mod was installed or an install was cut short.
+#[test]
+#[ignore = "uninstalls from the game folders named in the environment"]
+fn everything_is_uninstalled() {
+    let Setting { core, folders, progress, printer, .. } = setting();
+    let gone = core.uninstall(&folders, &progress);
+    drop(progress);
+    let _ = printer.join();
+    if let Err(error) = gone {
+        panic!("{}\n  {}", error.user_message(), error.log_detail());
+    }
+}
