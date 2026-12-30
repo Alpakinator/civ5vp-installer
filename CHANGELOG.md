@@ -22,6 +22,9 @@ publishes binaries for.
   launcher now reads the ticked mods' copies, and where one lacks what the rest of Vox Populi
   needs, a red notice under the main button names the mod and the file, with a button to untick
   it. Mods whose copies still fit are left alone.
+- **A modpack shows a mod's additions to the setup of a game.** A mod that changes a screen of the
+  main menu, such as the one where you choose the map, did so in a modpack only after the game had
+  started, when it was too late. Its screens are now in the main menu too.
 
 ### Fixed
 

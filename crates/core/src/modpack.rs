@@ -54,6 +54,15 @@ const CIV5PKG_CONTENTS: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 \x20 </UISkin>\n\
 </Civ5Package>\n";
 
+/// The folder of the pack with the screens its mods change before a game starts, and the lines
+/// that have the main menu look there. A `<GameplaySkin>` is read once a game starts, a `<Skin>`
+/// from the start, as EUI's packages have theirs. Only a pack that needs the folder gets the
+/// lines, so any other pack's manifest stays what upstream writes.
+const FRONT_END_FOLDER: &str = "FrontEnd";
+const FRONT_END_SKIN: &str = "\x20   <Skin>\n\
+\x20     <Directory>FrontEnd</Directory>\n\
+\x20   </Skin>\n";
+
 /// The two Override dumps. The names are historical - the game will believe any GameData
 /// file name, and the Modpack Maker picked these - but they are what every VP modpack uses,
 /// so they stay.
@@ -1994,7 +2003,6 @@ pub(crate) fn assemble(
     // `merge_and_dump` can write its dumps and audio overrides without racing `stage_overrides`.
     tree::create_dir_all(&stage)?;
     prune_stage_top_level(&stage)?;
-    write_file_if_changed(&stage.join(CIV5PKG_FILE_NAME), CIV5PKG_CONTENTS.as_bytes())?;
     let overrides_dir = stage.join("Override");
     tree::create_dir_all(&overrides_dir)?;
     for audio_file in [
@@ -2091,6 +2099,9 @@ pub(crate) fn assemble(
                         tree::copy_file(built_dll, &dll_home.join(BUILT_DLL_FILE_NAME))?;
                     }
                     stage_ui(&stage, &staged_mods, &plan.folders, progress)?;
+                    let picked: Vec<PathBuf> =
+                        picks.iter().map(|(name, _, _, _)| mods_dir.join(name)).collect();
+                    stage_front_end(&stage, &picked, &plan.folders, progress)?;
                     leave_out_replaced_copies(&staged_mods, progress)
                 })();
                 let ov_res = ov_handle.join().unwrap_or_else(|_| {
@@ -2162,7 +2173,7 @@ pub(crate) fn assemble(
 }
 
 fn prune_stage_top_level(stage: &Path) -> Result<(), InstallError> {
-    let keep: BTreeSet<String> = [CIV5PKG_FILE_NAME, "Mods", "UI", "Override"]
+    let keep: BTreeSet<String> = [CIV5PKG_FILE_NAME, "Mods", "UI", FRONT_END_FOLDER, "Override"]
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -2931,6 +2942,59 @@ fn stage_ui(
     }
 
     Ok(())
+}
+
+/// The `FrontEnd/` folder: the screens of the main menu and of a game's setup that a mod
+/// replaces. With the mod ticked in the Mods menu they are the mod's once its mods are active;
+/// in a pack they would come only with the game itself, too late to set one up. So a mod that
+/// imports a file of that name has the `.lua` and `.xml` it imports copied here, as the screen
+/// may include any of them. Only the player's mods: Vox Populi's own setup screens come with
+/// EUI's and VPUI's packages.
+fn stage_front_end(
+    stage: &Path,
+    picked: &[PathBuf],
+    folders: &GameFolders,
+    progress: &ProgressReporter,
+) -> Result<(), InstallError> {
+    let front_end = stage.join(FRONT_END_FOLDER);
+    tree::remove_if_present(&front_end)?;
+    let mut screens = Vec::new();
+    found_by_name(
+        &folders.game_root.join("Assets").join("UI").join("FrontEnd"),
+        &mut screens,
+    )?;
+    let screens: BTreeSet<String> = screens.into_iter().map(|(name, _)| name).collect();
+    let is_ui = |name: &str| name.ends_with(".lua") || name.ends_with(".xml");
+
+    let mut any = false;
+    for staged in picked {
+        let not_imported = NotImported::of(staged)?;
+        let mut files = Vec::new();
+        found_by_name(staged, &mut files)?;
+        files.retain(|(name, path)| is_ui(name) && !not_imported.has(path));
+        if !files.iter().any(|(name, _)| screens.contains(name)) {
+            continue;
+        }
+        any = true;
+        tree::create_dir_all(&front_end)?;
+        for (_, path) in &files {
+            if let Some(name) = path.file_name() {
+                tree::copy_file(path, &front_end.join(name))?;
+            }
+        }
+        if let Some(name) = staged.file_name() {
+            progress.report(
+                Stage::Modpack,
+                format!("{} changes the setup of a game: its screens are in the main menu too.", name.to_string_lossy()),
+            );
+        }
+    }
+    let manifest = if any {
+        CIV5PKG_CONTENTS.replace("    <GameplaySkin>\n", &format!("{FRONT_END_SKIN}    <GameplaySkin>\n"))
+    } else {
+        CIV5PKG_CONTENTS.to_owned()
+    };
+    write_file_if_changed(&stage.join(CIV5PKG_FILE_NAME), manifest.as_bytes())
 }
 
 /// Leaves one copy in the pack of each file the game finds by its bare name: of a name more than

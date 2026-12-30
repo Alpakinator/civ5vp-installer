@@ -2237,6 +2237,48 @@ fn plant_mod_importing(game: &GameFixture, folder: &str, files: &[(&str, Option<
     }
 }
 
+/// The main menu reads a pack's `<Skin>` folders only, so a mod that replaces a screen of a
+/// game's setup has what it imports there too; a pack without such a mod has no such folder,
+/// also when it is built after one that had it.
+#[test]
+fn a_mod_that_changes_the_setup_of_a_game_is_in_the_main_menu_too() {
+    let game = modpack_game();
+    game.plant("Assets/UI/FrontEnd/GameSetup/SetCivNames.lua", "-- the game's");
+    let files = [
+        ("Lua/SetCivNames.lua", Some(1)),
+        ("Lua/Extra.lua", Some(1)),
+        ("Lua/NotFound.lua", Some(0)),
+        ("UI/Panel.lua", Some(0)),
+    ];
+    plant_mod_importing(&game, "Shapes", &files);
+    plant_mod_importing(&game, "Other", &[("Lua/Other.lua", Some(1))]);
+    let install = |mods: &[&str]| {
+        let core = core_over(&game, FixtureModpackAssembler::ignored());
+        let plan = core.plan(&neither(mods), &game.folders()).unwrap();
+        core.execute(&plan, &ProgressReporter::silent()).unwrap();
+    };
+    let pack = game.game_root().join("DLC/VP_MODPACK");
+    let manifest = || game.read("DLC/VP_MODPACK/MPModsPack.Civ5Pkg");
+
+    install(&["Other", "Shapes"]);
+    assert!(manifest().contains(
+        "    <Skin>\n      <Directory>FrontEnd</Directory>\n    </Skin>\n    <GameplaySkin>\n"
+    ));
+    for (file, there) in [
+        ("SetCivNames.lua", true),
+        ("Extra.lua", true),
+        ("NotFound.lua", false),
+        ("Other.lua", false),
+    ] {
+        assert_eq!(pack.join("FrontEnd").join(file).exists(), there, "{file}");
+    }
+    assert!(pack.join("Mods/Shapes/Lua/SetCivNames.lua").exists());
+
+    install(&["Other"]);
+    assert!(!manifest().contains("<Skin>"));
+    assert!(!pack.join("FrontEnd").exists());
+}
+
 /// The game finds a mod's file by its name only where the `.modinfo` says `import="1"`. In a
 /// pack it finds every file, so a map's own `AssignStartingPlots.lua`, not imported or not even
 /// listed, must not take the place of the one the other mods use, though its folder comes
