@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::{
     KnownExeBuild, Patch64GraphicsCaps, Patch64OptionGroup, Patch64Preset, Patch64SwitchKeys, layer,
 };
-use crate::Core;
+use crate::{Core, GameFolders};
 
 /// The copy of the file in the pack, beside the patch's own manifest: what is installed says
 /// how it is taken out again, without the network.
@@ -20,6 +20,9 @@ pub(crate) const LAID_PACKAGE_FILE: &str = "VP64/vp64-package.json";
 /// A release's `vp64-package.json`, read and checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Patch64Package {
+    /// The patch's version, and the Vox Populi Release it is for (`Release-5.5`).
+    pub label: String,
+    pub vp_release: String,
     /// The file as published: laid into the pack.
     pub text: String,
     /// One zip per variant of the Vox Populi DLL.
@@ -114,6 +117,29 @@ impl Core {
     pub(crate) fn laid_patch64_package(&self, home: &Path) -> Option<Arc<Patch64Package>> {
         let text = std::fs::read_to_string(home.join(LAID_PACKAGE_FILE)).ok()?;
         self.source_provider.read_patch64_package(&text)
+    }
+
+    /// The patch's version in `home` and the Vox Populi Release it is for: from the release's own
+    /// description there, and for one from before it from the first line of its notice.
+    pub(crate) fn installed_patch64_names(&self, home: &Path) -> Option<(String, String)> {
+        self.laid_patch64_package(home)
+            .filter(|package| !package.label.is_empty())
+            .map(|package| (package.label.clone(), package.vp_release.clone()))
+            .or_else(|| layer::installed_names(home))
+    }
+
+    /// The 64-bit patch as it is in the game, whatever any record says: the patch's own
+    /// installer can add it, and Vox Populi's can remove it, behind this one's back.
+    pub(crate) fn patch64_on_disk(&self, folders: &GameFolders) -> crate::Patch64Choice {
+        match super::install::installed_home(folders) {
+            Some((_, home)) => crate::Patch64Choice::SixtyFourBit {
+                release: self
+                    .installed_patch64_names(&home)
+                    .map(|(label, _)| label)
+                    .unwrap_or_default(),
+            },
+            None => crate::Patch64Choice::ThirtyTwoBit,
+        }
     }
 
     /// The keys the switch of the patch in `home` sets; without a patch there, or for one that

@@ -918,6 +918,8 @@ fn setup_with_package(key: Option<&str>) -> Setup {
     let mut switch = civ5vp_core::Patch64SwitchKeys::default();
     switch.ours.extend(key.map(str::to_owned));
     let package = std::sync::Arc::new(civ5vp_core::Patch64Package {
+        label: "0.1b5h2".to_owned(),
+        vp_release: "Release-2.0".to_owned(),
         text: format!("{{\"package of\": \"0.1b5h2\", \"key\": {key:?}}}"),
         options: vec![civ5vp_core::Patch64OptionGroup {
             section: "Extras".to_owned(),
@@ -989,6 +991,47 @@ fn a_release_with_a_package_file_brings_its_changes_to_vox_populi() {
     assert_eq!(game.read("GraphicsSettingsDX11.ini"), GRAPHICS_INI);
     assert!(!game.game_root().join("vp64-graphics-side.ini").exists());
     assert_eq!(game.read("config.ini"), CONFIG_INI);
+}
+
+/// Which release is in the game is read from its own description, not out of the words of its
+/// notice; without the description the notice is what there is.
+#[test]
+fn the_installed_release_is_named_by_its_description() {
+    let setup = setup_with_package(None);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let folders = setup.game.folders();
+    let says = || match setup.core.patch64_status(&folders) {
+        Patch64Status::On { label } => label,
+        other => panic!("{other:?}"),
+    };
+    let home = "MODS/(1) Community Patch";
+    setup
+        .game
+        .plant(&format!("{home}/VP64-NOTICE.txt"), "Another first line\r\n");
+    assert_eq!(says().as_deref(), Some("0.1b5h2"));
+    assert_eq!(
+        setup
+            .core
+            .installed_configuration(&folders)
+            .unwrap()
+            .patch64,
+        Patch64Choice::SixtyFourBit {
+            release: "0.1b5h2".to_owned()
+        }
+    );
+    fs::remove_file(
+        setup
+            .game
+            .game_root()
+            .join(format!("{home}/VP64/vp64-package.json")),
+    )
+    .unwrap();
+    assert_eq!(says(), None);
+    setup.game.plant(
+        &format!("{home}/VP64-NOTICE.txt"),
+        "Vox Populi 64-bit patch 0.1b9, for Vox Populi 2.0\r\n",
+    );
+    assert_eq!(says().as_deref(), Some("0.1b9"));
 }
 
 /// The options come with the list of releases: nothing is downloaded to show them.

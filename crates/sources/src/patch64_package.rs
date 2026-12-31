@@ -191,6 +191,8 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
     };
     let presets = presets(&json["presets"], &options, &mut left_out);
     let package = Patch64Package {
+        label: name.label.clone(),
+        vp_release: name.vp_release.clone(),
         text: text.to_owned(),
         zips,
         options,

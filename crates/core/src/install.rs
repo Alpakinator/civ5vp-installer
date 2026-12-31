@@ -601,6 +601,7 @@ impl Core {
             &self.work_dir,
             chosen,
             folders,
+            &self.patch64_on_disk(folders),
             &|mode| self.installed_version_label(folders, mode),
             patch64_catalog,
             self.toolchain_runner.ready_made_luajit(),
@@ -611,7 +612,7 @@ impl Core {
     /// pack, the 64-bit patch as it is on the disk - for the page to list. `None` when nothing
     /// is, or when the install predates the record of it.
     pub fn installed_configuration(&self, folders: &GameFolders) -> Option<InstallConfiguration> {
-        crate::deployed::installed(&self.work_dir, folders)
+        crate::deployed::installed(&self.work_dir, folders, self.patch64_on_disk(folders))
     }
 
     /// Fetch the Installation Source and settle the DLL that goes into `(1)`: the one

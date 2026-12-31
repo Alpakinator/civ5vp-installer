@@ -950,7 +950,7 @@ impl Core {
                 ));
                 text.push_str(&format!(
                     "   64-bit patch: {}\n",
-                    match crate::deployed::patch64_on_disk(folders) {
+                    match self.patch64_on_disk(folders) {
                         Patch64Choice::ThirtyTwoBit => "no (32-bit)".to_owned(),
                         Patch64Choice::SixtyFourBit { release } if release.is_empty() =>
                             "yes".to_owned(),

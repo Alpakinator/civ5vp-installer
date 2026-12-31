@@ -260,17 +260,6 @@ fn changed_within(path: &Path, since: SystemTime) -> bool {
         })
 }
 
-/// The 64-bit patch as it is in the game, whatever any record says: the patch's own
-/// installer can add it, and Vox Populi's can remove it, behind this one's back.
-pub(crate) fn patch64_on_disk(folders: &GameFolders) -> crate::Patch64Choice {
-    match crate::patch64::install::installed_home(folders) {
-        Some((_, home)) => crate::Patch64Choice::SixtyFourBit {
-            release: crate::patch64::layer::installed_label(&home).unwrap_or_default(),
-        },
-        None => crate::Patch64Choice::ThirtyTwoBit,
-    }
-}
-
 /// Whether the installed patch is the one chosen: 32-bit against 32-bit, the patch against
 /// the newest (which release is newest is [`state`]'s catalog's question), or the same release.
 fn same_patch64(installed: &crate::Patch64Choice, chosen: &crate::Patch64Choice) -> bool {
@@ -285,12 +274,16 @@ fn same_patch64(installed: &crate::Patch64Choice, chosen: &crate::Patch64Choice)
 
 /// What is installed, as the last install recorded it, with the 64-bit patch as it is on the
 /// disk: `None` when nothing is, an install stopped halfway, or one from before the record.
-pub(crate) fn installed(work_dir: &Path, folders: &GameFolders) -> Option<InstallConfiguration> {
+pub(crate) fn installed(
+    work_dir: &Path,
+    folders: &GameFolders,
+    patch64_on_disk: crate::Patch64Choice,
+) -> Option<InstallConfiguration> {
     if unfinished(work_dir, folders) {
         return None;
     }
     let mut installed = recorded(work_dir, folders)?;
-    installed.patch64 = patch64_on_disk(folders);
+    installed.patch64 = patch64_on_disk;
     present(&installed, folders).then_some(installed)
 }
 
@@ -352,22 +345,23 @@ fn same_source(installed: &InstallationSource, chosen: &InstallationSource) -> b
 
 /// How what is installed in `folders` stands to `chosen`. `sidecar_label` is the Version label
 /// the deployed DLL's Build Fingerprint names, for an install older than the record, along
-/// with the Install Mode it was read for.
+/// with the Install Mode it was read for; `patch64_on_disk` is [`Core::patch64_on_disk`].
 pub(crate) fn state(
     work_dir: &Path,
     chosen: &InstallConfiguration,
     folders: &GameFolders,
+    patch64_on_disk: &crate::Patch64Choice,
     sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
     patch64_catalog: Option<&crate::Patch64Catalog>,
     ready_made_luajit: Option<&[u8]>,
 ) -> DeploymentState {
-    let base = state_without_newer_patch(work_dir, chosen, folders, sidecar_label);
+    let base = state_without_newer_patch(work_dir, chosen, folders, patch64_on_disk, sidecar_label);
     if base != DeploymentState::Current {
         return base;
     }
     // A newer 64-bit patch first: its install puts this launcher's LuaJIT in as well, and
     // builds a pack again. Then an older pack, whose rebuild brings the LuaJIT too.
-    match newer_patch64(chosen, folders, patch64_catalog) {
+    match newer_patch64(chosen, patch64_on_disk, patch64_catalog) {
         Some(newer) => newer,
         None if older_modpack(work_dir, chosen) => DeploymentState::OlderModpack,
         None if older_luajit(chosen, folders, ready_made_luajit) => DeploymentState::NewerLuaJit,
@@ -469,11 +463,11 @@ fn pe_link_stamps(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
 /// The newer 64-bit patch out for what is installed, if it is the newest by choice and one is.
 fn newer_patch64(
     chosen: &InstallConfiguration,
-    folders: &GameFolders,
+    patch64_on_disk: &crate::Patch64Choice,
     patch64_catalog: Option<&crate::Patch64Catalog>,
 ) -> Option<DeploymentState> {
     let (crate::Patch64Choice::SixtyFourBit { release: installed }, Some(catalog)) =
-        (patch64_on_disk(folders), patch64_catalog)
+        (patch64_on_disk, patch64_catalog)
     else {
         return None;
     };
@@ -485,10 +479,10 @@ fn newer_patch64(
         // Newer, not merely another: the newest for the chosen Release can be older than the
         // patch on the disk, made for a later Release.
         crate::Patch64Offer::Offered(newest)
-            if !installed.is_empty() && catalog.is_newer(&newest.label, &installed) =>
+            if !installed.is_empty() && catalog.is_newer(&newest.label, installed) =>
         {
             Some(DeploymentState::NewerPatch64 {
-                installed,
+                installed: installed.clone(),
                 newest: newest.label,
             })
         }
@@ -500,6 +494,7 @@ fn state_without_newer_patch(
     work_dir: &Path,
     chosen: &InstallConfiguration,
     folders: &GameFolders,
+    patch64_on_disk: &crate::Patch64Choice,
     sidecar_label: &dyn Fn(InstallMode) -> Option<String>,
 ) -> DeploymentState {
     // Not Play, and not "Play what is installed": the next install makes it whole.
@@ -507,7 +502,7 @@ fn state_without_newer_patch(
         return DeploymentState::NotInstalled;
     }
     if let Some(mut installed) = recorded(work_dir, folders) {
-        installed.patch64 = patch64_on_disk(folders);
+        installed.patch64 = patch64_on_disk.clone();
         if !present(&installed, folders) {
             return DeploymentState::NotInstalled;
         }
@@ -544,7 +539,7 @@ fn state_without_newer_patch(
     // says which choices, so the choices are taken to be the ones made.
     match sidecar_label(chosen.install_mode) {
         Some(label) if version_unknown(chosen) || label == chosen.source.version_label() => {
-            if same_patch64(&patch64_on_disk(folders), &chosen.patch64) {
+            if same_patch64(patch64_on_disk, &chosen.patch64) {
                 DeploymentState::Current
             } else {
                 DeploymentState::OtherChoices

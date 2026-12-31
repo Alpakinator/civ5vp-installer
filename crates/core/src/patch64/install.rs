@@ -290,7 +290,7 @@ impl Core {
         catalog: &Patch64Catalog,
     ) -> Option<super::Patch64Release> {
         let (_, home) = installed_home(folders)?;
-        let (label, vp_release) = layer::installed_names(&home)?;
+        let (label, vp_release) = self.installed_patch64_names(&home)?;
         catalog.find(&vp_release, &label).cloned()
     }
 
@@ -414,7 +414,7 @@ impl Core {
         let Some((_, home)) = installed_home(folders) else {
             return Patch64Status::NotInstalled;
         };
-        let label = layer::installed_label(&home);
+        let label = self.installed_patch64_names(&home).map(|(label, _)| label);
         match switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) {
             Some(ProxyMode::Off) => return Patch64Status::SwitchedOff { label },
             Some(ProxyMode::Failed) => return Patch64Status::Failed { label },
