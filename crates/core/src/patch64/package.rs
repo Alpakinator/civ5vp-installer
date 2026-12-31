@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{KnownExeBuild, Patch64OptionGroup, Patch64SwitchKeys, layer};
+use super::{KnownExeBuild, Patch64OptionGroup, Patch64Preset, Patch64SwitchKeys, layer};
 use crate::Core;
 
 /// The copy of the file in the pack, beside the patch's own manifest: what is installed says
@@ -16,13 +16,15 @@ use crate::Core;
 pub(crate) const LAID_PACKAGE_FILE: &str = "VP64/vp64-package.json";
 
 /// A release's `vp64-package.json`, read and checked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Patch64Package {
     /// The file as published: laid into the pack.
     pub text: String,
     /// One zip per variant of the Vox Populi DLL.
     pub zips: Vec<Patch64PackageZip>,
     pub options: Vec<Patch64OptionGroup>,
+    /// Its presets, in the order they are shown.
+    pub presets: Vec<Patch64Preset>,
     /// Whether the patch takes a changed option while the game runs.
     pub options_live: bool,
     /// The game builds the release runs on.

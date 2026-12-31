@@ -24,6 +24,9 @@ publishes binaries for.
   and named.
 - **Options of the 64-bit patch can be changed while the game runs**, with a release of the patch
   that takes them there.
+- **Presets for the 64-bit patch's options**: one button each above the options, setting many of
+  them at once. Which presets there are, their names and what they set come with the release of
+  the patch, so a new one needs no new launcher. Each option can still be set on its own.
 
 ### Changed
 

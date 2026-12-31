@@ -100,7 +100,7 @@ fn refusal(message: String, detail: impl Into<String>) -> InstallError {
     }
 }
 
-fn switch_failure(error: switch::SwitchError) -> InstallError {
+pub(super) fn switch_failure(error: switch::SwitchError) -> InstallError {
     InstallError::UnsupportedConfiguration {
         message: error.message,
         detail: error.detail,
@@ -368,12 +368,8 @@ impl Core {
                 format!("set_patch64_option: {} is locked", option.key),
             ));
         }
-        let files = switch_files(folders).ok_or_else(|| {
-            refusal(
-                "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
-                "set_patch64_option: no documents root",
-            )
-        })?;
+        let files = switch_files(folders)
+            .ok_or_else(|| super::options::no_documents_folder("set_patch64_option"))?;
         switch::set_option_line(
             &files.options_ini,
             &option.section,

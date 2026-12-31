@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use super::{OptionSetting, Patch64Option, Patch64OptionGroup, Patch64OptionKind, switch};
+use crate::InstallError;
 
 /// One option as it stands now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub struct Patch64OptionState {
     /// The value the patch takes at its next start. For a text option, 1 when its text is
     /// not empty.
     pub value: i32,
+    /// The text `VP64Options.ini` sets, for a text option it sets.
+    pub text: Option<String>,
     /// Whether `VP64Options.ini` sets it; otherwise it is the patch's default.
     pub set_in_file: bool,
     /// Whether the option it needs is on, all the way up: a greyed option keeps its value.
@@ -124,6 +127,12 @@ pub(crate) fn read(
                     Patch64OptionState {
                         option: option.clone(),
                         value,
+                        text: match &option.kind {
+                            Patch64OptionKind::Text { .. } => {
+                                switch::text_option_value(&text, &option.key)
+                            }
+                            _ => None,
+                        },
                         set_in_file,
                         in_effect: in_effect(option),
                     }
@@ -131,6 +140,14 @@ pub(crate) fn read(
                 .collect(),
         })
         .collect()
+}
+
+/// The refusal while the Documents Folder is not known; `asked` is what was asked, for the log.
+pub(super) fn no_documents_folder(asked: &str) -> InstallError {
+    InstallError::UnsupportedConfiguration {
+        message: "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
+        detail: format!("{asked}: no documents root"),
+    }
 }
 
 /// The text a line of `option` holds for `value`: the number, or a text option's text in

@@ -54,6 +54,14 @@ changed since is the player's and stays. A file that cannot be edited never stop
 (`options_live`) and that release is the one in the game. Any other release reads the file at a
 start of the game, and its options stay greyed while the game runs.
 
+**Presets are the release's.** The file can list presets: an id, a title, a line of help and a
+value for each option the preset sets (`null` leaves one to the player). The page has a button for
+each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing
+one writes every option that stands otherwise in one write of `VP64Options.ini`, so a running game
+that takes changes sees all or none. No preset is remembered: the file is the truth, as ever. One
+that names an option the release does not have, one the switch sets, or a value out of an option's
+range is left out whole and the log says why; the release installs all the same.
+
 ## Alternatives not taken
 
 - **Applying the changes to Vox Populi's files while a Modpack is assembled.** The merge would

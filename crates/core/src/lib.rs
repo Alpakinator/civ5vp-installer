@@ -135,7 +135,8 @@ pub use patch64::{
     Patch64Offer,
     Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64OptionSection, Patch64OptionState,
     Patch64FileChange, Patch64FileRoot, Patch64Pack, Patch64Package, Patch64PackageZip,
-    Patch64Payload, Patch64Profile, Patch64Release, Patch64Status, Patch64SwitchKeys,
+    Patch64Payload, Patch64Preset, Patch64PresetValue, Patch64Profile, Patch64Release,
+    Patch64Status, Patch64SwitchKeys,
     Patch64ValueChoice,
 };
 pub use mod_groups::{ModGroup, ModGroupMember, clean_name as clean_mod_group_name};

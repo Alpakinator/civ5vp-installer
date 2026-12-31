@@ -919,14 +919,10 @@ fn setup_with_package(key: Option<&str>) -> Setup {
     switch.ours.extend(key.map(str::to_owned));
     let package = std::sync::Arc::new(civ5vp_core::Patch64Package {
         text: format!("{{\"package of\": \"0.1b5h2\", \"key\": {key:?}}}"),
-        zips: Vec::new(),
         options: vec![civ5vp_core::Patch64OptionGroup {
             section: "Extras".to_owned(),
             options: Vec::new(),
         }],
-        options_live: false,
-        exe_builds: Vec::new(),
-        runtime_minimum: None,
         switch,
         file_changes: vec![civ5vp_core::Patch64FileChange {
             root: civ5vp_core::Patch64FileRoot::Mods,
@@ -938,6 +934,7 @@ fn setup_with_package(key: Option<&str>) -> Setup {
             pull_requests: Vec::new(),
         }],
         file_changes_dlls: vec![dll],
+        ..civ5vp_core::Patch64Package::default()
     });
     let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
     newest.package = Some(package);
@@ -1007,6 +1004,161 @@ fn the_options_of_a_release_with_a_package_file_are_the_files() {
         .patch64_option_tree(&catalog.releases()[0], &ProgressReporter::silent())
         .unwrap();
     assert_eq!(tree.len(), 1, "the fixture's payload has no options at all");
+}
+
+/// A preset sets the options it names, all in one write of the file, and nothing else: what the
+/// player set beside them stays, the switch's own option is never one of them, and an option can
+/// be set on its own afterwards.
+#[test]
+fn a_preset_sets_the_options_it_names_and_no_other() {
+    use civ5vp_core::{
+        Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64Preset, Patch64PresetValue,
+        Patch64ValueChoice,
+    };
+    let option = |key: &str, default: i32, max: i32| Patch64Option {
+        section: "Extras".to_owned(),
+        key: key.to_owned(),
+        title: key.to_owned(),
+        help: String::new(),
+        default,
+        installs_as: None,
+        min: 0,
+        max,
+        kind: Patch64OptionKind::Switch,
+        depth: 1,
+        needs: None,
+        locked: false,
+        main_switch: false,
+    };
+    let tree = vec![Patch64OptionGroup {
+        section: "Extras".to_owned(),
+        options: vec![
+            Patch64Option {
+                locked: true,
+                ..option("Fixed", 1, 1)
+            },
+            option("Lamps", 0, 1),
+            Patch64Option {
+                kind: Patch64OptionKind::Choice(vec![Patch64ValueChoice {
+                    low: 0,
+                    high: 128,
+                    caption: "rings".to_owned(),
+                }]),
+                ..option("Rings", 4, 128)
+            },
+            Patch64Option {
+                kind: Patch64OptionKind::Text {
+                    on_text: "[64] ".to_owned(),
+                },
+                ..option("Prefix", 1, 1)
+            },
+            option("Untouched", 0, 1),
+            option("AsItIs", 1, 1),
+        ],
+    }];
+    let number = |key: &str, value| (key.to_owned(), Patch64PresetValue::Number(value));
+    let preset = Patch64Preset {
+        id: "evening".to_owned(),
+        title: "Evening".to_owned(),
+        help: "Lamps on.".to_owned(),
+        values: vec![
+            number("Fixed", 0),
+            number("Lamps", 1),
+            number("Rings", 12),
+            ("Prefix".to_owned(), Patch64PresetValue::Text("mine ".to_owned())),
+            number("AsItIs", 1),
+            number("NotOfThisRelease", 1),
+        ],
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let changes = |preset: &Patch64Preset| {
+        let sections = setup.core.patch64_option_values(&folders, &tree);
+        preset
+            .changes(&sections)
+            .iter()
+            .map(|(state, _)| state.option.key.clone())
+            .collect::<Vec<_>>()
+    };
+    setup.game.plant(
+        "VP64Options.ini",
+        "; mine\r\n[Extras]\r\nRings = 7 ; seven\r\nUntouched = 1\r\nUnknown = 5\r\n",
+    );
+    assert_eq!(changes(&preset), ["Lamps", "Rings", "Prefix"]);
+    let written = setup
+        .core
+        .set_patch64_preset(&folders, &tree, &preset)
+        .unwrap();
+    assert_eq!(written.len(), 3, "{written:?}");
+    let text = setup.game.read("VP64Options.ini");
+    for line in [
+        "; mine\r\n",
+        "\r\nLamps = 1\r\n",
+        "\r\nRings = 12",
+        "\r\nPrefix = \"mine \"\r\n",
+        "\r\nUntouched = 1\r\n",
+        "\r\nUnknown = 5\r\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+    assert!(!text.contains("Fixed") && !text.contains("AsItIs"), "{text}");
+    assert!(changes(&preset).is_empty());
+    assert!(
+        setup
+            .core
+            .set_patch64_preset(&folders, &tree, &preset)
+            .unwrap()
+            .is_empty(),
+        "nothing left to change"
+    );
+    setup
+        .core
+        .set_patch64_option(&folders, &tree[0].options[1], 0)
+        .unwrap();
+    assert_eq!(changes(&preset), ["Lamps"]);
+}
+
+/// Before the install an option the file does not set shows what the install will write. A preset
+/// that wants the patch's bare default there has to say so in the file.
+#[test]
+fn a_preset_holds_against_the_release_set_of_a_later_install() {
+    use civ5vp_core::{
+        Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64Preset, Patch64PresetValue,
+    };
+    let tree = vec![Patch64OptionGroup {
+        section: "Extras".to_owned(),
+        options: vec![Patch64Option {
+            section: "Extras".to_owned(),
+            key: "Lamps".to_owned(),
+            title: "Lamps".to_owned(),
+            help: String::new(),
+            default: 0,
+            installs_as: Some(1),
+            min: 0,
+            max: 1,
+            kind: Patch64OptionKind::Switch,
+            depth: 1,
+            needs: None,
+            locked: false,
+            main_switch: false,
+        }],
+    }];
+    let preset = |value| Patch64Preset {
+        id: "p".to_owned(),
+        title: "P".to_owned(),
+        help: "h".to_owned(),
+        values: vec![("Lamps".to_owned(), Patch64PresetValue::Number(value))],
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let sections = setup.core.patch64_option_values(&folders, &tree);
+    assert!(preset(1).changes(&sections).is_empty());
+    setup
+        .core
+        .set_patch64_preset(&folders, &tree, &preset(0))
+        .unwrap();
+    let text = setup.game.read("VP64Options.ini");
+    assert!(text.contains("Lamps = 0\r\n"), "{text}");
 }
 
 /// A release can set another key of config.ini than this installer knows; what is in the game

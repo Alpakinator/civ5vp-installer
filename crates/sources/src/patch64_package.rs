@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use civ5vp_core::{
     KnownExeBuild, Patch64FileChange, Patch64FileRoot, Patch64Option, Patch64OptionGroup,
-    Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64SwitchKeys, Patch64ValueChoice,
+    Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64Preset, Patch64PresetValue,
+    Patch64SwitchKeys, Patch64ValueChoice,
 };
 use serde_json::Value;
 
@@ -43,6 +44,12 @@ const REQUIRED: [&str; 4] = [
     "VP64/manifest.json",
 ];
 
+/// The most presets read, and the longest title, help and option text of one.
+const PRESETS: usize = 12;
+const TITLE: usize = 60;
+const HELP: usize = 1000;
+const OPTION_TEXT: usize = 200;
+
 /// The widest range an option without one is given.
 const WIDEST: i32 = 999_999_999;
 
@@ -63,6 +70,8 @@ pub(crate) struct Described {
     pub(crate) profile: Option<(String, String)>,
     /// Why its options could not be read, where they could not: it installs without a list.
     pub(crate) options_problem: Option<String>,
+    /// What else of it is left out, and why, one line each: the release installs without it.
+    pub(crate) left_out: Vec<String>,
 }
 
 /// Why a file was not read.
@@ -142,10 +151,13 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         Ok(options) => (options, None),
         Err(why) => (Vec::new(), Some(why)),
     };
+    let mut left_out = Vec::new();
+    let presets = presets(&json["presets"], &options, &mut left_out);
     let package = Patch64Package {
         text: text.to_owned(),
         zips,
         options,
+        presets,
         options_live: json["options_live"].as_bool().unwrap_or(false),
         exe_builds: exe_builds(&json["requires"]["exe_builds"])?,
         runtime_minimum: json["requires"]["min_vc_runtime"]
@@ -160,6 +172,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         package: Arc::new(package),
         profile,
         options_problem,
+        left_out,
     })
 }
 
@@ -621,6 +634,108 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     Ok(option)
 }
 
+// ---- the presets ---------------------------------------------------------------------------
+
+/// Every preset that can be set as it says, in the file's order. One that cannot is left out
+/// whole, its reason in `left_out`: a part of a preset would be another preset.
+fn presets(
+    value: &Value,
+    options: &[Patch64OptionGroup],
+    left_out: &mut Vec<String>,
+) -> Vec<Patch64Preset> {
+    let entries = match value {
+        Value::Null => return Vec::new(),
+        Value::Array(entries) => entries,
+        _ => {
+            left_out.push("the presets: not a list".to_owned());
+            return Vec::new();
+        }
+    };
+    let mut presets: Vec<Patch64Preset> = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let read = preset(entry, options).and_then(|preset| {
+            if presets.len() == PRESETS {
+                Err(format!("more than {PRESETS} presets"))
+            } else if presets.iter().any(|other| other.id == preset.id) {
+                Err("another has the same id".to_owned())
+            } else {
+                Ok(preset)
+            }
+        });
+        match read {
+            Ok(preset) => presets.push(preset),
+            Err(why) => left_out.push(format!("preset {}: {why}", at + 1)),
+        }
+    }
+    presets
+}
+
+fn preset(entry: &Value, options: &[Patch64OptionGroup]) -> Result<Patch64Preset, String> {
+    let id = text(entry, "id")?;
+    if !is_key(id) {
+        return Err(format!("id {id:?}"));
+    }
+    let mut values = Vec::new();
+    for (key, value) in entry["values"].as_object().ok_or("no values")? {
+        // `null`: the preset leaves this option as the player has it, also one this launcher does not know.
+        if value.is_null() {
+            continue;
+        }
+        let option = options
+            .iter()
+            .flat_map(|group| &group.options)
+            .find(|option| option.key == *key)
+            .ok_or_else(|| format!("{key:?} is not an option of the release"))?;
+        if option.locked {
+            return Err(format!("{key} is set by the switch"));
+        }
+        values.push((key.clone(), preset_value(value, option)?));
+    }
+    if values.is_empty() {
+        return Err("it sets nothing".to_owned());
+    }
+    Ok(Patch64Preset {
+        id: id.to_owned(),
+        title: plain_line(&entry["title"], TITLE).ok_or("no plain title")?,
+        help: plain_line(&entry["help"], HELP).ok_or("no plain help")?,
+        values,
+    })
+}
+
+/// The value a preset gives `option`.
+fn preset_value(value: &Value, option: &Patch64Option) -> Result<Patch64PresetValue, String> {
+    let refused = || format!("{} = {value}", option.key);
+    match (value, &option.kind) {
+        (Value::String(text), Patch64OptionKind::Text { .. }) => {
+            let writes = text.chars().count() <= OPTION_TEXT
+                && !text.chars().any(|c| c.is_control() || c == '"');
+            writes
+                .then(|| Patch64PresetValue::Text(text.clone()))
+                .ok_or_else(refused)
+        }
+        (_, Patch64OptionKind::Text { .. }) => Err(refused()),
+        _ => value
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .filter(|number| (option.min..=option.max).contains(number))
+            .map(Patch64PresetValue::Number)
+            .ok_or_else(refused),
+    }
+}
+
+/// One line of the release's words to show as they are: not empty, not too long, and with
+/// nothing in it that looks like an address to go to.
+fn plain_line(value: &Value, longest: usize) -> Option<String> {
+    let line = value.as_str()?.trim();
+    let lower = line.to_ascii_lowercase();
+    let plain = !line.is_empty()
+        && line.chars().count() <= longest
+        && !line.chars().any(char::is_control)
+        && !lower.contains("://")
+        && !lower.contains("www.");
+    plain.then(|| line.to_owned())
+}
+
 // ---- the zip -------------------------------------------------------------------------------
 
 /// The files a zip of `package` holds, by their names in it, and the SHA-256 of each.
@@ -781,7 +896,14 @@ pub(crate) mod tests {
                 {"section": "Shell", "key": "Later", "title": "Later", "help": "h",
                  "kind": "slider", "default": 5, "shipped": 6, "min": 0, "max": 9}
             ],
-            "options_live": true
+            "options_live": true,
+            "presets": [
+                {"id": "quiet", "title": "Quiet", "help": "Few of the extras.",
+                 "values": {"ServerUnits": 0, "Radius": 0, "Prefix": "", "Later": null,
+                            "ServerRenderer": null, "NotInThisLauncher": null}},
+                {"id": "full", "title": "Full", "help": "All of the extras.",
+                 "values": {"ServerUnits": 1, "Radius": -1, "Prefix": "[64] "}}
+            ]
         })
     }
 
@@ -877,6 +999,88 @@ pub(crate) mod tests {
             assert!(described.options_problem.is_some(), "{field} {value}");
             assert!(described.package.options.is_empty());
         }
+    }
+
+    /// How many presets there are and what they are called is the file's: another one in it is
+    /// another one here.
+    #[test]
+    fn the_presets_are_the_files_whatever_they_are() {
+        let mut json = sample();
+        let described = read_sample(&json).unwrap();
+        assert!(described.left_out.is_empty(), "{:?}", described.left_out);
+        let presets = &described.package.presets;
+        assert_eq!(presets.len(), 2);
+        assert_eq!(
+            (presets[0].id.as_str(), presets[0].title.as_str()),
+            ("quiet", "Quiet")
+        );
+        let mut values = presets[0].values.clone();
+        values.sort_by(|one, other| one.0.cmp(&other.0));
+        // One the preset leaves to the player is not among them.
+        assert_eq!(
+            values,
+            [
+                ("Prefix".to_owned(), Patch64PresetValue::Text(String::new())),
+                ("Radius".to_owned(), Patch64PresetValue::Number(0)),
+                ("ServerUnits".to_owned(), Patch64PresetValue::Number(0)),
+            ]
+        );
+        json["presets"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "third", "title": "A third", "help": "h", "values": {"Later": 3}}));
+        let presets = &read_sample(&json).unwrap().package.presets;
+        assert_eq!(presets[2].title, "A third");
+
+        json.as_object_mut().unwrap().remove("presets");
+        let described = read_sample(&json).unwrap();
+        assert!(described.package.presets.is_empty() && described.left_out.is_empty());
+    }
+
+    /// A preset that is not what the format says is left out whole, and nothing else is.
+    #[test]
+    fn a_preset_that_cannot_be_set_is_left_out() {
+        for (pointer, value) in [
+            ("/id", json!("two words")),
+            ("/id", json!("full")),
+            ("/title", json!("")),
+            ("/title", json!("two\nlines")),
+            ("/title", json!("x".repeat(TITLE + 1))),
+            ("/title", json!("see https://x.example")),
+            ("/help", json!(5)),
+            ("/help", json!("go to www.x.example")),
+            ("/values", json!([])),
+            ("/values", json!({})),
+            ("/values", json!({"Later": null})),
+            ("/values", json!({"NotThere": 1})),
+            ("/values", json!({"ServerRenderer": 0})),
+            ("/values", json!({"ServerUnits": 2})),
+            ("/values", json!({"ServerUnits": "1"})),
+            ("/values", json!({"ServerUnits": 0.5})),
+            ("/values", json!({"Radius": 129})),
+            ("/values", json!({"Prefix": 1})),
+            ("/values", json!({"Prefix": "a \"quote\""})),
+            ("/values", json!({"Prefix": "a\r\nServerUnits = 0"})),
+        ] {
+            let mut json = sample();
+            *json["presets"][1].pointer_mut(pointer).unwrap() = value.clone();
+            if value == json!("full") {
+                json["presets"][0]["id"] = value.clone();
+            }
+            let described = read_sample(&json).unwrap();
+            assert_eq!(described.package.presets.len(), 1, "{pointer} = {value}");
+            assert_eq!(described.left_out.len(), 1, "{pointer} = {value}");
+            assert_eq!(described.options_problem, None);
+            assert_eq!(described.package.options.len(), 2);
+        }
+        let mut many = sample();
+        many["presets"] = (0..=PRESETS)
+            .map(|at| json!({"id": format!("p{at}"), "title": "t", "help": "h", "values": {"Later": 1}}))
+            .collect();
+        assert_eq!(read_sample(&many).unwrap().package.presets.len(), PRESETS);
+        let mut no_list = sample();
+        no_list["presets"] = json!("none");
+        assert!(read_sample(&no_list).unwrap().package.presets.is_empty());
     }
 
     #[test]

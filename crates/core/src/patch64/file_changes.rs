@@ -364,15 +364,9 @@ mod tests {
                     prerelease: false,
                     profile: None,
                     package: Some(Arc::new(Patch64Package {
-                        text: String::new(),
-                        zips: Vec::new(),
-                        options: Vec::new(),
-                        options_live: false,
-                        exe_builds: Vec::new(),
-                        runtime_minimum: None,
-                        switch: super::super::Patch64SwitchKeys::default(),
                         file_changes: self.changes.clone(),
                         file_changes_dlls: vec![DLL_SHA.to_owned()],
+                        ..Patch64Package::default()
                     })),
                     needs_newer_launcher: false,
                 },

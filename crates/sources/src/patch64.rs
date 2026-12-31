@@ -712,6 +712,12 @@ impl ListedPackage {
                 ),
             );
         }
+        for why in &described.left_out {
+            progress.report(
+                Stage::Fetch,
+                format!("Left out of the 64-bit patch {}: {why}.", self.tag),
+            );
+        }
         let at = releases
             .iter()
             .position(|listed| is_of(listed, &described.name))

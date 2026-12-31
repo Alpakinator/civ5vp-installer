@@ -1792,29 +1792,47 @@ pub(crate) fn set_option_line(
     key: &str,
     value: &str,
 ) -> Result<bool, SwitchError> {
-    let plain_key = !key.is_empty() && !key.bytes().any(|byte| b"=;#[] \t\r\n".contains(&byte));
-    let plain_section =
-        !section.is_empty() && !section.bytes().any(|byte| b"[]\r\n".contains(&byte));
-    if !plain_key || !plain_section || value.contains(['\r', '\n']) {
+    set_option_lines(options_ini, &[(section, key, value.to_owned())])
+}
+
+/// Write several options' lines, `(section, key, value)`, each as [`set_option_line`] places one,
+/// in one write of the file: a reader of it sees all of them or none. `Ok(false)` when every one
+/// is there already.
+pub(crate) fn set_option_lines(
+    options_ini: &Path,
+    lines: &[(&str, &str, String)],
+) -> Result<bool, SwitchError> {
+    if let Some((section, key, value)) = lines
+        .iter()
+        .find(|(section, key, value)| !is_plain_line(section, key, value))
+    {
         return Err(error(
             "This option cannot be written.",
             format!(
-                "set_option_line: not a plain section, key or value: [{section}] {key} = {value}"
+                "set_option_lines: not a plain section, key or value: [{section}] {key} = {value}"
             ),
         ));
     }
     let existing =
         read_options(options_ini).map_err(|problem| options_problem(problem, "nothing changed"))?;
-    let line = format!("{key} = {value}");
-    let out = match &existing {
-        None => new_options_file(section, line.as_bytes()),
-        Some(text) => {
-            let scan = scan_options(text, key, section);
-            if scan.deciding.is_some() && scan.raw == value.as_bytes() {
-                return Ok(false);
+    let mut text = existing.clone();
+    for (section, key, value) in lines {
+        let line = format!("{key} = {value}");
+        text = Some(match text {
+            None => new_options_file(section, line.as_bytes()),
+            Some(text) => {
+                let scan = scan_options(&text, key, section);
+                if scan.deciding.is_some() && scan.raw == value.as_bytes() {
+                    text
+                } else {
+                    place_line(&text, &scan, section, line.as_bytes()).0
+                }
             }
-            place_line(text, &scan, section, line.as_bytes()).0
-        }
+        });
+    }
+    let out = match text {
+        Some(out) if existing.as_ref() != Some(&out) => out,
+        _ => return Ok(false),
     };
     if existing.is_some() && read_only(options_ini) {
         return Err(read_only_options(options_ini, "nothing changed"));
@@ -1827,6 +1845,14 @@ pub(crate) fn set_option_line(
         )
     })?;
     Ok(true)
+}
+
+/// Whether the three make one line of the file and nothing more.
+fn is_plain_line(section: &str, key: &str, value: &str) -> bool {
+    let plain_key = !key.is_empty() && !key.bytes().any(|byte| b"=;#[] \t\r\n".contains(&byte));
+    let plain_section =
+        !section.is_empty() && !section.bytes().any(|byte| b"[]\r\n".contains(&byte));
+    plain_key && plain_section && !value.contains(['\r', '\n'])
 }
 
 /// Write the lines of a release's option set, `(section, key, value)`, in one write and laid
