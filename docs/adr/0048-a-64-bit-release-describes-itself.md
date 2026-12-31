@@ -81,6 +81,10 @@ under the one that names this launcher as the writer. A line that is not a comme
 which has to be one on GitHub and is only ever a link the player presses, and the number a range
 of values begins with (`offer`).
 
+**A release can say what it is** (`about`): one line of plain text, no address in it, shown on the
+64-bit choice in place of the page's own words, which stay for a release that says nothing. Those
+words name numbers and a state of testing that change with the patch, not with this launcher.
+
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing

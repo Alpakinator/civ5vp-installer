@@ -30,6 +30,7 @@ publishes binaries for.
 
 ### Changed
 
+- The text on the 64-bit choice is the release's own where it brings one.
 - The game's `Terrain64Chunks` graphics setting is held at 16 while the 64-bit patch is in, as the
   patch's own installer does: higher values run the game out of memory. Your own number comes back
   with 32-bit. A release can name another number, another such setting, or none.

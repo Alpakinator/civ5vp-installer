@@ -64,6 +64,9 @@ const TITLE: usize = 60;
 const HELP: usize = 1000;
 const OPTION_TEXT: usize = 200;
 
+/// The longest text on the 64-bit choice.
+const ABOUT: usize = 600;
+
 /// The longest address of a page.
 const PAGE: usize = 200;
 
@@ -200,6 +203,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
+        about: field("about", about(&json["about"]), &mut left_out),
         issues_page: field(
             "links: issues",
             github_page(&json["links"]["issues"]),
@@ -744,6 +748,16 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     }
     option.kind = Patch64OptionKind::Choice(choices);
     Ok(option)
+}
+
+/// The release's words about itself.
+fn about(value: &Value) -> Result<Option<String>, String> {
+    match value {
+        Value::Null => Ok(None),
+        _ => plain_line(value, ABOUT)
+            .map(Some)
+            .ok_or_else(|| "not a plain line of text".to_owned()),
+    }
 }
 
 /// A page of a repository on GitHub, for the player to open: nothing here goes there.
@@ -1449,6 +1463,31 @@ pub(crate) mod tests {
             json!(format!("https://github.com/{}", "x".repeat(PAGE))),
         ] {
             assert_eq!(page_of(wrong.clone()), (None, 1), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_the_release_says_about_itself_is_plain_text() {
+        let about_of = |value: Value| {
+            let mut json = sample();
+            json["about"] = value;
+            let described = read_sample(&json).unwrap();
+            (described.package.about.clone(), described.left_out.len())
+        };
+        assert_eq!(about_of(Value::Null), (None, 0));
+        assert_eq!(
+            about_of(json!("Made of tin.")),
+            (Some("Made of tin.".to_owned()), 0)
+        );
+        for wrong in [
+            json!(""),
+            json!(["Made of tin."]),
+            json!("Made of tin.\r\nAnd more."),
+            json!("See https://x.example"),
+            json!("See www.x.example"),
+            json!("x".repeat(ABOUT + 1)),
+        ] {
+            assert_eq!(about_of(wrong.clone()), (None, 1), "{wrong}");
         }
     }
 

@@ -164,18 +164,23 @@ impl InstallerApp {
                 .tip(if not_offered {
                     reason
                 } else {
-                    // From the patch's own README (64bit/README.md, "Mission Statement"): what it
+                    // What the release that installs says about itself, where it says something:
+                    // it is the newest word on what the patch does and does not do.
+                    //
+                    // Else from the patch's own README (64bit/README.md, "Mission Statement"): what it
                     // fixes, how much faster, and - the point beyond either - that the world is
                     // now drawn by code that can change, which its options already use. Then
                     // what a player choosing it must know (owner, 2026-11-30): it is a beta, it
                     // is not Vox Populi's, and its problems are not Vox Populi's to answer.
-                    "The patch runs the game logic and draws the map in a separate 64-bit \
-                     program. Long games no longer crash out of memory, and turns are 35-55% \
-                     faster. Old map bugs like grey tiles are fixed, and the options can \
-                     already improve the map art.\n\nIt is a beta from separate developers, \
-                     not part of Vox Populi. Multiplayer is hardly tested. Report its problems \
-                     to the patch developers, not to Vox Populi."
-                        .to_owned()
+                    about_the_patch(&offer).unwrap_or_else(|| {
+                        "The patch runs the game logic and draws the map in a separate 64-bit \
+                         program. Long games no longer crash out of memory, and turns are 35-55% \
+                         faster. Old map bugs like grey tiles are fixed, and the options can \
+                         already improve the map art.\n\nIt is a beta from separate developers, \
+                         not part of Vox Populi. Multiplayer is hardly tested. Report its \
+                         problems to the patch developers, not to Vox Populi."
+                            .to_owned()
+                    })
                 });
             });
         });
@@ -971,6 +976,11 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
     changed
 }
 
+/// What the release on offer says about itself.
+fn about_the_patch(offer: &Patch64Offer) -> Option<String> {
+    offer.release()?.package.as_ref()?.about.clone()
+}
+
 /// The value a pick of `choice` begins with: the one the patch offers, where that is in it.
 fn first_of(choice: &civ5vp_core::Patch64ValueChoice, offer: Option<i32>) -> i32 {
     offer
@@ -1143,6 +1153,21 @@ mod tests {
         assert_eq!(there, ["Plain", "Dusk", "Night", "Aurora"]);
         assert!(written.contains("Lamps = 1\r\n"), "{written}");
         assert!(written.contains("Rings = 77\r\n"), "{written}");
+    }
+
+    #[test]
+    fn the_64_bit_choice_says_what_the_release_says_about_itself() {
+        let mut release = crate::placeholder::fixture_patch64_catalog().releases()[0].clone();
+        assert_eq!(about_the_patch(&Patch64Offer::Offered(release.clone())), None);
+        release.package = Some(Arc::new(civ5vp_core::Patch64Package {
+            about: Some("Made of tin.".to_owned()),
+            ..civ5vp_core::Patch64Package::default()
+        }));
+        assert_eq!(
+            about_the_patch(&Patch64Offer::Offered(release)).as_deref(),
+            Some("Made of tin.")
+        );
+        assert_eq!(about_the_patch(&Patch64Offer::NotKnownYet), None);
     }
 
     #[test]
