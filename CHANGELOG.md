@@ -28,6 +28,10 @@ publishes binaries for.
 
 ### Fixed
 
+- **Play no longer hangs on "Starting…" when Steam does not start the game.** With a copy of the
+  game still open, Steam refuses the start in a window of its own, and the launcher waited a
+  minute and a half for a game that never came, then said nothing. Play now comes back within
+  seconds and the page says why. If no game shows and Steam says nothing, that is said too.
 - **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
   grow out of the button and then a pattern is drawn inside them, but it began about a second
   after the last ray had arrived: it waited for lines that ran on unseen past the edge of the

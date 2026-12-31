@@ -2382,6 +2382,7 @@ fn recording_launcher() -> (
                 true
             })
         },
+        watch_steam: Arc::new(|| Arc::new(|| None)),
         steam_running: Arc::new(|| false),
         close_steam: Arc::new(|| false),
         read_process: Arc::new(|_| None),
@@ -2461,6 +2462,31 @@ fn play_ticks_the_picked_mods_and_starts_the_game() {
     next.step();
     assert!(!is_ticked(&mut next, "Base Mod"));
     assert!(!is_ticked(&mut next, "Addon Mod"));
+}
+
+/// With a copy of the game open, Steam refuses the start in a window of its own: Play comes
+/// back and the page says why, rather than "Starting" for a game that never comes.
+#[test]
+fn play_comes_back_and_says_why_when_steam_refuses_the_start() {
+    let game = TempGame::new();
+    let (mut launcher, starts, _) = recording_launcher();
+    launcher.watch_steam =
+        Arc::new(|| Arc::new(|| Some(civ5vp_installer::steam_log::Refusal::AlreadyRunning)));
+    let mut harness = harness_over(game.launch(&game.locations()).with_game_launcher(launcher));
+    enter_dev_mode(&mut harness, &miniature_repo().display().to_string());
+    pick_flavor(&mut harness, "Community Patch only");
+    click_install(&mut harness);
+    wait_for_the_install_to_finish(&mut harness);
+    wait_for_exact_label(&mut harness, "Play");
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    wait_for_label(&mut harness, "Steam says Civilization V is already running");
+    wait_for_exact_label(&mut harness, "Play");
+    harness.get_by_label("Play").click_accesskit();
+    harness.step();
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 2, "Play works again");
 }
 
 /// The Install button waits for the newest release to be looked up, and the lookup is the

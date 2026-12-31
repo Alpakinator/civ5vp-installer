@@ -33,6 +33,7 @@ pub mod reveal;
 pub mod report_zip;
 pub mod screenshot;
 pub mod startup_failure;
+pub mod steam_log;
 pub mod theme;
 pub mod trash;
 pub mod update;

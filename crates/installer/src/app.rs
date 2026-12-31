@@ -385,6 +385,9 @@ pub type IsRunning = dyn Fn(Option<&civ5vp_core::GameFolders>) -> bool + Send + 
 pub type ReadProcess =
     dyn Fn(Option<&civ5vp_core::GameFolders>) -> Option<civ5vp_core::GameProcess> + Send + Sync;
 
+/// Whether Steam has refused the start it was asked for ([`crate::steam_log`]).
+pub type SteamRefusal = Arc<dyn Fn() -> Option<crate::steam_log::Refusal> + Send + Sync>;
+
 /// How Launch reaches the machine: whether the game is running, and starting it - directly
 /// when the Core has a plan for that (ADR-0043), through Steam otherwise.
 ///
@@ -398,6 +401,9 @@ pub struct GameLauncher {
     /// Starts the game by the plan, or asks Steam to without one. Returns whether either could
     /// be made.
     pub start: Arc<StartGame>,
+    /// Begins to watch for Steam refusing the start about to be asked for. What it returns says
+    /// whether Steam has.
+    pub watch_steam: Arc<dyn Fn() -> SteamRefusal + Send + Sync>,
     /// Whether the Steam client runs, and asking it to close: Proton Setup (ADR-0024).
     pub steam_running: Arc<dyn Fn() -> bool + Send + Sync>,
     pub close_steam: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -415,6 +421,10 @@ impl GameLauncher {
         Self {
             is_running: Arc::new(crate::game_process::game_is_running),
             start: Arc::new(crate::reveal::start_game),
+            watch_steam: Arc::new(|| {
+                let log = crate::steam_log::SteamLog::from_now();
+                Arc::new(move || log.refusal())
+            }),
             steam_running: Arc::new(crate::game_process::steam_is_running),
             close_steam: Arc::new(crate::reveal::close_steam),
             read_process: Arc::new(crate::game_process::read_game_process),
@@ -430,6 +440,7 @@ impl GameLauncher {
                 crate::log_detail("launch: no game launcher wired in, nothing started");
                 false
             }),
+            watch_steam: Arc::new(|| Arc::new(|| None)),
             steam_running: Arc::new(|| false),
             close_steam: Arc::new(|| false),
             read_process: Arc::new(|_| None),
@@ -599,6 +610,8 @@ pub struct InstallerApp {
     /// When Play last started the game, until the game is seen running: from the click, not
     /// from when the game's process shows, Play is off and the rays' tracery drawn.
     launch_started: Option<Instant>,
+    /// Asked while that start is waited for: whether Steam refused it.
+    steam_refusal: Option<SteamRefusal>,
     /// What Play started the game with, said on the main button's rules while the game starts
     /// and runs: how many mods it ticked, whether a modpack is in, and whether mods outside
     /// that modpack are ticked in the Mods menu. `None` for a game started some other way.
@@ -1071,6 +1084,7 @@ impl InstallerApp {
             menu: None,
             game_running: false,
             launch_started: None,
+            steam_refusal: None,
             launched_with: None,
             game_checked: None,
             game_probe: Background::default(),
@@ -1256,6 +1270,7 @@ impl InstallerApp {
             // A picture never looks at the machine's processes.
             game_running: false,
             launch_started: None,
+            steam_refusal: None,
             launched_with: None,
             game_checked: Some(Instant::now()),
             game_probe: Background::default(),
@@ -5028,6 +5043,7 @@ impl InstallerApp {
 
         if let Some(running) = self.game_probe.take() {
             self.game_seen(running, false);
+            self.look_for_a_failed_start();
         }
         match self.game_checked {
             None => {
@@ -5059,7 +5075,8 @@ impl InstallerApp {
             // failure to put them in order, said there too, must not be written over by it.
             self.order_the_game_ticks();
         }
-        if ui.ctx().input(|input| input.focused) {
+        // Steam's own message has the focus when it refuses a start.
+        if self.launch_started.is_some() || ui.ctx().input(|input| input.focused) {
             ui.ctx().request_repaint_after(GAME_POLL);
         }
     }
@@ -5086,6 +5103,7 @@ impl InstallerApp {
         if self.game_running {
             // It is up: from here on the process list says whether it runs.
             self.launch_started = None;
+            self.steam_refusal = None;
         }
         // Closed: what the player ticked there is in its database now.
         if was_running && !self.game_running {
@@ -5228,6 +5246,40 @@ impl InstallerApp {
             .is_some_and(|started| started.elapsed() < LAUNCH_WAIT)
     }
 
+    /// A start that came to nothing gives Play back and says why, each time the game was looked
+    /// for and not found: Steam refused it, or nothing has shown for [`LAUNCH_WAIT`].
+    fn look_for_a_failed_start(&mut self) {
+        let Some(started) = self.launch_started else {
+            return;
+        };
+        let refusal = self.steam_refusal.as_ref().and_then(|refused| refused());
+        let why = match refusal {
+            Some(crate::steam_log::Refusal::AlreadyRunning) => {
+                "The game did not start: Steam says Civilization V is already running. Close \
+                 Steam's message and any open copy of the game, wait a few seconds, then press \
+                 Play again."
+            }
+            Some(crate::steam_log::Refusal::Other) => {
+                "The game did not start: Steam reported an error. Read Steam's message, close \
+                 it, then press Play again."
+            }
+            None if started.elapsed() >= LAUNCH_WAIT => {
+                "The game has not started yet. Look at the Steam window: it may be asking \
+                 something, or still preparing the game. If nothing happens there, press Play \
+                 again."
+            }
+            None => return,
+        };
+        crate::log_detail(&format!(
+            "launch: no game after {} s, Steam's log says {refusal:?}",
+            started.elapsed().as_secs()
+        ));
+        self.launch_started = None;
+        self.steam_refusal = None;
+        self.launched_with = None;
+        self.launch_note = Some((why.to_owned(), true));
+    }
+
     /// Whether an install must wait for the game to close. The running game holds what an
     /// install replaces: on Windows its loaded DLL cannot be removed, and the Sync stops with
     /// the mods half taken out; anywhere, the install clears the databases it has open. Not
@@ -5319,8 +5371,10 @@ impl InstallerApp {
                 // Directly when the player chose it and the Core can say how (ADR-0043): Steam
                 // spends seconds before the game exists. DirectX 11 either way.
                 let direct = self.direct_start(&folders);
+                let steam_refusal = (self.launcher.watch_steam)();
                 if (self.launcher.start)(direct.as_ref()) {
                     self.launch_started = Some(Instant::now());
+                    self.steam_refusal = Some(steam_refusal);
                     // What it started with is said on the main button's rules.
                     self.launched_with = Some((
                         outcome.ticks.ticks.len(),
