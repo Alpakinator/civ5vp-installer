@@ -17,6 +17,9 @@ use crate::{Core, GameFolders};
 /// how it is taken out again, without the network.
 pub(crate) const LAID_PACKAGE_FILE: &str = "VP64/vp64-package.json";
 
+/// How the name of the patch's server ends.
+const SERVER: &str = "server.exe";
+
 /// A release's `vp64-package.json`, read and checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Patch64Package {
@@ -126,6 +129,36 @@ impl Core {
             .filter(|package| !package.label.is_empty())
             .map(|package| (package.label.clone(), package.vp_release.clone()))
             .or_else(|| layer::installed_names(home))
+    }
+
+    /// The program of the patch's server in the game, where the patch is in it: the files directly
+    /// in the pack's `VP64` folder that its own description lists and whose names end in
+    /// `server.exe`. For a patch without a description there, those that are in the folder.
+    pub fn patch64_servers(&self, folders: &GameFolders) -> Vec<PathBuf> {
+        let Some((_, home)) = super::install::installed_home(folders) else {
+            return Vec::new();
+        };
+        let pack = home.join("VP64");
+        let mut names: Vec<String> = match self.laid_patch64_package(&home) {
+            Some(package) => package
+                .zips
+                .iter()
+                .flat_map(|zip| &zip.files)
+                .filter_map(|(path, _)| path.strip_prefix("VP64/"))
+                .filter(|name| !name.contains('/'))
+                .map(str::to_owned)
+                .collect(),
+            None => std::fs::read_dir(&pack)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect(),
+        };
+        names.retain(|name| name.to_ascii_lowercase().ends_with(SERVER));
+        names.sort();
+        names.dedup();
+        names.into_iter().map(|name| pack.join(name)).collect()
     }
 
     /// The 64-bit patch as it is in the game, whatever any record says: the patch's own

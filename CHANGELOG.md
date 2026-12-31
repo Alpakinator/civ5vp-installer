@@ -38,6 +38,10 @@ publishes binaries for.
 
 ### Fixed
 
+- **"Force close the game" ends the 64-bit patch's server of an install through the Mods menu
+  too.** On Windows only a server in the game's own folder was looked for, where an install as a
+  modpack has it, and only one called `server.exe`. It is now the very program in your install, by
+  the name the patch gives it. No other program of that name is touched.
 - **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
   grow out of the button and then a pattern is drawn inside them, but it began about a second
   after the last ray had arrived: it waited for lines that ran on unseen past the edge of the

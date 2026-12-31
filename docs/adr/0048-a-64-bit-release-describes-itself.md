@@ -68,6 +68,12 @@ start of the game, and its options stay greyed while the game runs.
 **An option that cannot be shown is left out alone** - a kind of value this launcher cannot write,
 a parent that is not there - with the options under it, and the log says why. The others stay.
 
+**The patch in the game goes by its own description.** Its version and the Vox Populi it is for are
+read from the file in the pack, and from the first line of `VP64-NOTICE.txt` only where there is no
+such file. "Force close" ends the server the file lists - a program directly in the pack's `VP64`
+folder whose name ends in `server.exe`; without the file, one that is there - and only where it runs
+from that folder.
+
 **A new `VP64Options.ini` begins with the release's words** (`options_file_head`): comment lines
 under the one that names this launcher as the writer. A line that is not a comment is not taken.
 

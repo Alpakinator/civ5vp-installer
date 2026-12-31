@@ -912,12 +912,20 @@ const CHANGED: &str = "MODS/(2) Vox Populi/(2) Vox Populi.modinfo";
 /// unpacks to: one file of Vox Populi changed, one option, and `key` among the keys its switch
 /// sets when one is given.
 fn setup_with_package(key: Option<&str>) -> Setup {
+    setup_with_changed_package(key, |_| {})
+}
+
+/// The same, its description changed first.
+fn setup_with_changed_package(
+    key: Option<&str>,
+    change: impl FnOnce(&mut civ5vp_core::Patch64Package),
+) -> Setup {
     let repo = miniature_repo();
     let original = fs::read(repo.join("(2) Vox Populi/(2) Vox Populi.modinfo")).unwrap();
     let dll = sha256_of(&shipped_dll());
     let mut switch = civ5vp_core::Patch64SwitchKeys::default();
     switch.ours.extend(key.map(str::to_owned));
-    let package = std::sync::Arc::new(civ5vp_core::Patch64Package {
+    let mut package = civ5vp_core::Patch64Package {
         label: "0.1b5h2".to_owned(),
         vp_release: "Release-2.0".to_owned(),
         text: format!("{{\"package of\": \"0.1b5h2\", \"key\": {key:?}}}"),
@@ -937,9 +945,10 @@ fn setup_with_package(key: Option<&str>) -> Setup {
         }],
         file_changes_dlls: vec![dll],
         ..civ5vp_core::Patch64Package::default()
-    });
+    };
+    change(&mut package);
     let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
-    newest.package = Some(package);
+    newest.package = Some(std::sync::Arc::new(package));
     let catalog = Patch64Catalog::new(vec![
         patch64_release("0.1b5h1", "Release-2.0", "2026-11-28T19:47:02Z"),
         newest,
@@ -1032,6 +1041,49 @@ fn the_installed_release_is_named_by_its_description() {
         "Vox Populi 64-bit patch 0.1b9, for Vox Populi 2.0\r\n",
     );
     assert_eq!(says().as_deref(), Some("0.1b9"));
+}
+
+/// The patch's server, for ending it with the game: the program its description lists, in the
+/// player's own pack, whatever it is called.
+#[test]
+fn the_patchs_server_is_the_program_its_description_lists() {
+    let folders_of = |setup: &Setup| setup.game.folders();
+    let home = |setup: &Setup| setup.game.game_root().join("MODS/(1) Community Patch/VP64");
+    let old = setup();
+    assert!(old.core.patch64_servers(&folders_of(&old)).is_empty(), "no patch");
+    install(&old, &release_2_0(Patch64Choice::newest())).unwrap();
+    // Put in by the patch's own installer, it has no description: what is in the folder counts.
+    fs::write(home(&old).join("OldServer.exe"), "a program").unwrap();
+    fs::write(home(&old).join("else.exe"), "a program").unwrap();
+    let servers = old.core.patch64_servers(&folders_of(&old));
+    assert!(servers.contains(&home(&old).join("OldServer.exe")), "{servers:?}");
+    assert!(!servers.contains(&home(&old).join("else.exe")), "{servers:?}");
+
+    let sha = "0".repeat(64);
+    let files = [
+        "VP64/PatchServer.exe",
+        "VP64/tools/OtherServer.exe",
+        "VP64/helper.exe",
+        "AServer.exe",
+    ];
+    let zip = |forty_three_civs| civ5vp_core::Patch64PackageZip {
+        forty_three_civs,
+        asset_name: String::new(),
+        asset_url: String::new(),
+        size: 0,
+        sha256: sha.clone(),
+        accepted_dlls: Vec::new(),
+        files: files
+            .iter()
+            .map(|path| ((*path).to_owned(), sha.clone()))
+            .collect(),
+    };
+    let new = setup_with_changed_package(None, |package| package.zips = vec![zip(false), zip(true)]);
+    install(&new, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(
+        new.core.patch64_servers(&folders_of(&new)),
+        [home(&new).join("PatchServer.exe")]
+    );
 }
 
 /// The options come with the list of releases: nothing is downloaded to show them.
