@@ -178,7 +178,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         hashes(&json["file_changes_dlls"], "file_changes_dlls")?
     };
 
-    let (options, options_problem) = match option_groups(&json) {
+    let (options, options_problem) = match option_groups(&json, &mut left_out) {
         Ok(options) => (options, None),
         Err(why) => (Vec::new(), Some(why)),
     };
@@ -517,8 +517,12 @@ fn exe_builds(builds: &Value) -> Result<Vec<KnownExeBuild>, String> {
 
 // ---- the options ---------------------------------------------------------------------------
 
-/// The options by section, in the file's order, each under the one it needs.
-fn option_groups(json: &Value) -> Result<Vec<Patch64OptionGroup>, String> {
+/// The options by section, in the file's order, each under the one it needs. One that cannot be
+/// shown as the file says is left out, its reason in `left_out`, and the rest stay.
+fn option_groups(
+    json: &Value,
+    left_out: &mut Vec<String>,
+) -> Result<Vec<Patch64OptionGroup>, String> {
     if json["options"].is_null() {
         return Ok(Vec::new());
     }
@@ -526,16 +530,23 @@ fn option_groups(json: &Value) -> Result<Vec<Patch64OptionGroup>, String> {
     let mut sections: Vec<String> = Vec::new();
     let mut options: BTreeMap<String, (usize, Patch64Option)> = BTreeMap::new();
     for (at, entry) in list(json, "options")?.iter().enumerate() {
-        let mut option = option(entry)?;
+        let mut option = match option(entry) {
+            Ok(option) => option,
+            Err(why) => {
+                left_out.push(why);
+                continue;
+            }
+        };
         option.locked = locked["section"].as_str() == Some(option.section.as_str())
             && !locked["on"][option.key.as_str()].is_null();
+        if options.contains_key(&option.key) {
+            left_out.push(format!("option {}: named twice", option.key));
+            continue;
+        }
         if !sections.contains(&option.section) {
             sections.push(option.section.clone());
         }
-        let key = option.key.clone();
-        if options.insert(key.clone(), (at, option)).is_some() {
-            return Err(format!("option {key} is named twice"));
-        }
+        options.insert(option.key.clone(), (at, option));
     }
     // Depth-first from the options that need none; one left over needs an option that is not
     // there, is in another section, or needs itself.
@@ -562,17 +573,20 @@ fn option_groups(json: &Value) -> Result<Vec<Patch64OptionGroup>, String> {
                 }
             }
         }
-        groups.push(Patch64OptionGroup {
-            section,
-            options: placed,
-        });
+        if !placed.is_empty() {
+            groups.push(Patch64OptionGroup {
+                section,
+                options: placed,
+            });
+        }
     }
-    if let Some(stray) = left.first() {
-        return Err(format!(
-            "option {} needs {:?}, which is not in its section",
-            stray.key, stray.needs
-        ));
-    }
+    left_out.extend(left.iter().map(|stray| {
+        format!(
+            "option {}: it needs {}, which is not in its section",
+            stray.key,
+            stray.needs.as_deref().unwrap_or_default()
+        )
+    }));
     Ok(groups)
 }
 
@@ -1015,21 +1029,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn options_that_do_not_hang_together_leave_the_release_without_a_list() {
+    fn an_option_that_does_not_hang_together_is_left_out_alone() {
         for (at, field, value) in [
             (0, "parent", json!("NotThere")),
             (0, "parent", json!("ServerUnits")),
-            (0, "key", json!("ServerRenderer")),
+            (0, "parent", json!("Prefix")),
+            (4, "key", json!("Prefix")),
+            (0, "key", json!("two words")),
             (2, "default", json!(400)),
+            (2, "shipped", json!(400)),
             (2, "values", json!([[0, 400, "too far"]])),
             (3, "default", json!("a \"quote\"")),
         ] {
             let mut json = sample();
+            json.as_object_mut().unwrap().remove("presets");
             json["options"][at][field] = value.clone();
             let described = read_sample(&json).unwrap();
-            assert!(described.options_problem.is_some(), "{field} {value}");
-            assert!(described.package.options.is_empty());
+            assert_eq!(described.options_problem, None);
+            assert_eq!(described.left_out.len(), 1, "{field} {value}");
+            let keys: Vec<&str> = described
+                .package
+                .options
+                .iter()
+                .flat_map(|group| &group.options)
+                .map(|option| option.key.as_str())
+                .collect();
+            assert_eq!(keys.len(), 4, "{field} {value}: {keys:?}");
+            let left_out = sample()["options"][at]["key"].as_str().unwrap().to_owned();
+            assert!(
+                !keys.contains(&left_out.as_str()),
+                "{field} {value}: {keys:?}"
+            );
         }
+        // What needs an option that is left out goes with it, and so does a preset that sets it.
+        let mut json = sample();
+        json["options"][1]["default"] = json!("on or off");
+        json["options"][1]["kind"] = json!("bool");
+        json["options"][1]["section"] = json!("Else");
+        let described = read_sample(&json).unwrap();
+        assert!(described.package.presets.is_empty());
+        assert_eq!(described.left_out.len(), 3, "{:?}", described.left_out);
+
+        let mut json = sample();
+        json["options"] = json!("none");
+        let described = read_sample(&json).unwrap();
+        assert!(described.options_problem.is_some() && described.package.options.is_empty());
     }
 
     /// How many presets there are and what they are called is the file's: another one in it is
