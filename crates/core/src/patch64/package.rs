@@ -27,6 +27,9 @@ pub struct Patch64Package {
     pub options: Vec<Patch64OptionGroup>,
     /// Its presets, in the order they are shown.
     pub presets: Vec<Patch64Preset>,
+    /// The comment lines a new `VP64Options.ini` begins with, under the one that names its
+    /// writer. Empty: the usual ones.
+    pub options_file_head: Vec<String>,
     /// The graphics settings it holds down while it is in.
     pub graphics_caps: Patch64GraphicsCaps,
     /// Whether the patch takes a changed option while the game runs.

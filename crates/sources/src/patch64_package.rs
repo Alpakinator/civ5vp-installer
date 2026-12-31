@@ -64,6 +64,10 @@ const TITLE: usize = 60;
 const HELP: usize = 1000;
 const OPTION_TEXT: usize = 200;
 
+/// The most lines a new options file begins with, and their longest.
+const HEAD_LINES: usize = 12;
+const HEAD_LINE: usize = 200;
+
 /// The most graphics settings a release holds down.
 const GRAPHICS_CAPS: usize = 8;
 
@@ -191,6 +195,11 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
+        options_file_head: field(
+            "options_file_head",
+            comment_lines(&json["options_file_head"]),
+            &mut left_out,
+        ),
         graphics_caps: field(
             "switch: graphics_ini",
             graphics_caps(&json["switch"]["graphics_ini"]),
@@ -724,6 +733,27 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     }
     option.kind = Patch64OptionKind::Choice(choices);
     Ok(option)
+}
+
+/// The lines a new options file begins with: comments, so that nothing in them can be a setting.
+fn comment_lines(value: &Value) -> Result<Vec<String>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let lines = value.as_array().ok_or("not a list")?;
+    if lines.len() > HEAD_LINES {
+        return Err(format!("more than {HEAD_LINES} lines"));
+    }
+    lines
+        .iter()
+        .map(|line| {
+            line.as_str()
+                .filter(|line| line.starts_with(';') && line.len() <= HEAD_LINE)
+                .filter(|line| line.bytes().all(|byte| (b' '..=b'~').contains(&byte)))
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{line} is not a comment line"))
+        })
+        .collect()
 }
 
 // ---- the presets ---------------------------------------------------------------------------
@@ -1345,6 +1375,35 @@ pub(crate) mod tests {
                 "G": 1, "H": 1, "I": 1}}),
         ] {
             assert_eq!(caps_of(wrong.clone()), (usual.clone(), 1), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_new_options_file_begins_with_comments_only() {
+        let head_of = |value: Value| {
+            let mut json = sample();
+            json["options_file_head"] = value;
+            let described = read_sample(&json).unwrap();
+            (
+                described.package.options_file_head.clone(),
+                described.left_out.len(),
+            )
+        };
+        assert_eq!(head_of(Value::Null), (Vec::new(), 0));
+        assert_eq!(
+            head_of(json!(["; one", ";"])),
+            (vec!["; one".to_owned(), ";".to_owned()], 0)
+        );
+        for wrong in [
+            json!("; one"),
+            json!(["; one", "ServerUnits = 0"]),
+            json!(["; one\r\nServerUnits = 0"]),
+            json!(["; one\u{85}two"]),
+            json!([5]),
+            json!([format!("; {}", "x".repeat(HEAD_LINE))]),
+            json!(vec!["; one"; HEAD_LINES + 1]),
+        ] {
+            assert_eq!(head_of(wrong.clone()), (Vec::new(), 1), "{wrong}");
         }
     }
 

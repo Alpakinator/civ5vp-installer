@@ -68,6 +68,9 @@ start of the game, and its options stay greyed while the game runs.
 **An option that cannot be shown is left out alone** - a kind of value this launcher cannot write,
 a parent that is not there - with the options under it, and the log says why. The others stay.
 
+**A new `VP64Options.ini` begins with the release's words** (`options_file_head`): comment lines
+under the one that names this launcher as the writer. A line that is not a comment is not taken.
+
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing

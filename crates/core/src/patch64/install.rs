@@ -914,7 +914,19 @@ impl Core {
                 format!("64-bit patch terrain setting: {}", error.detail),
             ),
         }
-        match super::options::write_release_set(&files.options_ini, label, &pack.release_options) {
+        let head = prepared
+            .payload
+            .release
+            .package
+            .as_ref()
+            .map(|package| package.options_file_head.clone())
+            .unwrap_or_default();
+        match super::options::write_release_set(
+            &files.options_ini,
+            label,
+            &head,
+            &pack.release_options,
+        ) {
             Ok(written) if !written.is_empty() => {
                 progress.report(
                     Stage::Sync,

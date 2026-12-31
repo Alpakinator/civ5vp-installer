@@ -1203,15 +1203,24 @@ Installer; every option is\r\n; described in OPTIONS.md, shipped with the patch)
 }
 
 /// The lines a new options file of an install begins with: those of the patch's own installer,
-/// with this one named as the writer.
-fn release_options_header(label: &str) -> Vec<u8> {
-    format!(
+/// with this one named as the writer, and the release's own `head` under it where it has one.
+fn release_options_header(label: &str, head: &[String]) -> Vec<u8> {
+    let mut header = format!(
         "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the Civ 5 VP \
-         Installer ({label}).\r\n; Every option is described in OPTIONS.md, shipped with the \
-         patch. Delete this file to get the full\r\n; file with every option at the next start \
-         (this also drops the settings the installer made).\r\n"
-    )
-    .into_bytes()
+         Installer ({label}).\r\n"
+    );
+    if head.is_empty() {
+        header.push_str(
+            "; Every option is described in OPTIONS.md, shipped with the patch. Delete this file \
+             to get the full\r\n; file with every option at the next start (this also drops the \
+             settings the installer made).\r\n",
+        );
+    }
+    for line in head {
+        header.push_str(line);
+        header.push_str("\r\n");
+    }
+    header.into_bytes()
 }
 
 /// `text` with `line` placed for its key as the patch's own installer does: over the deciding
@@ -1860,6 +1869,7 @@ fn is_plain_line(section: &str, key: &str, value: &str) -> bool {
 pub(crate) fn set_release_lines(
     options_ini: &Path,
     label: &str,
+    head: &[String],
     lines: &[(&str, &str, String)],
 ) -> Result<(), SwitchError> {
     if lines.is_empty() {
@@ -1870,7 +1880,7 @@ pub(crate) fn set_release_lines(
     if existing.is_some() && read_only(options_ini) {
         return Err(read_only_options(options_ini, "nothing changed"));
     }
-    let mut text = existing.unwrap_or_else(|| release_options_header(label));
+    let mut text = existing.unwrap_or_else(|| release_options_header(label, head));
     for (section, key, value) in lines {
         let scan = scan_options(&text, key, section);
         text = place_release_line(&text, &scan, section, format!("{key} = {value}").as_bytes());
@@ -2304,6 +2314,21 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
     }
 
     #[test]
+    fn a_new_file_begins_with_the_releases_own_words_where_it_has_some() {
+        let files = files();
+        let head = ["; one".to_owned(), "; two".to_owned()];
+        let set = [("Extras", "Lamps", "1".to_owned())];
+        set_release_lines(&files.options, "0.2", &head, &set).unwrap();
+        let first = "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the \
+                     Civ 5 VP Installer (0.2).\r\n; one\r\n; two\r\n\r\n[Extras]\r\nLamps = 1\r\n";
+        assert_eq!(lossy(&read(&files.options)), first);
+        // In a file that is there already nothing but the options is written.
+        let set = [("Extras", "Rings", "2".to_owned())];
+        set_release_lines(&files.options, "0.3", &["; three".to_owned()], &set).unwrap();
+        assert_eq!(lossy(&read(&files.options)), format!("{first}Rings = 2\r\n"));
+    }
+
+    #[test]
     fn a_releases_options_are_laid_out_as_the_patchs_installer_does() {
         let files = files();
         let set = [
@@ -2311,7 +2336,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
             ("Extras", "FixUnitPlacement", "1".to_owned()),
             ("Memory", "FreeTerrainReserve", "1".to_owned()),
         ];
-        set_release_lines(&files.options, "0.2", &set).unwrap();
+        set_release_lines(&files.options, "0.2", &[], &set).unwrap();
         assert_eq!(
             lossy(&read(&files.options)),
             "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the Civ 5 VP Installer (0.2).\r\n\
@@ -2326,7 +2351,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
             "[Extras]\nRoadLayout = 1\n\n[Shell]\n; KeepRuns = 3",
         )
         .unwrap();
-        set_release_lines(&files.options, "0.2", &set).unwrap();
+        set_release_lines(&files.options, "0.2", &[], &set).unwrap();
         assert_eq!(
             lossy(&read(&files.options)),
             "[Extras]\nRoadLayout = 1\nAirRebaseFlight = 0\nFixUnitPlacement = 1\n\n\
