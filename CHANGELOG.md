@@ -4,7 +4,7 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
-## Unreleased
+## 2.3.0 - 2027-01-01
 
 ### Added
 
@@ -59,6 +59,10 @@ publishes binaries for.
   that need Vox Populi's could start with no players and an instant defeat. Such a file no longer
   replaces another mod's, and the notes on shared files no longer count it. 'Rebuild the
   modpack' is offered once; players sharing a modpack update and rebuild together.
+
+### Changed
+
+- **The main button's face is the Colossus**, the next wonder of the tree after Petra.
 
 ## 2.2.0 - 2026-12-21
 
