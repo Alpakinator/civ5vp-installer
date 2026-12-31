@@ -269,7 +269,8 @@ fn in_an_address(tag: &str) -> String {
 /// The mark is the `ETag` the place gives with the file, beside where the redirects ended:
 /// GitHub's changes when the files do, and with a release's tag. A place that gives none -
 /// Dropbox - has no mark, and nothing is made up for it: the length of a zip stays the same
-/// when one number in a file changes.
+/// when one number in a file changes. What follows a `?` where the redirects ended is left out:
+/// a release's file is served from an address signed anew every time.
 fn settle(listed: &str) -> Result<Settled, Stopped> {
     let mut url = as_download(listed);
     if let Some(repository) = github_repository(listed) {
@@ -295,7 +296,10 @@ fn settle(listed: &str) -> Result<Settled, Stopped> {
     }
     let mark = headers_of(&url)
         .ok()
-        .and_then(|(led_to, etag)| Some(format!("{led_to} {}", etag?)));
+        .and_then(|(led_to, etag)| {
+            let place = led_to.split('?').next().unwrap_or(&led_to);
+            Some(format!("{place} {}", etag?))
+        });
     Ok(Settled { url, mark })
 }
 
@@ -723,7 +727,10 @@ mod tests {
         let cache = ModsCache::new(root.path().to_path_buf());
         let listed = listed(serve_once(zip_of(&[("A Mod.modinfo", b"<Mod/>")], false)));
         let asked = cache.mark(&listed).unwrap();
-        assert!(asked.ends_with("-bytes\""), "{asked}");
+        assert!(asked.contains("/mod \"of-"), "{asked}");
+        // The address ended in `?dl=1`: what follows a `?` is no part of the mark, since a
+        // release's file on GitHub is served from an address signed anew each time.
+        assert!(!asked.contains('?'), "{asked}");
         let fetched = cache.fetch(&listed, &ProgressReporter::silent()).unwrap();
         assert_eq!(fetched.mark.as_deref(), Some(asked.as_str()));
     }

@@ -80,4 +80,7 @@ player's computer (ADR-0001, ADR-0023).
   before.
 - A game saved with a merged DLL is meant for the same mods. Every player of a multiplayer game
   needs the same mods in the same versions.
-- The mods catalogue has no way yet to say that a mod is a DLL mod.
+- The mods list names such a mod with `dll-mod = ` in place of `download = `. Launchers before 2.3
+  leave out a mod without `download`, so they do not offer what they could not install. The
+  address may be a file of a GitHub repository's latest release
+  (`.../releases/latest/download/<file>`), since the repository holds the source and not the mod.

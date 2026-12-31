@@ -726,3 +726,44 @@ fn a_list_the_installer_cannot_read_is_refused() {
         assert_eq!(offered(&bench), before);
     }
 }
+
+/// A mod that changes the game's DLL is named with `dll-mod` in place of `download`: launchers
+/// before 2.3, which cannot install one, leave out a mod with no `download`. Its page of
+/// changes is its repository's releases, though its file is one of a release.
+#[test]
+fn a_dll_mod_is_listed_so_that_older_launchers_leave_it_out() {
+    let file = "https://github.com/someone/A-Mod/releases/latest/download/A-Mod.vpmod";
+    let block = |fields: &str| {
+        format!(
+            "format = 1\nrevision = 9\n\n[a-dll-mod]\nname = A DLL Mod\ntags = Map\nby = Someone\n\
+             id = aaaaaaaa-0000-0000-0000-000000000009\n{fields}\n"
+        )
+    };
+    let list = block(&format!("dll-mod = {file}"));
+    assert_eq!(civ5vp_core::check_catalogue(&list, None), Vec::<String>::new());
+    let bench = Bench::new();
+    assert!(matches!(
+        bench.core.take_fetched_catalogue(&list.replace("revision = 9", "revision = 100000")),
+        civ5vp_core::CatalogueTaken::Kept { mods: 1, in_use: true, .. }
+    ));
+    let folders = bench.game.folders();
+    let entry = bench
+        .core
+        .catalogue_mods(&folders, &LaunchList::of(&folders))
+        .into_iter()
+        .find(|entry| entry.listed.key == "a-dll-mod")
+        .unwrap();
+    assert_eq!(entry.listed.download, file);
+    assert_eq!(
+        entry.listed.changes_page().as_deref(),
+        Some("https://github.com/someone/A-Mod/releases")
+    );
+
+    let both = civ5vp_core::check_catalogue(
+        &block(&format!("dll-mod = {file}\ndownload = {file}")),
+        None,
+    );
+    assert!(both.iter().any(|problem| problem.contains("both")), "{both:?}");
+    let neither = civ5vp_core::check_catalogue(&block("keywords = a"), None);
+    assert!(neither.iter().any(|problem| problem.contains("no \"download\"")), "{neither:?}");
+}

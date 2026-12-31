@@ -26,6 +26,11 @@ const CATALOGUE: &str = include_str!("../../../assets/mods-catalogue.txt");
 /// installer that might misread it keeps the list it has (ADR-0036).
 const FORMAT: u64 = 1;
 
+/// What stands in place of `download` for a mod that changes the game's DLL (ADR-0048).
+/// Launchers before 2.3 cannot install one, and would put it in MODS without its DLL. They
+/// leave out a mod with no `download`, so they never offer it.
+const DLL_MOD: &str = "dll-mod";
+
 /// The catalogue as last fetched from the installer's repository (ADR-0036), in the work
 /// directory: used while its revision is not behind the built-in one's.
 const FETCHED_FILE_NAME: &str = "mods-catalogue.txt";
@@ -69,7 +74,9 @@ impl CatalogueMod {
         if !self.changes.is_empty() {
             return Some(self.changes.clone());
         }
-        github_repository(&self.download).map(|repository| format!("{repository}/releases"))
+        github_repository(&self.download)
+            .or_else(|| github_release_file(&self.download))
+            .map(|repository| format!("{repository}/releases"))
     }
 }
 
@@ -84,6 +91,15 @@ pub fn github_repository(url: &str) -> Option<&str> {
         && parts.next().is_some_and(|name| !name.is_empty())
         && parts.next().is_none();
     (whole && !path.contains(['?', '#'])).then_some(repository)
+}
+
+/// The repository of `https://github.com/<owner>/<repository>/releases/latest/download/<file>`:
+/// a mod given out as a file of its repository's latest release, where the repository itself is
+/// more than the mod (a DLL mod's holds the whole source it was built from).
+pub fn github_release_file(url: &str) -> Option<&str> {
+    let (repository, file) = url.split_once("/releases/latest/download/")?;
+    let one_file = !file.is_empty() && !file.contains(['/', '?', '#']);
+    github_repository(repository).filter(|_| one_file)
 }
 
 /// The headings of the mods to download, in their order: a mod is listed under its first tag,
@@ -143,10 +159,18 @@ pub fn check_catalogue(text: &str, previous: Option<&str>) -> Vec<String> {
                 .find(|(field, _)| field == name)
                 .map_or("", |(_, value)| value.as_str())
         };
-        for needed in ["name", "by", "id", "download"] {
+        for needed in ["name", "by", "id"] {
             if value(needed).is_empty() {
                 problems.push(format!("{at}: it has no \"{needed}\"."));
             }
+        }
+        match (value("download").is_empty(), value(DLL_MOD).is_empty()) {
+            (true, true) => problems.push(format!("{at}: it has no \"download\".")),
+            (false, false) => problems.push(format!(
+                "{at}: it has both \"download\" and \"{DLL_MOD}\". A mod that changes the game's \
+                 DLL has only \"{DLL_MOD}\", so that launchers before 2.3 leave it out."
+            )),
+            _ => {}
         }
         if !keys.insert(key.clone()) {
             problems.push(format!("{at}: another mod has this key."));
@@ -161,9 +185,10 @@ pub fn check_catalogue(text: &str, previous: Option<&str>) -> Vec<String> {
         if !id.is_empty() && !ids.insert(id) {
             problems.push(format!("{at}: another mod has the same \"id\"."));
         }
-        let download = value("download");
+        let field = if value(DLL_MOD).is_empty() { "download" } else { DLL_MOD };
+        let download = value(field);
         if !download.is_empty() && !download.starts_with("https://") {
-            problems.push(format!("{at}: \"download\" must start with https://."));
+            problems.push(format!("{at}: \"{field}\" must start with https://."));
         }
         let heading = comma_separated(value("tags")).into_iter().next();
         if !heading.as_deref().is_some_and(|tag| MOD_HEADINGS.contains(&tag)) {
@@ -176,7 +201,9 @@ pub fn check_catalogue(text: &str, previous: Option<&str>) -> Vec<String> {
         if !changes.is_empty() && !changes.starts_with("https://") {
             problems.push(format!("{at}: \"changes\" must start with https://."));
         }
-        if changes.is_empty() && github_repository(download).is_none() {
+        let on_github =
+            github_repository(download).or_else(|| github_release_file(download)).is_some();
+        if changes.is_empty() && !on_github {
             problems.push(format!(
                 "{at}: it is not on GitHub, so \"changes\" must name the page where its \
                  authors say what each version changed - its CivFanatics thread."
@@ -275,7 +302,7 @@ fn parse(text: &str) -> Vec<CatalogueMod> {
             "name" => listed.name = value,
             "by" => listed.by = value,
             "id" => listed.id = value.to_ascii_lowercase(),
-            "download" => listed.download = value,
+            "download" | DLL_MOD => listed.download = value,
             "tags" => listed.tags = comma_separated(&value),
             "keywords" => listed.keywords = comma_separated(&value),
             "changes" => listed.changes = value,
