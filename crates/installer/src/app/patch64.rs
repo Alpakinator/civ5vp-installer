@@ -326,10 +326,13 @@ impl InstallerApp {
                 }
             }
             if matches!(status, Patch64Status::Failed { .. }) {
-                ui.hyperlink_to(
-                    egui::RichText::new(PATCH64_REPORT_LINK).small(),
-                    civ5vp_core::PATCH64_ISSUES_PAGE,
-                );
+                let page = self
+                    .installed_patch64()
+                    .and_then(|release| release.package.clone())
+                    .and_then(|package| package.issues_page.clone())
+                    .unwrap_or_else(|| civ5vp_core::PATCH64_ISSUES_PAGE.to_owned());
+                ui.hyperlink_to(egui::RichText::new(PATCH64_REPORT_LINK).small(), &page)
+                    .tip(page.as_str());
             }
         });
     }
@@ -946,7 +949,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
                             let value = if (choice.low..=choice.high).contains(&state.value) {
                                 state.value
                             } else {
-                                choice.low
+                                first_of(choice, option.offer)
                             };
                             ui.selectable_value(&mut picked, value, choice.caption.as_str());
                         }
@@ -966,6 +969,13 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
         });
     });
     changed
+}
+
+/// The value a pick of `choice` begins with: the one the patch offers, where that is in it.
+fn first_of(choice: &civ5vp_core::Patch64ValueChoice, offer: Option<i32>) -> i32 {
+    offer
+        .filter(|offer| (choice.low..=choice.high).contains(offer))
+        .unwrap_or(choice.low)
 }
 
 /// The options under the main switch `key`: every option whose chain of needs reaches it.
@@ -1133,6 +1143,18 @@ mod tests {
         assert_eq!(there, ["Plain", "Dusk", "Night", "Aurora"]);
         assert!(written.contains("Lamps = 1\r\n"), "{written}");
         assert!(written.contains("Rings = 77\r\n"), "{written}");
+    }
+
+    #[test]
+    fn a_range_begins_with_the_value_the_patch_offers() {
+        let range = civ5vp_core::Patch64ValueChoice {
+            low: 1,
+            high: 20,
+            caption: String::new(),
+        };
+        assert_eq!(first_of(&range, Some(3)), 3);
+        assert_eq!(first_of(&range, Some(0)), 1, "for another line of the option");
+        assert_eq!(first_of(&range, None), 1);
     }
 
     /// While the game runs the options are greyed, except those of a release that takes changes

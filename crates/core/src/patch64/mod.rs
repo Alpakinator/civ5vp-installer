@@ -360,6 +360,9 @@ pub struct Patch64Option {
     pub installs_as: Option<i32>,
     pub min: i32,
     pub max: i32,
+    /// The number its page begins with when the player picks a range of values; `None` for the
+    /// range's lowest.
+    pub offer: Option<i32>,
     pub kind: Patch64OptionKind,
     /// How far it is indented under its section: 1 at the top, 2 under the option it needs.
     pub depth: u8,

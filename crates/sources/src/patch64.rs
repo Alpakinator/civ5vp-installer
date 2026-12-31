@@ -1348,6 +1348,7 @@ fn option_groups(literals: &[String]) -> Result<Vec<Patch64OptionGroup>, String>
                 installs_as: None,
                 min: row.min,
                 max: row.max,
+                offer: None,
                 kind,
                 depth,
                 needs,

@@ -64,6 +64,9 @@ const TITLE: usize = 60;
 const HELP: usize = 1000;
 const OPTION_TEXT: usize = 200;
 
+/// The longest address of a page.
+const PAGE: usize = 200;
+
 /// The most lines a new options file begins with, and their longest.
 const HEAD_LINES: usize = 12;
 const HEAD_LINE: usize = 200;
@@ -197,6 +200,11 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
+        issues_page: field(
+            "links: issues",
+            github_page(&json["links"]["issues"]),
+            &mut left_out,
+        ),
         options_file_head: field(
             "options_file_head",
             comment_lines(&json["options_file_head"]),
@@ -669,6 +677,7 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
         installs_as: None,
         min,
         max,
+        offer: whole(&entry["offer"]).filter(|offer| (min..=max).contains(offer)),
         kind: Patch64OptionKind::Switch,
         depth: 1,
         needs: ["needs", "parent"]
@@ -735,6 +744,30 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     }
     option.kind = Patch64OptionKind::Choice(choices);
     Ok(option)
+}
+
+/// A page of a repository on GitHub, for the player to open: nothing here goes there.
+fn github_page(value: &Value) -> Result<Option<String>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_str()
+        .filter(|page| page.len() <= PAGE)
+        .filter(|page| {
+            page.strip_prefix("https://github.com/")
+                .is_some_and(|path| {
+                    path.split('/').all(|part| {
+                        !part.is_empty()
+                            && !part.starts_with('.')
+                            && part
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    })
+                })
+        })
+        .map(|page| Some(page.to_owned()))
+        .ok_or_else(|| format!("{value} is not a page of GitHub"))
 }
 
 /// The lines a new options file begins with: comments, so that nothing in them can be a setting.
@@ -1018,7 +1051,7 @@ pub(crate) mod tests {
                  "kind": "text", "default": "[VP64] ", "shipped": "[VP64] ",
                  "min": null, "max": null, "values": []},
                 {"section": "Shell", "key": "Later", "title": "Later", "help": "h",
-                 "kind": "slider", "default": 5, "shipped": 6, "min": 0, "max": 9}
+                 "kind": "slider", "default": 5, "shipped": 6, "min": 0, "max": 9, "offer": 7}
             ],
             "options_live": true,
             "presets": [
@@ -1105,6 +1138,14 @@ pub(crate) mod tests {
         };
         assert_eq!((range[0].low, range[0].high), (0, 9));
         assert_eq!(shell[1].installs_as, Some(6));
+        assert_eq!((shell[1].offer, shell[0].offer), (Some(7), None));
+        let mut json = sample();
+        json["options"][4]["offer"] = json!(10);
+        let package = read_sample(&json).unwrap().package;
+        assert_eq!(
+            package.options[1].options[1].offer, None,
+            "outside its range"
+        );
     }
 
     #[test]
@@ -1377,6 +1418,37 @@ pub(crate) mod tests {
                 "G": 1, "H": 1, "I": 1}}),
         ] {
             assert_eq!(caps_of(wrong.clone()), (usual.clone(), 1), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_problem_is_reported_on_a_page_of_github_or_the_one_known_here() {
+        let page_of = |value: Value| {
+            let mut json = sample();
+            json["links"] = json!({"issues": value});
+            let described = read_sample(&json).unwrap();
+            (
+                described.package.issues_page.clone(),
+                described.left_out.len(),
+            )
+        };
+        assert_eq!(page_of(Value::Null), (None, 0));
+        let page = "https://github.com/someone/some-patch/issues";
+        assert_eq!(page_of(json!(page)), (Some(page.to_owned()), 0));
+        for wrong in [
+            json!(5),
+            json!("https://github.com/"),
+            json!("http://github.com/someone/patch"),
+            json!("https://github.com.example/someone"),
+            json!("https://github.com/../x"),
+            json!("https://github.com/someone/patch?go=elsewhere"),
+            json!("https://github.com/a@example.com/b"),
+            json!("https://example.com/issues"),
+            json!("file:///C:/x.exe"),
+            json!("steam://run/1"),
+            json!(format!("https://github.com/{}", "x".repeat(PAGE))),
+        ] {
+            assert_eq!(page_of(wrong.clone()), (None, 1), "{wrong}");
         }
     }
 

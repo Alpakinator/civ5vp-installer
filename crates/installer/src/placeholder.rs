@@ -305,6 +305,7 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
             installs_as: None,
             min,
             max,
+            offer: None,
             kind: Patch64OptionKind::Switch,
             depth: 1,
             needs: None,

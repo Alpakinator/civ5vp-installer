@@ -350,12 +350,13 @@ fn the_options_of_the_package_are_those_of_the_installer() {
                     let mut option = option.clone();
                     option.installs_as.get_or_insert(option.default);
                     // The installer's page has the value it offers behind the last caption
-                    // ("...|3"), which reading its script leaves there.
+                    // ("...|3"), which reading its script leaves there; the file has it apart.
                     if let Patch64OptionKind::Choice(lines) = &mut option.kind {
                         for line in lines {
                             if let Some((caption, offer)) = line.caption.rsplit_once('|')
-                                && offer.parse::<i32>().is_ok()
+                                && let Ok(offer) = offer.parse()
                             {
+                                option.offer = Some(offer);
                                 line.caption = caption.to_owned();
                             }
                         }

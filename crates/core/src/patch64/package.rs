@@ -33,6 +33,8 @@ pub struct Patch64Package {
     pub options: Vec<Patch64OptionGroup>,
     /// Its presets, in the order they are shown.
     pub presets: Vec<Patch64Preset>,
+    /// Where its problems are reported, a page on GitHub; `None` for the one known here.
+    pub issues_page: Option<String>,
     /// The comment lines a new `VP64Options.ini` begins with, under the one that names its
     /// writer. Empty: the usual ones.
     pub options_file_head: Vec<String>,

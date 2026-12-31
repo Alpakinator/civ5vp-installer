@@ -77,6 +77,10 @@ from that folder.
 **A new `VP64Options.ini` begins with the release's words** (`options_file_head`): comment lines
 under the one that names this launcher as the writer. A line that is not a comment is not taken.
 
+**Two small things come from the file too**: the page problems are reported on (`links.issues`),
+which has to be one on GitHub and is only ever a link the player presses, and the number a range
+of values begins with (`offer`).
+
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing
