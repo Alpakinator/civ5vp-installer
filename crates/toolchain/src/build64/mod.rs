@@ -156,7 +156,7 @@ impl<'a> Patch64Build<'a> {
         let locked = source::check_locked(source_root)?;
         let major = source::resolve_major_civs(source_root, request.forty_three_civs)?;
         let version = source::version_string(&locked, &major);
-        let markers = source::marker_defines(source_root);
+        let markers = source::marker_defines(source_root, request.marker_defines.as_deref());
         let sources = source::source_list(source_root)?;
         let release = read_runtime(&request.runtime_dir)?;
         log.section(
@@ -504,7 +504,7 @@ impl<'a> Patch64Build<'a> {
         out: &Path,
         version: &str,
         major_define: Option<String>,
-        marker_defines: Vec<&'static str>,
+        marker_defines: Vec<String>,
         sources: &[String],
         sys_include: &[PathBuf],
         log: &mut BuildLog,

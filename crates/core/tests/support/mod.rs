@@ -654,10 +654,16 @@ impl ToolchainRunner for MarkerToolchainRunner {
             .and_then(|path| path.file_name())
             .map(|name| format!(" with {}", name.to_string_lossy()))
             .unwrap_or_default();
+        let defines: String = request
+            .marker_defines
+            .iter()
+            .flatten()
+            .map(|(header, defines)| format!(" {header}:{}", defines.join(",")))
+            .collect();
         fs::write(
             &request.output_path,
             format!(
-                "{PATCH64_DLL_MARKER} {fork} {}{profile}",
+                "{PATCH64_DLL_MARKER} {fork} {}{profile}{defines}",
                 request.cpp_standard.token()
             ),
         )
@@ -665,7 +671,7 @@ impl ToolchainRunner for MarkerToolchainRunner {
     }
 
     fn patch64_toolchain_identity(&self) -> String {
-        "fake-x64-toolchain-0".to_owned()
+        "llvm-0.0.1+fake-x64-toolchain-0".to_owned()
     }
 }
 

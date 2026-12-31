@@ -268,6 +268,7 @@ mod tests {
             forty_three_civs: FortyThreeCivs::Disabled,
             cpp_standard: civ5vp_core::CppStandard::Cpp14,
             profile: None,
+            marker_defines: None,
             output_path: dir.path().join("out/CvGameCore_Expansion2_x64.dll"),
         };
         std::fs::create_dir_all(dir.path().join("out")).unwrap();

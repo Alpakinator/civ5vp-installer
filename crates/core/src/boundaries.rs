@@ -359,6 +359,9 @@ pub struct Patch64BuildRequest {
     /// then compiled as the release's is, from what its training games ran most. `None`
     /// compiles without one, as a release that publishes none is.
     pub profile: Option<PathBuf>,
+    /// The defines the release's DLL was compiled with where its source has the header beside
+    /// them, as the release lists them; `None` for the list the toolchain has of its own.
+    pub marker_defines: Option<Vec<(String, Vec<String>)>>,
     /// Exactly where the DLL must be written - inside the Core's build directory, never a game
     /// folder.
     pub output_path: PathBuf,

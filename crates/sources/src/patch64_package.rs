@@ -14,9 +14,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use civ5vp_core::{
-    KnownExeBuild, Patch64FileChange, Patch64FileRoot, Patch64GraphicsCaps, Patch64Option,
-    Patch64OptionGroup, Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64Preset,
-    Patch64PresetValue, Patch64SwitchKeys, Patch64ValueChoice,
+    KnownExeBuild, Patch64DllBuild, Patch64FileChange, Patch64FileRoot, Patch64GraphicsCaps,
+    Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64Package, Patch64PackageZip,
+    Patch64Preset, Patch64PresetValue, Patch64SwitchKeys, Patch64ValueChoice,
 };
 use serde_json::Value;
 
@@ -63,6 +63,9 @@ const PRESETS: usize = 12;
 const TITLE: usize = 60;
 const HELP: usize = 1000;
 const OPTION_TEXT: usize = 200;
+
+/// The most headers, and defines for one, a release's DLL is compiled by.
+const MARKERS: usize = 200;
 
 /// The longest text on the 64-bit choice.
 const ABOUT: usize = 600;
@@ -203,6 +206,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
+        dll_build: field("dll_build", dll_build(&json["dll_build"]), &mut left_out),
         about: field("about", about(&json["about"]), &mut left_out),
         issues_page: field(
             "links: issues",
@@ -748,6 +752,56 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     }
     option.kind = Patch64OptionKind::Choice(choices);
     Ok(option)
+}
+
+/// How the release's x64 DLL was compiled: a version, and names. A header is a file name and a
+/// define a plain name of the patch's own, so nothing here can be another switch of the compiler.
+fn dll_build(value: &Value) -> Result<Option<Patch64DllBuild>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let llvm = text(value, "llvm")?;
+    if llvm.len() > 20 || !llvm.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err(format!("llvm {llvm:?}"));
+    }
+    let is_header = |name: &str| {
+        name.strip_suffix(".h").is_some_and(|stem| {
+            (1..=64).contains(&stem.len())
+                && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
+    let is_define = |name: &str| {
+        name.strip_prefix("VP64_").is_some_and(|rest| {
+            (1..=60).contains(&rest.len())
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+    };
+    let rows = list(value, "marker_defines")?;
+    if rows.len() > MARKERS {
+        return Err(format!("more than {MARKERS} rows of marker_defines"));
+    }
+    let marker_defines = rows
+        .iter()
+        .map(|row| {
+            let header = row[0].as_str().filter(|header| is_header(header))?;
+            let defines = row[1]
+                .as_array()
+                .filter(|defines| (1..=MARKERS).contains(&defines.len()))?
+                .iter()
+                .map(|define| define.as_str().filter(|define| is_define(define)))
+                .map(|define| define.map(str::to_owned))
+                .collect::<Option<Vec<String>>>()?;
+            Some((header.to_owned(), defines))
+        })
+        .zip(rows)
+        .map(|(read, row)| read.ok_or_else(|| format!("marker_defines names {row}")))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(Patch64DllBuild {
+        llvm: llvm.to_owned(),
+        marker_defines,
+    }))
 }
 
 /// The release's words about itself.
@@ -1463,6 +1517,46 @@ pub(crate) mod tests {
             json!(format!("https://github.com/{}", "x".repeat(PAGE))),
         ] {
             assert_eq!(page_of(wrong.clone()), (None, 1), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn how_the_dll_is_compiled_is_names_only() {
+        let build_of = |value: Value| {
+            let mut json = sample();
+            json["dll_build"] = value;
+            let described = read_sample(&json).unwrap();
+            (
+                described.package.dll_build.clone(),
+                described.left_out.len(),
+            )
+        };
+        assert_eq!(build_of(Value::Null), (None, 0));
+        let (build, _) = build_of(json!({"llvm": "19.1.7", "marker_defines": [
+            ["VP64Lamps.h", ["VP64_LAMPS", "VP64_LAMPS_2"]], ["VP64Rings.h", ["VP64_RINGS"]]]}));
+        let build = build.unwrap();
+        assert_eq!(build.llvm, "19.1.7");
+        assert_eq!(build.marker_defines.len(), 2);
+        assert_eq!(build.marker_defines[0].0, "VP64Lamps.h");
+        assert_eq!(build.marker_defines[0].1, ["VP64_LAMPS", "VP64_LAMPS_2"]);
+        let row = |header: &str, define: &str| json!({"llvm": "19.1.7", "marker_defines": [[header, [define]]]});
+        for wrong in [
+            json!("19.1.7"),
+            json!({"llvm": "19.1.7"}),
+            json!({"llvm": "19 /link", "marker_defines": []}),
+            json!({"llvm": "19.1.7", "marker_defines": [["VP64Lamps.h", []]]}),
+            json!({"llvm": "19.1.7", "marker_defines": [["VP64Lamps.h", "VP64_LAMPS"]]}),
+            json!({"llvm": "19.1.7", "marker_defines": ["VP64Lamps.h"]}),
+            row("../VP64Lamps.h", "VP64_LAMPS"),
+            row("C:\\VP64Lamps.h", "VP64_LAMPS"),
+            row("VP64Lamps.cpp", "VP64_LAMPS"),
+            row("VP64Lamps.h", "NDEBUG"),
+            row("VP64Lamps.h", "VP64_"),
+            row("VP64Lamps.h", "VP64_LAMPS=1"),
+            row("VP64Lamps.h", "VP64_LAMPS /link"),
+            row("VP64Lamps.h", "VP64_LAMPS\n/FIx.h"),
+        ] {
+            assert_eq!(build_of(wrong.clone()), (None, 1), "{wrong}");
         }
     }
 

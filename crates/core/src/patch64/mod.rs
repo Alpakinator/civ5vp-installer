@@ -31,7 +31,9 @@ pub(crate) mod terrain;
 pub use install::Patch64Status;
 pub use offer::{Patch64Lookup, Patch64Offer};
 pub use options::{Patch64OptionSection, Patch64OptionState};
-pub use package::{Patch64FileChange, Patch64FileRoot, Patch64Package, Patch64PackageZip};
+pub use package::{
+    Patch64DllBuild, Patch64FileChange, Patch64FileRoot, Patch64Package, Patch64PackageZip,
+};
 pub use presets::{Patch64Preset, Patch64PresetValue};
 pub use switch::Patch64SwitchKeys;
 pub use terrain::Patch64GraphicsCaps;

@@ -20,6 +20,15 @@ pub(crate) const LAID_PACKAGE_FILE: &str = "VP64/vp64-package.json";
 /// How the name of the patch's server ends.
 const SERVER: &str = "server.exe";
 
+/// What of the build of a release's x64 DLL can differ from one release to the next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch64DllBuild {
+    /// The compiler's version, `19.1.7`.
+    pub llvm: String,
+    /// Header and defines: the defines go on where the source has the header.
+    pub marker_defines: Vec<(String, Vec<String>)>,
+}
+
 /// A release's `vp64-package.json`, read and checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Patch64Package {
@@ -33,6 +42,8 @@ pub struct Patch64Package {
     pub options: Vec<Patch64OptionGroup>,
     /// Its presets, in the order they are shown.
     pub presets: Vec<Patch64Preset>,
+    /// How its x64 DLL was compiled, where it says so: for "Compile the DLL myself".
+    pub dll_build: Option<Patch64DllBuild>,
     /// What the 64-bit choice says of it, in the patch's own words; `None` for the page's.
     pub about: Option<String>,
     /// Where its problems are reported, a page on GitHub; `None` for the one known here.

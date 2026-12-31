@@ -560,6 +560,34 @@ fn the_64_bit_dll_is_compiled_with_the_releases_own_profile() {
     );
 }
 
+/// The defines a release's DLL is compiled with are the release's; one made with another compiler
+/// is not compiled here, and its own DLL goes in.
+#[test]
+fn the_64_bit_dll_is_compiled_as_the_release_says() {
+    let compiled = |llvm: &str| {
+        let setup = setup_with_changed_package(None, |package| {
+            package.dll_build = Some(civ5vp_core::Patch64DllBuild {
+                llvm: llvm.to_owned(),
+                marker_defines: vec![(
+                    "Lamps.h".to_owned(),
+                    vec!["LAMPS".to_owned(), "LAMPS_2".to_owned()],
+                )],
+            });
+        });
+        let mut configuration = release_2_0(Patch64Choice::newest());
+        configuration.dll_source = DllSource::AlwaysCompile;
+        install(&setup, &configuration).unwrap();
+        setup
+            .game
+            .read("MODS/(1) Community Patch/VP64/CvGameCore_Expansion2_x64.dll")
+    };
+    assert_eq!(
+        compiled("0.0.1"),
+        format!("{PATCH64_DLL_MARKER} {FIXTURE_FORK_COMMIT} c++14 Lamps.h:LAMPS,LAMPS_2")
+    );
+    assert_eq!(compiled("0.0.2"), FIXTURE_X64_DLL);
+}
+
 /// A 64-bit DLL that cannot be compiled here does not cost the player the install: the
 /// release's DLL goes in, its pack untouched, and the result says why.
 #[test]

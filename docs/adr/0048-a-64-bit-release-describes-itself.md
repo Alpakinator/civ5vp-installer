@@ -85,6 +85,12 @@ of values begins with (`offer`).
 64-bit choice in place of the page's own words, which stay for a release that says nothing. Those
 words name numbers and a state of testing that change with the patch, not with this launcher.
 
+**"Compile the DLL myself" goes by the release's build** (`dll_build`): the compiler's version, and
+the defines that go on where the source has the header beside them. The list in `flags.rs` is for a
+release without it. The names are held to a file name and to the patch's own `VP64_` prefix, so the
+file can add no other switch to the compiler. With another LLVM than the pinned one nothing is
+compiled and the release's DLL goes in, as after any compile that fails.
+
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing
@@ -106,5 +112,8 @@ range is left out whole and the log says why; the release installs all the same.
 - The patch's repository is `VoxPopuliTeam/VP64` now, its older releases with it.
 - The installer route (the `inno` crate, the option tree from the compiled script) stays as long
   as a release without the file is offered for a Release a player can choose.
+- No field of the file can name something to run, a place outside the pack, or an address other
+  than the page for reports. One that is not what the format says is left out with a line in the
+  log, and the release installs without it.
 - Rule 6 gains `GraphicsSettingsDX11.ini` - one number - and its side file.
 - The options are listed in the file's order, which is not that of the patch's installer pages.

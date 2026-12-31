@@ -699,6 +699,26 @@ impl Core {
                 "patch64: manifest has no built.fork_commit",
             ));
         };
+        let identity = self.toolchain_runner.patch64_toolchain_identity();
+        let dll_build = release
+            .package
+            .as_ref()
+            .and_then(|package| package.dll_build.as_ref());
+        // Another compiler makes another DLL: the profile fits one, and the release was tested
+        // with one.
+        if let Some(build) = dll_build
+            && identity.split('+').next() != Some(format!("llvm-{}", build.llvm).as_str())
+        {
+            return Err(refusal(
+                format!(
+                    "The 64-bit patch {} is compiled with LLVM {}, and this launcher brings \
+                     another version.",
+                    release.label, build.llvm
+                ),
+                format!("patch64: toolchain {identity}"),
+            ));
+        }
+        let marker_defines = dll_build.map(|build| build.marker_defines.clone());
         let source_root = self
             .source_provider
             .materialize_patch64_source(
@@ -720,10 +740,15 @@ impl Core {
             .and_then(|profile| profile.sha256.clone())
             .unwrap_or_else(|| "no profile".to_owned());
         let cpp_standard = crate::CppStandard::default();
-        let identity = self.toolchain_runner.patch64_toolchain_identity();
+        // A release without the list keeps the key it had.
+        let defines = marker_defines.as_ref().map_or_else(String::new, |markers| {
+            markers.iter().fold("\ndefines".to_owned(), |all, (header, defines)| {
+                format!("{all}\n{header} {}", defines.join(" "))
+            })
+        });
         let key = crate::sha256::sha256_hex(
             format!(
-                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}",
+                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}{defines}",
                 release.tag,
                 cpp_standard.token(),
                 pack.forty_three_civs
@@ -759,6 +784,7 @@ impl Core {
                 forty_three_civs: plan.configuration.forty_three_civs,
                 cpp_standard,
                 profile,
+                marker_defines,
                 output_path: output_path.clone(),
             };
             self.toolchain_runner
