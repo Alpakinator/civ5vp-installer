@@ -110,6 +110,9 @@ pub struct LaunchList {
     mods: Vec<LaunchMod>,
     /// The IDs the deployed Modpack has baked in.
     baked: BTreeSet<String>,
+    /// The installer's own mods the chosen install brings, whether they are in the MODS folder
+    /// yet or not. See [`Self::expect_from`].
+    coming: BTreeSet<String>,
     /// The `.modinfo` files in the MODS folder that are no mod, each as "path: why", sorted.
     skipped: Vec<String>,
 }
@@ -162,8 +165,16 @@ impl LaunchList {
         Self {
             mods,
             baked,
+            coming: BTreeSet::new(),
             skipped,
         }
+    }
+
+    /// Count the installer's own mods that an install of `configuration` brings as there. Before
+    /// the first install Vox Populi is not in the MODS folder, and no mod that needs it could be
+    /// ticked: a player had to install, tick and install again (found 2026-12-31).
+    pub fn expect_from(&mut self, configuration: &crate::InstallConfiguration) {
+        self.coming = crate::modpack::managed_mod_ids(configuration).into_iter().collect();
     }
 
     /// The `.modinfo` files in the MODS folder the list leaves out, as the game does, each as
@@ -295,7 +306,7 @@ impl LaunchList {
     }
 
     /// `id` and everything it needs, transitively: the mods ticking it ticks. `Err` names a
-    /// need the list does not hold.
+    /// need the list does not hold and the chosen install does not bring.
     fn with_needs(&self, id: &str) -> Result<Vec<&LaunchMod>, String> {
         let mut found: Vec<&LaunchMod> = Vec::new();
         let mut queue = vec![id.to_owned()];
@@ -304,6 +315,9 @@ impl LaunchList {
                 continue;
             }
             let Some(listed) = self.find(&next) else {
+                if self.coming.contains(&next) {
+                    continue;
+                }
                 return Err(next);
             };
             queue.extend(listed.needs.iter().map(|(need, _)| need.clone()));

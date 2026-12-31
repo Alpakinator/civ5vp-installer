@@ -2927,6 +2927,8 @@ impl InstallerApp {
             return false;
         }
         let picks = self.launch_picks.clone().unwrap_or_default();
+        let configuration = self.configuration();
+        self.launch_list.expect_from(&configuration);
         // The groups first: one tick for several mods (owner, 2026-12-11).
         let mut changed = self.mod_groups_block(ui, &picks);
         let mut mod_asked: Option<(String, ModAsk)> = None;

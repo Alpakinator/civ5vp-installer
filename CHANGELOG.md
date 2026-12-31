@@ -32,6 +32,9 @@ publishes binaries for.
   game still open, Steam refuses the start in a window of its own, and the launcher waited a
   minute and a half for a game that never came, then said nothing. Play now comes back within
   seconds and the page says why. If no game shows and Steam says nothing, that is said too.
+- **Mods that need Vox Populi can be ticked before the first install.** With "Through the Mods
+  menu" chosen they were greyed out until Vox Populi was in the MODS folder, so a new player had
+  to install, tick the mods and install again. What the main button installs now counts as there.
 - **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
   grow out of the button and then a pattern is drawn inside them, but it began about a second
   after the last ray had arrived: it waited for lines that ran on unseen past the edge of the

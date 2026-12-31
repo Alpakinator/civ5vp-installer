@@ -315,6 +315,37 @@ fn a_mod_whose_dependency_is_missing_cannot_be_ticked() {
     );
 }
 
+/// Before the first install Vox Populi is not there yet. A mod that needs it can be ticked, since
+/// the install brings it, but not where the install would not.
+#[test]
+fn a_mod_that_needs_what_the_install_brings_can_be_ticked_before_it() {
+    const GLUE: &str = "99999999-0000-0000-0000-000000000001";
+    let game = GameFixture::in_a_proton_prefix();
+    game.plant("MODS/Glue/Glue.modinfo", &modinfo(GLUE, 1, "Glue", &[VP], &[]));
+    let mut list = LaunchList::of(&game.folders());
+    assert!(list.why_not(&[], GLUE).is_some());
+
+    let mut chosen = InstallConfiguration {
+        source: InstallationSource::unchosen(),
+        flavor: Flavor::VoxPopuli { eui: civ5vp_core::Eui::Enabled },
+        forty_three_civs: FortyThreeCivs::Disabled,
+        build_configuration: BuildConfiguration::Release,
+        install_mode: InstallMode::Mods,
+        extra_mods: Vec::new(),
+        luajit: LuaJitEngine::Stock,
+        menu_theme: civ5vp_core::MenuTheme::Stock,
+        dll_source: DllSource::ShippedWhenCurrent,
+        patch64: civ5vp_core::Patch64Choice::newest(),
+    };
+    list.expect_from(&chosen);
+    assert_eq!(list.why_not(&[], GLUE), None);
+    assert_eq!(list.tick(&[], GLUE), [GLUE]);
+
+    chosen.flavor = Flavor::CommunityPatch;
+    list.expect_from(&chosen);
+    assert!(list.why_not(&[], GLUE).is_some());
+}
+
 /// A deployed Modpack loads its mods without the Mods menu, so with one installed a Launch
 /// ticks nothing there: ticked as well, they would load twice.
 #[test]

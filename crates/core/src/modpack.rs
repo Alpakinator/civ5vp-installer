@@ -953,6 +953,11 @@ struct Selection {
     dll_owner: Option<DllOwner>,
 }
 
+/// The IDs of the installer's own mods an install of `configuration` puts in.
+pub(crate) fn managed_mod_ids(configuration: &InstallConfiguration) -> Vec<String> {
+    Selection::managed_by(configuration).mod_ids
+}
+
 impl Selection {
     /// A selection of nothing yet: only the Flavor has a say in it. The offer and the build
     /// agree on this part, because a Flavor with the Community Patch has a DLL whichever way
