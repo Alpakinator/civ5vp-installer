@@ -198,6 +198,130 @@ const INTERNAL_ALLOCATOR: SourcePatch = SourcePatch {
     marker: "Civ 5 VP Installer: LuaJIT's allocator, not the game's",
 };
 
+/// A function the game releases after its Lua state was closed is left alone.
+///
+/// Quitting, the game closes a Lua state first and only then destroys some of the objects of its
+/// screens, each of which gives its Lua function back with `luaL_unref` on the closed state. With
+/// the game's allocator that wrote into memory it still held, and nobody noticed. With LuaJIT's
+/// ([`INTERNAL_ALLOCATOR`]) `lua_close` returns the memory to Windows, and the game crashed on its
+/// way out whenever something else had taken the place by then (owner, 2026-12-20 and
+/// 2026-12-31: `lua51_Win32.dll`, called from `CivilizationV_DX11.exe` 0x0086B24D).
+///
+/// So the arenas in use are listed, and `luaL_unref` first asks whether its state lies in one,
+/// which reads nothing of the state itself. There is nothing to give back in a closed state.
+/// With more states open than the list holds, it does as stock LuaJIT does.
+const LIVE_ARENAS: SourcePatch = SourcePatch {
+    file: "lj_alloc.c",
+    what: "the memory of open Lua states is known",
+    anchor: "void *lj_alloc_create(PRNGState *rs)\n{\n",
+    replacement: "/* Civ 5 VP Installer: the arenas in use, for luaL_unref. See patches.rs. */
+#define LIVE_ARENAS	256
+static PVOID volatile live_arenas[LIVE_ARENAS];
+static volatile LONG live_arenas_full;
+
+static void live_arena_add(mstate m)
+{
+  int i;
+  for (i = 0; i < LIVE_ARENAS; i++)
+    if (!InterlockedCompareExchangePointer(&live_arenas[i], m, NULL)) return;
+  InterlockedExchange(&live_arenas_full, 1);
+}
+
+static void live_arena_remove(mstate m)
+{
+  int i;
+  for (i = 0; i < LIVE_ARENAS; i++)
+    if (InterlockedCompareExchangePointer(&live_arenas[i], NULL, m) == m) return;
+}
+
+/* Whether p is in an arena in use, which *arena then is. 1 with no arena: not known. */
+int lj_alloc_is_live(const void *p, void **arena)
+{
+  int i;
+  *arena = NULL;
+  /* The first block of an arena holds its main state, and never moves: no other state's
+  ** list of blocks, which its own thread may be changing, is read for that one. */
+  for (i = 0; i < LIVE_ARENAS; i++) {
+    const char *m = (const char *)live_arenas[i];
+    if (m && (const char *)p >= m &&
+	(size_t)((const char *)p - m) < DEFAULT_GRANULARITY - 64) {
+      *arena = (void *)m;
+      return 1;
+    }
+  }
+  for (i = 0; i < LIVE_ARENAS; i++) {
+    mstate m = (mstate)live_arenas[i];
+    msegmentptr sp;
+    if (!m) continue;
+    for (sp = &m->seg; sp != 0; sp = sp->next)
+      if ((const char *)p >= sp->base && (const char *)p < sp->base + sp->size) {
+	*arena = m;
+	return 1;
+      }
+  }
+  return live_arenas_full != 0;
+}
+
+void *lj_alloc_create(PRNGState *rs)\n{\n",
+    marker: "Civ 5 VP Installer: the arenas in use, for luaL_unref.",
+};
+
+/// The other end of [`LIVE_ARENAS`]: a new arena is listed.
+const LIVE_ARENA_MADE: SourcePatch = SourcePatch {
+    file: "lj_alloc.c",
+    what: "the memory of a new Lua state is listed",
+    anchor: "(char *)mn) - TOP_FOOT_SIZE);
+    return m;
+",
+    replacement: "(char *)mn) - TOP_FOOT_SIZE);
+    live_arena_add(m);  /* Civ 5 VP Installer: see patches.rs. */
+    return m;
+",
+    marker: "live_arena_add(m);  /* Civ 5 VP Installer: see patches.rs. */",
+};
+
+/// And one about to be returned to the system is not listed any more.
+const LIVE_ARENA_GONE: SourcePatch = SourcePatch {
+    file: "lj_alloc.c",
+    what: "the memory of a closed Lua state is no longer listed",
+    anchor: "void lj_alloc_destroy(void *msp)
+{
+  mstate ms = (mstate)msp;
+  msegmentptr sp = &ms->seg;
+",
+    replacement: "void lj_alloc_destroy(void *msp)
+{
+  mstate ms = (mstate)msp;
+  msegmentptr sp = &ms->seg;
+  live_arena_remove(ms);  /* Civ 5 VP Installer: see patches.rs. */
+",
+    marker: "live_arena_remove(ms);  /* Civ 5 VP Installer: see patches.rs. */",
+};
+
+/// Where [`LIVE_ARENAS`] is asked. In an arena in use, `L` must still be a state of that arena: a
+/// coroutine the collector freed is not.
+const UNREF_AFTER_CLOSE: SourcePatch = SourcePatch {
+    file: "lib_aux.c",
+    what: "releasing a function of a closed Lua state does nothing",
+    anchor: "LUALIB_API void luaL_unref(lua_State *L, int t, int ref)
+{
+  if (ref >= 0) {
+",
+    replacement: "LJ_FUNC int lj_alloc_is_live(const void *p, void **arena);
+
+LUALIB_API void luaL_unref(lua_State *L, int t, int ref)
+{
+  /* Civ 5 VP Installer: the game releases functions of a state it has closed. See patches.rs. */
+  void *arena;
+  if (!lj_alloc_is_live(L, &arena) ||
+      (arena && (L->gct != ~LJ_TTHREAD || !mref(L->glref, void) ||
+		 !lj_alloc_is_live(G(L), &arena) || (arena && G(L)->allocd != arena))))
+    return;
+  if (ref >= 0) {
+",
+    marker: "Civ 5 VP Installer: the game releases functions of a state it has closed.",
+};
+
 /// Every LuaJIT C source takes the maths functions compiled into the engine, not the C
 /// runtime's: `lj_def.h`, which every one includes, includes the header that renames them.
 /// Why, and the rest of the change, in [`crate::luajit::detmath`].
@@ -461,11 +585,15 @@ const PUC_SHORT_SRC: SourcePatch = SourcePatch {
 };
 
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 15] = [
+const PATCHES: [SourcePatch; 19] = [
     PREFIX_RELATIVE_INSERT,
     PUC_STRING_SLOTS,
     PUC_REHASH_ORDER,
     INTERNAL_ALLOCATOR,
+    LIVE_ARENAS,
+    LIVE_ARENA_MADE,
+    LIVE_ARENA_GONE,
+    UNREF_AFTER_CLOSE,
     DETMATH_INCLUDE,
     DETMATH_VM_CALLS,
     DETMATH_VM_POW,

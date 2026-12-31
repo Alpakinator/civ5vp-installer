@@ -282,8 +282,8 @@ impl InstallerApp {
             if CARRIED_LUAJIT.is_empty() {
                 ui.label(small(
                     "LuaJIT is MIT, by Mike Pall. Its source is downloaded and built into the Lua \
-                     engine of the game when you install with LuaJIT ticked, with maths \
-                     functions from musl, which is MIT too.",
+                     engine of the game, unless 'Use the original Lua engine' is ticked, with \
+                     maths functions from musl, which is MIT too.",
                 ));
             }
             ui.add_space(6.0);
@@ -292,8 +292,9 @@ impl InstallerApp {
                 ui.label(small(
                     "The LuaJIT engine is part of the installer: LuaJIT is MIT, by Mike Pall, and \
                      each release of the installer builds it from LuaJIT's source, with maths \
-                     functions from musl, which is MIT too. It goes into the game only when you \
-                     install with LuaJIT ticked. Both licences are in the last fold below.",
+                     functions from musl, which is MIT too. Installing puts it in the game, \
+                     unless 'Use the original Lua engine' is ticked. Both licences are in the last \
+                     fold below.",
                 ));
             }
             for line in [
