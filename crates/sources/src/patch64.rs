@@ -587,12 +587,44 @@ fn list_releases_with(
             profile.sha256 = Some(sha);
         }
     }
-    for (package, text) in packages.iter().zip(described) {
-        let read = text
-            .map_err(patch64_package::Unread::Unusable)
-            .and_then(|text| {
-                patch64_package::read(&text, Some(&|name| Some(package.asset(name)?.url.clone())))
-            });
+    let read: Vec<_> = packages
+        .iter()
+        .zip(described)
+        .map(|(package, text)| {
+            let read = text
+                .map_err(patch64_package::Unread::Unusable)
+                .and_then(|text| {
+                    patch64_package::read(
+                        &text,
+                        Some(&|name| Some(package.asset(name)?.url.clone())),
+                    )
+                });
+            (package, read)
+        })
+        .collect();
+    // Two files of one release about the same Vox Populi contradict each other: neither is used.
+    let about: Vec<_> = read
+        .iter()
+        .map(|(package, read)| {
+            let name = match read {
+                Ok(described) => Some(&described.name),
+                Err(patch64_package::Unread::NeedsNewerLauncher { name, .. }) => name.as_ref(),
+                Err(patch64_package::Unread::Unusable(_)) => None,
+            };
+            name.map(|name| (package.tag.clone(), name.vp_release.clone()))
+        })
+        .collect();
+    for (at, (package, read)) in read.into_iter().enumerate() {
+        let twin = about.iter().zip(&packages).enumerate().find(|(other, (name, _))| {
+            *other != at && name.is_some() && Some(*name) == about.get(at)
+        });
+        let read = match twin {
+            Some((_, (_, other))) => Err(patch64_package::Unread::Unusable(format!(
+                "{} and {} are about the same Vox Populi",
+                package.file.name, other.file.name
+            ))),
+            None => read,
+        };
         package.describe(&mut releases, read, progress);
     }
     Ok(Patch64Catalog::new(
@@ -801,20 +833,19 @@ fn parse_packages(body: &str) -> Vec<ListedPackage> {
                 })
             })
             .collect();
-        let Some(file) = assets
-            .iter()
-            .find(|asset| asset.name == patch64_package::PACKAGE_FILE_NAME)
-        else {
-            continue;
-        };
         let said = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
-        found.push(ListedPackage {
-            tag: said("tag_name"),
-            published: said("published_at"),
-            prerelease: release["prerelease"].as_bool().unwrap_or(false),
-            file: file.clone(),
-            assets,
-        });
+        for file in assets
+            .iter()
+            .filter(|asset| patch64_package::is_package_file(&asset.name))
+        {
+            found.push(ListedPackage {
+                tag: said("tag_name"),
+                published: said("published_at"),
+                prerelease: release["prerelease"].as_bool().unwrap_or(false),
+                file: file.clone(),
+                assets: assets.clone(),
+            });
+        }
     }
     found
 }
@@ -1880,19 +1911,33 @@ mod tests {
         /// One release holding `package` as its `vp64-package.json`, `zip`, and an installer
         /// where `installer` says so.
         fn of_a_release(package: &serde_json::Value, zip: Vec<u8>, installer: bool) -> Self {
-            let text = package.to_string();
+            Self::of_packages(&[("vp64-package.json", package)], zip, installer)
+        }
+
+        /// The same with several descriptions, by their names.
+        fn of_packages(
+            packages: &[(&str, &serde_json::Value)],
+            zip: Vec<u8>,
+            installer: bool,
+        ) -> Self {
+            let texts: Vec<(String, String)> = packages
+                .iter()
+                .map(|(name, package)| ((*name).to_owned(), package.to_string()))
+                .collect();
             Self::with(|base| {
-                let digest = format!("sha256:{}", hex(&Sha256::digest(text.as_bytes())));
                 let asset = |name: &str, size: usize, digest: Option<&str>| {
                     serde_json::json!({"name": name, "size": size, "digest": digest,
                         "browser_download_url": format!("{base}/files/{name}")})
                 };
                 let mut assets = vec![
                     asset("SHA256SUMS.txt", 1, None),
-                    asset("vp64-package.json", text.len(), Some(&digest)),
                     asset("VP64-Package-std.zip", zip.len(), None),
                     asset("vp64-cd49e5a20.profdata", 9, None),
                 ];
+                for (name, text) in &texts {
+                    let digest = format!("sha256:{}", hex(&Sha256::digest(text.as_bytes())));
+                    assets.push(asset(name, text.len(), Some(&digest)));
+                }
                 if installer {
                     assets.push(asset("VP64-Patch-0.1b10-for-VP5.5.1.exe", 5, None));
                     assets.push(asset("VP64-Patch-0.1b10-std-only-for-VP5.4.8.exe", 5, None));
@@ -1900,14 +1945,19 @@ mod tests {
                 let answer = serde_json::json!([{"tag_name": "0.1b10", "draft": false,
                     "prerelease": false, "published_at": "2026-12-22T00:00:00Z",
                     "assets": assets}]);
-                vec![
+                let mut files = vec![
                     (
                         format!("/repos/{PATCH64_REPOSITORY}/releases?per_page=100"),
                         answer.to_string().into_bytes(),
                     ),
-                    ("/files/vp64-package.json".to_owned(), text.into_bytes()),
                     ("/files/VP64-Package-std.zip".to_owned(), zip),
-                ]
+                ];
+                files.extend(
+                    texts
+                        .iter()
+                        .map(|(name, text)| (format!("/files/{name}"), text.clone().into_bytes())),
+                );
+                files
             })
         }
 
@@ -2017,6 +2067,39 @@ mod tests {
             assert_eq!(release.asset_name, "VP64-Patch-0.1b10-for-VP5.5.1.exe");
             let other = catalog.find("Release-5.4.8", "0.1b10").unwrap();
             assert!(!other.needs_newer_launcher);
+        }
+    }
+
+    /// A release for two Vox Populi versions has a file for each; two about the same one are both
+    /// left alone, and the installers stay as they are listed.
+    #[test]
+    fn a_release_for_two_versions_has_a_file_for_each() {
+        use patch64_package::tests::sample;
+        let newest = sample();
+        let mut older = sample();
+        older["release"]["vp_release"] = serde_json::json!("Release-5.4.8");
+        older["presets"] = serde_json::json!([]);
+        for (second, described) in [(&older, true), (&newest, false)] {
+            let packages = [
+                ("vp64-package.json", &newest),
+                ("vp64-package-second.json", second),
+            ];
+            let github = FixtureGitHub::of_packages(&packages, Vec::new(), true);
+            let root = tempfile::tempdir().unwrap();
+            let catalog = github
+                .cache(root.path())
+                .releases(&ProgressReporter::silent())
+                .unwrap();
+            assert_eq!(catalog.releases().len(), 2);
+            for (vp, presets) in [("Release-5.5.1", 2), ("Release-5.4.8", 0)] {
+                let release = catalog.find(vp, "0.1b10").unwrap();
+                assert!(!release.needs_newer_launcher);
+                assert_eq!(
+                    release.package.as_ref().map(|package| package.presets.len()),
+                    described.then_some(presets),
+                    "{vp}"
+                );
+            }
         }
     }
 

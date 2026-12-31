@@ -24,6 +24,11 @@ be read is still offered, and nothing installed is taken out. A file can add
 the file, so a release that asks for a newer launcher does not take itself away from the others.
 Fields the launcher does not know are ignored: the format adds them without raising the number.
 
+**A release can hold more than this launcher takes.** One made for two Vox Populi versions has a
+file for each, the second named `vp64-package-<text>.json`; two about the same version are both
+left alone. A package of a variant the page has no choice for is passed over. The patch's helper is
+not asked for: this launcher never runs it.
+
 **What the switch sets comes from the release** (`Patch64SwitchKeys`): the section and keys of
 `config.ini`, the keys earlier releases set, and those that are 1 in the game's own file. The
 built-in list is for the releases without the file. The file is laid in the pack, as

@@ -26,6 +26,21 @@ use crate::zip;
 /// The file's name on a release.
 pub(crate) const PACKAGE_FILE_NAME: &str = "vp64-package.json";
 
+/// Whether `name` is that of such a file: the plain name, or `vp64-package-<text>.json` where a
+/// release has one for each Vox Populi version it is made for.
+pub(crate) fn is_package_file(name: &str) -> bool {
+    let between = name
+        .strip_prefix("vp64-package-")
+        .and_then(|rest| rest.strip_suffix(".json"));
+    name == PACKAGE_FILE_NAME
+        || between.is_some_and(|between| {
+            !between.is_empty()
+                && between
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        })
+}
+
 /// The format this reads, and the reader it is by the format's own count: a file can ask for a
 /// higher one.
 const FORMAT: u64 = 1;
@@ -35,11 +50,10 @@ const READER: u64 = 1;
 pub(crate) const PAYLOAD_FOLDER: &str = "payload";
 pub(crate) const CHANGES_FOLDER: &str = "vpfix";
 
-/// The three names the patch has for the DLLs and its helper: the Core places the pack by them.
+/// The files without which there is nothing to place: the Core places the pack by them.
 const PROXY: &str = "CvGameCore_Expansion2.dll";
-const REQUIRED: [&str; 4] = [
+const REQUIRED: [&str; 3] = [
     PROXY,
-    "vp64helper.exe",
     civ5vp_core::PROXY_INI_FILE_NAME,
     "VP64/manifest.json",
 ];
@@ -129,10 +143,14 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         });
     };
 
+    let mut left_out = Vec::new();
     let mut zips = Vec::new();
     let mut profile = None;
     for package in list(&json, "packages")? {
-        let (zip, its_profile) = package_zip(package, asset_url)?;
+        let Some((zip, its_profile)) = package_zip(package, asset_url)? else {
+            left_out.push(format!("a package of variant {}", package["variant"]));
+            continue;
+        };
         if zips
             .iter()
             .any(|other: &Patch64PackageZip| other.forty_three_civs == zip.forty_three_civs)
@@ -164,7 +182,6 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         Ok(options) => (options, None),
         Err(why) => (Vec::new(), Some(why)),
     };
-    let mut left_out = Vec::new();
     let presets = presets(&json["presets"], &options, &mut left_out);
     let package = Patch64Package {
         text: text.to_owned(),
@@ -281,14 +298,15 @@ fn path_of(value: &Value) -> Result<String, String> {
 
 type NamedHash = (String, String);
 
+/// `None` for a package of a variant this installer has no choice for: it is another player's.
 fn package_zip(
     package: &Value,
     asset_url: Option<AssetUrl<'_>>,
-) -> Result<(Patch64PackageZip, Option<NamedHash>), String> {
+) -> Result<Option<(Patch64PackageZip, Option<NamedHash>)>, String> {
     let forty_three_civs = match text(package, "variant")? {
         "std" => false,
         "m43" => true,
-        other => return Err(format!("a package of variant {other:?}")),
+        _ => return Ok(None),
     };
     // The Core places a pack by these two names; another would be another way to place it.
     if text(package, "replaces")? != PROXY
@@ -342,7 +360,7 @@ fn package_zip(
         (Some(asset), sha) => Some((asset.to_owned(), sha256(sha, "profdata")?)),
         (None, _) => None,
     };
-    Ok((
+    Ok(Some((
         Patch64PackageZip {
             forty_three_civs,
             asset_name,
@@ -355,7 +373,7 @@ fn package_zip(
             files,
         },
         profile,
-    ))
+    )))
 }
 
 // ---- the changed files of Vox Populi -------------------------------------------------------
@@ -1143,7 +1161,7 @@ pub(crate) mod tests {
             ("/packages/0/files/0/path", json!("VP64/manifest.json")),
             ("/packages/0/files/0/path", json!("VP64\\manifest.json")),
             ("/packages/0/files/0/zip", json!("payload/other.dll")),
-            ("/packages/0/files/2/path", json!("another.exe")),
+            ("/packages/0/files/3/path", json!("another.ini")),
             ("/file_changes/0/root", json!("game")),
             ("/file_changes/0/path", json!("UI_bc1\\..\\x.lua")),
             ("/file_changes/0/zip", json!("payload/x.lua")),
@@ -1178,6 +1196,38 @@ pub(crate) mod tests {
             "a zip that is not on the release"
         );
         assert!(read("not json", None).is_err());
+    }
+
+    /// A release can add a package for a choice this installer does not have, and leave out the
+    /// helper, which this installer never runs.
+    #[test]
+    fn a_package_of_another_variant_is_passed_over_and_the_helper_is_not_needed() {
+        let mut json = sample();
+        let mut other = json["packages"][0].clone();
+        other["variant"] = json!("later");
+        other["replaces"] = json!("something else");
+        json["packages"].as_array_mut().unwrap().push(other);
+        let described = read_sample(&json).unwrap();
+        assert_eq!(described.package.zips.len(), 1);
+        assert_eq!(described.left_out, ["a package of variant \"later\""]);
+
+        let files = json["packages"][0]["files"].as_array_mut().unwrap();
+        files.retain(|file| file["path"] != "vp64helper.exe");
+        assert!(read_sample(&json).is_ok());
+    }
+
+    #[test]
+    fn a_release_can_have_one_file_for_each_version() {
+        for name in ["vp64-package.json", "vp64-package-5.4.8.json"] {
+            assert!(is_package_file(name), "{name}");
+        }
+        for name in [
+            "vp64-package-.json",
+            "vp64-package-a/b.json",
+            "xvp64-package.json",
+        ] {
+            assert!(!is_package_file(name), "{name}");
+        }
     }
 
     /// The zip holds what the file lists, all of it and nothing else, each with its hash.
