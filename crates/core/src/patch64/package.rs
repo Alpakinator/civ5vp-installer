@@ -8,7 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{KnownExeBuild, Patch64OptionGroup, Patch64Preset, Patch64SwitchKeys, layer};
+use super::{
+    KnownExeBuild, Patch64GraphicsCaps, Patch64OptionGroup, Patch64Preset, Patch64SwitchKeys, layer,
+};
 use crate::Core;
 
 /// The copy of the file in the pack, beside the patch's own manifest: what is installed says
@@ -25,6 +27,8 @@ pub struct Patch64Package {
     pub options: Vec<Patch64OptionGroup>,
     /// Its presets, in the order they are shown.
     pub presets: Vec<Patch64Preset>,
+    /// The graphics settings it holds down while it is in.
+    pub graphics_caps: Patch64GraphicsCaps,
     /// Whether the patch takes a changed option while the game runs.
     pub options_live: bool,
     /// The game builds the release runs on.

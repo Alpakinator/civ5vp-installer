@@ -34,6 +34,7 @@ pub use options::{Patch64OptionSection, Patch64OptionState};
 pub use package::{Patch64FileChange, Patch64FileRoot, Patch64Package, Patch64PackageZip};
 pub use presets::{Patch64Preset, Patch64PresetValue};
 pub use switch::Patch64SwitchKeys;
+pub use terrain::Patch64GraphicsCaps;
 
 use std::path::PathBuf;
 use std::sync::Arc;

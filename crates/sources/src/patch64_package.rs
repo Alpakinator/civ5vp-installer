@@ -14,9 +14,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use civ5vp_core::{
-    KnownExeBuild, Patch64FileChange, Patch64FileRoot, Patch64Option, Patch64OptionGroup,
-    Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64Preset, Patch64PresetValue,
-    Patch64SwitchKeys, Patch64ValueChoice,
+    KnownExeBuild, Patch64FileChange, Patch64FileRoot, Patch64GraphicsCaps, Patch64Option,
+    Patch64OptionGroup, Patch64OptionKind, Patch64Package, Patch64PackageZip, Patch64Preset,
+    Patch64PresetValue, Patch64SwitchKeys, Patch64ValueChoice,
 };
 use serde_json::Value;
 
@@ -63,6 +63,9 @@ const PRESETS: usize = 12;
 const TITLE: usize = 60;
 const HELP: usize = 1000;
 const OPTION_TEXT: usize = 200;
+
+/// The most graphics settings a release holds down.
+const GRAPHICS_CAPS: usize = 8;
 
 /// The widest range an option without one is given.
 const WIDEST: i32 = 999_999_999;
@@ -188,6 +191,11 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
+        graphics_caps: field(
+            "switch: graphics_ini",
+            graphics_caps(&json["switch"]["graphics_ini"]),
+            &mut left_out,
+        ),
         options_live: json["options_live"].as_bool().unwrap_or(false),
         exe_builds: exe_builds(&json["requires"]["exe_builds"])?,
         runtime_minimum: json["requires"]["min_vc_runtime"]
@@ -203,6 +211,15 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         profile,
         options_problem,
         left_out,
+    })
+}
+
+/// A field the release installs without: what it says, or, where it says nothing or something this
+/// does not take, what stands for a release without it.
+fn field<T: Default>(name: &str, read: Result<T, String>, left_out: &mut Vec<String>) -> T {
+    read.unwrap_or_else(|why| {
+        left_out.push(format!("{name}: {why}"));
+        T::default()
     })
 }
 
@@ -489,6 +506,36 @@ fn is_key(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.len() <= 64
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The settings of `GraphicsSettingsDX11.ini` the release holds down: keys of that file, each with
+/// the highest value it may have.
+fn graphics_caps(value: &Value) -> Result<Patch64GraphicsCaps, String> {
+    if value.is_null() {
+        return Ok(Patch64GraphicsCaps::default());
+    }
+    let section = text(value, "section")?;
+    let highest = value["max"]
+        .as_object()
+        .filter(|highest| highest.len() <= GRAPHICS_CAPS)
+        .ok_or("no list of keys")?;
+    if !is_key(section) {
+        return Err(format!("section {section:?}"));
+    }
+    let highest = highest
+        .iter()
+        .map(|(key, cap)| {
+            cap.as_u64()
+                .and_then(|cap| u32::try_from(cap).ok())
+                .filter(|cap| is_key(key) && (1..=WIDEST.unsigned_abs()).contains(cap))
+                .map(|cap| (key.clone(), cap))
+                .ok_or_else(|| format!("{key} = {cap}"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Patch64GraphicsCaps {
+        section: section.to_owned(),
+        highest,
+    })
 }
 
 /// Every build the file names runs the patch: it lists no other.
@@ -1258,6 +1305,47 @@ pub(crate) mod tests {
         let files = json["packages"][0]["files"].as_array_mut().unwrap();
         files.retain(|file| file["path"] != "vp64helper.exe");
         assert!(read_sample(&json).is_ok());
+    }
+
+    #[test]
+    fn the_graphics_caps_are_the_files_or_the_usual_one() {
+        let caps_of = |value: Value| {
+            let mut json = sample();
+            json["switch"]["graphics_ini"] = value;
+            let described = read_sample(&json).unwrap();
+            (
+                described.package.graphics_caps.clone(),
+                described.left_out.len(),
+            )
+        };
+        let usual = Patch64GraphicsCaps::default();
+        assert_eq!(caps_of(Value::Null), (usual.clone(), 0));
+        let (caps, _) = caps_of(json!({"section": "Detail", "max": {"Trees": 40, "Rocks": 1}}));
+        assert_eq!(caps.section, "Detail");
+        assert_eq!(caps.highest.len(), 2);
+        assert!(caps.highest.contains(&("Trees".to_owned(), 40)));
+        let (none, left_out) = caps_of(json!({"section": "Detail", "max": {}}));
+        assert!(
+            none.highest.is_empty() && left_out == 0,
+            "a release can need none"
+        );
+        for wrong in [
+            json!("Terrain64Chunks"),
+            json!({"max": {"Trees": 40}}),
+            json!({"section": "a]\r\n[b", "max": {"Trees": 40}}),
+            json!({"section": "Detail", "max": ["Trees"]}),
+            json!({"section": "Detail", "max": {"..\\config.ini": 1}}),
+            json!({"section": "Detail", "max": {"Trees\r\nRocks": 1}}),
+            json!({"section": "Detail", "max": {"Trees": "40"}}),
+            json!({"section": "Detail", "max": {"Trees": 0}}),
+            json!({"section": "Detail", "max": {"Trees": -1}}),
+            json!({"section": "Detail", "max": {"Trees": 1.5}}),
+            json!({"section": "Detail", "max": {"Trees": 1_000_000_000}}),
+            json!({"section": "Detail", "max": {"A": 1, "B": 1, "C": 1, "D": 1, "E": 1, "F": 1,
+                "G": 1, "H": 1, "I": 1}}),
+        ] {
+            assert_eq!(caps_of(wrong.clone()), (usual.clone(), 1), "{wrong}");
+        }
     }
 
     #[test]

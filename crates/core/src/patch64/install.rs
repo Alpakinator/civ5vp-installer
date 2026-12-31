@@ -460,7 +460,11 @@ impl Core {
             Ok(_) => {
                 // The game made this file with its config.ini. A failure is worth no more
                 // than the log: the patch runs without the cap.
-                let _ = terrain::cap_on(&files.config_ini);
+                let caps = self
+                    .laid_patch64_package(&home)
+                    .map(|package| package.graphics_caps.clone())
+                    .unwrap_or_default();
+                let _ = terrain::cap_on(&files.config_ini, &caps);
                 Some("The settings of the 64-bit patch are now in config.ini.".to_owned())
             }
             Err(error) => Some(format!("{} ({})", error.message, error.detail)),
@@ -892,7 +896,14 @@ impl Core {
         let Some(files) = switch_files(&plan.folders) else {
             return Ok(());
         };
-        match terrain::cap_on(&files.config_ini) {
+        let caps = prepared
+            .payload
+            .release
+            .package
+            .as_ref()
+            .map(|package| package.graphics_caps.clone())
+            .unwrap_or_default();
+        match terrain::cap_on(&files.config_ini, &caps) {
             Ok(Some(said)) => {
                 progress.report(Stage::Sync, format!("64-bit patch terrain setting: {said}"));
             }

@@ -57,6 +57,10 @@ has room for beside the patch. The install sets 16, records the player's number 
 `vp64-graphics-side.ini`, the file of the patch's helper, and puts it back when the patch leaves. A number
 changed since is the player's and stays. A file that cannot be edited never stops an install.
 
+A release can name other settings of that file and other highest values (`switch.graphics_ini`), or
+none. A cap only ever lowers a number. The side file then says which caps it is about, so taking them off needs
+nothing else, and an update to a release with other caps goes by the player's own number.
+
 **Options can be changed while the game runs**, where the release says its server takes them
 (`options_live`) and that release is the one in the game. Any other release reads the file at a
 start of the game, and its options stay greyed while the game runs.
