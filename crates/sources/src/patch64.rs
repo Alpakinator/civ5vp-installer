@@ -682,12 +682,27 @@ impl ListedPackage {
                 );
                 return;
             }
-            Err(Unread::NeedsNewerLauncher(name)) => {
-                let mut found = false;
-                for listed in releases.iter_mut().filter(|listed| match &name {
+            Err(Unread::NeedsNewerLauncher {
+                name,
+                installer_serves,
+            }) => {
+                let is_it = |listed: &Listed| match &name {
                     Some(name) => is_of(listed, name),
                     None => listed.release.tag == self.tag,
-                }) {
+                };
+                if installer_serves && releases.iter().any(is_it) {
+                    progress.report(
+                        Stage::Fetch,
+                        format!(
+                            "The 64-bit patch {} has a description for a newer launcher and says \
+                             its installer serves this one, so that is what is read.",
+                            self.tag
+                        ),
+                    );
+                    return;
+                }
+                let mut found = false;
+                for listed in releases.iter_mut().filter(|listed| is_it(listed)) {
                     listed.release.needs_newer_launcher = true;
                     found = true;
                 }
@@ -1983,7 +1998,13 @@ mod tests {
         broken["packages"] = serde_json::json!([]);
         let mut newer = sample();
         newer["needs_reader"] = serde_json::json!(2);
-        for (json, needs_newer) in [(broken, false), (newer, true)] {
+        // Another shape altogether, but one that says its installer serves an older launcher.
+        let mut served = serde_json::json!({"format": 9, "older_readers": "installer"});
+        served["release"] = newer["release"].clone();
+        let mut otherwise = newer.clone();
+        otherwise["older_readers"] = serde_json::json!("ask");
+        let cases = [(broken, false), (newer, true), (served, false), (otherwise, true)];
+        for (json, needs_newer) in cases {
             let github = FixtureGitHub::of_a_release(&json, Vec::new(), true);
             let root = tempfile::tempdir().unwrap();
             let catalog = github
@@ -1997,6 +2018,22 @@ mod tests {
             let other = catalog.find("Release-5.4.8", "0.1b10").unwrap();
             assert!(!other.needs_newer_launcher);
         }
+    }
+
+    /// "Take my installer" said by a release that has none is no way in: it asks for the update.
+    #[test]
+    fn a_newer_release_without_an_installer_asks_for_the_update_whatever_it_says() {
+        use patch64_package::tests::sample;
+        let mut json = sample();
+        json["needs_reader"] = serde_json::json!(2);
+        json["older_readers"] = serde_json::json!("installer");
+        let github = FixtureGitHub::of_a_release(&json, Vec::new(), false);
+        let root = tempfile::tempdir().unwrap();
+        let catalog = github
+            .cache(root.path())
+            .releases(&ProgressReporter::silent())
+            .unwrap();
+        assert!(catalog.find("Release-5.5.1", "0.1b10").unwrap().needs_newer_launcher);
     }
 
     /// PascalScript bytes holding `texts` as unicode constants of type `tag`, with noise

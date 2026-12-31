@@ -18,7 +18,7 @@ publishes binaries for.
   (`vp64-package.json`): its options show before anything is downloaded, and an install downloads
   the one zip it needs (16 MB) instead of the patch's whole installer. Releases without the
   description install as before. One made for a newer launcher says so: "Update the launcher to
-  install the 64-bit patch ...".
+  install the 64-bit patch ...", unless the release says its installer will do.
 - **The patch's fixes to Vox Populi's own files come with it**, as with the patch's own installer:
   each only over the file it was made from. A file another mod or a player changed is left alone
   and named.

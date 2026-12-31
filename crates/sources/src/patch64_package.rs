@@ -77,8 +77,12 @@ pub(crate) struct Described {
 /// Why a file was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unread {
-    /// It asks for a newer reader; which release it is of, as far as it says.
-    NeedsNewerLauncher(Option<ReleaseName>),
+    /// It asks for a newer reader; which release it is of, as far as it says, and whether that
+    /// release says an older reader can take its installer instead.
+    NeedsNewerLauncher {
+        name: Option<ReleaseName>,
+        installer_serves: bool,
+    },
     /// It is not what the format says, for this reason.
     Unusable(String),
 }
@@ -99,12 +103,18 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
     let format = json["format"]
         .as_u64()
         .ok_or_else(|| format!("format {}", json["format"]))?;
+    // Said for every later format too, so a release can ask for a newer reader without taking
+    // itself away from the older ones.
+    let installer_serves = json["older_readers"].as_str() == Some("installer");
     let needs = json["needs_reader"]
         .as_u64()
         .filter(|needs| *needs > 0)
         .ok_or_else(|| format!("needs_reader {}", json["needs_reader"]));
     if format > FORMAT || needs.as_ref().is_ok_and(|needs| *needs > READER) {
-        return Err(Unread::NeedsNewerLauncher(release_name(&json).ok()));
+        return Err(Unread::NeedsNewerLauncher {
+            name: release_name(&json).ok(),
+            installer_serves,
+        });
     }
     needs?;
     if format != FORMAT {
@@ -113,7 +123,10 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
     let name = release_name(&json)?;
     // A switch this does not know how to set is a newer launcher's too.
     let Some(switch) = switch_keys(&json["switch"])? else {
-        return Err(Unread::NeedsNewerLauncher(Some(name)));
+        return Err(Unread::NeedsNewerLauncher {
+            name: Some(name),
+            installer_serves,
+        });
     };
 
     let mut zips = Vec::new();
@@ -1088,7 +1101,8 @@ pub(crate) mod tests {
         let newer = |change: &dyn Fn(&mut Value)| {
             let mut json = sample();
             change(&mut json);
-            matches!(read_sample(&json), Err(Unread::NeedsNewerLauncher(Some(name)))
+            matches!(read_sample(&json),
+                Err(Unread::NeedsNewerLauncher { name: Some(name), installer_serves: false })
                 if name.label == "0.1b10")
         };
         assert!(newer(&|json| json["format"] = json!(2)));

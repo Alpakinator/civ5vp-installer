@@ -19,8 +19,10 @@ from their installer as before**, and so is a release whose file cannot be read.
 **A file for a newer launcher asks for one.** It says which reader it needs (`needs_reader`). One
 this launcher cannot read, or whose switch does something the launcher does not know how to undo,
 is not guessed at: "Update the launcher to install the 64-bit patch X." An older release that can
-be read is still offered, and nothing installed is taken out. Fields the launcher does not know
-are ignored: the format adds them without raising the number.
+be read is still offered, and nothing installed is taken out. A file can add
+`"older_readers": "installer"`: the release's installer is then read as that of a release without
+the file, so a release that asks for a newer launcher does not take itself away from the others.
+Fields the launcher does not know are ignored: the format adds them without raising the number.
 
 **What the switch sets comes from the release** (`Patch64SwitchKeys`): the section and keys of
 `config.ini`, the keys earlier releases set, and those that are 1 in the game's own file. The
