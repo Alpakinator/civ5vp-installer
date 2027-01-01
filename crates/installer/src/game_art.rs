@@ -65,7 +65,7 @@ pub struct WonderPainting {
 /// 4. the Mausoleum of Halicarnassus - `WonderMosuleumHalicarnassus.dds` (2.0.0; its colonnade, at 0.5)
 /// 5. the Temple of Artemis - `WonderTempleArtemis.dds` (2.1.0 to 2.1.9; the temple in the middle of the top, at 0.66)
 /// 6. Petra - `WonderConceptPetra.dds` (2.2.0; the Treasury in the middle, at 0.58)
-/// 7. the Colossus - `WonderConceptColossus.dds` (2.3.0, this release)
+/// 7. the Colossus - `WonderConceptColossus.dds` (2.3.0 to 2.3.1, this release)
 /// 8. the Terracotta Army - `WonderConceptTerracottaArmy.dds`
 /// 9. the Hanging Gardens - `WonderConceptHangingGardens.dds`
 /// 10. the Great Library - `WonderConceptGreatLibrary.dds`
