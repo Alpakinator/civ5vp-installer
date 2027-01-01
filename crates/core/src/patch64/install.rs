@@ -389,24 +389,39 @@ impl Core {
     /// Set every option of `tree` back to what the release ships it with (owner, 2026-12-01):
     /// its option set where that names the option, the patch's default elsewhere - what the
     /// patch's own installer leaves in a file that set nothing. The switch's options are
-    /// the switch's and stay. Only the lines that differ are written; what was, one line each.
-    /// Never while the game runs, as for one option.
+    /// the switch's and stay. Only the lines that differ are written, in one write: a running game
+    /// that takes changes sees all of them or none. What was written, one line each. While the game
+    /// runs only as for one option ([`Self::set_patch64_option`]).
     pub fn reset_patch64_options(
         &self,
         folders: &GameFolders,
         tree: &[super::Patch64OptionGroup],
     ) -> Result<Vec<String>, InstallError> {
-        let mut written = Vec::new();
-        for section in self.patch64_option_values(folders, tree) {
-            for state in section.options.iter().filter(|state| !state.is_as_shipped()) {
-                written.push(self.set_patch64_option(
-                    folders,
-                    &state.option,
-                    state.shipped_value(),
-                )?);
-            }
-        }
-        Ok(written)
+        let files = switch_files(folders)
+            .ok_or_else(|| super::options::no_documents_folder("reset_patch64_options"))?;
+        let sections = self.patch64_option_values(folders, tree);
+        let lines: Vec<(&str, &str, String)> = sections
+            .iter()
+            .flat_map(|section| &section.options)
+            .filter(|state| !state.is_as_shipped())
+            .map(|state| {
+                (
+                    state.option.section.as_str(),
+                    state.option.key.as_str(),
+                    super::options::line_value(&state.option, state.shipped_value()),
+                )
+            })
+            .collect();
+        switch::set_option_lines(&files.options_ini, &lines).map_err(switch_failure)?;
+        Ok(lines
+            .iter()
+            .map(|(section, key, value)| {
+                format!(
+                    "64-bit patch option: [{section}] {key} = {value} in {}",
+                    files.options_ini.display()
+                )
+            })
+            .collect())
     }
 
     /// How the patch stands in the game right now.
@@ -1057,7 +1072,8 @@ impl Core {
                 Stage::Sync,
                 format!(
                     "The 64-bit patch fixes some files of Vox Populi, and left these as they \
-                     are because something else had changed them: {}.",
+                     are, because something else had changed them, the modpack's second copy of \
+                     them is missing, or they are not in a folder this launcher changes: {}.",
                     outcome.left.join(", ")
                 ),
             );

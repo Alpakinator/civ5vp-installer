@@ -1078,6 +1078,31 @@ fn a_graphics_file_that_cannot_be_put_back_does_not_stop_the_way_out() {
     assert!(!game.game_root().join(SIDE).exists());
 }
 
+/// A change outside the folders the installer owns is left, and the notice does not put it down to
+/// another mod alone.
+#[test]
+fn the_notice_of_files_left_is_true_for_one_outside_the_claimed_folders() {
+    let setup = setup_with_changed_package(None, |package| {
+        package.file_changes[0].path = "Some Mod/A.lua".to_owned();
+    });
+    let plan = setup
+        .core
+        .plan(&release_2_0(Patch64Choice::newest()), &setup.game.folders())
+        .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    let said: Vec<String> = events
+        .try_iter()
+        .filter(|event| event.heads_up && event.message.contains("left these"))
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].contains("not in a folder this launcher changes"), "{said:?}");
+}
+
 /// Which release is in the game is read from its own description, not out of the words of its
 /// notice; without the description the notice is what there is.
 #[test]
@@ -1298,6 +1323,69 @@ fn a_preset_sets_the_options_it_names_and_no_other() {
         .set_patch64_option(&folders, &tree[0].options[1], 0)
         .unwrap();
     assert_eq!(changes(&preset), ["Lamps"]);
+}
+
+/// Back to the shipped options in one write: every line of it or none, where one cannot be written.
+#[test]
+fn the_shipped_options_come_back_in_one_write() {
+    use civ5vp_core::{Patch64Option, Patch64OptionGroup, Patch64OptionKind};
+    let option = |key: &str, installs_as: Option<i32>| Patch64Option {
+        section: "Extras".to_owned(),
+        key: key.to_owned(),
+        title: key.to_owned(),
+        help: String::new(),
+        default: 0,
+        installs_as,
+        min: 0,
+        max: 9,
+        offer: None,
+        kind: Patch64OptionKind::Switch,
+        depth: 1,
+        needs: None,
+        locked: false,
+        main_switch: false,
+    };
+    let tree = |last: &str| {
+        vec![Patch64OptionGroup {
+            section: "Extras".to_owned(),
+            options: vec![option("Lamps", None), option("Rings", Some(4)), option(last, None)],
+        }]
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let changed = "[Extras]\r\nLamps = 1\r\nRings = 7\r\nMoss = 2\r\nTwo Words = 3\r\n";
+    setup.game.plant("VP64Options.ini", changed);
+
+    assert!(
+        setup
+            .core
+            .reset_patch64_options(&folders, &tree("Two Words"))
+            .is_err()
+    );
+    assert_eq!(setup.game.read("VP64Options.ini"), changed, "not half of it");
+
+    let written = setup
+        .core
+        .reset_patch64_options(&folders, &tree("Moss"))
+        .unwrap();
+    let file = setup.game.game_root().join("VP64Options.ini");
+    assert_eq!(
+        written,
+        ["Lamps = 0", "Rings = 4", "Moss = 0"]
+            .map(|line| format!("64-bit patch option: [Extras] {line} in {}", file.display()))
+    );
+    assert_eq!(
+        setup.game.read("VP64Options.ini"),
+        "[Extras]\r\nLamps = 0\r\nRings = 4\r\nMoss = 0\r\nTwo Words = 3\r\n"
+    );
+    assert!(
+        setup
+            .core
+            .reset_patch64_options(&folders, &tree("Moss"))
+            .unwrap()
+            .is_empty(),
+        "nothing left to change"
+    );
 }
 
 /// Before the install an option the file does not set shows what the install will write. A preset

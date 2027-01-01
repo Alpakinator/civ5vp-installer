@@ -98,7 +98,8 @@ compiled and the release's DLL goes in, as after any compile that fails.
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing
 one writes every option that stands otherwise in one write of `VP64Options.ini`, so a running game
-that takes changes sees all or none. No preset is remembered: the file is the truth, as ever. One
+that takes changes sees all or none; so does putting every option back to what the release ships. No
+preset is remembered: the file is the truth, as ever. One
 that names an option the release does not have, one the switch sets, or a value out of an option's
 range is left out whole and the log says why; the release installs all the same.
 
