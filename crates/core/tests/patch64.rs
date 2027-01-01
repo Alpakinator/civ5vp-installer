@@ -1112,6 +1112,16 @@ fn the_patchs_server_is_the_program_its_description_lists() {
         new.core.patch64_servers(&folders_of(&new)),
         [home(&new).join("PatchServer.exe")]
     );
+
+    // The folder's name in another case is the same folder.
+    let mut other_case = zip(false);
+    other_case.files = vec![("vp64/PatchServer.exe".to_owned(), sha.clone())];
+    let new = setup_with_changed_package(None, |package| package.zips = vec![other_case]);
+    install(&new, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(
+        new.core.patch64_servers(&folders_of(&new)),
+        [home(&new).join("PatchServer.exe")]
+    );
 }
 
 /// The options come with the list of releases: nothing is downloaded to show them.

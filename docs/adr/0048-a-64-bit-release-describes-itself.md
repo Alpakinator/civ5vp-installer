@@ -78,8 +78,8 @@ from that folder.
 under the one that names this launcher as the writer. A line that is not a comment is not taken.
 
 **Two small things come from the file too**: the page problems are reported on (`links.issues`),
-which has to be one on GitHub and is only ever a link the player presses, and the number a range
-of values begins with (`offer`).
+which has to be the issues of a repository on GitHub and is only ever a link the player presses,
+and the number a range of values begins with (`offer`).
 
 **A release can say what it is** (`about`): one line of plain text, no address in it, shown on the
 64-bit choice in place of the page's own words, which stay for a release that says nothing. Those

@@ -159,9 +159,9 @@ impl Core {
                 .zips
                 .iter()
                 .flat_map(|zip| &zip.files)
-                .filter_map(|(path, _)| path.strip_prefix("VP64/"))
-                .filter(|name| !name.contains('/'))
-                .map(str::to_owned)
+                .filter_map(|(path, _)| path.split_once('/'))
+                .filter(|(folder, name)| folder.eq_ignore_ascii_case("VP64") && !name.contains('/'))
+                .map(|(_, name)| name.to_owned())
                 .collect(),
             None => std::fs::read_dir(&pack)
                 .into_iter()

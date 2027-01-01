@@ -41,6 +41,11 @@ fn is_claimed(change: &Patch64FileChange) -> bool {
                 .any(|file| file.file_name() == change.path);
         }
     };
+    // `..` would lead out of the folder the path begins with.
+    let leads_out = |part: &str| matches!(part, "" | "." | "..");
+    if change.path.split(['/', '\\']).any(leads_out) {
+        return false;
+    }
     let Some((folder, _)) = change.path.split_once('/') else {
         return false;
     };
@@ -508,5 +513,21 @@ mod tests {
         assert!(outside.placed.is_empty());
         assert_eq!(outside.left.len(), 3);
         assert_eq!(setup.read("Game/Assets/DLC/Expansion2/A.lua"), "before");
+
+        // Nor by a path that begins in one of them and leads out of it.
+        let mut setup = Setup::new();
+        setup.write("MODS/(2) Vox Populi/A.lua", "before");
+        setup.write("MODS/Some Mod/A.lua", "before");
+        for path in [
+            "(2) Vox Populi/../Some Mod/A.lua",
+            "(2) Vox Populi/./A.lua",
+            "(2) Vox Populi//A.lua",
+        ] {
+            setup.change(Patch64FileRoot::Mods, path, false, None);
+        }
+        let outside = setup.place(InstallMode::Mods, DLL_SHA);
+        assert!(outside.placed.is_empty(), "{:?}", outside.placed);
+        assert_eq!(outside.left.len(), 3);
+        assert_eq!(setup.read("MODS/Some Mod/A.lua"), "before");
     }
 }
