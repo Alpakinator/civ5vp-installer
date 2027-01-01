@@ -195,11 +195,46 @@ pub(crate) fn entry_points_in_game_order(modinfo: &str) -> Vec<EntryPoint> {
 }
 
 /// A mod named in another mod's `<Dependencies>` or `<Blocks>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedMod {
     /// Lowercase: the game does not go by the case of a mod ID.
     pub(crate) id: String,
     /// What the modinfo calls it, for the player. Falls back on the ID.
     pub(crate) title: String,
+    /// The versions of it that are meant.
+    pub(crate) versions: VersionRange,
+}
+
+/// The `minversion` and `maxversion` of a named mod, both included. One that is not written,
+/// or is no number, sets no limit, as in the game's mods database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VersionRange {
+    min: u32,
+    max: u32,
+}
+
+impl VersionRange {
+    pub(crate) const ANY: Self = Self { min: 0, max: u32::MAX };
+
+    fn of(attributes: &str) -> Self {
+        let limit = |name: &str| {
+            attribute_value(attributes, name)
+                .filter(|written| {
+                    let written = written.trim_start().trim_start_matches('+');
+                    written.starts_with(|c: char| c.is_ascii_digit())
+                })
+                .map(|written| version_number(&written))
+        };
+        Self {
+            min: limit("minversion").unwrap_or(Self::ANY.min),
+            max: limit("maxversion").unwrap_or(Self::ANY.max),
+        }
+    }
+
+    /// Whether `version` is among them. One that is not known (`None`) is taken to be.
+    pub(crate) fn holds(self, version: Option<u32>) -> bool {
+        version.is_none_or(|version| (self.min..=self.max).contains(&version))
+    }
 }
 
 /// Every `<Dependencies><Mod id="..." title="..."/></Dependencies>`, in document order.
@@ -268,7 +303,9 @@ pub(crate) fn activation_order(mods: &[Activated]) -> Vec<usize> {
     order
 }
 
-/// Every `<Blocks><Mod id="..." title="..."/></Blocks>`, in document order.
+/// Every `<Blocks><Mod id="..." title="..."/></Blocks>`, in document order. Only the
+/// [`NamedMod::versions`] of it are blocked: a mod can block the old versions of another and
+/// run beside the new ones (issue 6).
 pub(crate) fn blocks(modinfo: &str) -> Vec<NamedMod> {
     mods_named_in(modinfo, "Blocks")
 }
@@ -298,7 +335,7 @@ pub(crate) fn package_guid(raw: &str) -> String {
 }
 
 /// The `<Mod>` entries of a `section`. Mods only: the `<Dlc>` and `<Game>` lines those sections
-/// can hold are between the mod and the game, and version bounds are not checked.
+/// can hold are between the mod and the game.
 fn mods_named_in(modinfo: &str, section: &str) -> Vec<NamedMod> {
     let modinfo = without_comments(modinfo);
     element_payloads_raw(&modinfo, section)
@@ -309,7 +346,11 @@ fn mods_named_in(modinfo: &str, section: &str) -> Vec<NamedMod> {
             let title = attribute_value(attributes, "title")
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or_else(|| format!("the mod {id}"));
-            Some(NamedMod { id, title })
+            Some(NamedMod {
+                id,
+                title,
+                versions: VersionRange::of(attributes),
+            })
         })
         .collect()
 }

@@ -1358,6 +1358,33 @@ fn a_mod_blocked_by_something_selected_is_refused_until_that_is_unticked() {
     assert_eq!(refused, ["Alpha: it can't run alongside Beta Title"]);
 }
 
+/// Only the versions a mod names are blocked, as in the game's Mods menu (issue 6).
+#[test]
+fn a_version_of_a_mod_that_is_not_blocked_goes_into_the_pack() {
+    for (version, kept) in [(5, false), (7, true)] {
+        let game = modpack_game();
+        game.plant(
+            "MODS/Components/Components.modinfo",
+            "<Mod id=\"components\" version=\"1\"><Blocks><Mod id=\"tibet\" minversion=\"0\" \
+             maxversion=\"5\" title=\"Tibet\" /></Blocks></Mod>",
+        );
+        game.plant(
+            "MODS/Tibet/Tibet.modinfo",
+            &format!("<Mod id=\"TIBET\" version=\"{version}\" />"),
+        );
+        for (ticked, other) in [("Components", "Tibet"), ("Tibet", "Components")] {
+            let (offered, refused) = offer_for(&game, &neither(&[ticked]));
+            let expected = if kept {
+                (vec!["Components".to_owned(), "Tibet".to_owned()], Vec::new())
+            } else {
+                let why = format!("{other}: it can't run alongside {ticked}");
+                (vec![ticked.to_owned()], vec![why])
+            };
+            assert_eq!((offered, refused), expected, "version {version}, {ticked} ticked");
+        }
+    }
+}
+
 /// Managed mods always win, whichever side declares it, and only while they are deployed.
 #[test]
 fn a_block_against_a_managed_mod_goes_against_the_players_mod() {

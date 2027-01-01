@@ -11,7 +11,7 @@
 //!
 //! The rules are the Mods menu's own: a mod is ticked with everything in its
 //! `<Dependencies>`, unticked with everything that depends on it, and two mods where either
-//! names the other under `<Blocks>` are never ticked together.
+//! names the other under `<Blocks>`, in the version it has, are never ticked together.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -50,8 +50,8 @@ pub struct LaunchMod {
     modinfo: PathBuf,
     /// What it cannot run without, as ID and name.
     needs: Vec<(String, String)>,
-    /// What it cannot run beside, as ID and name.
-    blocks: Vec<(String, String)>,
+    /// What it cannot run beside, as ID and the versions of it that are meant.
+    blocks: Vec<(String, modinfo::VersionRange)>,
 }
 
 impl LaunchMod {
@@ -521,9 +521,14 @@ pub(crate) fn mod_ids_under(folder: &Path) -> Vec<String> {
     read_mods(folder).0.into_iter().map(|listed| listed.id).collect()
 }
 
-/// Whether either names the other under `<Blocks>`.
+/// Whether either names the other under `<Blocks>`, in the version the other has.
 fn clash(a: &LaunchMod, b: &LaunchMod) -> bool {
-    a.blocks.iter().any(|(id, _)| *id == b.id) || b.blocks.iter().any(|(id, _)| *id == a.id)
+    let names = |one: &LaunchMod, other: &LaunchMod| {
+        one.blocks
+            .iter()
+            .any(|(id, versions)| *id == other.id && versions.holds(Some(other.version)))
+    };
+    names(a, b) || names(b, a)
 }
 
 /// Every mod under `folder`, at any depth, as the game finds them: each `.modinfo` is one.
@@ -674,7 +679,10 @@ fn read_mod(folder: &Path, path: &Path) -> Result<LaunchMod, &'static str> {
         same_id_elsewhere: Vec::new(),
         modinfo: path.to_path_buf(),
         needs: named(modinfo::dependencies(text)),
-        blocks: named(modinfo::blocks(text)),
+        blocks: modinfo::blocks(text)
+            .into_iter()
+            .map(|blocked| (blocked.id, blocked.versions))
+            .collect(),
     })
 }
 

@@ -290,6 +290,37 @@ fn a_blocked_mod_cannot_be_ticked_and_says_why() {
     );
 }
 
+/// A mod can block some versions of another: the rest run beside it (issue 6, where a mod blocks
+/// versions 0 to 5 of a civilization and the player has its version 7). Both limits are blocked.
+#[test]
+fn a_mod_runs_beside_the_versions_of_another_that_are_not_blocked() {
+    for (version, limits, blocked) in [
+        (7, r#"minversion="0" maxversion="5""#, false),
+        (5, r#"minversion="0" maxversion="5""#, true),
+        (4, r#"minversion="5" maxversion="999""#, false),
+        (5, r#"minversion="5" maxversion="999""#, true),
+        (7, r#"minversion="8""#, false),
+        (7, r#"maxversion="5""#, false),
+        (7, r#"minversion="" maxversion="any""#, true),
+        (1000, "", true),
+    ] {
+        let game = GameFixture::in_a_proton_prefix();
+        game.plant("MODS/Tibet/Tibet.modinfo", &modinfo(BASE, version, "Tibet", &[], &[]));
+        let blocker = modinfo(BASE_RIVAL, 1, "Unique Components", &[], &[BASE])
+            .replace("title=", &format!("{limits} title="));
+        game.plant("MODS/Components/Components.modinfo", &blocker);
+        let list = LaunchList::of(&game.folders());
+
+        for (ticked, other) in [(BASE_RIVAL, BASE), (BASE, BASE_RIVAL)] {
+            let picks = list.tick(&[], ticked);
+            let why_not = list.why_not(&picks, other);
+            assert_eq!(why_not.is_some(), blocked, "{version}, {limits}: {why_not:?}");
+        }
+        let started = list.ticks(&ids(&[BASE, BASE_RIVAL])).ticks.len();
+        assert_eq!(started, if blocked { 1 } else { 2 }, "{version}, {limits}");
+    }
+}
+
 /// A mod whose dependency is not in the MODS folder cannot be ticked.
 #[test]
 fn a_mod_whose_dependency_is_missing_cannot_be_ticked() {

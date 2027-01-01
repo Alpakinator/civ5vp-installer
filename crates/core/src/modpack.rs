@@ -815,14 +815,15 @@ pub struct RefusedMod {
 /// gathered once from disk so that asking them again costs nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ModFacts {
-    /// Its mod IDs, lowercase - more than one when a folder holds several mods.
-    ids: Vec<String>,
+    /// Its mod IDs, lowercase, and their versions - more than one when a folder holds several
+    /// mods.
+    ids: Vec<(String, Option<u32>)>,
     /// What it cannot do without, as ID and title.
     needs: Vec<(String, String)>,
     /// What it is activated after when it is active too ([`modinfo::loads_after`]).
     after: Vec<String>,
-    /// What it cannot run beside, as ID and title.
-    blocks: Vec<(String, String)>,
+    /// What it cannot run beside.
+    blocks: Vec<modinfo::NamedMod>,
     /// Its files that can shadow another mod's.
     files: ShadowingFiles,
     /// The hook targets it carries ([`brought_ui_files`]) in a form that takes hooks
@@ -837,6 +838,11 @@ struct ModFacts {
 }
 
 impl ModFacts {
+    /// Whether the mod `id` is in its folder.
+    fn is(&self, id: &str) -> bool {
+        self.ids.iter().any(|(own, _)| own == id)
+    }
+
     /// Why the mod `name` cannot go into the pack beside the rest of `selection` - `None` when
     /// it can. What it carries itself counts too.
     fn missing(&self, name: &str, selection: &Selection) -> Option<String> {
@@ -862,13 +868,13 @@ impl ModFacts {
         let declared = self
             .blocks
             .iter()
-            .find(|(id, _)| !self.ids.contains(id) && selection.mod_ids.contains(id))
-            .map(|(_, title)| without_load_order(title));
+            .find(|named| !self.is(&named.id) && names_one_of(named, &selection.mod_ids))
+            .map(|named| without_load_order(&named.title));
         let against = declared.or_else(|| {
             selection
                 .blocked
                 .iter()
-                .find(|(id, _)| self.ids.contains(id))
+                .find(|(named, _)| names_one_of(named, &self.ids))
                 .map(|(_, by)| by.as_str())
         })?;
         Some(format!("it can't run alongside {against}"))
@@ -894,8 +900,7 @@ impl ModFacts {
         let mut absent: Vec<&str> = Vec::new();
         for (id, title) in &self.needs {
             let title = without_load_order(title);
-            if !self.ids.contains(id) && !selection.mod_ids.contains(id) && !absent.contains(&title)
-            {
+            if !self.is(id) && !selection.holds(id) && !absent.contains(&title) {
                 absent.push(title);
             }
         }
@@ -922,6 +927,12 @@ impl ModFacts {
     }
 }
 
+/// Whether `named` means one of `mods`: its ID, in a version that is meant.
+fn names_one_of(named: &modinfo::NamedMod, mods: &[(String, Option<u32>)]) -> bool {
+    mods.iter()
+        .any(|(id, version)| *id == named.id && named.versions.holds(*version))
+}
+
 /// `(2) Vox Populi` as a player says it. The number is the load order mod authors put in
 /// the name; `(UI) Religion Spread` keeps its bracket, which is part of the name.
 fn without_load_order(title: &str) -> &str {
@@ -945,20 +956,30 @@ enum DllOwner {
 struct Selection {
     /// The hook targets it brings, in a form that takes hooks.
     brought: Vec<&'static str>,
-    /// The mod IDs in it, lowercase.
-    mod_ids: Vec<String>,
-    /// The mod IDs its mods block, lowercase, each with the name of the mod that does.
-    blocked: Vec<(String, String)>,
+    /// The mod IDs in it, lowercase, and their versions: `None` for the installer's own mods
+    /// before the sources are in hand.
+    mod_ids: Vec<(String, Option<u32>)>,
+    /// What its mods block, each with the name of the mod that does.
+    blocked: Vec<(modinfo::NamedMod, String)>,
     /// Who brings the game DLL. The first to bring one keeps the place.
     dll_owner: Option<DllOwner>,
 }
 
 /// The IDs of the installer's own mods an install of `configuration` puts in.
 pub(crate) fn managed_mod_ids(configuration: &InstallConfiguration) -> Vec<String> {
-    Selection::managed_by(configuration).mod_ids
+    Selection::managed_by(configuration)
+        .mod_ids
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
 }
 
 impl Selection {
+    /// Whether the mod `id` is in it.
+    fn holds(&self, id: &str) -> bool {
+        self.mod_ids.iter().any(|(held, _)| held == id)
+    }
+
     /// A selection of nothing yet: only the Flavor has a say in it. The offer and the build
     /// agree on this part, because a Flavor with the Community Patch has a DLL whichever way
     /// it arrives, built or Shipped, and at offer time it may not have arrived.
@@ -987,10 +1008,16 @@ impl Selection {
             let claimed = deployment.claimed;
             selection
                 .mod_ids
-                .extend(claimed.mod_id().map(str::to_owned));
+                .extend(claimed.mod_id().map(|id| (id.to_owned(), None)));
             let name = without_load_order(claimed.folder_name());
             for id in claimed.blocks() {
-                selection.blocked.push(((*id).to_owned(), name.to_owned()));
+                // Upstream blocks every version of these (0 to 999).
+                let blocked = modinfo::NamedMod {
+                    id: (*id).to_owned(),
+                    title: String::new(),
+                    versions: modinfo::VersionRange::ANY,
+                };
+                selection.blocked.push((blocked, name.to_owned()));
             }
         }
         selection
@@ -1034,12 +1061,13 @@ impl Selection {
                     _ => continue,
                 },
             };
-            selection
-                .mod_ids
-                .extend(modinfo::mod_id(&text).map(|id| id.to_ascii_lowercase()));
+            selection.mod_ids.extend(
+                modinfo::mod_id(&text)
+                    .map(|id| (id.to_ascii_lowercase(), modinfo::mod_version(&text))),
+            );
             let name = without_load_order(deployment.claimed.folder_name());
             for blocked in modinfo::blocks(&text) {
-                selection.blocked.push((blocked.id, name.to_owned()));
+                selection.blocked.push((blocked, name.to_owned()));
             }
         }
         Ok(selection)
@@ -1056,9 +1084,9 @@ impl Selection {
     fn add(&mut self, name: &str, facts: &ModFacts) {
         self.add_targets(&facts.brings);
         self.mod_ids.extend(facts.ids.iter().cloned());
-        for (id, _) in &facts.blocks {
-            if !facts.ids.contains(id) {
-                self.blocked.push((id.clone(), name.to_owned()));
+        for named in &facts.blocks {
+            if !facts.is(&named.id) {
+                self.blocked.push((named.clone(), name.to_owned()));
             }
         }
         if facts.dll.is_some() {
@@ -1523,16 +1551,16 @@ fn why_not_bakeable(root: &Path) -> Result<ModFacts, Unbakeable> {
     let carries = |relative: &str| modinfo::resolve_case_insensitive(root, relative).is_some();
     let brought = brought_ui_files();
     let mut facts = ModFacts {
-        ids: id.into_iter().collect(),
+        ids: id
+            .into_iter()
+            .map(|id| (id, modinfo::mod_version(&text)))
+            .collect(),
         needs: modinfo::dependencies(&text)
             .into_iter()
             .map(|named| (named.id, named.title))
             .collect(),
         after: modinfo::loads_after(&text),
-        blocks: modinfo::blocks(&text)
-            .into_iter()
-            .map(|named| (named.id, named.title))
-            .collect(),
+        blocks: modinfo::blocks(&text),
         ..ModFacts::default()
     };
     for point in modinfo::entry_points(&text) {

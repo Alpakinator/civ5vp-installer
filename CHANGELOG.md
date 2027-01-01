@@ -15,6 +15,8 @@ publishes binaries for.
 
 ### Fixed
 
+- **A mod that blocks only old versions of another no longer blocks the new ones too.** The launcher
+  now goes by the versions a mod names, as the game's Mods menu does.
 - **A preset of the 64-bit patch is no longer missing because of its internal name.** One with a
   hyphen in it, or a digit first, was left out.
 - Going back to 32-bit, or an Uninstall, no longer stops at a graphics settings file that cannot be
