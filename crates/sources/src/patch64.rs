@@ -507,10 +507,14 @@ fn list_releases_with(
         )
     })?;
     // What a release with a `vp64-package.json` installs from is named there, with its
-    // checksums: its checksums file is not asked for.
+    // checksums. Its installer is the way in again where that file cannot be used, so the
+    // checksums file is passed over only where GitHub's own digests already say what it would.
     let packages = parse_packages(&body);
     for listed in &mut releases {
-        if packages.iter().any(|package| package.tag == listed.release.tag) {
+        let Patch64Release { sha256, profile, .. } = &listed.release;
+        let known = sha256.is_some()
+            && profile.as_ref().is_none_or(|profile| profile.sha256.is_some());
+        if known && packages.iter().any(|package| package.tag == listed.release.tag) {
             listed.sums_url = None;
         }
     }
@@ -1930,18 +1934,23 @@ mod tests {
                     serde_json::json!({"name": name, "size": size, "digest": digest,
                         "browser_download_url": format!("{base}/files/{name}")})
                 };
+                let named = format!("sha256:{}", "a".repeat(64));
                 let mut assets = vec![
                     asset("SHA256SUMS.txt", 1, None),
                     asset("VP64-Package-std.zip", zip.len(), None),
-                    asset("vp64-cd49e5a20.profdata", 9, None),
+                    asset("vp64-cd49e5a20.profdata", 9, Some(&named)),
                 ];
                 for (name, text) in &texts {
                     let digest = format!("sha256:{}", hex(&Sha256::digest(text.as_bytes())));
                     assets.push(asset(name, text.len(), Some(&digest)));
                 }
                 if installer {
-                    assets.push(asset("VP64-Patch-0.1b10-for-VP5.5.1.exe", 5, None));
-                    assets.push(asset("VP64-Patch-0.1b10-std-only-for-VP5.4.8.exe", 5, None));
+                    for name in [
+                        "VP64-Patch-0.1b10-for-VP5.5.1.exe",
+                        "VP64-Patch-0.1b10-std-only-for-VP5.4.8.exe",
+                    ] {
+                        assets.push(asset(name, 5, Some(&named)));
+                    }
                 }
                 let answer = serde_json::json!([{"tag_name": "0.1b10", "draft": false,
                     "prerelease": false, "published_at": "2026-12-22T00:00:00Z",
@@ -2068,6 +2077,47 @@ mod tests {
             assert_eq!(release.asset_name, "VP64-Patch-0.1b10-for-VP5.5.1.exe");
             let other = catalog.find("Release-5.4.8", "0.1b10").unwrap();
             assert!(!other.needs_newer_launcher);
+        }
+    }
+
+    /// The installer that is left is checked as it was before there was such a file: where GitHub
+    /// gives no digest of it or of the profile, by the release's checksums file.
+    #[test]
+    fn an_installer_left_by_an_unreadable_package_file_keeps_its_checksum() {
+        const INSTALLER: &str = "VP64-Patch-0.1b10-for-VP5.5.1.exe";
+        const PROFILE: &str = "vp64-cd49e5a20.profdata";
+        let (installer, profile) = ("b".repeat(64), "c".repeat(64));
+        let digest = Some(format!("sha256:{installer}"));
+        for installers_digest in [None, digest] {
+            let github = FixtureGitHub::with(|base| {
+                let asset = |name: &str, digest: Option<&String>| {
+                    serde_json::json!({"name": name, "size": 5, "digest": digest,
+                        "browser_download_url": format!("{base}/files/{name}")})
+                };
+                let answer = serde_json::json!([{"tag_name": "0.1b10", "draft": false,
+                    "prerelease": false, "published_at": "2026-12-22T00:00:00Z",
+                    "assets": [asset("SHA256SUMS.txt", None), asset("vp64-package.json", None),
+                        asset(PROFILE, None), asset(INSTALLER, installers_digest.as_ref())]}]);
+                let sums = format!("{installer}  {INSTALLER}\n{profile}  {PROFILE}\n");
+                vec![
+                    (
+                        format!("/repos/{PATCH64_REPOSITORY}/releases?per_page=100"),
+                        answer.to_string().into_bytes(),
+                    ),
+                    ("/files/SHA256SUMS.txt".to_owned(), sums.into_bytes()),
+                    ("/files/vp64-package.json".to_owned(), b"not JSON".to_vec()),
+                ]
+            });
+            let root = tempfile::tempdir().unwrap();
+            let catalog = github
+                .cache(root.path())
+                .releases(&ProgressReporter::silent())
+                .unwrap();
+            let release = catalog.find("Release-5.5.1", "0.1b10").unwrap();
+            assert!(release.package.is_none());
+            assert_eq!(release.sha256.as_ref(), Some(&installer));
+            assert_eq!(release.profile.as_ref().unwrap().sha256.as_ref(), Some(&profile));
+            assert_eq!(github.asked_for("SHA256SUMS.txt"), 1);
         }
     }
 
