@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::checks::{ExeVerdict, exe_verdict, runtime_shortfall};
 use super::switch::{self, ProxyMode};
+use super::{file_changes, package, terrain};
 use super::{
     OPTIONS_FILE_NAME, PROXY_INI_FILE_NAME, Patch64Catalog, Patch64Offer, Patch64Payload, layer,
     offer::vp_version,
@@ -28,9 +29,20 @@ pub(crate) struct Prepared {
     /// The x64 DLL compiled here for "Compile the DLL myself", with the pack's hashes rewritten
     /// for it (ADR-0023). `None`: the release's own goes in.
     pub built: Option<super::built::Built>,
+    /// The SHA-256 of Vox Populi's DLL it goes beside.
+    pub dll_sha256: String,
 }
 
 impl Prepared {
+    fn switch_keys(&self) -> super::Patch64SwitchKeys {
+        self.payload
+            .release
+            .package
+            .as_ref()
+            .map(|package| package.switch.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn pack(&self) -> Option<&super::Patch64Pack> {
         self.payload.packs.get(self.pack)
     }
@@ -88,7 +100,7 @@ fn refusal(message: String, detail: impl Into<String>) -> InstallError {
     }
 }
 
-fn switch_failure(error: switch::SwitchError) -> InstallError {
+pub(super) fn switch_failure(error: switch::SwitchError) -> InstallError {
     InstallError::UnsupportedConfiguration {
         message: error.message,
         detail: error.detail,
@@ -190,6 +202,13 @@ impl Core {
             return None;
         }
         let with_the_patch = self.newest_release_for(configuration, releases, lookup)?;
+        // A patch this launcher is too old to install: the one offered, or the one in the
+        // game, stays, and nothing else would say there is a newer one.
+        if let Some(release) = catalog.needing_a_newer_launcher(picked.unwrap_or(&with_the_patch))
+            && in_game != Some(release.label.as_str())
+        {
+            return Some(super::offer::update_the_launcher(release));
+        }
         match picked {
             None if &with_the_patch != newest => Some(format!(
                 "Vox Populi {} is out, and there is no 64-bit patch for it yet: \"Latest \
@@ -271,11 +290,12 @@ impl Core {
         catalog: &Patch64Catalog,
     ) -> Option<super::Patch64Release> {
         let (_, home) = installed_home(folders)?;
-        let (label, vp_release) = layer::installed_names(&home)?;
+        let (label, vp_release) = self.installed_patch64_names(&home)?;
         catalog.find(&vp_release, &label).cloned()
     }
 
-    /// The options `release` of the patch has, as its options page groups them: read from
+    /// The options `release` of the patch has, as its options page groups them: what its
+    /// `vp64-package.json` lists, which came with the list of releases; or read from
     /// its installer, which is in the App Data Store once it has been installed (downloaded
     /// otherwise). Empty when the installer's page could not be read.
     pub fn patch64_option_tree(
@@ -283,8 +303,11 @@ impl Core {
         release: &super::Patch64Release,
         progress: &ProgressReporter,
     ) -> Result<Vec<super::Patch64OptionGroup>, InstallError> {
+        if let Some(package) = &release.package {
+            return Ok(package.options.clone());
+        }
         self.source_provider
-            .materialize_patch64(release, progress)
+            .materialize_patch64(release, false, progress)
             .map(|payload| {
                 // What an install writes for each option: the release's option set, the same
                 // in every pack of a release.
@@ -327,8 +350,9 @@ impl Core {
         }
     }
 
-    /// Set one of the patch's options for its next start. Never while the game runs: the
-    /// caller makes sure of that, as for the Launch ticks.
+    /// Set one of the patch's options for its next start. Never while the game runs - the
+    /// caller makes sure of that, as for the Launch ticks - unless the patch in the game takes
+    /// changes then ([`super::Patch64Package::options_live`]).
     pub fn set_patch64_option(
         &self,
         folders: &GameFolders,
@@ -344,12 +368,8 @@ impl Core {
                 format!("set_patch64_option: {} is locked", option.key),
             ));
         }
-        let files = switch_files(folders).ok_or_else(|| {
-            refusal(
-                "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
-                "set_patch64_option: no documents root",
-            )
-        })?;
+        let files = switch_files(folders)
+            .ok_or_else(|| super::options::no_documents_folder("set_patch64_option"))?;
         switch::set_option_line(
             &files.options_ini,
             &option.section,
@@ -394,7 +414,7 @@ impl Core {
         let Some((_, home)) = installed_home(folders) else {
             return Patch64Status::NotInstalled;
         };
-        let label = layer::installed_label(&home);
+        let label = self.installed_patch64_names(&home).map(|(label, _)| label);
         match switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) {
             Some(ProxyMode::Off) => return Patch64Status::SwitchedOff { label },
             Some(ProxyMode::Failed) => return Patch64Status::Failed { label },
@@ -404,7 +424,10 @@ impl Core {
         // and not the patch's settings in it, until the switch is settled.
         match switch_files(folders) {
             Some(files)
-                if switch::config_status(&files.config_ini) != switch::SwitchState::On
+                if switch::config_status(
+                    &files.config_ini,
+                    &self.patch64_switch_keys(Some(&home)),
+                ) != switch::SwitchState::On
                     || switch::renderer_status(&files.options_ini) != switch::SwitchState::On =>
             {
                 Patch64Status::WaitingForTheGame { label }
@@ -424,16 +447,24 @@ impl Core {
             return None;
         }
         let files = switch_files(folders)?;
-        if switch::config_status(&files.config_ini) == switch::SwitchState::On
+        let keys = self.patch64_switch_keys(Some(&home));
+        if switch::config_status(&files.config_ini, &keys) == switch::SwitchState::On
             && switch::renderer_status(&files.options_ini) == switch::SwitchState::On
         {
             return None;
         }
-        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+        if switch::config_status(&files.config_ini, &keys) == switch::SwitchState::NoFile {
             return None;
         }
-        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini) {
+        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini, &keys) {
             Ok(_) => {
+                // The game made this file with its config.ini. A failure is worth no more
+                // than the log: the patch runs without the cap.
+                let caps = self
+                    .laid_patch64_package(&home)
+                    .map(|package| package.graphics_caps.clone())
+                    .unwrap_or_default();
+                let _ = terrain::cap_on(&files.config_ini, &caps);
                 Some("The settings of the 64-bit patch are now in config.ini.".to_owned())
             }
             Err(error) => Some(format!("{} ({})", error.message, error.detail)),
@@ -456,14 +487,15 @@ impl Core {
             )
         })?;
         let proxy_ini = home.join(PROXY_INI_FILE_NAME);
-        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+        let keys = self.patch64_switch_keys(Some(&home));
+        if switch::config_status(&files.config_ini, &keys) == switch::SwitchState::NoFile {
             // Nothing to write into yet: mode=on is the whole switch until the game makes
             // its config.ini, and the rest follows then.
             switch::set_proxy_key(&proxy_ini, "failed", None).map_err(switch_failure)?;
             switch::set_proxy_key(&proxy_ini, "mode", Some("on")).map_err(switch_failure)?;
             return Ok(());
         }
-        switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini)
+        switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini, &keys)
             .map(|_| ())
             .map_err(switch_failure)
     }
@@ -533,7 +565,11 @@ impl Core {
         );
         let payload = self
             .source_provider
-            .materialize_patch64(&release, progress)
+            .materialize_patch64(
+                &release,
+                configuration.forty_three_civs == crate::FortyThreeCivs::Enabled,
+                progress,
+            )
             .map_err(InstallError::Fetch)?;
 
         match exe_verdict(&plan.folders.game_root, &payload.exe_builds) {
@@ -653,6 +689,7 @@ impl Core {
             payload,
             pack: index,
             built,
+            dll_sha256,
         }))
     }
 
@@ -719,6 +756,26 @@ impl Core {
                 "patch64: manifest has no built.fork_commit",
             ));
         };
+        let identity = self.toolchain_runner.patch64_toolchain_identity();
+        let dll_build = release
+            .package
+            .as_ref()
+            .and_then(|package| package.dll_build.as_ref());
+        // Another compiler makes another DLL: the profile fits one, and the release was tested
+        // with one.
+        if let Some(build) = dll_build
+            && identity.split('+').next() != Some(format!("llvm-{}", build.llvm).as_str())
+        {
+            return Err(refusal(
+                format!(
+                    "The 64-bit patch {} is compiled with LLVM {}, and this launcher brings \
+                     another version.",
+                    release.label, build.llvm
+                ),
+                format!("patch64: toolchain {identity}"),
+            ));
+        }
+        let marker_defines = dll_build.map(|build| build.marker_defines.clone());
         let source_root = self
             .source_provider
             .materialize_patch64_source(
@@ -757,10 +814,15 @@ impl Core {
             .map(|merged| format!("\nmods.{}", merged.tag))
             .unwrap_or_default();
         let cpp_standard = crate::CppStandard::default();
-        let identity = self.toolchain_runner.patch64_toolchain_identity();
+        // A release without the list keeps the key it had.
+        let defines = marker_defines.as_ref().map_or_else(String::new, |markers| {
+            markers.iter().fold("\ndefines".to_owned(), |all, (header, defines)| {
+                format!("{all}\n{header} {}", defines.join(" "))
+            })
+        });
         let key = crate::sha256::sha256_hex(
             format!(
-                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}{mods_key}",
+                "{fork_commit}\n{}\n{identity}\n{}\n{}\n{profile_sha}{defines}{mods_key}",
                 release.tag,
                 cpp_standard.token(),
                 pack.forty_three_civs
@@ -807,6 +869,7 @@ impl Core {
                     added_sources: merged.added_sources.clone(),
                 }),
                 profile,
+                marker_defines,
                 output_path: output_path.clone(),
             };
             self.toolchain_runner
@@ -839,25 +902,52 @@ impl Core {
 
     /// Sync's first step for the patch, before anything is removed: when this Deployment does
     /// not put the patch in, its switch goes off, so the game's own settings are back before
-    /// the files that could put them back are gone. Returns whether the patch now installed
-    /// is switched off by the player, whose switch the new install keeps.
+    /// the files that could put them back are gone. It goes off too when the release going in
+    /// sets other keys of `config.ini` than the one in the game: only the old one's list says
+    /// which to put back. Returns whether the patch now installed is switched off by the
+    /// player, whose switch the new install keeps.
     pub(crate) fn patch64_before_sync(
         &self,
         plan: &Plan,
-        puts_the_patch_in: bool,
+        prepared: Option<&Prepared>,
         progress: &ProgressReporter,
     ) -> Result<bool, InstallError> {
         let mode_off = installed_home(&plan.folders).is_some_and(|(_, home)| {
             switch::proxy_mode(&home.join(PROXY_INI_FILE_NAME)) == Some(ProxyMode::Off)
         });
-        if !puts_the_patch_in {
-            self.switch_patch64_off(&plan.folders, progress)?;
+        match prepared {
+            None => self.switch_patch64_off(&plan.folders, progress)?,
+            Some(prepared) => {
+                let home = installed_home(&plan.folders).map(|(_, home)| home);
+                if home.is_some()
+                    && self.patch64_switch_keys(home.as_deref()) != prepared.switch_keys()
+                {
+                    self.patch64_settings_back(&plan.folders, progress)?;
+                }
+            }
         }
         Ok(mode_off)
     }
 
-    /// The switch off, if it was ever turned on: what the patch's own removal runs first.
+    /// The patch's settings out of the game's files, if they were ever put in: what the
+    /// patch's own removal does first.
     pub(crate) fn switch_patch64_off(
+        &self,
+        folders: &GameFolders,
+        progress: &ProgressReporter,
+    ) -> Result<(), InstallError> {
+        let Some(files) = switch_files(folders) else {
+            return Ok(());
+        };
+        self.patch64_settings_back(folders, progress)?;
+        if let Some(said) = terrain::cap_off(&files.config_ini).map_err(switch_failure)? {
+            progress.report(Stage::Sync, format!("64-bit patch terrain setting: {said}"));
+        }
+        Ok(())
+    }
+
+    /// The switch off, if it was ever turned on.
+    fn patch64_settings_back(
         &self,
         folders: &GameFolders,
         progress: &ProgressReporter,
@@ -872,7 +962,9 @@ impl Core {
         // there is nothing to put the game's settings back into, and no reason to refuse an
         // Uninstall for it.
         let report = if files.config_ini.exists() {
-            switch::switch_off(&files.config_ini, None, &files.options_ini)
+            let home = installed_home(folders).map(|(_, home)| home);
+            let keys = self.patch64_switch_keys(home.as_deref());
+            switch::switch_off(&files.config_ini, None, &files.options_ini, &keys)
         } else {
             switch::switch_off_without_config(&files.config_ini, &files.options_ini)
         }
@@ -888,8 +980,9 @@ impl Core {
         Ok(())
     }
 
-    /// Sync's step for the patch once the DLL is in `home`: the pack beside it, the release's
-    /// options, and the switch - unless the player had switched the patch off, which stays so.
+    /// Sync's step for the patch once the DLL is in `home`: the pack beside it, the files of Vox
+    /// Populi it changes, the release's options, and the switch - unless the player had switched
+    /// the patch off, which stays so.
     pub(crate) fn patch64_after_dll(
         &self,
         plan: &Plan,
@@ -914,10 +1007,47 @@ impl Core {
                 }
             ),
         );
+        if let Some(package) = &prepared.payload.release.package {
+            crate::tree::write_file(
+                &package::under(home, package::LAID_PACKAGE_FILE),
+                package.text.as_bytes(),
+            )?;
+            self.patch64_file_changes(plan, prepared, home, progress)?;
+        }
         let Some(files) = switch_files(&plan.folders) else {
             return Ok(());
         };
-        match super::options::write_release_set(&files.options_ini, &pack.release_options) {
+        let caps = prepared
+            .payload
+            .release
+            .package
+            .as_ref()
+            .map(|package| package.graphics_caps.clone())
+            .unwrap_or_default();
+        match terrain::cap_on(&files.config_ini, &caps) {
+            Ok(Some(said)) => {
+                progress.report(Stage::Sync, format!("64-bit patch terrain setting: {said}"));
+            }
+            Ok(None) => {}
+            // The patch runs without it, so the install does not stop for it.
+            Err(error) => progress.report(
+                Stage::Sync,
+                format!("64-bit patch terrain setting: {}", error.detail),
+            ),
+        }
+        let head = prepared
+            .payload
+            .release
+            .package
+            .as_ref()
+            .map(|package| package.options_file_head.clone())
+            .unwrap_or_default();
+        match super::options::write_release_set(
+            &files.options_ini,
+            label,
+            &head,
+            &pack.release_options,
+        ) {
             Ok(written) if !written.is_empty() => {
                 progress.report(
                     Stage::Sync,
@@ -937,7 +1067,8 @@ impl Core {
             );
             return Ok(());
         }
-        if switch::config_status(&files.config_ini) == switch::SwitchState::NoFile {
+        let keys = prepared.switch_keys();
+        if switch::config_status(&files.config_ini, &keys) == switch::SwitchState::NoFile {
             progress.report(
                 Stage::Sync,
                 "The game has not made its config.ini yet. The settings of the 64-bit patch go \
@@ -946,7 +1077,7 @@ impl Core {
             return Ok(());
         }
         let proxy_ini = home.join(PROXY_INI_FILE_NAME);
-        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini) {
+        match switch::switch_on(&files.config_ini, &proxy_ini, &files.options_ini, &keys) {
             Ok(report) => {
                 progress.report(
                     Stage::Sync,
@@ -978,6 +1109,43 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    /// The files of Vox Populi the release changes, and the note of them in the proxy's settings.
+    fn patch64_file_changes(
+        &self,
+        plan: &Plan,
+        prepared: &Prepared,
+        home: &Path,
+        progress: &ProgressReporter,
+    ) -> Result<(), InstallError> {
+        let outcome = file_changes::place(
+            &prepared.payload,
+            &plan.folders,
+            plan.configuration.install_mode,
+            home,
+            &prepared.dll_sha256,
+        )?;
+        for path in &outcome.placed {
+            progress.report(
+                Stage::Sync,
+                format!("Changed for the 64-bit patch: {}.", path.display()),
+            );
+        }
+        for line in &outcome.lines {
+            progress.report(Stage::Sync, format!("64-bit patch: {line}"));
+        }
+        if !outcome.left.is_empty() {
+            progress.heads_up(
+                Stage::Sync,
+                format!(
+                    "The 64-bit patch fixes some files of Vox Populi, and left these as they \
+                     are because something else had changed them: {}.",
+                    outcome.left.join(", ")
+                ),
+            );
+        }
+        file_changes::note_in(&home.join(PROXY_INI_FILE_NAME), &outcome.lines)
     }
 }
 

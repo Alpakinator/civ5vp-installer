@@ -557,9 +557,12 @@ fn why_not_its_release(
     let elsewhere = catalog.releases().iter().find(|release| release.label == *made_for);
     Some(match (theirs, elsewhere) {
         (Some(_), _) => {
-            if let Patch64Offer::NotOffered(_) =
-                offer(&with_release(configuration, made_for), Some(catalog))
+            let offered = offer(&with_release(configuration, made_for), Some(catalog));
+            if let (Some(release), Patch64Offer::NotOffered(why)) = (theirs, &offered)
+                && release.needs_newer_launcher
             {
+                format!("it is made for the 64-bit patch {made_for}. {why}")
+            } else if let Patch64Offer::NotOffered(_) = offered {
                 format!(
                     "it is made for the 64-bit patch {made_for}, which has no 43-civ version"
                 )

@@ -558,6 +558,34 @@ fn the_64_bit_dll_is_compiled_with_the_releases_own_profile() {
     );
 }
 
+/// The defines a release's DLL is compiled with are the release's; one made with another compiler
+/// is not compiled here, and its own DLL goes in.
+#[test]
+fn the_64_bit_dll_is_compiled_as_the_release_says() {
+    let compiled = |llvm: &str| {
+        let setup = setup_with_changed_package(None, |package| {
+            package.dll_build = Some(civ5vp_core::Patch64DllBuild {
+                llvm: llvm.to_owned(),
+                marker_defines: vec![(
+                    "Lamps.h".to_owned(),
+                    vec!["LAMPS".to_owned(), "LAMPS_2".to_owned()],
+                )],
+            });
+        });
+        let mut configuration = release_2_0(Patch64Choice::newest());
+        configuration.dll_source = DllSource::AlwaysCompile;
+        install(&setup, &configuration).unwrap();
+        setup
+            .game
+            .read("MODS/(1) Community Patch/VP64/CvGameCore_Expansion2_x64.dll")
+    };
+    assert_eq!(
+        compiled("0.0.1"),
+        format!("{PATCH64_DLL_MARKER} {FIXTURE_FORK_COMMIT} c++14 Lamps.h:LAMPS,LAMPS_2")
+    );
+    assert_eq!(compiled("0.0.2"), FIXTURE_X64_DLL);
+}
+
 /// A 64-bit DLL that cannot be compiled here does not cost the player the install: the
 /// release's DLL goes in, its pack untouched, and the result says why.
 #[test]
@@ -899,4 +927,447 @@ fn latest_release_with_the_patch_waits_for_the_patch_and_a_pick_by_name_is_told(
              the two together, open More options and pick \"Latest release\" as the Version."
         )
     );
+}
+
+// ---- releases that describe themselves in vp64-package.json (ADR-0050) ---------------------
+
+const GRAPHICS_INI: &str = "[GraphicsDetailSettings]\r\nTerrain64Chunks = 4096\r\n";
+const CHANGED: &str = "MODS/(2) Vox Populi/(2) Vox Populi.modinfo";
+
+/// The two-release catalog with the newest one's `vp64-package.json`, and the payload it
+/// unpacks to: one file of Vox Populi changed, one option, and `key` among the keys its switch
+/// sets when one is given.
+fn setup_with_package(key: Option<&str>) -> Setup {
+    setup_with_changed_package(key, |_| {})
+}
+
+/// The same, its description changed first.
+fn setup_with_changed_package(
+    key: Option<&str>,
+    change: impl FnOnce(&mut civ5vp_core::Patch64Package),
+) -> Setup {
+    let repo = miniature_repo();
+    let original = fs::read(repo.join("(2) Vox Populi/(2) Vox Populi.modinfo")).unwrap();
+    let dll = sha256_of(&shipped_dll());
+    let mut switch = civ5vp_core::Patch64SwitchKeys::default();
+    switch.ours.extend(key.map(str::to_owned));
+    let mut package = civ5vp_core::Patch64Package {
+        label: "0.1b5h2".to_owned(),
+        vp_release: "Release-2.0".to_owned(),
+        text: format!("{{\"package of\": \"0.1b5h2\", \"key\": {key:?}}}"),
+        options: vec![civ5vp_core::Patch64OptionGroup {
+            section: "Extras".to_owned(),
+            options: Vec::new(),
+        }],
+        switch,
+        file_changes: vec![civ5vp_core::Patch64FileChange {
+            root: civ5vp_core::Patch64FileRoot::Mods,
+            path: "(2) Vox Populi/(2) Vox Populi.modinfo".to_owned(),
+            before: Some(sha256_of(&original)),
+            after: sha256_of(b"changed"),
+            modpack_ui_copy: None,
+            from: "(2) Vox Populi/(2) Vox Populi.modinfo".to_owned(),
+            pull_requests: Vec::new(),
+        }],
+        file_changes_dlls: vec![dll],
+        ..civ5vp_core::Patch64Package::default()
+    };
+    change(&mut package);
+    let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
+    newest.package = Some(std::sync::Arc::new(package));
+    let catalog = Patch64Catalog::new(vec![
+        patch64_release("0.1b5h1", "Release-2.0", "2026-11-28T19:47:02Z"),
+        newest,
+    ]);
+    let setup = setup_with_payload(catalog, None, |payload| {
+        let changes = payload.packs[0].root.parent().unwrap().join("changes");
+        fs::create_dir_all(changes.join("(2) Vox Populi")).unwrap();
+        fs::write(
+            changes.join("(2) Vox Populi/(2) Vox Populi.modinfo"),
+            "changed",
+        )
+        .unwrap();
+        payload.changes_root = Some(changes);
+    });
+    setup.game.plant("GraphicsSettingsDX11.ini", GRAPHICS_INI);
+    setup
+}
+
+#[test]
+fn a_release_with_a_package_file_brings_its_changes_to_vox_populi() {
+    let setup = setup_with_package(None);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let game = &setup.game;
+    assert_eq!(game.read(CHANGED), "changed");
+    let proxy_ini = game.read("MODS/(1) Community Patch/vpproxy.ini");
+    assert!(
+        proxy_ini.ends_with(
+            "# the patch's own Lua changes to Vox Populi: 1 of 1 files replaced by the changed \
+             versions\r\n"
+        ),
+        "{proxy_ini}"
+    );
+    assert!(
+        game.read("MODS/(1) Community Patch/VP64/vp64-package.json")
+            .contains("package of"),
+        "the release's own description lies in its pack"
+    );
+    assert!(
+        game.read("GraphicsSettingsDX11.ini")
+            .contains("Terrain64Chunks = 16\r\n")
+    );
+    assert!(matches!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::On { .. }
+    ));
+
+    install(&setup, &release_2_0(Patch64Choice::ThirtyTwoBit)).unwrap();
+    assert_ne!(game.read(CHANGED), "changed", "Vox Populi's own file again");
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), GRAPHICS_INI);
+    assert!(!game.game_root().join("vp64-graphics-side.ini").exists());
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+}
+
+/// Which release is in the game is read from its own description, not out of the words of its
+/// notice; without the description the notice is what there is.
+#[test]
+fn the_installed_release_is_named_by_its_description() {
+    let setup = setup_with_package(None);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let folders = setup.game.folders();
+    let says = || match setup.core.patch64_status(&folders) {
+        Patch64Status::On { label } => label,
+        other => panic!("{other:?}"),
+    };
+    let home = "MODS/(1) Community Patch";
+    setup
+        .game
+        .plant(&format!("{home}/VP64-NOTICE.txt"), "Another first line\r\n");
+    assert_eq!(says().as_deref(), Some("0.1b5h2"));
+    // The patch's own installer has put another release over it.
+    setup.game.plant(
+        &format!("{home}/VP64-NOTICE.txt"),
+        "Vox Populi 64-bit patch 0.1b9, for Vox Populi 2.0\r\n",
+    );
+    assert_eq!(says().as_deref(), Some("0.1b9"));
+    setup
+        .game
+        .plant(&format!("{home}/VP64-NOTICE.txt"), "Another first line\r\n");
+    assert_eq!(
+        setup
+            .core
+            .installed_configuration(&folders)
+            .unwrap()
+            .patch64,
+        Patch64Choice::SixtyFourBit {
+            release: "0.1b5h2".to_owned()
+        }
+    );
+    fs::remove_file(
+        setup
+            .game
+            .game_root()
+            .join(format!("{home}/VP64/vp64-package.json")),
+    )
+    .unwrap();
+    assert_eq!(says(), None);
+    setup.game.plant(
+        &format!("{home}/VP64-NOTICE.txt"),
+        "Vox Populi 64-bit patch 0.1b9, for Vox Populi 2.0\r\n",
+    );
+    assert_eq!(says().as_deref(), Some("0.1b9"));
+}
+
+/// The patch's server, for ending it with the game: the program its description lists, in the
+/// player's own pack, whatever it is called.
+#[test]
+fn the_patchs_server_is_the_program_its_description_lists() {
+    let folders_of = |setup: &Setup| setup.game.folders();
+    let home = |setup: &Setup| setup.game.game_root().join("MODS/(1) Community Patch/VP64");
+    let old = setup();
+    assert!(old.core.patch64_servers(&folders_of(&old)).is_empty(), "no patch");
+    install(&old, &release_2_0(Patch64Choice::newest())).unwrap();
+    // Put in by the patch's own installer, it has no description: what is in the folder counts.
+    fs::write(home(&old).join("OldServer.exe"), "a program").unwrap();
+    fs::write(home(&old).join("else.exe"), "a program").unwrap();
+    let servers = old.core.patch64_servers(&folders_of(&old));
+    assert!(servers.contains(&home(&old).join("OldServer.exe")), "{servers:?}");
+    assert!(!servers.contains(&home(&old).join("else.exe")), "{servers:?}");
+
+    let sha = "0".repeat(64);
+    let files = [
+        "VP64/PatchServer.exe",
+        "VP64/tools/OtherServer.exe",
+        "VP64/helper.exe",
+        "AServer.exe",
+    ];
+    let zip = |forty_three_civs| civ5vp_core::Patch64PackageZip {
+        forty_three_civs,
+        asset_name: String::new(),
+        asset_url: String::new(),
+        size: 0,
+        sha256: sha.clone(),
+        accepted_dlls: Vec::new(),
+        files: files
+            .iter()
+            .map(|path| ((*path).to_owned(), sha.clone()))
+            .collect(),
+    };
+    let new = setup_with_changed_package(None, |package| package.zips = vec![zip(false), zip(true)]);
+    install(&new, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(
+        new.core.patch64_servers(&folders_of(&new)),
+        [home(&new).join("PatchServer.exe")]
+    );
+}
+
+/// The options come with the list of releases: nothing is downloaded to show them.
+#[test]
+fn the_options_of_a_release_with_a_package_file_are_the_files() {
+    let setup = setup_with_package(None);
+    let catalog = setup
+        .core
+        .patch64_releases(&ProgressReporter::silent())
+        .unwrap();
+    let tree = setup
+        .core
+        .patch64_option_tree(&catalog.releases()[0], &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(tree.len(), 1, "the fixture's payload has no options at all");
+}
+
+/// A preset sets the options it names, all in one write of the file, and nothing else: what the
+/// player set beside them stays, the switch's own option is never one of them, and an option can
+/// be set on its own afterwards.
+#[test]
+fn a_preset_sets_the_options_it_names_and_no_other() {
+    use civ5vp_core::{
+        Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64Preset, Patch64PresetValue,
+        Patch64ValueChoice,
+    };
+    let option = |key: &str, default: i32, max: i32| Patch64Option {
+        section: "Extras".to_owned(),
+        key: key.to_owned(),
+        title: key.to_owned(),
+        help: String::new(),
+        default,
+        installs_as: None,
+        min: 0,
+        max,
+        offer: None,
+        kind: Patch64OptionKind::Switch,
+        depth: 1,
+        needs: None,
+        locked: false,
+        main_switch: false,
+    };
+    let tree = vec![Patch64OptionGroup {
+        section: "Extras".to_owned(),
+        options: vec![
+            Patch64Option {
+                locked: true,
+                ..option("Fixed", 1, 1)
+            },
+            option("Lamps", 0, 1),
+            Patch64Option {
+                kind: Patch64OptionKind::Choice(vec![Patch64ValueChoice {
+                    low: 0,
+                    high: 128,
+                    caption: "rings".to_owned(),
+                }]),
+                ..option("Rings", 4, 128)
+            },
+            Patch64Option {
+                kind: Patch64OptionKind::Text {
+                    on_text: "[64] ".to_owned(),
+                },
+                ..option("Prefix", 1, 1)
+            },
+            option("Untouched", 0, 1),
+            option("AsItIs", 1, 1),
+        ],
+    }];
+    let number = |key: &str, value| (key.to_owned(), Patch64PresetValue::Number(value));
+    let preset = Patch64Preset {
+        id: "evening".to_owned(),
+        title: "Evening".to_owned(),
+        help: "Lamps on.".to_owned(),
+        values: vec![
+            number("Fixed", 0),
+            number("Lamps", 1),
+            number("Rings", 12),
+            ("Prefix".to_owned(), Patch64PresetValue::Text("mine ".to_owned())),
+            number("AsItIs", 1),
+            number("NotOfThisRelease", 1),
+        ],
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let changes = |preset: &Patch64Preset| {
+        let sections = setup.core.patch64_option_values(&folders, &tree);
+        preset
+            .changes(&sections)
+            .iter()
+            .map(|(state, _)| state.option.key.clone())
+            .collect::<Vec<_>>()
+    };
+    setup.game.plant(
+        "VP64Options.ini",
+        "; mine\r\n[Extras]\r\nRings = 7 ; seven\r\nUntouched = 1\r\nUnknown = 5\r\n",
+    );
+    assert_eq!(changes(&preset), ["Lamps", "Rings", "Prefix"]);
+    let written = setup
+        .core
+        .set_patch64_preset(&folders, &tree, &preset)
+        .unwrap();
+    assert_eq!(written.len(), 3, "{written:?}");
+    let text = setup.game.read("VP64Options.ini");
+    for line in [
+        "; mine\r\n",
+        "\r\nLamps = 1\r\n",
+        "\r\nRings = 12",
+        "\r\nPrefix = \"mine \"\r\n",
+        "\r\nUntouched = 1\r\n",
+        "\r\nUnknown = 5\r\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+    assert!(!text.contains("Fixed") && !text.contains("AsItIs"), "{text}");
+    assert!(changes(&preset).is_empty());
+    assert!(
+        setup
+            .core
+            .set_patch64_preset(&folders, &tree, &preset)
+            .unwrap()
+            .is_empty(),
+        "nothing left to change"
+    );
+    setup
+        .core
+        .set_patch64_option(&folders, &tree[0].options[1], 0)
+        .unwrap();
+    assert_eq!(changes(&preset), ["Lamps"]);
+}
+
+/// Before the install an option the file does not set shows what the install will write. A preset
+/// that wants the patch's bare default there has to say so in the file.
+#[test]
+fn a_preset_holds_against_the_release_set_of_a_later_install() {
+    use civ5vp_core::{
+        Patch64Option, Patch64OptionGroup, Patch64OptionKind, Patch64Preset, Patch64PresetValue,
+    };
+    let tree = vec![Patch64OptionGroup {
+        section: "Extras".to_owned(),
+        options: vec![Patch64Option {
+            section: "Extras".to_owned(),
+            key: "Lamps".to_owned(),
+            title: "Lamps".to_owned(),
+            help: String::new(),
+            default: 0,
+            installs_as: Some(1),
+            min: 0,
+            max: 1,
+            offer: None,
+            kind: Patch64OptionKind::Switch,
+            depth: 1,
+            needs: None,
+            locked: false,
+            main_switch: false,
+        }],
+    }];
+    let preset = |value| Patch64Preset {
+        id: "p".to_owned(),
+        title: "P".to_owned(),
+        help: "h".to_owned(),
+        values: vec![("Lamps".to_owned(), Patch64PresetValue::Number(value))],
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let sections = setup.core.patch64_option_values(&folders, &tree);
+    assert!(preset(1).changes(&sections).is_empty());
+    setup
+        .core
+        .set_patch64_preset(&folders, &tree, &preset(0))
+        .unwrap();
+    let text = setup.game.read("VP64Options.ini");
+    assert!(text.contains("Lamps = 0\r\n"), "{text}");
+}
+
+/// A release can set another key of config.ini than this installer knows; what is in the game
+/// says which go back, on the way to 32-bit and to a release that does not know the key.
+#[test]
+fn the_switch_sets_and_puts_back_the_keys_the_release_names() {
+    for next in [
+        Patch64Choice::ThirtyTwoBit,
+        Patch64Choice::SixtyFourBit {
+            release: "0.1b5h1".to_owned(),
+        },
+    ] {
+        let setup = setup_with_package(Some("River"));
+        let game = &setup.game;
+        install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+        assert!(game.read("config.ini").contains("River = 1\r\n"));
+        assert!(matches!(
+            setup.core.patch64_status(&game.folders()),
+            Patch64Status::On { .. }
+        ));
+        install(&setup, &release_2_0(next.clone())).unwrap();
+        assert!(game.read("config.ini").contains("River = 0\r\n"), "{next:?}");
+        assert_eq!(
+            game.read("config.ini").contains("Decal = 1\r\n"),
+            next.is_sixty_four_bit()
+        );
+    }
+}
+
+/// A release in a format this installer does not read is passed over for one it does, and the
+/// page says there is more; alone, it is not offered.
+#[test]
+fn a_release_for_a_newer_launcher_asks_for_the_launchers_update() {
+    let setup = setup();
+    let mut newest = patch64_release("0.1b6", "Release-2.0", "2026-12-20T00:00:00Z");
+    newest.needs_newer_launcher = true;
+    let wanted = "Update the launcher to install the 64-bit patch 0.1b6.";
+    let both = Patch64Catalog::new(vec![
+        newest.clone(),
+        patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z"),
+    ]);
+    let chosen = release_2_0(Patch64Choice::newest());
+    let lookup = Patch64Lookup::Ready(&both);
+    assert_eq!(
+        setup
+            .core
+            .patch64_offer(&chosen, lookup)
+            .release()
+            .map(|release| release.label.as_str()),
+        Some("0.1b5h2")
+    );
+    let releases = ["Release-2.0".to_owned()];
+    for in_game in [None, Some("0.1b5h2")] {
+        assert_eq!(
+            setup
+                .core
+                .patch64_release_news(&chosen, None, in_game, &releases, lookup)
+                .as_deref(),
+            Some(wanted)
+        );
+    }
+    assert_eq!(
+        setup
+            .core
+            .patch64_release_news(&chosen, None, Some("0.1b6"), &releases, lookup),
+        None
+    );
+    let named = release_2_0(Patch64Choice::SixtyFourBit {
+        release: "0.1b6".to_owned(),
+    });
+    let only = Patch64Catalog::new(vec![newest]);
+    for (configuration, catalog) in [(&named, &both), (&chosen, &only)] {
+        assert_eq!(
+            setup
+                .core
+                .patch64_offer(configuration, Patch64Lookup::Ready(catalog)),
+            Patch64Offer::NotOffered(wanted.to_owned())
+        );
+    }
 }

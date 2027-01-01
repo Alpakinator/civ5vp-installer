@@ -120,14 +120,8 @@ pub(crate) fn is_in(home: &Path) -> bool {
     home.join(PROXY_INI_FILE_NAME).is_file() && home.join(KEPT_DLL_FILE_NAME).is_file()
 }
 
-/// The patch's version installed in `home`, from the first line of its notice
-/// (`Vox Populi 64-bit patch 0.1b5h2, for Vox Populi 5.5`).
-pub(crate) fn installed_label(home: &Path) -> Option<String> {
-    installed_names(home).map(|(label, _)| label)
-}
-
 /// The patch's version and the Vox Populi Release it is for (`Release-5.5`), from the first
-/// line of its notice.
+/// line of its notice (`Vox Populi 64-bit patch 0.1b5h2, for Vox Populi 5.5`).
 pub(crate) fn installed_names(home: &Path) -> Option<(String, String)> {
     let notice = std::fs::read_to_string(home.join("VP64-NOTICE.txt")).ok()?;
     let first = notice.lines().next()?;

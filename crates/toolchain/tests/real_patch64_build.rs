@@ -180,6 +180,7 @@ fn the_real_patch64_dll_builds_and_matches_the_release() {
         mods: None,
         cpp_standard: standard(),
         profile: std::env::var_os("CIV5VP_PATCH64_PROFILE").map(PathBuf::from),
+        marker_defines: None,
         output_path: output_path.clone(),
     };
     let build_started = Instant::now();

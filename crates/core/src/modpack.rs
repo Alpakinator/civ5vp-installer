@@ -2835,6 +2835,21 @@ fn ensure_base_snapshot(
     }
 }
 
+/// How the lines begin that `stage_ui` puts at the end of a UI entry file.
+const ADDIN_HOOK: &str = "g_uiAddins[#g_uiAddins + 1] = \"";
+const CONTEXT_HOOK: &str = "ContextPtr:LoadNewContext(\"";
+
+/// Whether `line` is one of them.
+pub(crate) fn is_hook_line(line: &[u8]) -> bool {
+    [(ADDIN_HOOK, "\";"), (CONTEXT_HOOK, "\");")]
+        .iter()
+        .any(|(begin, end)| {
+            line.strip_prefix(begin.as_bytes())
+                .and_then(|rest| rest.strip_suffix(end.as_bytes()))
+                .is_some_and(|stem| !stem.contains(&b'"'))
+        })
+}
+
 /// The `UI/` folder: base entry files, mod overrides of them, then the addin hooks. A copy the
 /// mod does not import overrides nothing in the game, so it is only taken out of the pack.
 fn stage_ui(
@@ -2926,11 +2941,9 @@ fn stage_ui(
                 loaded_ui.insert(file, (target, contents, uses_addins, false));
             }
             if let Some((_, contents, uses_addins, dirty)) = loaded_ui.get_mut(file) {
-                let line = if *uses_addins {
-                    format!("g_uiAddins[#g_uiAddins + 1] = \"{stem}\";")
-                } else {
-                    format!("ContextPtr:LoadNewContext(\"{stem}\");")
-                };
+                let begin = if *uses_addins { ADDIN_HOOK } else { CONTEXT_HOOK };
+                let end = if *uses_addins { "\";" } else { "\");" };
+                let line = format!("{begin}{stem}{end}");
                 if !contents.contains(&line) {
                     contents.push('\n');
                     contents.push_str(&line);

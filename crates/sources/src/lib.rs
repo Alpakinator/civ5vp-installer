@@ -49,6 +49,7 @@ mod luajit;
 mod merge;
 mod mods;
 mod patch64;
+mod patch64_package;
 mod patch64_source;
 mod provider;
 mod upstream;

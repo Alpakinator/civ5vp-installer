@@ -280,13 +280,17 @@ fn is_the_game(name: &str) -> bool {
 }
 
 /// Force-close the player's game, on the player's say-so twice over (owner, 2026-12-05): its
-/// EXE first, then the 64-bit patch's server beside it. Only processes of the player's own
-/// game: under Proton, those whose Wine prefix holds the player's MODS folder; on Windows,
-/// those whose EXE is in the game's folder. Never a copy of the game run from elsewhere - this
-/// machine runs test copies beside the real one - and never Wine's server or Steam's
-/// processes: they end by themselves once the game has, and Wine's server ended first leaves
-/// the game spinning on as a zombie. How many processes it ended.
-pub fn force_close_game(folders: &civ5vp_core::GameFolders) -> usize {
+/// EXE first, then the 64-bit patch's server, one of the programs `servers`. Only processes of
+/// the player's own game: under Proton, those whose Wine prefix holds the player's MODS folder;
+/// on Windows, a game whose EXE is in the game's folder, and a server that is the very program
+/// in the player's pack, which with an install as mods is in the Documents folder. Never a copy
+/// of the game run from elsewhere - this machine runs test copies beside the real one - and never
+/// Wine's server or Steam's processes: they end by themselves once the game has, and Wine's server
+/// ended first leaves the game spinning on as a zombie. How many processes it ended.
+pub fn force_close_game(
+    folders: &civ5vp_core::GameFolders,
+    servers: &[std::path::PathBuf],
+) -> usize {
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -298,7 +302,16 @@ pub fn force_close_game(folders: &civ5vp_core::GameFolders) -> usize {
         .iter()
         .filter(|(_, process)| {
             let name = process.name().to_string_lossy();
-            is_the_game(&name) || name.eq_ignore_ascii_case(PATCH_SERVER)
+            is_the_game(&name)
+                || servers.iter().filter_map(|server| server.file_name()).any(|server| {
+                    // Linux cuts a process's name to 15 bytes; the path is compared below.
+                    let server = server.to_string_lossy();
+                    server.eq_ignore_ascii_case(&name)
+                        || (name.len() == 15
+                            && server
+                                .get(..15)
+                                .is_some_and(|start| start.eq_ignore_ascii_case(&name)))
+                })
         })
         .map(|(pid, _)| *pid)
         .collect();
@@ -311,17 +324,19 @@ pub fn force_close_game(folders: &civ5vp_core::GameFolders) -> usize {
             .with_environ(UpdateKind::Always),
     );
     let mut ended = 0;
-    for servers in [false, true] {
+    for servers_now in [false, true] {
         for pid in &candidates {
             let Some(process) = system.process(*pid) else {
                 continue;
             };
             let name = process.name().to_string_lossy();
             let server = !is_the_game(&name);
-            if server != servers
-                || (server && !is_the_patch_server(process.exe(), process.cmd()))
-                || !is_the_players(process, folders)
-            {
+            let theirs = if server {
+                is_the_patch_server(process, servers, folders)
+            } else {
+                is_the_players(process, folders)
+            };
+            if server != servers_now || !theirs {
                 continue;
             }
             let ended_it = process.kill();
@@ -335,18 +350,44 @@ pub fn force_close_game(folders: &civ5vp_core::GameFolders) -> usize {
     ended
 }
 
-/// The 64-bit patch's server, which the game runs beside itself: `VP64/server.exe`.
-const PATCH_SERVER: &str = "server.exe";
+/// Whether `process` is the player's patch's server. On Windows its program is one of `servers`.
+/// Under Proton the program is Wine's, and the arguments name the server by a Windows path: that
+/// has to end as one of `servers` does, in the player's own Wine prefix.
+fn is_the_patch_server(
+    process: &sysinfo::Process,
+    servers: &[std::path::PathBuf],
+    folders: &civ5vp_core::GameFolders,
+) -> bool {
+    if cfg!(windows) {
+        process
+            .exe()
+            .is_some_and(|exe| servers.iter().any(|server| same_file(exe, server)))
+    } else {
+        names_a_server(process.cmd(), servers) && is_the_players(process, folders)
+    }
+}
 
-/// Whether a process named [`PATCH_SERVER`] is the patch's: its program in a `VP64` folder.
-fn is_the_patch_server(exe: Option<&std::path::Path>, arguments: &[std::ffi::OsString]) -> bool {
-    let program = exe
-        .map(|exe| exe.to_string_lossy().into_owned())
-        .into_iter()
-        .chain(arguments.first().map(|first| first.to_string_lossy().into_owned()));
-    program
-        .map(|path| path.to_ascii_lowercase().replace('\\', "/"))
-        .any(|path| path.ends_with("/vp64/server.exe"))
+/// Whether the first of `arguments`, a Windows path, is one of `servers` as far as its folder
+/// `VP64` in the pack's: `...\<pack>\VP64\<name>`.
+fn names_a_server(arguments: &[std::ffi::OsString], servers: &[std::path::PathBuf]) -> bool {
+    let tail = |path: &str| -> Vec<String> {
+        let mut parts: Vec<String> = path
+            .to_ascii_lowercase()
+            .replace('\\', "/")
+            .rsplit('/')
+            .take(3)
+            .map(str::to_owned)
+            .collect();
+        parts.reverse();
+        parts
+    };
+    arguments.first().is_some_and(|program| {
+        let program = tail(&program.to_string_lossy());
+        program.len() == 3
+            && servers
+                .iter()
+                .any(|server| tail(&server.to_string_lossy()) == program)
+    })
 }
 
 /// Whether `process` is of the player's own game, as [`force_close_game`] says.
@@ -364,22 +405,28 @@ fn is_the_players(process: &sysinfo::Process, folders: &civ5vp_core::GameFolders
 
 /// Whether `path` is `root` or inside it, the two as the system resolves them where it can.
 fn within(path: &std::path::Path, root: &std::path::Path) -> bool {
-    let resolved = |path: &std::path::Path| {
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        // Windows' names are the same in any case.
-        if cfg!(windows) {
-            std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
-        } else {
-            path
-        }
-    };
     resolved(path).starts_with(resolved(root))
+}
+
+/// Whether the two are one file, as the system resolves them where it can.
+fn same_file(one: &std::path::Path, other: &std::path::Path) -> bool {
+    resolved(one) == resolved(other)
+}
+
+fn resolved(path: &std::path::Path) -> std::path::PathBuf {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Windows' names are the same in any case.
+    if cfg!(windows) {
+        std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::{is_steam, is_the_game, is_the_patch_server, launches_the_game, within};
+    use super::{is_steam, is_the_game, launches_the_game, names_a_server, same_file, within};
 
     fn arguments(line: &str) -> Vec<std::ffi::OsString> {
         line.split(' ').map(std::ffi::OsString::from).collect()
@@ -451,19 +498,71 @@ mod tests {
         }
     }
 
-    /// The patch's server is the `server.exe` in `VP64`, as Proton's command line and Windows'
-    /// program path say it; any other `server.exe` is no one the force-close ends.
+    /// The patch's server is the program in the player's own pack, as Windows' program path and
+    /// Proton's command line say it; any other of that name is no one the force-close ends.
     #[test]
-    fn the_patch_server_is_the_one_in_vp64() {
-        let proton = arguments(
-            r"S:\steamapps\common\Civ\Assets\DLC\VP_MODPACK\Mods\(1)_CP\VP64\server.exe --remote",
-        );
-        assert!(is_the_patch_server(None, &proton));
-        let windows =
-            std::path::Path::new(r"C:\Games\Civ\MODS\(1) Community Patch\VP64\server.exe");
-        assert!(is_the_patch_server(Some(windows), &[]));
-        assert!(!is_the_patch_server(None, &arguments(r"C:\SQL\server.exe")));
-        assert!(!is_the_patch_server(Some(std::path::Path::new("/usr/bin/server.exe")), &[]));
+    fn the_patch_server_is_the_one_in_the_players_pack() {
+        let home = std::path::Path::new("documents/MODS/(1) Community Patch");
+        let servers = [home.join("VP64").join("PatchServer.exe")];
+        assert!(same_file(&home.join("VP64/PatchServer.exe"), &servers[0]));
+        for other in ["other/VP64/PatchServer.exe", "documents/MODS/VP64/PatchServer.exe"] {
+            assert!(!same_file(std::path::Path::new(other), &servers[0]), "{other}");
+        }
+        let started = |program: &str| vec![program.into(), "--remote".into()];
+        let proton = r"S:\users\MODS\(1) Community Patch\VP64\patchserver.EXE";
+        assert!(names_a_server(&started(proton), &servers));
+        for other in [
+            r"S:\users\MODS\(1) Community Patch\VP64\server.exe",
+            r"C:\Other\VP64\PatchServer.exe",
+            r"C:\SQL\PatchServer.exe",
+            "PatchServer.exe",
+            "",
+        ] {
+            assert!(!names_a_server(&started(other), &servers), "{other}");
+        }
+        assert!(!names_a_server(&[], &servers));
+    }
+
+    /// On Windows a server that runs from an install as mods is ended, from the Documents folder,
+    /// and one of the same name from another folder is not: two real processes.
+    #[cfg(windows)]
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "stand-ins for the server's process, run and ended by the test itself"
+    )]
+    fn the_server_of_an_install_as_mods_is_ended_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().join("documents");
+        let folders = civ5vp_core::GameFolders {
+            mods: documents.join("MODS"),
+            text: documents.join("Text"),
+            dlc: dir.path().join("game/Assets/DLC"),
+            game_root: dir.path().join("game"),
+        };
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let start = |folder: &std::path::Path| {
+            let program = folder.join("VP64").join("Civ5VpTestServer.exe");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            // A small program of Windows' own that waits until it is ended.
+            std::fs::copy(system.join("System32/sort.exe"), &program).unwrap();
+            let child = std::process::Command::new(&program)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            (program, child)
+        };
+        let (server, mut theirs) = start(&folders.mods.join("(1) Community Patch"));
+        let (_, mut other) = start(&dir.path().join("another"));
+        let ended = super::force_close_game(&folders, &[server]);
+        let still = other.try_wait().unwrap().is_none();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        let _ = theirs.kill();
+        theirs.wait().unwrap();
+        assert_eq!(ended, 1);
+        assert!(still, "the one that is not in the pack runs on");
     }
 
     /// Only the player's own game: a process inside the folder given, not one beside it whose
@@ -483,7 +582,8 @@ mod tests {
 
     /// Force-closes a running test copy of the game, as the page's Force-close does the real
     /// one: `CIV5VP_FORCE_CLOSE_DOCS` its Documents folder, `CIV5VP_FORCE_CLOSE_GAME` its game
-    /// folder. For the kill tests on the Community Patch project's test copies (2026-12-05):
+    /// folder, `CIV5VP_FORCE_CLOSE_SERVER` its patch's server. For the kill tests on the
+    /// Community Patch project's test copies (2026-12-05):
     /// what a forced close leaves of the cache and the saves.
     ///
     /// ```bash
@@ -504,7 +604,11 @@ mod tests {
             dlc: game.join("Assets").join("DLC"),
             game_root: game,
         };
-        println!("force-close ended {} processes", super::force_close_game(&folders));
+        let servers = [folder("CIV5VP_FORCE_CLOSE_SERVER")];
+        println!(
+            "force-close ended {} processes",
+            super::force_close_game(&folders, &servers)
+        );
     }
 
     /// A copy of the game run from another Proton prefix - a test copy beside the real one - is

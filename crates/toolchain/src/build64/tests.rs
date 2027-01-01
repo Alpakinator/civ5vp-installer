@@ -223,6 +223,7 @@ fn request(
         mods: None,
         cpp_standard: standard,
         profile: None,
+        marker_defines: None,
         output_path: fixture.root.join("out/CvGameCore_Expansion2_x64.dll"),
     }
 }

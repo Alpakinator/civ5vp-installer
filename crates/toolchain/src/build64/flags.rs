@@ -68,8 +68,14 @@ pub const SHARED_PREDEFS: &[&str] = &[
 ];
 pub const RELEASE_PREDEFS: &[&str] = &["STRONG_ASSUMPTIONS", "NDEBUG", "VPRELEASE_ERRORMSG"];
 
+/// Names the list below in the identity of a DLL compiled here, so that one compiled with another
+/// list is not used again.
+pub const MARKER_LIST: &str = "markers-2";
+
 /// Defines that go on only for a source that has the feature's marker header, in
-/// `CvGameCoreDLL_Expansion2/` (the patch's tickets 0573, 0574, 4932).
+/// `CvGameCoreDLL_Expansion2/`, for a release that does not list its own (`dll_build` of its
+/// `vp64-package.json`, ADR-0050): the `MARKER_DEFINES` of the patch's `tools/x64-dll/build.py` at
+/// 0.1b10, in its order. A change here needs the next [`MARKER_LIST`].
 pub const MARKER_DEFINES: &[(&str, &[&str])] = &[
     ("VP64HiddenEmbark.h", &["VP64_HIDDEN_EMBARK"]),
     (
@@ -77,6 +83,37 @@ pub const MARKER_DEFINES: &[(&str, &[&str])] = &[
         &["VP64_SPEED_DANGER", "VP64_SPEED_DANGER_DG7"],
     ),
     ("VP64DeferAIDiplomacy.h", &["VP64_DEFER_AI_DIPLOMACY"]),
+    ("VP64SpeedSmallHeap.h", &["VP64_SPEED_SMALLHEAP"]),
+    ("VP64SpeedPolicy.h", &["VP64_SPEED_POLICY", "VP64_SPEED_PO1"]),
+    ("VP64SpeedMissionary.h", &["VP64_SPEED_MISSIONARY"]),
+    (
+        "VP64SpeedTrade.h",
+        &[
+            "VP64_SPEED_TRADE",
+            "VP64_SPEED_TRADE_TR4",
+            "VP64_SPEED_TRADE_TR7",
+            "VP64_SPEED_TRADE_TR8",
+        ],
+    ),
+    ("VP64SpeedP4.h", &["VP64_SPEED_P4"]),
+    ("VP64SpeedP3.h", &["VP64_SPEED_P3"]),
+    ("VP64SpeedP5.h", &["VP64_SPEED_P5"]),
+    ("VP64SpeedP6.h", &["VP64_SPEED_P6"]),
+    ("VP64SpeedP7.h", &["VP64_SPEED_P7"]),
+    ("VP64SpeedP11.h", &["VP64_SPEED_P11"]),
+    ("VP64SpeedP14.h", &["VP64_SPEED_P14"]),
+    ("VP64SpeedOpenList.h", &["VP64_SPEED_OPENLIST"]),
+    ("VP64MtAi.h", &["VP64_MT_AI_C1"]),
+    ("VP64MtAiC2.h", &["VP64_MT_AI_C2"]),
+    ("VP64MtAiC3.h", &["VP64_MT_AI_C3"]),
+    ("VP64MtAiC4.h", &["VP64_MT_AI_C4"]),
+    ("VP64MtAiC5.h", &["VP64_MT_AI_C5"]),
+    ("VP64MtAiC6.h", &["VP64_MT_AI_C6"]),
+    ("VP64MtAiC7a.h", &["VP64_MT_AI_C7A"]),
+    ("VP64MtAiC7b.h", &["VP64_MT_AI_C7B"]),
+    ("VP64MtAiC8.h", &["VP64_MT_AI_C8"]),
+    ("VP64MtAiC10.h", &["VP64_MT_AI_C10"]),
+    ("VP64SpeedTargets.h", &["VP64_SPEED_TARGETS"]),
     ("VP64RenderEvents.h", &["VP64_RENDER_EVENTS"]),
 ];
 
@@ -253,8 +290,8 @@ pub struct DllCompile<'a> {
     pub overlay: &'a Path,
     /// `Some("/DMOD_GLOBAL_MAX_MAJOR_CIVS=43")` for the 43-civ DLL.
     pub major_define: Option<String>,
-    /// The marker defines this source has, in [`MARKER_DEFINES`] order.
-    pub marker_defines: Vec<&'static str>,
+    /// The marker defines this source has, in the release's order or [`MARKER_DEFINES`]'.
+    pub marker_defines: Vec<String>,
     pub sys_include: &'a [PathBuf],
     /// The release's profile, for `build.py`'s `release-pgo` line.
     pub profile: Option<&'a Path>,
@@ -499,7 +536,7 @@ mod tests {
             generated: Path::new("/build/dll/gen"),
             overlay: Path::new("/build/dll/gen/vfsoverlay.yaml"),
             major_define: major.map(String::from),
-            marker_defines: vec!["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"],
+            marker_defines: ["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"].map(String::from).to_vec(),
             sys_include: &[PathBuf::from("/sys/msvc/include"), PathBuf::from("/b/case")],
             profile: None,
         })
@@ -517,7 +554,7 @@ mod tests {
             generated: Path::new("/build/dll/gen"),
             overlay: Path::new("/build/dll/gen/vfsoverlay.yaml"),
             major_define: None,
-            marker_defines: vec!["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"],
+            marker_defines: ["VP64_HIDDEN_EMBARK", "VP64_RENDER_EVENTS"].map(String::from).to_vec(),
             sys_include: &[PathBuf::from("/sys/msvc/include"), PathBuf::from("/b/case")],
             profile: Some(Path::new("/store/vp64-8459e414d.profdata")),
         });

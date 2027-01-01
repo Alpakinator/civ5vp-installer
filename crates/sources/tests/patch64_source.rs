@@ -24,6 +24,8 @@ fn release(tag: &str) -> Patch64Release {
         published: "2026-11-29T06:35:59Z".to_owned(),
         prerelease: true,
         profile: None,
+        package: None,
+        needs_newer_launcher: false,
     }
 }
 

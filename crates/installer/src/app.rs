@@ -388,6 +388,10 @@ pub type ReadProcess =
 /// Whether Steam has refused the start it was asked for ([`crate::steam_log`]).
 pub type SteamRefusal = Arc<dyn Fn() -> Option<crate::steam_log::Refusal> + Send + Sync>;
 
+/// Ends the player's game in the folders given and the patch's server, one of the programs given.
+pub type ForceClose =
+    dyn Fn(&civ5vp_core::GameFolders, &[PathBuf]) -> usize + Send + Sync;
+
 /// How Launch reaches the machine: whether the game is running, and starting it - directly
 /// when the Core has a plan for that (ADR-0043), through Steam otherwise.
 ///
@@ -410,9 +414,9 @@ pub struct GameLauncher {
     /// What Linux shows of the running game, once it has settled: whether the Proton setup took
     /// effect (ADR-0024). Blocks until then; `None` without a game to read.
     pub read_process: Arc<ReadProcess>,
-    /// Ending the player's game, after the player has confirmed it: how many of its processes
-    /// were ended.
-    pub force_close: Arc<dyn Fn(&civ5vp_core::GameFolders) -> usize + Send + Sync>,
+    /// Ending the player's game, after the player has confirmed it, and the programs given, the
+    /// 64-bit patch's server: how many processes were ended.
+    pub force_close: Arc<ForceClose>,
 }
 
 impl GameLauncher {
@@ -444,7 +448,7 @@ impl GameLauncher {
             steam_running: Arc::new(|| false),
             close_steam: Arc::new(|| false),
             read_process: Arc::new(|_| None),
-            force_close: Arc::new(|_| {
+            force_close: Arc::new(|_, _| {
                 crate::log_detail("force-close: no game launcher wired in, nothing ended");
                 0
             }),
@@ -2545,7 +2549,7 @@ impl InstallerApp {
         let Ok(folders) = &self.resolved else {
             return;
         };
-        let ended = (self.launcher.force_close)(folders);
+        let ended = (self.launcher.force_close)(folders, &self.core.patch64_servers(folders));
         crate::log_detail(&format!("force-close: ended {ended} processes of the game"));
         if ended == 0 {
             self.launch_note = Some((

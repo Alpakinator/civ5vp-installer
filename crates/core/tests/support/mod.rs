@@ -140,6 +140,19 @@ impl SourceProvider for FixtureSourceProvider {
         Ok(civ5vp_core::SourceMerge::Merged(merged))
     }
 
+    /// The Core only hands the text over: the package of the release whose text it is.
+    fn read_patch64_package(
+        &self,
+        text: &str,
+    ) -> Option<std::sync::Arc<civ5vp_core::Patch64Package>> {
+        let (catalog, _) = self.patch64.as_ref()?;
+        catalog
+            .releases()
+            .iter()
+            .filter_map(|release| release.package.clone())
+            .find(|package| package.text == text)
+    }
+
     /// A stand-in for the patch's source: a folder holding the fork commit's name and
     /// [`FIXTURE_PLOT_CPP`], with a Windows checkout's line ends.
     fn materialize_patch64_source(
@@ -199,6 +212,7 @@ impl SourceProvider for FixtureSourceProvider {
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
+        _forty_three_civs: bool,
         progress: &ProgressReporter,
     ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
         progress.report(
@@ -729,10 +743,16 @@ impl ToolchainRunner for MarkerToolchainRunner {
         if mods.contains("does not compile") {
             return Err(BoundaryError::new("A source file does not compile.", "CvPlot.cpp(2)"));
         }
+        let defines: String = request
+            .marker_defines
+            .iter()
+            .flatten()
+            .map(|(header, defines)| format!(" {header}:{}", defines.join(",")))
+            .collect();
         fs::write(
             &request.output_path,
             format!(
-                "{PATCH64_DLL_MARKER} {fork} {}{profile}{mods}",
+                "{PATCH64_DLL_MARKER} {fork} {}{profile}{defines}{mods}",
                 request.cpp_standard.token()
             ),
         )
@@ -740,7 +760,7 @@ impl ToolchainRunner for MarkerToolchainRunner {
     }
 
     fn patch64_toolchain_identity(&self) -> String {
-        "fake-x64-toolchain-0".to_owned()
+        "llvm-0.0.1+fake-x64-toolchain-0".to_owned()
     }
 }
 
@@ -1029,6 +1049,8 @@ pub fn patch64_release(
         published: published.to_owned(),
         prerelease: false,
         profile: None,
+        package: None,
+        needs_newer_launcher: false,
     }
 }
 
@@ -1113,6 +1135,7 @@ pub fn patch64_payload(
             ready: true,
         }],
         runtime_minimum: None,
+        changes_root: None,
     }
 }
 

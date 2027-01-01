@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use civ5vp_core::{
     Patch64Catalog, Patch64Choice, Patch64Lookup, Patch64Offer, Patch64OptionGroup,
-    Patch64OptionKind, Patch64OptionSection, Patch64OptionState, Patch64Release, Patch64Status,
-    ProgressReporter,
+    Patch64OptionKind, Patch64OptionSection, Patch64OptionState, Patch64Preset, Patch64Release,
+    Patch64Status, ProgressReporter,
 };
 
 use super::{GAME_POLL, InstallerApp};
@@ -21,9 +21,11 @@ pub const SIXTY_FOUR_BIT_CHOICE: &str = "64-bit";
 pub const ALL_PATCH64_OPTIONS: &str = "All 64-bit options";
 pub const THIRTY_TWO_BIT_CHOICE: &str = "32-bit";
 pub const PATCH64_OPTIONS_CAPTION: &str = "64-bit patch options";
-/// The link beside a failed patch's reports: they go to the patch's developers.
 /// Under the patch's options: every one back to what the release ships it with.
 pub const PATCH64_RESET_OPTIONS: &str = "Reset to defaults";
+/// Over the presets the release brings, one button each.
+pub const PATCH64_PRESETS: &str = "Presets";
+/// The link beside a failed patch's reports: they go to the patch's developers.
 pub const PATCH64_REPORT_LINK: &str = "Report it to the patch developers";
 /// On the toggle under a ticked main switch of the patch.
 const PATCH64_PARTS_TIP: &str = "The switch turns these on and off together. Each one is also \
@@ -163,18 +165,23 @@ impl InstallerApp {
                 .tip(if not_offered {
                     reason
                 } else {
-                    // From the patch's own README (64bit/README.md, "Mission Statement"): what it
+                    // What the release that installs says about itself, where it says something:
+                    // it is the newest word on what the patch does and does not do.
+                    //
+                    // Else from the patch's own README (64bit/README.md, "Mission Statement"): what it
                     // fixes, how much faster, and - the point beyond either - that the world is
                     // now drawn by code that can change, which its options already use. Then
                     // what a player choosing it must know (owner, 2026-11-30): it is a beta, it
                     // is not Vox Populi's, and its problems are not Vox Populi's to answer.
-                    "The patch runs the game logic and draws the map in a separate 64-bit \
-                     program. Long games no longer crash out of memory, and turns are 35-55% \
-                     faster. Old map bugs like grey tiles are fixed, and the options can \
-                     already improve the map art.\n\nIt is a beta from separate developers, \
-                     not part of Vox Populi. Multiplayer is hardly tested. Report its problems \
-                     to the patch developers, not to Vox Populi."
-                        .to_owned()
+                    about_the_patch(&offer).unwrap_or_else(|| {
+                        "The patch runs the game logic and draws the map in a separate 64-bit \
+                         program. Long games no longer crash out of memory, and turns are 35-55% \
+                         faster. Old map bugs like grey tiles are fixed, and the options can \
+                         already improve the map art.\n\nIt is a beta from separate developers, \
+                         not part of Vox Populi. Multiplayer is hardly tested. Report its \
+                         problems to the patch developers, not to Vox Populi."
+                            .to_owned()
+                    })
                 });
             });
         });
@@ -333,10 +340,13 @@ impl InstallerApp {
                 }
             }
             if matches!(status, Patch64Status::Failed { .. }) {
-                ui.hyperlink_to(
-                    egui::RichText::new(PATCH64_REPORT_LINK).small(),
-                    civ5vp_core::PATCH64_ISSUES_PAGE,
-                );
+                let page = self
+                    .installed_patch64()
+                    .and_then(|release| release.package.clone())
+                    .and_then(|package| package.issues_page.clone())
+                    .unwrap_or_else(|| civ5vp_core::PATCH64_ISSUES_PAGE.to_owned());
+                ui.hyperlink_to(egui::RichText::new(PATCH64_REPORT_LINK).small(), &page)
+                    .tip(page.as_str());
             }
         });
     }
@@ -482,7 +492,20 @@ impl InstallerApp {
         true
     }
 
-    /// The patch's main switches in a row - the options at the top of its Extras section, each
+    /// Whether the options of `release` can be changed now: not during an install, and while
+    /// the game runs only where the patch in the game is this one and takes them then.
+    fn patch64_options_editable(&mut self, release: &Patch64Release) -> bool {
+        let live = release
+            .package
+            .as_ref()
+            .is_some_and(|package| package.options_live)
+            && self
+                .installed_patch64()
+                .is_some_and(|installed| installed.label == release.label);
+        !self.busy() && (!self.game_running || live)
+    }
+
+    /// The patch's main switches in a row - [`civ5vp_core::Patch64Option::main_switch`], each
     /// turning on a group (bugfixes, visual additions, gameplay changes) - and the way to all
     /// of its options. Each switch's tip is the patch's own help and the parts it turns on.
     /// Returns whether "All 64-bit options" was clicked.
@@ -491,9 +514,9 @@ impl InstallerApp {
         let extras = match &self.patch64_options {
             Patch64Options::Ready { values, .. } => values
                 .iter()
-                .find(|section| section.section == "Extras")
-                .map(|section| section.options.clone())
-                .unwrap_or_default(),
+                .filter(|section| section.options.iter().any(|state| state.option.main_switch))
+                .flat_map(|section| section.options.clone())
+                .collect(),
             Patch64Options::Failed(message) => {
                 let message = message.clone();
                 deco::centered_note(
@@ -515,12 +538,13 @@ impl InstallerApp {
         let main: Vec<&Patch64OptionState> = extras
             .iter()
             .filter(|state| {
-                state.option.depth <= 1
+                state.option.main_switch
                     && !state.option.locked
                     && state.option.kind == Patch64OptionKind::Switch
             })
             .collect();
-        let editable = !self.game_running && !self.busy();
+        let editable = self.patch64_options_editable(release);
+        let locked_by_the_game = self.game_running && !editable;
         let mut set = None;
         let show_all = deco::centered_row(ui, "patch64-main-switches", |ui| {
             for state in &main {
@@ -537,7 +561,7 @@ impl InstallerApp {
                         parts.join(", ")
                     ));
                 }
-                if self.game_running {
+                if locked_by_the_game {
                     tip.push_str("\n\nClose the game to change it.");
                 }
                 let mut on = state.value != 0;
@@ -669,9 +693,10 @@ impl InstallerApp {
     /// The options of `release`, its tree read once on a thread and the values of
     /// `VP64Options.ini` read again every few seconds, into [`Self::patch64_options`].
     pub(super) fn load_patch64_options(&mut self, ctx: &egui::Context, release: &Patch64Release) {
-        // The tree once per release, on a thread: after an install the patch's installer is in
-        // the App Data Store, so this is a read; before one it is the download the install would
-        // make, made early and kept for it.
+        // The tree once per release, on a thread. A release with a `vp64-package.json` came with
+        // its options; for one without, this is a read after an install, as the patch's installer
+        // is in the App Data Store then, and before one the download the install would make,
+        // made early and kept for it.
         let wanted = &release.label;
         let current = match &self.patch64_options {
             Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
@@ -776,10 +801,15 @@ impl InstallerApp {
             }
             Patch64Options::Ready { values, .. } => values.clone(),
         };
-        let editable = !self.game_running && !self.busy();
+        let editable = self.patch64_options_editable(installed);
+        let locked_by_the_game = self.game_running && !editable;
         ui.label(
-            egui::RichText::new(if self.game_running {
+            egui::RichText::new(if locked_by_the_game {
                 "The patch reads these at every game start. Close the game to change them."
+            } else if self.game_running {
+                "The game is running and takes changes made here, except where an option says \
+                 otherwise. They are kept in VP64Options.ini, in the Civilization 5 Documents \
+                 folder."
             } else if pending {
                 "The patch is not installed yet. Options you leave alone show what the install \
                  will set. Changes made here are kept in VP64Options.ini, in the Civilization 5 \
@@ -791,6 +821,11 @@ impl InstallerApp {
             .small()
             .color(theme::PARCHMENT_DIM),
         );
+        let preset = installed
+            .package
+            .as_ref()
+            .and_then(|package| preset_row(ui, &package.presets, &sections, editable))
+            .cloned();
         let mut set: Option<(Patch64OptionState, i32)> = None;
         for section in &sections {
             ui.add_space(4.0);
@@ -814,7 +849,7 @@ impl InstallerApp {
         )
         .tip(if as_shipped {
             "Every option is at its default."
-        } else if self.game_running {
+        } else if locked_by_the_game {
             "Close the game to change them."
         } else {
             "Sets every option back to its default."
@@ -829,11 +864,56 @@ impl InstallerApp {
             (Ok(folders), Patch64Options::Ready { tree, .. }) if reset => {
                 Some(self.core.reset_patch64_options(folders, tree))
             }
+            (Ok(folders), Patch64Options::Ready { tree, .. }) => preset
+                .map(|preset| self.core.set_patch64_preset(folders, tree, &preset)),
             _ => None,
         };
         if let Some(done) = done {
             self.patch64_options_written(done);
         }
+    }
+}
+
+/// The release's presets, one button each: the one pressed. How many there are and what they say
+/// is the release's; without any there is no row.
+fn preset_row<'a>(
+    ui: &mut egui::Ui,
+    presets: &'a [Patch64Preset],
+    sections: &[Patch64OptionSection],
+    editable: bool,
+) -> Option<&'a Patch64Preset> {
+    if presets.is_empty() {
+        return None;
+    }
+    let mut pressed = None;
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(PATCH64_PRESETS).color(theme::GOLD_BRIGHT));
+    ui.horizontal_wrapped(|ui| {
+        for preset in presets {
+            let changes = preset.changes(sections).len();
+            let clicked = deco::button(
+                ui,
+                editable && changes > 0,
+                egui::Button::new(preset.title.as_str()),
+            )
+            .tip(format!("{}\n\n{}", preset.help, preset_effect(changes)))
+            .clicked();
+            if clicked {
+                pressed = Some(preset);
+            }
+        }
+    });
+    pressed
+}
+
+/// What pressing a preset would do now, in its tip.
+fn preset_effect(changes: usize) -> String {
+    match changes {
+        0 => "Every option it sets is already so.".to_owned(),
+        1 => "It changes 1 option below. Each can still be set on its own afterwards.".to_owned(),
+        _ => format!(
+            "It changes {changes} options below. Each can still be set on its own afterwards."
+        ),
     }
 }
 
@@ -887,7 +967,7 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
                             let value = if (choice.low..=choice.high).contains(&state.value) {
                                 state.value
                             } else {
-                                choice.low
+                                first_of(choice, option.offer)
                             };
                             ui.selectable_value(&mut picked, value, choice.caption.as_str());
                         }
@@ -907,6 +987,18 @@ fn option_row(ui: &mut egui::Ui, state: &Patch64OptionState, editable: bool) -> 
         });
     });
     changed
+}
+
+/// What the release on offer says about itself.
+fn about_the_patch(offer: &Patch64Offer) -> Option<String> {
+    offer.release()?.package.as_ref()?.about.clone()
+}
+
+/// The value a pick of `choice` begins with: the one the patch offers, where that is in it.
+fn first_of(choice: &civ5vp_core::Patch64ValueChoice, offer: Option<i32>) -> i32 {
+    offer
+        .filter(|offer| (choice.low..=choice.high).contains(offer))
+        .unwrap_or(choice.low)
 }
 
 /// The options under the main switch `key`: every option whose chain of needs reaches it.
@@ -944,5 +1036,189 @@ fn truncate(text: &str, at: usize) -> String {
         text.to_owned()
     } else {
         format!("{}…", text.chars().take(at).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::app::Screen;
+
+    /// A release's description with one option of each sort, and `presets` in it.
+    fn package_with(presets: &str) -> Arc<civ5vp_core::Patch64Package> {
+        use civ5vp_core::SourceProvider as _;
+        let sha = "ab".repeat(32);
+        let files: Vec<String> = [
+            "CvGameCore_Expansion2.dll",
+            "vp64helper.exe",
+            "vpproxy.ini",
+            "VP64\\\\manifest.json",
+        ]
+        .iter()
+        .map(|path| {
+            let zip = path.replace("\\\\", "/");
+            format!(
+                r#"{{"zip": "payload/{zip}", "root": "cpdir", "path": "{path}", "sha256": "{sha}"}}"#
+            )
+        })
+        .collect();
+        let text = format!(
+            r#"{{
+              "format": 1, "needs_reader": 1,
+              "release": {{"label": "0.9", "vp_release": "Release-5.2"}},
+              "requires": {{"exe_builds": [
+                {{"steam_build": "1", "time_date_stamp": 1, "size_of_image": 1}}]}},
+              "packages": [{{"variant": "std", "asset": "a.zip", "size": 1, "sha256": "{sha}",
+                "x86_dlls": ["{sha}"], "x86_dll_kept_as": "CvGameCore_Expansion2_x86.dll",
+                "replaces": "CvGameCore_Expansion2.dll", "files": [{files}]}}],
+              "switch": {{
+                "config_ini": {{"section": "DisableSystems", "former": [], "stock_off": [],
+                  "on": {{"Decal": "1"}}}},
+                "vp64options_ini": {{"section": "Renderer", "on": {{"ServerRenderer": 1}}}},
+                "vpproxy_ini": {{"on": ["mode=on"], "off": ["mode=off"]}}}},
+              "options": [
+                {{"section": "Extras", "key": "Lamps", "title": "Lamps", "help": "h",
+                  "kind": "bool", "default": 0, "shipped": 0, "min": 0, "max": 1}},
+                {{"section": "Extras", "key": "Rings", "title": "Rings", "help": "h",
+                  "kind": "int", "default": 4, "shipped": 4, "min": 0, "max": 128}}],
+              "presets": {presets}
+            }}"#,
+            files = files.join(", ")
+        );
+        let nowhere = std::env::temp_dir().join("civ5vp-no-such-folder");
+        civ5vp_sources::InstallationSources::new(
+            civ5vp_sources::UpstreamCache::new(nowhere.clone(), "none"),
+            civ5vp_sources::LuaJitCache::new(nowhere),
+        )
+        .read_patch64_package(&text)
+        .expect("the test's own description reads")
+    }
+
+    /// The presets on the page are the ones the release's description lists: with a fourth in
+    /// the file there are four buttons, and the fourth sets its values.
+    #[test]
+    fn a_fourth_preset_in_the_file_is_a_fourth_button_that_sets_its_values() {
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+        let preset = |id: &str, title: &str, lamps: i32, rings: i32| {
+            format!(
+                r#"{{"id": "{id}", "title": "{title}", "help": "What {title} does.",
+                  "values": {{"Lamps": {lamps}, "Rings": {rings}}}}}"#
+            )
+        };
+        let mut presets = vec![
+            preset("plain", "Plain", 0, 4),
+            preset("dusk", "Dusk", 1, 8),
+            preset("night", "Night", 1, 128),
+        ];
+        let shown = |presets: &[String], press: Option<&str>| {
+            let game = tempfile::tempdir().unwrap();
+            for folder in ["documents/MODS", "documents/Text", "game/Assets/DLC"] {
+                std::fs::create_dir_all(game.path().join(folder)).unwrap();
+            }
+            let mut app = InstallerApp::preview(Screen::Patch64Options);
+            app.resolved = Ok(civ5vp_core::GameFolders {
+                mods: game.path().join("documents/MODS"),
+                dlc: game.path().join("game/Assets/DLC"),
+                text: game.path().join("documents/Text"),
+                game_root: game.path().join("game"),
+            });
+            let mut release = crate::placeholder::fixture_patch64_catalog().releases()[0].clone();
+            release.label = "0.9".to_owned();
+            release.package = Some(package_with(&format!("[{}]", presets.join(", "))));
+            app.patch64 = civ5vp_core::Patch64Choice::ThirtyTwoBit;
+            app.patch64_installed_stated = Some(release);
+            app.patch64_options = Patch64Options::NotAsked;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::Vec2::new(900.0, 2400.0))
+                .build_ui_state(|ui, app: &mut InstallerApp| app.show(ui), app);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while harness.query_by_label("Lamps").is_none() {
+                assert!(Instant::now() < deadline, "the options never came");
+                std::thread::sleep(Duration::from_millis(20));
+                harness.step();
+            }
+            let titles = ["Plain", "Dusk", "Night", "Aurora"];
+            let there: Vec<&str> = titles
+                .into_iter()
+                .filter(|title| harness.query_by_label(title).is_some())
+                .collect();
+            assert_eq!(harness.query_by_label(PATCH64_PRESETS).is_some(), !presets.is_empty());
+            if let Some(title) = press {
+                harness.get_by_label(title).click_accesskit();
+                harness.step();
+                harness.step();
+                assert!(
+                    harness.get_by_label(title).accesskit_node().is_disabled(),
+                    "nothing left for it to change"
+                );
+            }
+            let written = std::fs::read_to_string(game.path().join("documents/VP64Options.ini"));
+            (there, written.unwrap_or_default())
+        };
+        let (there, written) = shown(&[], None);
+        assert!(there.is_empty() && written.is_empty(), "{there:?} {written}");
+        assert_eq!(shown(&presets, None).0, ["Plain", "Dusk", "Night"]);
+        presets.push(preset("aurora", "Aurora", 1, 77));
+        let (there, written) = shown(&presets, Some("Aurora"));
+        assert_eq!(there, ["Plain", "Dusk", "Night", "Aurora"]);
+        assert!(written.contains("Lamps = 1\r\n"), "{written}");
+        assert!(written.contains("Rings = 77\r\n"), "{written}");
+    }
+
+    #[test]
+    fn the_64_bit_choice_says_what_the_release_says_about_itself() {
+        let mut release = crate::placeholder::fixture_patch64_catalog().releases()[0].clone();
+        assert_eq!(about_the_patch(&Patch64Offer::Offered(release.clone())), None);
+        release.package = Some(Arc::new(civ5vp_core::Patch64Package {
+            about: Some("Made of tin.".to_owned()),
+            ..civ5vp_core::Patch64Package::default()
+        }));
+        assert_eq!(
+            about_the_patch(&Patch64Offer::Offered(release)).as_deref(),
+            Some("Made of tin.")
+        );
+        assert_eq!(about_the_patch(&Patch64Offer::NotKnownYet), None);
+    }
+
+    #[test]
+    fn a_range_begins_with_the_value_the_patch_offers() {
+        let range = civ5vp_core::Patch64ValueChoice {
+            low: 1,
+            high: 20,
+            caption: String::new(),
+        };
+        assert_eq!(first_of(&range, Some(3)), 3);
+        assert_eq!(first_of(&range, Some(0)), 1, "for another line of the option");
+        assert_eq!(first_of(&range, None), 1);
+    }
+
+    /// While the game runs the options are greyed, except those of a release that takes changes
+    /// then, and only where it is the one in the running game (ADR-0050).
+    #[test]
+    fn a_running_game_takes_options_only_where_its_release_says_so() {
+        let mut app = InstallerApp::preview(Screen::Patch64Options);
+        let releases = crate::placeholder::fixture_patch64_catalog();
+        let old = releases.releases()[0].clone();
+        let mut live = old.clone();
+        live.package = Some(Arc::new(civ5vp_core::Patch64Package {
+            options_live: true,
+            ..civ5vp_core::Patch64Package::default()
+        }));
+        let mut other = live.clone();
+        other.label = "another".to_owned();
+        app.patch64_installed = Some((
+            Some(live.clone()),
+            Instant::now() + Duration::from_secs(3600),
+        ));
+        for release in [&old, &live, &other] {
+            assert!(app.patch64_options_editable(release), "no game running");
+        }
+        app.game_running = true;
+        assert!(app.patch64_options_editable(&live));
+        assert!(!app.patch64_options_editable(&old));
+        assert!(!app.patch64_options_editable(&other));
     }
 }

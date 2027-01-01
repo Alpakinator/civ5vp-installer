@@ -70,35 +70,68 @@ pub(crate) enum ProxyMode {
 
 // ---- shared ------------------------------------------------------------------------------
 
-/// The `[DisableSystems]` keys the patch sets to 1, in the order the helper lists them.
-const OUR_KEYS: [&str; 8] = [
-    "OverlayDebug",
-    "Decal",
-    "Forest",
-    "FOW",
-    "FluidFOW",
-    "DistanceFog",
-    "YieldIcons",
-    "ColorKeyEdit",
-];
+/// The keys of `config.ini` the switch sets: a release that carries `vp64-package.json` names
+/// them there ([`super::Patch64Package::switch`]), and [`Self::default`] is what every release
+/// before that sets. Whichever release is in the game says which keys its switch goes off by
+/// (ADR-0050).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch64SwitchKeys {
+    /// The section they are in: `DisableSystems`.
+    pub section: String,
+    /// The keys the patch sets to 1, in the order the helper lists them.
+    pub ours: Vec<String>,
+    /// Keys an earlier build of the patch set and this one does not. A side file such a build
+    /// wrote still names them; both directions of the switch put them back where `config.ini`
+    /// still holds the patch's 1. Never written as ours.
+    pub former: Vec<String>,
+    /// Of `ours`, those the game's own `config.ini` already ships at 1: a 1 there says nothing
+    /// about the patch.
+    pub stock_on: Vec<String>,
+}
 
-/// Keys an earlier build of the patch set and no longer does. A side file such a build wrote
-/// still names them; both directions of the switch put them back where `config.ini` still
-/// holds the patch's 1. Never written as ours.
-const FORMER_KEYS: [&str; 6] = [
-    "Waves",
-    "Minimap",
-    "MovementPath",
-    "Particle",
-    "Combat",
-    "Projectile",
-];
+impl Default for Patch64SwitchKeys {
+    fn default() -> Self {
+        let owned = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
+        Self {
+            section: "DisableSystems".to_owned(),
+            ours: owned(&[
+                "OverlayDebug",
+                "Decal",
+                "Forest",
+                "FOW",
+                "FluidFOW",
+                "DistanceFog",
+                "YieldIcons",
+                "ColorKeyEdit",
+            ]),
+            former: owned(&[
+                "Waves",
+                "Minimap",
+                "MovementPath",
+                "Particle",
+                "Combat",
+                "Projectile",
+            ]),
+            stock_on: owned(&["OverlayDebug", "ColorKeyEdit"]),
+        }
+    }
+}
 
-/// Of our keys, the two the game's own `config.ini` already ships at 1: a 1 there says nothing
-/// about the patch.
-const STOCK_OFF_KEYS: [&str; 2] = ["OverlayDebug", "ColorKeyEdit"];
+impl Patch64SwitchKeys {
+    /// Every key the config.ini routine knows: ours first, then the former ones.
+    fn all(&self) -> impl Iterator<Item = &str> {
+        self.ours.iter().chain(&self.former).map(String::as_str)
+    }
 
-const SECTION: &[u8] = b"DisableSystems";
+    fn name(&self, index: usize) -> &str {
+        self.all().nth(index).unwrap_or("")
+    }
+
+    fn count(&self) -> usize {
+        self.ours.len() + self.former.len()
+    }
+}
+
 const OUR_VALUE: &[u8] = b"1";
 const ABSENT: &[u8] = b"<absent>";
 const CONFIG_SIDE_FILE_NAME: &str = "vp64-config-side.ini";
@@ -112,25 +145,14 @@ const RENDERER_LINE: &[u8] = b"ServerRenderer = 1";
 const OPTIONS_MAX_BYTES: usize = 64 * 1024;
 const CONFIG_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Every key the config.ini routine knows: ours first, then the former ones.
-fn all_keys() -> impl Iterator<Item = &'static str> {
-    OUR_KEYS.iter().chain(FORMER_KEYS.iter()).copied()
-}
-
-fn all_key(index: usize) -> &'static str {
-    all_keys().nth(index).unwrap_or("")
-}
-
-const ALL_KEYS: usize = OUR_KEYS.len() + FORMER_KEYS.len();
-
-fn error(message: impl Into<String>, detail: impl Into<String>) -> SwitchError {
+pub(super) fn error(message: impl Into<String>, detail: impl Into<String>) -> SwitchError {
     SwitchError {
         message: message.into(),
         detail: detail.into(),
     }
 }
 
-fn lossy(bytes: &[u8]) -> String {
+pub(super) fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -143,11 +165,11 @@ fn join_note(note: &mut Option<String>, more: Option<String>) {
     }
 }
 
-fn beside(path: &Path, name: &str) -> PathBuf {
+pub(super) fn beside(path: &Path, name: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -162,7 +184,7 @@ fn options_side_path(options_ini: &Path) -> PathBuf {
 }
 
 /// A whole file; `Ok(None)` when it is not there.
-fn read_file(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+pub(super) fn read_file(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() > limit => {
             return Err(std::io::Error::other(format!(
@@ -181,13 +203,13 @@ fn read_file(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn read_only(path: &Path) -> bool {
+pub(super) fn read_only(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly())
 }
 
 /// Write `bytes` to `path` through `path.vp64tmp` and a rename. A read-only target is refused
 /// before anything is written.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if read_only(path) {
         return Err(format!("the file is read-only: {}", path.display()));
     }
@@ -205,7 +227,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-fn remove_if_present(path: &Path) -> Result<(), String> {
+pub(super) fn remove_if_present(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(cause) if cause.kind() == ErrorKind::NotFound => Ok(()),
@@ -215,7 +237,7 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
 
 /// Move a side file that cannot be used out of the way, kept for a report: the helper's `on`
 /// would refuse it.
-fn move_aside(side: &Path) -> String {
+pub(super) fn move_aside(side: &Path) -> String {
     let aside = with_suffix(side, ".unusable");
     match std::fs::rename(side, &aside) {
         Ok(()) => format!("the side file moved to {}", aside.display()),
@@ -225,14 +247,14 @@ fn move_aside(side: &Path) -> String {
 
 /// One line of a text: `[begin, end)` without its line end, `[end, next)` the line end.
 #[derive(Debug, Clone, Copy)]
-struct Line {
-    begin: usize,
-    end: usize,
+pub(super) struct Line {
+    pub(super) begin: usize,
+    pub(super) end: usize,
     next: usize,
 }
 
 /// Lines ending in `\n`, a `\r` before it belonging to the line end.
-fn lines_lf(text: &[u8]) -> Vec<Line> {
+pub(super) fn lines_lf(text: &[u8]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut at = 0;
     while at < text.len() {
@@ -293,7 +315,7 @@ fn is_space(byte: u8) -> bool {
 }
 
 /// `[begin, end)` with spaces and tabs trimmed from both ends.
-fn trimmed(text: &[u8], mut begin: usize, mut end: usize) -> (usize, usize) {
+pub(super) fn trimmed(text: &[u8], mut begin: usize, mut end: usize) -> (usize, usize) {
     while begin < end && is_space(text[begin]) {
         begin += 1;
     }
@@ -303,7 +325,7 @@ fn trimmed(text: &[u8], mut begin: usize, mut end: usize) -> (usize, usize) {
     (begin, end)
 }
 
-fn bom_length(text: &[u8]) -> usize {
+pub(super) fn bom_length(text: &[u8]) -> usize {
     if text.starts_with(&[0xEF, 0xBB, 0xBF]) {
         3
     } else {
@@ -311,7 +333,7 @@ fn bom_length(text: &[u8]) -> usize {
     }
 }
 
-fn is_utf16(text: &[u8]) -> bool {
+pub(super) fn is_utf16(text: &[u8]) -> bool {
     text.starts_with(&[0xFF, 0xFE]) || text.starts_with(&[0xFE, 0xFF])
 }
 
@@ -369,10 +391,10 @@ struct ConfigText {
     section_header: usize,
     section_end: usize,
     line_end: &'static [u8],
-    /// Indexed as [`all_keys`].
+    /// Indexed as [`Patch64SwitchKeys::all`].
     keys: Vec<Option<KeyPlace>>,
     /// Our keys found more than once in the section.
-    repeated: Vec<&'static str>,
+    repeated: Vec<String>,
 }
 
 impl ConfigText {
@@ -397,7 +419,7 @@ enum ConfigProblem {
     NoSection,
 }
 
-fn read_config(path: &Path) -> Result<ConfigText, ConfigProblem> {
+fn read_config(path: &Path, known_keys: &Patch64SwitchKeys) -> Result<ConfigText, ConfigProblem> {
     let text = match read_file(path, CONFIG_MAX_BYTES) {
         Ok(Some(text)) => text,
         Ok(None) => return Err(ConfigProblem::Missing),
@@ -425,7 +447,9 @@ fn read_config(path: &Path) -> Result<ConfigText, ConfigProblem> {
         }
         let name = &text[begin + 1..end - 1];
         match section {
-            None if name.eq_ignore_ascii_case(SECTION) => section = Some((index, lines.len())),
+            None if name.eq_ignore_ascii_case(known_keys.section.as_bytes()) => {
+                section = Some((index, lines.len()))
+            }
             Some((header, end_line)) if end_line == lines.len() && index > header => {
                 section = Some((header, index));
             }
@@ -435,7 +459,7 @@ fn read_config(path: &Path) -> Result<ConfigText, ConfigProblem> {
     let Some((section_header, section_end)) = section else {
         return Err(ConfigProblem::NoSection);
     };
-    let mut keys: Vec<Option<KeyPlace>> = vec![None; ALL_KEYS];
+    let mut keys: Vec<Option<KeyPlace>> = vec![None; known_keys.count()];
     let mut repeated = Vec::new();
     for (index, line) in lines
         .iter()
@@ -454,13 +478,15 @@ fn read_config(path: &Path) -> Result<ConfigText, ConfigProblem> {
         let (key_begin, key_end) = trimmed(&text, begin, equals);
         let (value_begin, value_end) = trimmed(&text, equals + 1, end);
         let name = &text[key_begin..key_end];
-        let Some(known) = all_keys().position(|key| name.eq_ignore_ascii_case(key.as_bytes()))
+        let Some(known) = known_keys
+            .all()
+            .position(|key| name.eq_ignore_ascii_case(key.as_bytes()))
         else {
             continue;
         };
         if keys[known].is_some() {
-            if known < OUR_KEYS.len() {
-                repeated.push(all_key(known));
+            if known < known_keys.ours.len() {
+                repeated.push(known_keys.name(known).to_owned());
             }
             continue;
         }
@@ -534,15 +560,18 @@ enum SideProblem {
     Unusable(String),
 }
 
-/// The player's values, indexed as [`all_keys`]: every one of ours, and a former key where an
+/// The player's values, indexed as [`Patch64SwitchKeys::all`]: every one of ours, and a former key where an
 /// older build recorded one.
-fn read_config_side(path: &Path) -> Result<Vec<Option<Vec<u8>>>, SideProblem> {
+fn read_config_side(
+    path: &Path,
+    keys: &Patch64SwitchKeys,
+) -> Result<Vec<Option<Vec<u8>>>, SideProblem> {
     let text = match read_file(path, CONFIG_MAX_BYTES) {
         Ok(Some(text)) => text,
         Ok(None) => return Err(SideProblem::Missing),
         Err(cause) => return Err(SideProblem::Unusable(cause.to_string())),
     };
-    let mut values: Vec<Option<Vec<u8>>> = vec![None; ALL_KEYS];
+    let mut values: Vec<Option<Vec<u8>>> = vec![None; keys.count()];
     let mut magic = false;
     for (number, line) in lines_lf(&text).iter().enumerate() {
         let line_text = &text[line.begin..line.end];
@@ -561,7 +590,7 @@ fn read_config_side(path: &Path) -> Result<Vec<Option<Vec<u8>>>, SideProblem> {
             )));
         };
         let (key, value) = (&line_text[..equals], &line_text[equals + 1..]);
-        let known = all_keys().position(|name| name.as_bytes() == key);
+        let known = keys.all().position(|name| name.as_bytes() == key);
         match known {
             Some(index)
                 if values[index].is_none() && !value.is_empty() && !value.contains(&b'\r') =>
@@ -577,16 +606,16 @@ fn read_config_side(path: &Path) -> Result<Vec<Option<Vec<u8>>>, SideProblem> {
             }
         }
     }
-    if let Some(missing) = (0..OUR_KEYS.len()).find(|&index| values[index].is_none()) {
+    if let Some(missing) = (0..keys.ours.len()).find(|&index| values[index].is_none()) {
         return Err(SideProblem::Unusable(format!(
             "side file without key {}",
-            all_key(missing)
+            keys.name(missing)
         )));
     }
     Ok(values)
 }
 
-fn config_side_text(values: &[Option<Vec<u8>>]) -> Vec<u8> {
+fn config_side_text(values: &[Option<Vec<u8>>], keys: &Patch64SwitchKeys) -> Vec<u8> {
     let mut text = b"; vp64-config-side.ini: the values of the player for the config.ini keys the Vox \
 Populi 64-bit\r\n; patch sets while it is on. Written by the Civ 5 VP Installer, the patch's \
 switch; read by \"vp64helper off\".\r\n; Do not edit. <absent> = the key was not in config.ini.\r\n"
@@ -596,7 +625,7 @@ switch; read by \"vp64helper off\".\r\n; Do not edit. <absent> = the key was not
     for (index, value) in values.iter().enumerate() {
         // Every one of ours; a former key only while an older build's record of it lives.
         let Some(value) = value else { continue };
-        text.extend_from_slice(all_key(index).as_bytes());
+        text.extend_from_slice(keys.name(index).as_bytes());
         text.push(b'=');
         text.extend_from_slice(value);
         text.extend_from_slice(b"\r\n");
@@ -616,12 +645,12 @@ enum Edit {
     Add(Vec<u8>),
 }
 
-fn apply(config: &ConfigText, edits: &[Edit]) -> Vec<u8> {
+fn apply(config: &ConfigText, edits: &[Edit], keys: &Patch64SwitchKeys) -> Vec<u8> {
     let text = &config.text;
     let mut appended = Vec::new();
     for (index, edit) in edits.iter().enumerate() {
         if let Edit::Add(value) = edit {
-            appended.extend_from_slice(all_key(index).as_bytes());
+            appended.extend_from_slice(keys.name(index).as_bytes());
             appended.extend_from_slice(b" = ");
             appended.extend_from_slice(value);
             appended.extend_from_slice(config.line_end);
@@ -668,10 +697,11 @@ fn restore_former(
     config: &ConfigText,
     recorded: &[Option<Vec<u8>>],
     edits: &mut [Edit],
-    keys: &mut Vec<String>,
+    written: &mut Vec<String>,
+    keys: &Patch64SwitchKeys,
 ) -> bool {
     let mut any = false;
-    for index in OUR_KEYS.len()..ALL_KEYS {
+    for index in keys.ours.len()..keys.count() {
         let Some(value) = &recorded[index] else {
             continue;
         };
@@ -683,7 +713,7 @@ fn restore_former(
         } else {
             Edit::Set(value.clone())
         };
-        keys.push(format!("former:{}", all_key(index)));
+        written.push(format!("former:{}", keys.name(index)));
         any = true;
     }
     any
@@ -700,15 +730,19 @@ fn read_only_config(path: &Path) -> SwitchError {
     )
 }
 
-pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> {
-    let config = read_config(config_ini).map_err(|problem| config_problem(problem, config_ini))?;
+pub(crate) fn config_on(
+    config_ini: &Path,
+    keys: &Patch64SwitchKeys,
+) -> Result<SwitchReport, SwitchError> {
+    let config =
+        read_config(config_ini, keys).map_err(|problem| config_problem(problem, config_ini))?;
     if let Some(refusal) = repeated_key(&config, config_ini) {
         return Err(refusal);
     }
     let side = config_side_path(config_ini);
-    let (mut recorded, side_existed) = match read_config_side(&side) {
+    let (mut recorded, side_existed) = match read_config_side(&side, keys) {
         Ok(values) => (values, true),
-        Err(SideProblem::Missing) => (vec![None; ALL_KEYS], false),
+        Err(SideProblem::Missing) => (vec![None; keys.count()], false),
         Err(SideProblem::Unusable(why)) => {
             return Err(error(
                 "The 64-bit patch keeps a copy of your game settings in vp64-config-side.ini, \
@@ -723,7 +757,7 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
     // The player's value of each key: today's, unless it holds ours already and the side file
     // says what it was - a key at 1 without a record is the player's own 1.
     let mut side_changed = !side_existed;
-    for (index, player) in recorded.iter_mut().enumerate().take(OUR_KEYS.len()) {
+    for (index, player) in recorded.iter_mut().enumerate().take(keys.ours.len()) {
         if side_existed && config.holds_ours(index) {
             continue;
         }
@@ -738,9 +772,9 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
             side_changed = true;
         }
     }
-    let mut edits = vec![Edit::Keep; ALL_KEYS];
+    let mut edits = vec![Edit::Keep; keys.count()];
     let mut report = SwitchReport::default();
-    for (index, edit) in edits.iter_mut().enumerate().take(OUR_KEYS.len()) {
+    for (index, edit) in edits.iter_mut().enumerate().take(keys.ours.len()) {
         if config.holds_ours(index) {
             continue;
         }
@@ -749,17 +783,17 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
         } else {
             Edit::Add(OUR_VALUE.to_vec())
         };
-        report.keys.push(all_key(index).to_owned());
+        report.keys.push(keys.name(index).to_owned());
     }
     let mut change = !report.keys.is_empty();
-    if side_existed && restore_former(&config, &recorded, &mut edits, &mut report.keys) {
+    if side_existed && restore_former(&config, &recorded, &mut edits, &mut report.keys, keys) {
         change = true;
     }
     if change && read_only(config_ini) {
         return Err(read_only_config(config_ini));
     }
     if side_changed {
-        write_atomic(&side, &config_side_text(&recorded)).map_err(|why| {
+        write_atomic(&side, &config_side_text(&recorded, keys)).map_err(|why| {
             error(
                 "The 64-bit patch could not save a copy of your game settings beside config.ini. \
                  Check that the folder is not read-only, then press 'Install again' under \
@@ -768,7 +802,7 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
             )
         })?;
     }
-    if change && let Err(why) = write_atomic(config_ini, &apply(&config, &edits)) {
+    if change && let Err(why) = write_atomic(config_ini, &apply(&config, &edits, keys)) {
         if !side_existed {
             let _ = std::fs::remove_file(&side);
         }
@@ -788,23 +822,27 @@ pub(crate) fn config_on(config_ini: &Path) -> Result<SwitchReport, SwitchError> 
     Ok(report)
 }
 
-pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError> {
-    let config = read_config(config_ini).map_err(|problem| config_problem(problem, config_ini))?;
+pub(crate) fn config_off(
+    config_ini: &Path,
+    keys: &Patch64SwitchKeys,
+) -> Result<SwitchReport, SwitchError> {
+    let config =
+        read_config(config_ini, keys).map_err(|problem| config_problem(problem, config_ini))?;
     if let Some(refusal) = repeated_key(&config, config_ini) {
         return Err(refusal);
     }
     let side = config_side_path(config_ini);
-    let recorded = match read_config_side(&side) {
+    let recorded = match read_config_side(&side, keys) {
         Ok(values) => values,
         Err(problem) => {
             // No record of the player's values: a key at 1 may be their own, which only the
             // record could tell from the patch's, so nothing is written.
             let mut report = SwitchReport::default();
             let mut left = Vec::new();
-            for (index, key) in OUR_KEYS.iter().enumerate() {
-                if config.holds_ours(index) && !STOCK_OFF_KEYS.contains(key) {
+            for (index, key) in keys.ours.iter().enumerate() {
+                if config.holds_ours(index) && !keys.stock_on.contains(key) {
                     report.keys.push(format!("left:{key}"));
-                    left.push(*key);
+                    left.push(key.as_str());
                 }
             }
             let mut note = match problem {
@@ -829,9 +867,9 @@ pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError>
             return Ok(report);
         }
     };
-    let mut edits = vec![Edit::Keep; ALL_KEYS];
+    let mut edits = vec![Edit::Keep; keys.count()];
     let mut report = SwitchReport::default();
-    for (index, key) in OUR_KEYS.iter().enumerate() {
+    for (index, key) in keys.ours.iter().enumerate() {
         let player = recorded[index].clone().unwrap_or_else(|| ABSENT.to_vec());
         if !config.holds_ours(index) {
             if player != config.recorded_value(index) {
@@ -847,12 +885,12 @@ pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError>
         } else {
             Edit::Set(player)
         };
-        report.keys.push((*key).to_owned());
+        report.keys.push(key.clone());
     }
     let changed_keys = edits.iter().any(|edit| !matches!(edit, Edit::Keep));
-    let former = restore_former(&config, &recorded, &mut edits, &mut report.keys);
+    let former = restore_former(&config, &recorded, &mut edits, &mut report.keys, keys);
     if (changed_keys || former)
-        && let Err(why) = write_atomic(config_ini, &apply(&config, &edits))
+        && let Err(why) = write_atomic(config_ini, &apply(&config, &edits, keys))
     {
         return Err(error(
             "Your game settings could not be put back into config.ini. Close any program that has \
@@ -870,27 +908,27 @@ pub(crate) fn config_off(config_ini: &Path) -> Result<SwitchReport, SwitchError>
     Ok(report)
 }
 
-pub(crate) fn config_status(config_ini: &Path) -> SwitchState {
-    let Ok(config) = read_config(config_ini) else {
+pub(crate) fn config_status(config_ini: &Path, keys: &Patch64SwitchKeys) -> SwitchState {
+    let Ok(config) = read_config(config_ini, keys) else {
         return SwitchState::NoFile;
     };
-    let ours = (0..OUR_KEYS.len())
+    let ours = (0..keys.ours.len())
         .filter(|&index| config.holds_ours(index))
         .count();
-    match read_config_side(&config_side_path(config_ini)) {
+    match read_config_side(&config_side_path(config_ini), keys) {
         Err(SideProblem::Unusable(_)) => SwitchState::Partial,
         // No record: the switch is off. Every key at 1 without one is the patch's settings put
         // there by hand.
-        Err(SideProblem::Missing) if ours == OUR_KEYS.len() => SwitchState::Partial,
+        Err(SideProblem::Missing) if ours == keys.ours.len() => SwitchState::Partial,
         Err(SideProblem::Missing) => SwitchState::Off,
         Ok(recorded) => {
-            let former_pending = (OUR_KEYS.len()..ALL_KEYS).any(|index| {
+            let former_pending = (keys.ours.len()..keys.count()).any(|index| {
                 recorded[index]
                     .as_ref()
                     .is_some_and(|value| value.as_slice() != OUR_VALUE)
                     && config.holds_ours(index)
             });
-            if ours == OUR_KEYS.len() && config.repeated.is_empty() && !former_pending {
+            if ours == keys.ours.len() && config.repeated.is_empty() && !former_pending {
                 SwitchState::On
             } else {
                 SwitchState::Partial
@@ -1161,6 +1199,72 @@ Installer; every option is\r\n; described in OPTIONS.md, shipped with the patch)
     out.extend_from_slice(b"]\r\n");
     out.extend_from_slice(line);
     out.extend_from_slice(b"\r\n");
+    out
+}
+
+/// The lines a new options file of an install begins with: those of the patch's own installer,
+/// with this one named as the writer, and the release's own `head` under it where it has one.
+fn release_options_header(label: &str, head: &[String]) -> Vec<u8> {
+    let mut header = format!(
+        "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the Civ 5 VP \
+         Installer ({label}).\r\n"
+    );
+    if head.is_empty() {
+        header.push_str(
+            "; Every option is described in OPTIONS.md, shipped with the patch. Delete this file \
+             to get the full\r\n; file with every option at the next start (this also drops the \
+             settings the installer made).\r\n",
+        );
+    }
+    for line in head {
+        header.push_str(line);
+        header.push_str("\r\n");
+    }
+    header.into_bytes()
+}
+
+/// `text` with `line` placed for its key as the patch's own installer does: over the deciding
+/// or the commented default line, else as the last line of `[section]`, else at the end under a
+/// new `[section]` with an empty line before it.
+fn place_release_line(text: &[u8], scan: &OptionScan, section: &str, line: &[u8]) -> Vec<u8> {
+    if scan.deciding.or(scan.commented).is_some() {
+        return place_line(text, scan, section, line).0;
+    }
+    let blank = |index: usize| {
+        let (begin, end) = trimmed(text, scan.begin(index), scan.lines[index].end);
+        begin == end
+    };
+    let Some(header) = scan.section else {
+        let mut out = text.to_vec();
+        if out
+            .last()
+            .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
+        {
+            out.extend_from_slice(scan.line_end);
+        }
+        let last = scan.lines.len().checked_sub(1);
+        if last.is_some_and(|last| !blank(last)) {
+            out.extend_from_slice(scan.line_end);
+        }
+        return place_line(&out, scan, section, line).0;
+    };
+    let is_header = |index: usize| {
+        let (begin, end) = trimmed(text, scan.begin(index), scan.lines[index].end);
+        end - begin >= 2 && text[begin] == b'[' && text[end - 1] == b']'
+    };
+    let last = (header + 1..scan.lines.len())
+        .take_while(|&index| !is_header(index))
+        .filter(|&index| !blank(index))
+        .last()
+        .unwrap_or(header);
+    let after = scan.lines[last];
+    let mut out = text[..after.next].to_vec();
+    if after.next == after.end {
+        out.extend_from_slice(scan.line_end);
+    }
+    out.extend_from_slice(line);
+    out.extend_from_slice(scan.line_end);
+    out.extend_from_slice(&text[after.next..]);
     out
 }
 
@@ -1470,6 +1574,7 @@ pub(crate) fn switch_on(
     config_ini: &Path,
     proxy_ini: &Path,
     options_ini: &Path,
+    keys: &Patch64SwitchKeys,
 ) -> Result<SwitchReport, SwitchError> {
     if !proxy_ini.is_file() || read_only(proxy_ini) {
         return Err(error(
@@ -1489,7 +1594,7 @@ pub(crate) fn switch_on(
         ),
         ..refused
     })?;
-    let config = match config_on(config_ini) {
+    let config = match config_on(config_ini, keys) {
         Ok(config) => config,
         Err(refused) => {
             let mut detail = format!("config.ini: {}", refused.detail);
@@ -1507,7 +1612,7 @@ pub(crate) fn switch_on(
     let mode = set_proxy_key(proxy_ini, "mode", Some("on"))
         .and_then(|()| set_proxy_key(proxy_ini, "failed", None));
     if let Err(refused) = mode {
-        let config_back = config_off(config_ini);
+        let config_back = config_off(config_ini, keys);
         let options_back = renderer_off(options_ini);
         return Err(SwitchError {
             detail: format!(
@@ -1541,8 +1646,9 @@ pub(crate) fn switch_off(
     config_ini: &Path,
     proxy_ini: Option<&Path>,
     options_ini: &Path,
+    keys: &Patch64SwitchKeys,
 ) -> Result<SwitchReport, SwitchError> {
-    let config = config_off(config_ini).map_err(|refused| SwitchError {
+    let config = config_off(config_ini, keys).map_err(|refused| SwitchError {
         detail: format!(
             "config.ini: {}; VP64Options.ini and vpproxy.ini are left as they are",
             refused.detail
@@ -1695,29 +1801,47 @@ pub(crate) fn set_option_line(
     key: &str,
     value: &str,
 ) -> Result<bool, SwitchError> {
-    let plain_key = !key.is_empty() && !key.bytes().any(|byte| b"=;#[] \t\r\n".contains(&byte));
-    let plain_section =
-        !section.is_empty() && !section.bytes().any(|byte| b"[]\r\n".contains(&byte));
-    if !plain_key || !plain_section || value.contains(['\r', '\n']) {
+    set_option_lines(options_ini, &[(section, key, value.to_owned())])
+}
+
+/// Write several options' lines, `(section, key, value)`, each as [`set_option_line`] places one,
+/// in one write of the file: a reader of it sees all of them or none. `Ok(false)` when every one
+/// is there already.
+pub(crate) fn set_option_lines(
+    options_ini: &Path,
+    lines: &[(&str, &str, String)],
+) -> Result<bool, SwitchError> {
+    if let Some((section, key, value)) = lines
+        .iter()
+        .find(|(section, key, value)| !is_plain_line(section, key, value))
+    {
         return Err(error(
             "This option cannot be written.",
             format!(
-                "set_option_line: not a plain section, key or value: [{section}] {key} = {value}"
+                "set_option_lines: not a plain section, key or value: [{section}] {key} = {value}"
             ),
         ));
     }
     let existing =
         read_options(options_ini).map_err(|problem| options_problem(problem, "nothing changed"))?;
-    let line = format!("{key} = {value}");
-    let out = match &existing {
-        None => new_options_file(section, line.as_bytes()),
-        Some(text) => {
-            let scan = scan_options(text, key, section);
-            if scan.deciding.is_some() && scan.raw == value.as_bytes() {
-                return Ok(false);
+    let mut text = existing.clone();
+    for (section, key, value) in lines {
+        let line = format!("{key} = {value}");
+        text = Some(match text {
+            None => new_options_file(section, line.as_bytes()),
+            Some(text) => {
+                let scan = scan_options(&text, key, section);
+                if scan.deciding.is_some() && scan.raw == value.as_bytes() {
+                    text
+                } else {
+                    place_line(&text, &scan, section, line.as_bytes()).0
+                }
             }
-            place_line(text, &scan, section, line.as_bytes()).0
-        }
+        });
+    }
+    let out = match text {
+        Some(out) if existing.as_ref() != Some(&out) => out,
+        _ => return Ok(false),
     };
     if existing.is_some() && read_only(options_ini) {
         return Err(read_only_options(options_ini, "nothing changed"));
@@ -1732,10 +1856,52 @@ pub(crate) fn set_option_line(
     Ok(true)
 }
 
+/// Whether the three make one line of the file and nothing more.
+fn is_plain_line(section: &str, key: &str, value: &str) -> bool {
+    let plain_key = !key.is_empty() && !key.bytes().any(|byte| b"=;#[] \t\r\n".contains(&byte));
+    let plain_section =
+        !section.is_empty() && !section.bytes().any(|byte| b"[]\r\n".contains(&byte));
+    plain_key && plain_section && !value.contains(['\r', '\n'])
+}
+
+/// Write the lines of a release's option set, `(section, key, value)`, in one write and laid
+/// out as the patch's own installer lays them out.
+pub(crate) fn set_release_lines(
+    options_ini: &Path,
+    label: &str,
+    head: &[String],
+    lines: &[(&str, &str, String)],
+) -> Result<(), SwitchError> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let existing =
+        read_options(options_ini).map_err(|problem| options_problem(problem, "nothing changed"))?;
+    if existing.is_some() && read_only(options_ini) {
+        return Err(read_only_options(options_ini, "nothing changed"));
+    }
+    let mut text = existing.unwrap_or_else(|| release_options_header(label, head));
+    for (section, key, value) in lines {
+        let scan = scan_options(&text, key, section);
+        text = place_release_line(&text, &scan, section, format!("{key} = {value}").as_bytes());
+    }
+    write_atomic(options_ini, &text).map_err(|why| {
+        error(
+            "The VP64Options.ini file could not be written. Close any program that has it open, \
+             then try again.",
+            format!("cannot write VP64Options.ini: {why}; nothing changed"),
+        )
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    fn keys() -> Patch64SwitchKeys {
+        Patch64SwitchKeys::default()
+    }
 
     struct Files {
         _dir: tempfile::TempDir,
@@ -1780,16 +1946,16 @@ OverlayDebug = 1\r\n; a comment\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nRiver =
         for original in cases {
             let files = files();
             std::fs::write(&files.config, original).unwrap();
-            let on = config_on(&files.config).unwrap();
+            let on = config_on(&files.config, &keys()).unwrap();
             assert!(!on.keys.is_empty());
-            assert_eq!(config_status(&files.config), SwitchState::On);
+            assert_eq!(config_status(&files.config, &keys()), SwitchState::On);
             let after = read(&files.config);
             assert_ne!(after, original);
-            let off = config_off(&files.config).unwrap();
+            let off = config_off(&files.config, &keys()).unwrap();
             assert_eq!(off.note, None);
             assert_eq!(read(&files.config), original, "{}", lossy(original));
             assert!(!side(&files).exists());
-            assert_eq!(config_status(&files.config), SwitchState::Off);
+            assert_eq!(config_status(&files.config, &keys()), SwitchState::Off);
         }
     }
 
@@ -1797,9 +1963,9 @@ OverlayDebug = 1\r\n; a comment\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nRiver =
     fn an_empty_value_is_recorded_and_put_back_as_the_0_it_means() {
         let files = files();
         std::fs::write(&files.config, b"[DisableSystems]\r\nDecal =\r\nFOW = 0\r\n").unwrap();
-        config_on(&files.config).unwrap();
-        assert_eq!(config_status(&files.config), SwitchState::On);
-        let off = config_off(&files.config).unwrap();
+        config_on(&files.config, &keys()).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::On);
+        let off = config_off(&files.config, &keys()).unwrap();
         assert_eq!(off.note, None, "the record is read back");
         assert_eq!(
             lossy(&read(&files.config)),
@@ -1812,7 +1978,7 @@ OverlayDebug = 1\r\n; a comment\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nRiver =
     fn on_changes_only_the_values_and_appends_absent_keys() {
         let files = files();
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
-        config_on(&files.config).unwrap();
+        config_on(&files.config, &keys()).unwrap();
         let text = lossy(&read(&files.config));
         assert_eq!(
             text,
@@ -1828,13 +1994,13 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
     fn a_second_on_keeps_the_players_values() {
         let files = files();
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
-        config_on(&files.config).unwrap();
+        config_on(&files.config, &keys()).unwrap();
         let recorded = read(&side(&files));
         let switched = read(&files.config);
-        assert!(config_on(&files.config).unwrap().keys.is_empty());
+        assert!(config_on(&files.config, &keys()).unwrap().keys.is_empty());
         assert_eq!(read(&side(&files)), recorded);
         assert_eq!(read(&files.config), switched);
-        config_off(&files.config).unwrap();
+        config_off(&files.config, &keys()).unwrap();
         assert_eq!(read(&files.config), STOCK_CRLF);
     }
 
@@ -1842,11 +2008,11 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
     fn a_key_the_player_changed_after_on_is_kept() {
         let files = files();
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
-        config_on(&files.config).unwrap();
+        config_on(&files.config, &keys()).unwrap();
         let edited = lossy(&read(&files.config)).replace("Forest = 1", "Forest = 7");
         std::fs::write(&files.config, &edited).unwrap();
-        assert_eq!(config_status(&files.config), SwitchState::Partial);
-        let off = config_off(&files.config).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::Partial);
+        let off = config_off(&files.config, &keys()).unwrap();
         assert!(off.keys.contains(&"kept:Forest".to_owned()));
         let back = lossy(&read(&files.config));
         assert!(back.contains("Forest = 7"));
@@ -1859,8 +2025,8 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
         let files = files();
         let all_on = b"[DisableSystems]\r\nOverlayDebug = 1\r\nDecal = 1\r\nForest = 1\r\nFOW = 1\r\nFluidFOW = 1\r\nDistanceFog = 1\r\nYieldIcons = 1\r\nColorKeyEdit = 1\r\n";
         std::fs::write(&files.config, all_on).unwrap();
-        assert_eq!(config_status(&files.config), SwitchState::Partial);
-        let off = config_off(&files.config).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::Partial);
+        let off = config_off(&files.config, &keys()).unwrap();
         assert_eq!(read(&files.config), all_on);
         assert!(off.note.unwrap().starts_with("no side file"));
         assert!(off.keys.contains(&"left:Decal".to_owned()));
@@ -1873,10 +2039,10 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
         let files = files();
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
         std::fs::write(side(&files), "[PlayerValues]\r\nNotOurs=1\r\n").unwrap();
-        assert!(config_on(&files.config).is_err());
+        assert!(config_on(&files.config, &keys()).is_err());
         assert_eq!(read(&files.config), STOCK_CRLF);
-        assert_eq!(config_status(&files.config), SwitchState::Partial);
-        let off = config_off(&files.config).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::Partial);
+        let off = config_off(&files.config, &keys()).unwrap();
         assert!(off.note.unwrap().contains("unusable"));
         assert!(!side(&files).exists());
         assert!(with_suffix(&side(&files), ".unusable").exists());
@@ -1888,7 +2054,7 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
         let files = files();
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
         std::fs::write(side(&files), "[PlayerValues]\r\nDecal=0\r\n").unwrap();
-        assert!(config_on(&files.config).is_err());
+        assert!(config_on(&files.config, &keys()).is_err());
     }
 
     #[test]
@@ -1902,15 +2068,15 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
             "; old\r\n[PlayerValues]\r\nOverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=0\r\nDistanceFog=0\r\nYieldIcons=0\r\nColorKeyEdit=1\r\nWaves=0\r\nCombat=<absent>\r\n",
         )
         .unwrap();
-        assert_eq!(config_status(&files.config), SwitchState::Partial);
-        let on = config_on(&files.config).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::Partial);
+        let on = config_on(&files.config, &keys()).unwrap();
         assert_eq!(on.keys, vec!["former:Waves", "former:Combat"]);
         let text = lossy(&read(&files.config));
         assert!(text.contains("Waves = 0") && !text.contains("Combat"));
-        assert_eq!(config_status(&files.config), SwitchState::On);
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::On);
         // The record of the former keys lives on in the side file.
         assert!(lossy(&read(&side(&files))).contains("Waves=0"));
-        config_off(&files.config).unwrap();
+        config_off(&files.config, &keys()).unwrap();
         let text = lossy(&read(&files.config));
         assert!(text.contains("Decal = 0") && text.contains("Waves = 0"));
     }
@@ -1923,25 +2089,25 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
             b"[DisableSystems]\r\nDecal = 0\r\ndecal = 0\r\n",
         )
         .unwrap();
-        let refused = config_on(&files.config).unwrap_err();
+        let refused = config_on(&files.config, &keys()).unwrap_err();
         assert!(refused.message.contains("Decal"));
         std::fs::write(&files.config, b"[Video]\r\nA = 1\r\n").unwrap();
         assert!(
-            config_on(&files.config)
+            config_on(&files.config, &keys())
                 .unwrap_err()
                 .message
                 .starts_with("Start Civilization V once")
         );
-        assert_eq!(config_status(&files.config), SwitchState::NoFile);
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::NoFile);
         std::fs::remove_file(&files.config).unwrap();
         assert!(
-            config_on(&files.config)
+            config_on(&files.config, &keys())
                 .unwrap_err()
                 .message
                 .starts_with("Start Civilization V once")
         );
         std::fs::write(&files.config, b"\xFF\xFE[\0D\0").unwrap();
-        assert!(config_on(&files.config).is_err());
+        assert!(config_on(&files.config, &keys()).is_err());
         assert!(!side(&files).exists());
     }
 
@@ -1953,7 +2119,7 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
         permissions.set_readonly(true);
         std::fs::set_permissions(&files.config, permissions).unwrap();
         assert!(
-            config_on(&files.config)
+            config_on(&files.config, &keys())
                 .unwrap_err()
                 .message
                 .contains("read-only")
@@ -1977,28 +2143,31 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
 ; Do not edit. <absent> = the key was not in config.ini.\r\n[PlayerValues]\r\n\
 OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceFog=0\r\nYieldIcons=0\r\nColorKeyEdit=1\r\n";
         std::fs::write(side(&files), helpers).unwrap();
-        assert_eq!(config_status(&files.config), SwitchState::On);
-        config_off(&files.config).unwrap();
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::On);
+        config_off(&files.config, &keys()).unwrap();
         assert_eq!(
             lossy(&read(&files.config)),
             "[DisableSystems]\r\nOverlayDebug = 1\r\nDecal = 0\r\nForest = 0\r\nFOW = 0\r\nDistanceFog = 0\r\nYieldIcons = 0\r\nColorKeyEdit = 1\r\n"
         );
-        let ours = config_side_text(&[
-            Some(b"1".to_vec()),
-            Some(b"0".to_vec()),
-            Some(b"0".to_vec()),
-            Some(b"0".to_vec()),
-            Some(b"<absent>".to_vec()),
-            Some(b"0".to_vec()),
-            Some(b"0".to_vec()),
-            Some(b"1".to_vec()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ]);
+        let ours = config_side_text(
+            &[
+                Some(b"1".to_vec()),
+                Some(b"0".to_vec()),
+                Some(b"0".to_vec()),
+                Some(b"0".to_vec()),
+                Some(b"<absent>".to_vec()),
+                Some(b"0".to_vec()),
+                Some(b"0".to_vec()),
+                Some(b"1".to_vec()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            &keys(),
+        );
         let ours = lossy(&ours);
         let body: Vec<&str> = ours
             .split("\r\n")
@@ -2145,6 +2314,52 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
     }
 
     #[test]
+    fn a_new_file_begins_with_the_releases_own_words_where_it_has_some() {
+        let files = files();
+        let head = ["; one".to_owned(), "; two".to_owned()];
+        let set = [("Extras", "Lamps", "1".to_owned())];
+        set_release_lines(&files.options, "0.2", &head, &set).unwrap();
+        let first = "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the \
+                     Civ 5 VP Installer (0.2).\r\n; one\r\n; two\r\n\r\n[Extras]\r\nLamps = 1\r\n";
+        assert_eq!(lossy(&read(&files.options)), first);
+        // In a file that is there already nothing but the options is written.
+        let set = [("Extras", "Rings", "2".to_owned())];
+        set_release_lines(&files.options, "0.3", &["; three".to_owned()], &set).unwrap();
+        assert_eq!(lossy(&read(&files.options)), format!("{first}Rings = 2\r\n"));
+    }
+
+    #[test]
+    fn a_releases_options_are_laid_out_as_the_patchs_installer_does() {
+        let files = files();
+        let set = [
+            ("Extras", "AirRebaseFlight", "0".to_owned()),
+            ("Extras", "FixUnitPlacement", "1".to_owned()),
+            ("Memory", "FreeTerrainReserve", "1".to_owned()),
+        ];
+        set_release_lines(&files.options, "0.2", &[], &set).unwrap();
+        assert_eq!(
+            lossy(&read(&files.options)),
+            "; VP64Options.ini - options of the Vox Populi 64-bit patch, written by the Civ 5 VP Installer (0.2).\r\n\
+             ; Every option is described in OPTIONS.md, shipped with the patch. Delete this file to get the full\r\n\
+             ; file with every option at the next start (this also drops the settings the installer made).\r\n\
+             \r\n[Extras]\r\nAirRebaseFlight = 0\r\nFixUnitPlacement = 1\r\n\
+             \r\n[Memory]\r\nFreeTerrainReserve = 1\r\n"
+        );
+        // A player's own file: after the section's last line, before the empty one.
+        std::fs::write(
+            &files.options,
+            "[Extras]\nRoadLayout = 1\n\n[Shell]\n; KeepRuns = 3",
+        )
+        .unwrap();
+        set_release_lines(&files.options, "0.2", &[], &set).unwrap();
+        assert_eq!(
+            lossy(&read(&files.options)),
+            "[Extras]\nRoadLayout = 1\nAirRebaseFlight = 0\nFixUnitPlacement = 1\n\n\
+             [Shell]\n; KeepRuns = 3\n\n[Memory]\nFreeTerrainReserve = 1\n"
+        );
+    }
+
+    #[test]
     fn one_options_line_is_placed_by_the_patchs_rules() {
         let files = files();
         set_option_line(&files.options, "Extras", "RoadLayout", "2").unwrap();
@@ -2185,7 +2400,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
         let files = files();
         switched_off_tree(&files);
         assert_eq!(proxy_mode(&files.proxy), Some(ProxyMode::Failed));
-        let on = switch_on(&files.config, &files.proxy, &files.options).unwrap();
+        let on = switch_on(&files.config, &files.proxy, &files.options, &keys()).unwrap();
         assert!(
             on.keys.contains(&"Decal".to_owned()) && on.keys.contains(&RENDERER_KEY.to_owned())
         );
@@ -2195,7 +2410,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
             "# vpproxy.ini\r\nmode=on\r\nfallback_dll=CvGameCore_Expansion2_x86.dll\r\n"
         );
         assert!(switch_was_turned_on(&files.config, &files.options));
-        switch_off(&files.config, Some(&files.proxy), &files.options).unwrap();
+        switch_off(&files.config, Some(&files.proxy), &files.options, &keys()).unwrap();
         assert_eq!(read(&files.config), STOCK_CRLF);
         assert_eq!(
             read(&files.options),
@@ -2210,7 +2425,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
         let files = files();
         switched_off_tree(&files);
         std::fs::remove_file(&files.proxy).unwrap();
-        assert!(switch_on(&files.config, &files.proxy, &files.options).is_err());
+        assert!(switch_on(&files.config, &files.proxy, &files.options, &keys()).is_err());
         assert_eq!(read(&files.config), STOCK_CRLF);
         assert!(!switch_was_turned_on(&files.config, &files.options));
     }
@@ -2220,7 +2435,7 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
         let files = files();
         switched_off_tree(&files);
         std::fs::write(&files.config, b"[Video]\r\n").unwrap();
-        let refused = switch_on(&files.config, &files.proxy, &files.options).unwrap_err();
+        let refused = switch_on(&files.config, &files.proxy, &files.options, &keys()).unwrap_err();
         assert!(refused.detail.contains("VP64Options.ini put back"));
         assert_eq!(
             read(&files.options),
@@ -2233,10 +2448,10 @@ OverlayDebug=1\r\nDecal=0\r\nForest=0\r\nFOW=0\r\nFluidFOW=<absent>\r\nDistanceF
     fn switch_off_without_config_ini_changes_nothing_else() {
         let files = files();
         switched_off_tree(&files);
-        switch_on(&files.config, &files.proxy, &files.options).unwrap();
+        switch_on(&files.config, &files.proxy, &files.options, &keys()).unwrap();
         let options = read(&files.options);
         std::fs::remove_file(&files.config).unwrap();
-        assert!(switch_off(&files.config, Some(&files.proxy), &files.options).is_err());
+        assert!(switch_off(&files.config, Some(&files.proxy), &files.options, &keys()).is_err());
         assert_eq!(read(&files.options), options);
         assert_eq!(proxy_mode(&files.proxy), Some(ProxyMode::On));
     }

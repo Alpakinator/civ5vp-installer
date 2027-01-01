@@ -25,6 +25,32 @@ publishes binaries for.
 - **A modpack shows a mod's additions to the setup of a game.** A mod that changes a screen of the
   main menu, such as the one where you choose the map, did so in a modpack only after the game had
   started, when it was too late. Its screens are now in the main menu too.
+- **The 64-bit patch is installed from the description its releases now carry**
+  (`vp64-package.json`): its options show before anything is downloaded, and an install downloads
+  the one zip it needs (16 MB) instead of the patch's whole installer. Releases without the
+  description install as before. One made for a newer launcher says so: "Update the launcher to
+  install the 64-bit patch ...", unless the release says its installer will do.
+- **The patch's fixes to Vox Populi's own files come with it**, as with the patch's own installer:
+  each only over the file it was made from. A file another mod or a player changed is left alone
+  and named.
+- **Options of the 64-bit patch can be changed while the game runs**, with a release of the patch
+  that takes them there.
+- **Presets for the 64-bit patch's options**: one button each above the options, setting many of
+  them at once. Which presets there are, their names and what they set come with the release of
+  the patch, so a new one needs no new launcher. Each option can still be set on its own.
+
+### Changed
+
+- **A 64-bit DLL compiled here has all of the patch's speed work in it.** The launcher's list of
+  the patch's features was from an earlier release, so "Compile the DLL myself", and mods that
+  change the DLL, went without the later ones. Releases can now bring the list themselves. A
+  release made with another compiler than the launcher's gets its own DLL, and the result says so.
+- The text on the 64-bit choice is the release's own where it brings one.
+- The game's `Terrain64Chunks` graphics setting is held at 16 while the 64-bit patch is in, as the
+  patch's own installer does: higher values run the game out of memory. Your own number comes back
+  with 32-bit. A release can name another number, another such setting, or none.
+- The 64-bit patch's releases and its issue tracker are read at their new home,
+  [VoxPopuliTeam/VP64](https://github.com/VoxPopuliTeam/VP64).
 
 ### Fixed
 
@@ -39,6 +65,10 @@ publishes binaries for.
 - **Mods that need Vox Populi can be ticked before the first install.** With "Through the Mods
   menu" chosen they were greyed out until Vox Populi was in the MODS folder, so a new player had
   to install, tick the mods and install again. What the main button installs now counts as there.
+- **"Force close the game" ends the 64-bit patch's server of an install through the Mods menu
+  too.** On Windows only a server in the game's own folder was looked for, where an install as a
+  modpack has it, and only one called `server.exe`. It is now the very program in your install, by
+  the name the patch gives it. No other program of that name is touched.
 - **The pattern follows the rays of the Play button at once.** When Play starts the game, rays
   grow out of the button and then a pattern is drawn inside them, but it began about a second
   after the last ray had arrived: it waited for lines that ran on unseen past the edge of the

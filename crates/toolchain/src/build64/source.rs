@@ -314,17 +314,31 @@ pub fn with_added(
     Ok(sources)
 }
 
-/// The marker defines this source has the headers for, in the patch's order.
-pub fn marker_defines(source_root: &Path) -> Vec<&'static str> {
-    MARKER_DEFINES
-        .iter()
+/// The marker defines this source has the headers for, in the patch's order: of the release's own
+/// list, `named`, or of [`MARKER_DEFINES`] for one that has none.
+pub fn marker_defines(
+    source_root: &Path,
+    named: Option<&[(String, Vec<String>)]>,
+) -> Vec<String> {
+    let known: Vec<(String, Vec<String>)> = match named {
+        Some(named) => named.to_vec(),
+        None => MARKER_DEFINES
+            .iter()
+            .map(|(header, defines)| {
+                let defines = defines.iter().map(|define| (*define).to_owned());
+                ((*header).to_owned(), defines.collect())
+            })
+            .collect(),
+    };
+    known
+        .into_iter()
         .filter(|(header, _)| {
             source_root
                 .join("CvGameCoreDLL_Expansion2")
                 .join(header)
                 .is_file()
         })
-        .flat_map(|(_, defines)| defines.iter().copied())
+        .flat_map(|(_, defines)| defines)
         .collect()
 }
 
@@ -590,12 +604,21 @@ mod tests {
     fn marker_defines_follow_the_headers_present() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert!(marker_defines(root).is_empty());
+        assert!(marker_defines(root, None).is_empty());
         write(root, "CvGameCoreDLL_Expansion2/VP64SpeedDanger.h", "");
         write(root, "CvGameCoreDLL_Expansion2/VP64RenderEvents.h", "");
         assert_eq!(
-            marker_defines(root),
+            marker_defines(root, None),
             ["VP64_SPEED_DANGER", "VP64_SPEED_DANGER_DG7", "VP64_RENDER_EVENTS"]
         );
+        // A release's own list takes the place of the one here.
+        write(root, "CvGameCoreDLL_Expansion2/VP64Lamps.h", "");
+        let named = [
+            ("VP64Lamps.h".to_owned(), vec!["VP64_LAMPS".to_owned()]),
+            ("VP64Rings.h".to_owned(), vec!["VP64_RINGS".to_owned()]),
+            ("VP64RenderEvents.h".to_owned(), vec!["VP64_EVENTS".to_owned()]),
+        ];
+        assert_eq!(marker_defines(root, Some(&named)), ["VP64_LAMPS", "VP64_EVENTS"]);
+        assert!(marker_defines(root, Some(&[])).is_empty());
     }
 }

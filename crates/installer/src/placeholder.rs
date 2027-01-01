@@ -189,6 +189,7 @@ impl SourceProvider for DirectorySourceProvider {
     fn materialize_patch64(
         &self,
         release: &civ5vp_core::Patch64Release,
+        _forty_three_civs: bool,
         _progress: &ProgressReporter,
     ) -> Result<civ5vp_core::Patch64Payload, BoundaryError> {
         Ok(civ5vp_core::Patch64Payload {
@@ -197,6 +198,7 @@ impl SourceProvider for DirectorySourceProvider {
             options: fixture_patch64_options(),
             exe_builds: Vec::new(),
             runtime_minimum: None,
+            changes_root: None,
         })
     }
 
@@ -280,6 +282,8 @@ pub fn fixture_patch64_catalog() -> civ5vp_core::Patch64Catalog {
         published: published.to_owned(),
         prerelease: false,
         profile: None,
+        package: None,
+        needs_newer_launcher: false,
     };
     civ5vp_core::Patch64Catalog::new(vec![
         release("0.1b5h2", "2026-11-29T06:35:59Z"),
@@ -301,10 +305,12 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
             installs_as: None,
             min,
             max,
+            offer: None,
             kind: Patch64OptionKind::Switch,
             depth: 1,
             needs: None,
             locked: false,
+            main_switch: false,
         };
     let choice = |low: i32, high: i32, caption: &str| Patch64ValueChoice {
         low,
@@ -383,7 +389,10 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
         Patch64OptionGroup {
             section: "Extras".to_owned(),
             options: vec![
-                option("Extras", "EnableBugfixes", "Bugfixes", 1, 0, 1),
+                Patch64Option {
+                    main_switch: true,
+                    ..option("Extras", "EnableBugfixes", "Bugfixes", 1, 0, 1)
+                },
                 Patch64Option {
                     depth: 2,
                     needs: Some("EnableBugfixes".to_owned()),
@@ -396,14 +405,17 @@ pub fn fixture_patch64_options() -> Vec<civ5vp_core::Patch64OptionGroup> {
                         1,
                     )
                 },
-                option(
-                    "Extras",
-                    "EnableVisualAdditions",
-                    "Visual additions",
-                    0,
-                    0,
-                    1,
-                ),
+                Patch64Option {
+                    main_switch: true,
+                    ..option(
+                        "Extras",
+                        "EnableVisualAdditions",
+                        "Visual additions",
+                        0,
+                        0,
+                        1,
+                    )
+                },
                 Patch64Option {
                     depth: 2,
                     needs: Some("EnableVisualAdditions".to_owned()),

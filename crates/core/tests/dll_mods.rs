@@ -37,6 +37,11 @@ fn releases() -> Patch64Catalog {
 }
 
 fn setup() -> Setup {
+    setup_with(releases(), None)
+}
+
+/// The same for other releases, with the changes to Vox Populi's files they bring.
+fn setup_with(releases: Patch64Catalog, changes: Option<&std::path::Path>) -> Setup {
     let game = GameFixture::new();
     plant_exe(
         &game.game_root().join("CivilizationV_DX11.exe"),
@@ -72,9 +77,10 @@ fn setup() -> Setup {
             ),
         );
     }
+    payload.changes_root = changes.map(std::path::Path::to_path_buf);
     let core = Core::new(
         Box::new(FixtureSourceProvider::at_a_release_commit(repo).with_patch64(
-            releases(),
+            releases,
             payload,
         )),
         Box::new(MarkerToolchainRunner),
@@ -287,6 +293,52 @@ fn the_programs_a_mod_brings_replace_the_patchs_and_are_stamped() {
     game.plant("MODS/Forts/DllSource/parts/VP64Server.exe", "cut short");
     let error = install(&setup, &configuration(&["Forts"])).unwrap_err();
     assert!(error.contains("is damaged"), "{error}");
+}
+
+/// The patch's fixes to Vox Populi's files go by the DLL Vox Populi ships, which a mod's own
+/// 32-bit program takes the place of.
+#[test]
+fn the_patchs_fixes_to_vox_populi_go_in_beside_a_mods_programs() {
+    let changed = "(2) Vox Populi/(2) Vox Populi.modinfo";
+    let repo = miniature_repo();
+    let changes = tempfile::tempdir().unwrap();
+    fs::create_dir_all(changes.path().join("(2) Vox Populi")).unwrap();
+    fs::write(changes.path().join(changed), "fixed").unwrap();
+    let mut newest = patch64_release("0.1b5h2", "Release-2.0", "2026-11-29T06:35:59Z");
+    newest.package = Some(std::sync::Arc::new(civ5vp_core::Patch64Package {
+        label: "0.1b5h2".to_owned(),
+        vp_release: "Release-2.0".to_owned(),
+        text: "{}".to_owned(),
+        file_changes: vec![civ5vp_core::Patch64FileChange {
+            root: civ5vp_core::Patch64FileRoot::Mods,
+            path: changed.to_owned(),
+            before: Some(sha256_of(&fs::read(repo.join(changed)).unwrap())),
+            after: sha256_of(b"fixed"),
+            modpack_ui_copy: None,
+            from: changed.to_owned(),
+            pull_requests: Vec::new(),
+        }],
+        file_changes_dlls: vec![sha256_of(
+            &fs::read(repo.join("(1) Community Patch/CvGameCore_Expansion2.dll")).unwrap(),
+        )],
+        ..civ5vp_core::Patch64Package::default()
+    }));
+    let setup = setup_with(Patch64Catalog::new(vec![newest]), Some(changes.path()));
+    let proxy = "a proxy of the mod's";
+    plant_mod(
+        &setup,
+        "Programs",
+        "11111111-1111-1111-1111-111111111111",
+        "0.1b5h2",
+        &format!("part = CvGameCore_Expansion2.dll {}\n", sha256_of(proxy.as_bytes())),
+        &[("parts/CvGameCore_Expansion2.dll", proxy)],
+    );
+    install(&setup, &configuration(&["Programs"])).unwrap();
+    assert_eq!(
+        setup.game.read(&format!("{HOME}/CvGameCore_Expansion2.dll")),
+        proxy
+    );
+    assert_eq!(setup.game.read(&format!("MODS/{changed}")), "fixed");
 }
 
 /// Compile the ready-made DLL of the mod `name`, as its author does, and put one in its place

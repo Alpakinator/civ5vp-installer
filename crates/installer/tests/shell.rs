@@ -1132,7 +1132,7 @@ fn the_links_follow_what_is_chosen_and_open_their_place() {
             _ => None,
         })
         .collect();
-    assert_eq!(opened, ["https://github.com/artemigkh/Community-Patch-DLL"]);
+    assert_eq!(opened, ["https://github.com/VoxPopuliTeam/VP64"]);
 
     harness.get_by_label(MODPACK).click_accesskit();
     harness.step();
@@ -2386,7 +2386,7 @@ fn recording_launcher() -> (
         steam_running: Arc::new(|| false),
         close_steam: Arc::new(|| false),
         read_process: Arc::new(|_| None),
-        force_close: Arc::new(|_| 0),
+        force_close: Arc::new(|_, _| 0),
     };
     (launcher, starts, running)
 }
@@ -6218,7 +6218,8 @@ fn force_closing_the_game_asks_first() {
     let mods_seen = Arc::new(std::sync::Mutex::new(None));
     launcher.force_close = {
         let (closes, mods_seen) = (Arc::clone(&closes), Arc::clone(&mods_seen));
-        Arc::new(move |folders: &civ5vp_core::GameFolders| {
+        Arc::new(move |folders: &civ5vp_core::GameFolders, servers: &[PathBuf]| {
+            assert!(servers.is_empty(), "no 64-bit patch in the game");
             closes.fetch_add(1, Ordering::SeqCst);
             *mods_seen.lock().unwrap() = Some(folders.mods.clone());
             2

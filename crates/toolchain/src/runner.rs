@@ -167,7 +167,7 @@ impl ToolchainRunner for BootstrappedToolchain {
     /// Known before anything is downloaded, like [`Self::toolchain_identity`]: it is what is
     /// pinned, not what is on disk.
     fn patch64_toolchain_identity(&self) -> String {
-        x64::identity()
+        format!("{}+{}", x64::identity(), crate::build64::flags::MARKER_LIST)
     }
 
     fn toolchain_identity(&self) -> String {
@@ -239,7 +239,7 @@ mod tests {
 
         assert_eq!(
             runner.patch64_toolchain_identity(),
-            "llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100"
+            "llvm-19.1.7+msvc-14.43.34808+sdk-10.0.26100+markers-2"
         );
         let sentence = runner.patch64_first_run_expectation().unwrap();
         assert!(sentence.contains("64-bit"), "{sentence}");
@@ -263,6 +263,7 @@ mod tests {
             mods: None,
             cpp_standard: civ5vp_core::CppStandard::Cpp14,
             profile: None,
+            marker_defines: None,
             output_path: dir.path().join("out/CvGameCore_Expansion2_x64.dll"),
         };
         std::fs::create_dir_all(dir.path().join("out")).unwrap();

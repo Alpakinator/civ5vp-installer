@@ -612,6 +612,7 @@ impl Core {
             &self.work_dir,
             chosen,
             folders,
+            &self.patch64_on_disk(folders),
             &|mode| self.installed_version_label(folders, mode),
             patch64_catalog,
             self.toolchain_runner.ready_made_luajit(),
@@ -622,7 +623,7 @@ impl Core {
     /// pack, the 64-bit patch as it is on the disk - for the page to list. `None` when nothing
     /// is, or when the install predates the record of it.
     pub fn installed_configuration(&self, folders: &GameFolders) -> Option<InstallConfiguration> {
-        crate::deployed::installed(&self.work_dir, folders)
+        crate::deployed::installed(&self.work_dir, folders, self.patch64_on_disk(folders))
     }
 
     /// For the author of a DLL mod: compile the DLL of `plan`, whose only DLL mod is theirs, and
@@ -1114,7 +1115,7 @@ impl Core {
         // The 64-bit patch's switch next, when the patch is leaving: putting the game's own
         // settings back is the one step here that can refuse, and a refusal must find the
         // game as it was.
-        let patch64_mode_off = self.patch64_before_sync(plan, patch64.is_some(), progress)?;
+        let patch64_mode_off = self.patch64_before_sync(plan, patch64, progress)?;
 
         // From here the game is written: until the record at the end, it is not what the last
         // record says. Not before the two refusals above, which leave the game as it was: the

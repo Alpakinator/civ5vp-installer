@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use super::{OptionSetting, Patch64Option, Patch64OptionGroup, Patch64OptionKind, switch};
+use crate::InstallError;
 
 /// One option as it stands now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub struct Patch64OptionState {
     /// The value the patch takes at its next start. For a text option, 1 when its text is
     /// not empty.
     pub value: i32,
+    /// The text `VP64Options.ini` sets, for a text option it sets.
+    pub text: Option<String>,
     /// Whether `VP64Options.ini` sets it; otherwise it is the patch's default.
     pub set_in_file: bool,
     /// Whether the option it needs is on, all the way up: a greyed option keeps its value.
@@ -124,6 +127,12 @@ pub(crate) fn read(
                     Patch64OptionState {
                         option: option.clone(),
                         value,
+                        text: match &option.kind {
+                            Patch64OptionKind::Text { .. } => {
+                                switch::text_option_value(&text, &option.key)
+                            }
+                            _ => None,
+                        },
                         set_in_file,
                         in_effect: in_effect(option),
                     }
@@ -131,6 +140,14 @@ pub(crate) fn read(
                 .collect(),
         })
         .collect()
+}
+
+/// The refusal while the Documents Folder is not known; `asked` is what was asked, for the log.
+pub(super) fn no_documents_folder(asked: &str) -> InstallError {
+    InstallError::UnsupportedConfiguration {
+        message: "The Civilization 5 Documents folder is not chosen yet.".to_owned(),
+        detail: format!("{asked}: no documents root"),
+    }
 }
 
 /// The text a line of `option` holds for `value`: the number, or a text option's text in
@@ -145,31 +162,33 @@ pub(crate) fn line_value(option: &Patch64Option, value: i32) -> String {
 
 /// Write the release's option set into `file`, for every key the file does not set already:
 /// a value there is the player's, or an earlier release's that the player kept, and the
-/// patch's own installer keeps it over the new release's on an update too.
+/// patch's own installer keeps it over the new release's on an update too. `label` names the
+/// release in the first line of a new file, and `head` is the rest of the comment it begins with,
+/// where the release has its own.
 pub(crate) fn write_release_set(
     file: &Path,
+    label: &str,
+    head: &[String],
     set: &[OptionSetting],
 ) -> Result<Vec<String>, switch::SwitchError> {
     let text = std::fs::read(file)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
-    let mut written = Vec::new();
+    let mut lines = Vec::new();
     for setting in set {
         let (_, set_already) = switch::option_value(&text, &setting.key, i32::MIN, i32::MAX, 0);
         if set_already {
             continue;
         }
-        if switch::set_option_line(
-            file,
-            &setting.section,
-            &setting.key,
-            &setting.value.to_string(),
-        )? {
-            written.push(format!(
-                "[{}] {} = {}",
-                setting.section, setting.key, setting.value
-            ));
-        }
+        lines.push((
+            setting.section.as_str(),
+            setting.key.as_str(),
+            setting.value.to_string(),
+        ));
     }
-    Ok(written)
+    switch::set_release_lines(file, label, head, &lines)?;
+    Ok(lines
+        .iter()
+        .map(|(section, key, value)| format!("[{section}] {key} = {value}"))
+        .collect())
 }

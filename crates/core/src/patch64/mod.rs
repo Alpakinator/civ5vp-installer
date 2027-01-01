@@ -2,12 +2,14 @@
 //! DLL in a separate 64-bit program, so the game's 32-bit address space no longer holds the
 //! DLL's game state (ADR-0022).
 //!
-//! The patch is not built here. Each of its releases is an Inno Setup installer on GitHub
-//! holding two **Patch Packs**, one for the 22-civ DLL and one for the 43-civ one: the files
-//! that go into the folder of Vox Populi's DLL, `(1) Community Patch`, beside it. The source
-//! provider downloads and unpacks one ([`Patch64Payload`]); the Core puts the pack whose
-//! accepted DLLs name the DLL it is installing into `(1)` ([`layer`]) and turns the patch's
-//! switch on in the game's `config.ini` and the patch's own `VP64Options.ini` ([`switch`]).
+//! The patch is not built here. Each of its releases on GitHub holds two **Patch Packs**, one
+//! for the 22-civ DLL and one for the 43-civ one: the files that go into the folder of Vox
+//! Populi's DLL, `(1) Community Patch`, beside it. A release describes itself in
+//! `vp64-package.json` ([`Patch64Package`], ADR-0050) and has a zip per pack; the ones before
+//! that are Inno Setup installers holding both. The source provider downloads and unpacks one
+//! ([`Patch64Payload`]); the Core puts the pack whose accepted DLLs name the DLL it is
+//! installing into `(1)` ([`layer`]) and turns the patch's switch on in the game's `config.ini`
+//! and the patch's own `VP64Options.ini` ([`switch`]).
 //!
 //! What the patch's own installer does that this one does not need to: back the replaced DLL
 //! up and write an install record. `(1)` is a Claimed Folder, replaced whole by every Sync, so
@@ -16,28 +18,39 @@
 
 pub(crate) mod built;
 pub(crate) mod checks;
+pub(crate) mod file_changes;
 pub(crate) mod install;
 pub(crate) mod layer;
 pub(crate) mod offer;
 pub(crate) mod options;
+pub(crate) mod package;
+pub(crate) mod presets;
 pub(crate) mod switch;
+pub(crate) mod terrain;
 
 pub use install::Patch64Status;
 pub use offer::{Patch64Lookup, Patch64Offer};
 pub use options::{Patch64OptionSection, Patch64OptionState};
+pub use package::{
+    Patch64DllBuild, Patch64FileChange, Patch64FileRoot, Patch64Package, Patch64PackageZip,
+};
+pub use presets::{Patch64Preset, Patch64PresetValue};
+pub use switch::Patch64SwitchKeys;
+pub use terrain::Patch64GraphicsCaps;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
-/// Where the patch's releases are published: the fork that develops it, until upstream takes
-/// it in. One name, so the day it moves is one edit.
-pub const PATCH64_REPOSITORY: &str = "artemigkh/Community-Patch-DLL";
+/// Where the patch's releases are published: its own repository beside Vox Populi's. One name,
+/// so the day it moves is one edit.
+pub const PATCH64_REPOSITORY: &str = "VoxPopuliTeam/VP64";
 
 /// The page a player is sent to for the patch's releases.
-pub const PATCH64_RELEASES_PAGE: &str = "https://github.com/artemigkh/Community-Patch-DLL/releases";
+pub const PATCH64_RELEASES_PAGE: &str = "https://github.com/VoxPopuliTeam/VP64/releases";
 
 /// Where a player reports a problem with the patch: its own project's tracker, where its
 /// players report today, not Vox Populi's - the patch is not part of Vox Populi.
-pub const PATCH64_ISSUES_PAGE: &str = "https://github.com/artemigkh/Community-Patch-DLL/issues";
+pub const PATCH64_ISSUES_PAGE: &str = "https://github.com/VoxPopuliTeam/VP64/issues";
 
 /// The name of Vox Populi's own DLL once the patch's proxy has taken its place: the name the
 /// proxy's `vpproxy.ini` (`fallback_dll=`) gives it, and the off switch runs.
@@ -81,6 +94,13 @@ pub struct Patch64Release {
     /// (from 0.1b5h2 on): a DLL compiled here uses it too (ADR-0023). Boxed: few releases
     /// have one, and a release is passed about by value.
     pub profile: Option<Box<Patch64Profile>>,
+    /// What the release says about itself in `vp64-package.json`, where it has one: it then
+    /// installs from its zips, and its options are known before anything is downloaded.
+    /// `None`: it installs from its installer. Shared, as a release is passed about by value.
+    pub package: Option<Arc<Patch64Package>>,
+    /// Its `vp64-package.json` is in a format newer than this installer reads: it cannot be
+    /// installed from here until this installer is updated.
+    pub needs_newer_launcher: bool,
 }
 
 /// Two labels of the patch by the numbers in them, each run of digits as a number and the text
@@ -182,11 +202,27 @@ impl Patch64Catalog {
             .collect()
     }
 
-    /// The newest installer for `vp_release` that carries the pack `forty_three_civs` needs.
+    /// The newest installer for `vp_release` that carries the pack `forty_three_civs` needs. One
+    /// this installer is too old to read is passed over while there is one it can: the patch a
+    /// player has then stays, and [`Self::needing_a_newer_launcher`] says there is more.
     pub fn newest_for(&self, vp_release: &str, forty_three_civs: bool) -> Option<&Patch64Release> {
-        self.for_vp_release(vp_release)
-            .into_iter()
-            .find(|release| release.forty_three_civs || !forty_three_civs)
+        let fitting = || {
+            self.releases
+                .iter()
+                .filter(|release| release.vp_release == vp_release)
+                .filter(|release| release.forty_three_civs || !forty_three_civs)
+        };
+        fitting()
+            .find(|release| !release.needs_newer_launcher)
+            .or_else(|| fitting().next())
+    }
+
+    /// The newest release for `vp_release` when it is one this installer is too old to read.
+    pub fn needing_a_newer_launcher(&self, vp_release: &str) -> Option<&Patch64Release> {
+        self.releases
+            .iter()
+            .find(|release| release.vp_release == vp_release)
+            .filter(|release| release.needs_newer_launcher)
     }
 
     /// Whether the patch `label` came after the patch `than`: by publication where the catalog
@@ -246,6 +282,9 @@ pub struct Patch64Payload {
     /// The oldest Microsoft Visual C++ 2015-2022 x64 runtime the patch's 64-bit files run on,
     /// as the installer states it (`14.43.34808`). Windows only; Proton brings its own.
     pub runtime_minimum: Option<String>,
+    /// The folder with the changed files of Vox Populi ([`Patch64FileChange::from`]), for a
+    /// release with a [`Patch64Package`].
+    pub changes_root: Option<PathBuf>,
 }
 
 /// One pack: the files that go into the folder of Vox Populi's DLL, exactly as they lie under
@@ -323,6 +362,9 @@ pub struct Patch64Option {
     pub installs_as: Option<i32>,
     pub min: i32,
     pub max: i32,
+    /// The number its page begins with when the player picks a range of values; `None` for the
+    /// range's lowest.
+    pub offer: Option<i32>,
     pub kind: Patch64OptionKind,
     /// How far it is indented under its section: 1 at the top, 2 under the option it needs.
     pub depth: u8,
@@ -331,6 +373,9 @@ pub struct Patch64Option {
     pub needs: Option<String>,
     /// Owned by the patch's switch, not by the player (`ServerRenderer`): shown, not changed.
     pub locked: bool,
+    /// One of the patch's main switches, each turning on a group of its options: shown on the
+    /// first screen.
+    pub main_switch: bool,
 }
 
 /// How an option is set.
