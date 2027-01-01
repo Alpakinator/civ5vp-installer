@@ -584,8 +584,30 @@ const PUC_SHORT_SRC: SourcePatch = SourcePatch {
     marker: "Civ 5 VP Installer: shortened as Lua 5.1 shortens it.",
 };
 
+/// A full collection the program asks for first throws the compiled code away.
+///
+/// Compiled code keeps the functions it inlined alive, and with them everything those functions
+/// see. When the game takes an interface screen down it asks for a full collection, and only a
+/// finalizer that runs in it unsubscribes the screen from the game's events. Compiled code of a
+/// screen that stays kept such a screen, emptied but still subscribed, so after loading a second
+/// game its functions ran on and failed on missing names (found 2027-01-01). Lua 5.1 has no
+/// compiled code, so there the screen goes at once. What is still needed is compiled again.
+const COLLECT_FLUSHES_TRACES: SourcePatch = SourcePatch {
+    what: "a full collection that compiled code cannot hold up",
+    file: "lj_api.c",
+    anchor: "  case LUA_GCCOLLECT:\n    lj_gc_fullgc(L);\n",
+    replacement: "  case LUA_GCCOLLECT:
+#if LJ_HASJIT
+    /* Civ 5 VP Installer: traces keep the functions they inlined alive. */
+    if (!tvref(g->jit_base))
+      lj_trace_flushall(L);
+#endif
+    lj_gc_fullgc(L);\n",
+    marker: "Civ 5 VP Installer: traces keep the functions they inlined alive.",
+};
+
 /// Every patch, in the order they are applied.
-const PATCHES: [SourcePatch; 19] = [
+const PATCHES: [SourcePatch; 20] = [
     PREFIX_RELATIVE_INSERT,
     PUC_STRING_SLOTS,
     PUC_REHASH_ORDER,
@@ -594,6 +616,7 @@ const PATCHES: [SourcePatch; 19] = [
     LIVE_ARENA_MADE,
     LIVE_ARENA_GONE,
     UNREF_AFTER_CLOSE,
+    COLLECT_FLUSHES_TRACES,
     DETMATH_INCLUDE,
     DETMATH_VM_CALLS,
     DETMATH_VM_POW,

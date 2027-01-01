@@ -58,6 +58,9 @@ publishes binaries for.
   back functions to Lua after it has shut Lua down. The LuaJIT of launchers 2.1.2 to 2.2.0 had by
   then returned that memory to the system, and the game could crash. After updating the launcher,
   press "Update LuaJIT" under the main button.
+- **With LuaJIT, screens of a game you left no longer run on in the next one.** After loading a
+  save from within a game, a few closed screens could still receive the game's events and fill
+  `Lua.log` with errors. The same button brings the fix.
 - **Play no longer hangs on "Starting…" when Steam does not start the game.** With a copy of the
   game still open, Steam refuses the start in a window of its own, and the launcher waited a
   minute and a half for a game that never came, then said nothing. Play now comes back within
