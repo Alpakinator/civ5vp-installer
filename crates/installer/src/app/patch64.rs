@@ -45,10 +45,12 @@ pub(super) enum Patch64Options {
     NotAsked,
     Loading {
         label: String,
+        vp_release: String,
         receiver: Receiver<Result<Vec<Patch64OptionGroup>, String>>,
     },
     Ready {
         label: String,
+        vp_release: String,
         tree: Vec<Patch64OptionGroup>,
         values: Vec<Patch64OptionSection>,
         read: Instant,
@@ -495,13 +497,7 @@ impl InstallerApp {
     /// Whether the options of `release` can be changed now: not during an install, and while
     /// the game runs only where the patch in the game is this one and takes them then.
     fn patch64_options_editable(&mut self, release: &Patch64Release) -> bool {
-        let live = release
-            .package
-            .as_ref()
-            .is_some_and(|package| package.options_live)
-            && self
-                .installed_patch64()
-                .is_some_and(|installed| installed.label == release.label);
+        let live = release.takes_options_in_the_running_game(self.installed_patch64().as_ref());
         !self.busy() && (!self.game_running || live)
     }
 
@@ -697,22 +693,22 @@ impl InstallerApp {
         // its options; for one without, this is a read after an install, as the patch's installer
         // is in the App Data Store then, and before one the download the install would make,
         // made early and kept for it.
-        let wanted = &release.label;
         let current = match &self.patch64_options {
-            Patch64Options::Loading { label, .. } | Patch64Options::Ready { label, .. } => {
-                Some(label.clone())
+            Patch64Options::Loading { label, vp_release, .. }
+            | Patch64Options::Ready { label, vp_release, .. } => {
+                *label == release.label && *vp_release == release.vp_release
             }
-            _ => None,
+            _ => false,
         };
-        if current.as_ref() != Some(wanted)
+        if !current
             && !matches!(self.patch64_options, Patch64Options::Failed(_))
         {
             let (sender, receiver) = channel();
             let core = Arc::clone(&self.core);
-            let release = release.clone();
+            let asked = release.clone();
             std::thread::spawn(move || {
                 let tree = core
-                    .patch64_option_tree(&release, &ProgressReporter::silent())
+                    .patch64_option_tree(&asked, &ProgressReporter::silent())
                     .map_err(|error| {
                         crate::log_detail(&error.log_detail());
                         error.user_message()
@@ -720,11 +716,12 @@ impl InstallerApp {
                 let _ = sender.send(tree);
             });
             self.patch64_options = Patch64Options::Loading {
-                label: wanted.clone(),
+                label: release.label.clone(),
+                vp_release: release.vp_release.clone(),
                 receiver,
             };
         }
-        if let Patch64Options::Loading { label, receiver } = &self.patch64_options {
+        if let Patch64Options::Loading { label, vp_release, receiver } = &self.patch64_options {
             match receiver.try_recv() {
                 Ok(Ok(tree)) => {
                     let values = match &self.resolved {
@@ -733,6 +730,7 @@ impl InstallerApp {
                     };
                     self.patch64_options = Patch64Options::Ready {
                         label: label.clone(),
+                        vp_release: vp_release.clone(),
                         tree,
                         values,
                         read: Instant::now(),
@@ -1193,6 +1191,33 @@ mod tests {
         assert_eq!(first_of(&range, Some(3)), 3);
         assert_eq!(first_of(&range, Some(0)), 1, "for another line of the option");
         assert_eq!(first_of(&range, None), 1);
+    }
+
+    /// One label of the patch can be made for two Vox Populi versions, each with options of its
+    /// own: those of the other are not shown for it.
+    #[test]
+    fn the_options_are_read_again_for_the_same_label_of_another_version() {
+        let mut app = InstallerApp::preview(Screen::Patch64Options);
+        let ctx = egui::Context::default();
+        let mut release = crate::placeholder::fixture_patch64_catalog().releases()[0].clone();
+        release.package = Some(package_with("[]"));
+        app.load_patch64_options(&ctx, &release);
+        assert!(matches!(app.patch64_options, Patch64Options::Ready { .. }), "read already");
+        release.vp_release = "Release-1.0".to_owned();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.load_patch64_options(&ctx, &release);
+            match &app.patch64_options {
+                Patch64Options::Ready { vp_release, .. } => {
+                    assert_eq!(*vp_release, "Release-1.0");
+                    break;
+                }
+                Patch64Options::Loading { .. } if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                _ => panic!("the options are not read"),
+            }
+        }
     }
 
     /// While the game runs the options are greyed, except those of a release that takes changes

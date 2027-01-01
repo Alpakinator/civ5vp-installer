@@ -304,13 +304,7 @@ pub fn force_close_game(
             let name = process.name().to_string_lossy();
             is_the_game(&name)
                 || servers.iter().filter_map(|server| server.file_name()).any(|server| {
-                    // Linux cuts a process's name to 15 bytes; the path is compared below.
-                    let server = server.to_string_lossy();
-                    server.eq_ignore_ascii_case(&name)
-                        || (name.len() == 15
-                            && server
-                                .get(..15)
-                                .is_some_and(|start| start.eq_ignore_ascii_case(&name)))
+                    can_be_named(&server.to_string_lossy(), &name, !cfg!(windows))
                 })
         })
         .map(|(pid, _)| *pid)
@@ -348,6 +342,13 @@ pub fn force_close_game(
         }
     }
     ended
+}
+
+/// Whether the process called `name` can be the program `file`. Where names are `cut`, as the
+/// kernel's are under Proton, its first 15 characters are all there is to go by.
+fn can_be_named(file: &str, name: &str, cut: bool) -> bool {
+    file.eq_ignore_ascii_case(name)
+        || cut && file.get(..15).is_some_and(|start| start.eq_ignore_ascii_case(name))
 }
 
 /// Whether `process` is the player's patch's server. On Windows its program is one of `servers`.
@@ -426,7 +427,9 @@ fn resolved(path: &std::path::Path) -> std::path::PathBuf {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::{is_steam, is_the_game, launches_the_game, names_a_server, same_file, within};
+    use super::{
+        can_be_named, is_steam, is_the_game, launches_the_game, names_a_server, same_file, within,
+    };
 
     fn arguments(line: &str) -> Vec<std::ffi::OsString> {
         line.split(' ').map(std::ffi::OsString::from).collect()
@@ -495,6 +498,23 @@ mod tests {
         }
         for name in ["civ5vp-installer", "steam", "Civ5Launcher", "wineserver"] {
             assert!(!is_the_game(name), "{name}");
+        }
+    }
+
+    /// Under Proton a server with a longer name than the kernel keeps is looked at too, by as much
+    /// of it as there is.
+    #[test]
+    fn a_servers_name_is_known_by_its_first_15_characters_where_names_are_cut() {
+        let file = "VoxPopuliServer.exe";
+        assert!(can_be_named(file, "VoxPopuliServer", true));
+        assert!(!can_be_named(file, "VoxPopuliServer", false));
+        for cut in [true, false] {
+            assert!(can_be_named(file, "voxpopuliserver.EXE", cut));
+            assert!(can_be_named("server.exe", "Server.exe", cut));
+            for other in ["VoxPopuliServe", "VoxPopuliServer.", "server.exe", ""] {
+                assert!(!can_be_named(file, other, cut), "{other}");
+            }
+            assert!(!can_be_named("server.exe", "server", cut));
         }
     }
 

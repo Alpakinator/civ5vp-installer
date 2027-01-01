@@ -342,12 +342,9 @@ pub(crate) fn cap_off(config_ini: &Path) -> Result<Option<String>, SwitchError> 
             )));
         }
     };
-    // A file that cannot be read for what it holds keeps what it has: no reason to refuse an
-    // Uninstall.
-    let before = match read_graphics(&path) {
-        Ok(before) => before.unwrap_or_default(),
-        Err(why) => return Ok(Some(format!("{why}: left as it is; {}", move_aside(&side)))),
-    };
+    // With a file that cannot be edited the record stays for the next try: an install as 32-bit
+    // and an Uninstall go on past this.
+    let before = read_graphics(&path).map_err(failed)?.unwrap_or_default();
     let mut text = before.clone();
     let mut said = Vec::new();
     for Record {
@@ -368,7 +365,7 @@ pub(crate) fn cap_off(config_ini: &Path) -> Result<Option<String>, SwitchError> 
                 lossy(&text[at.begin..at.end])
             )),
             Ok(None) => said.push(format!("no {key}: nothing put back")),
-            Err(why) => said.push(format!("{why}: left as it is")),
+            Err(why) => return Err(failed(why)),
         }
     }
     if text != before {
@@ -446,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_read_any_more_does_not_stop_off() {
+    fn a_file_that_cannot_be_edited_any_more_keeps_the_record_for_the_next_off() {
         for odd in [
             SHIPPED.replace("4096", "16").repeat(2).into_bytes(),
             b"\xff\xfe[\0".to_vec(),
@@ -454,11 +451,11 @@ mod tests {
             let (dir, config) = files(SHIPPED);
             usual_on(&config).unwrap();
             std::fs::write(dir.path().join(GRAPHICS_INI_FILE_NAME), &odd).unwrap();
-            let said = cap_off(&config).unwrap().unwrap();
-            assert!(said.contains("left as it is"), "{said}");
+            let recorded = read(&dir, SIDE_FILE_NAME);
+            assert!(cap_off(&config).is_err());
             let left = std::fs::read(dir.path().join(GRAPHICS_INI_FILE_NAME)).unwrap();
             assert_eq!(left, odd);
-            assert!(!dir.path().join(SIDE_FILE_NAME).exists());
+            assert_eq!(read(&dir, SIDE_FILE_NAME), recorded);
         }
     }
 

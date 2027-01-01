@@ -4,6 +4,26 @@ Notable changes, newest first. Versions follow [semantic versioning](https://sem
 and each one is the tag the [releases page](https://github.com/Alpakinator/civ5vp-installer/releases)
 publishes binaries for.
 
+## Unreleased
+
+### Changed
+
+- Putting the 64-bit patch's options back to what the release ships is one write, so a running game
+  that takes changes sees all of them or none.
+- "Compile the DLL myself" uses the release's own DLL where the release says how it was compiled in
+  a way the launcher cannot read, and the result says so.
+
+### Fixed
+
+- **A preset of the 64-bit patch is no longer missing because of its internal name.** One with a
+  hyphen in it, or a digit first, was left out.
+- Going back to 32-bit, or an Uninstall, no longer stops at a graphics settings file that cannot be
+  edited. Your own number is kept and the next one tries again.
+- The patch's settings in `config.ini` go back also where its folder was replaced by another
+  installer, by the launcher's own record of your values.
+- The checksum of the 64-bit patch's installer is looked up again where the release's description
+  cannot be used and GitHub gives none.
+
 ## 2.3.0 - 2027-01-01
 
 ### Added

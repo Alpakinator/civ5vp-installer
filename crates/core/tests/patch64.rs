@@ -586,6 +586,37 @@ fn the_64_bit_dll_is_compiled_as_the_release_says() {
     assert_eq!(compiled("0.0.2"), FIXTURE_X64_DLL);
 }
 
+/// A release that says how its DLL is compiled, in a way this installer cannot read, gets its own
+/// DLL: one compiled by the list for a release that says nothing would be another.
+#[test]
+fn a_64_bit_dll_is_not_compiled_by_a_description_that_cannot_be_read() {
+    let setup = setup_with_changed_package(None, |package| package.dll_build_unread = true);
+    let mut configuration = release_2_0(Patch64Choice::newest());
+    configuration.dll_source = DllSource::AlwaysCompile;
+    let plan = setup.core.plan(&configuration, &setup.game.folders()).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    assert_eq!(
+        setup
+            .game
+            .read("MODS/(1) Community Patch/VP64/CvGameCore_Expansion2_x64.dll"),
+        FIXTURE_X64_DLL
+    );
+    let said: Vec<String> = events
+        .try_iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(
+        said,
+        ["The 64-bit patch 0.1b5h2 says how its DLL is compiled in a way this launcher cannot \
+          read. The DLL of the release is installed instead."]
+    );
+}
+
 /// A 64-bit DLL that cannot be compiled here does not cost the player the install: the
 /// release's DLL goes in, its pack untouched, and the result says why.
 #[test]
@@ -1028,6 +1059,79 @@ fn a_release_with_a_package_file_brings_its_changes_to_vox_populi() {
     assert_eq!(game.read("config.ini"), CONFIG_INI);
 }
 
+/// A graphics file that cannot be edited stops neither way out: the patch leaves, the player's own
+/// number stays recorded, and it goes back once the file can be edited.
+#[test]
+fn a_graphics_file_that_cannot_be_put_back_does_not_stop_the_way_out() {
+    const SIDE: &str = "vp64-graphics-side.ini";
+    let capped = GRAPHICS_INI.replace("4096", "16");
+    let twice = format!("{capped}Terrain64Chunks = 16\r\n");
+    let setup = setup_with_package(None);
+    let game = &setup.game;
+    let thirty_two = release_2_0(Patch64Choice::ThirtyTwoBit);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let recorded = game.read(SIDE);
+    game.plant("GraphicsSettingsDX11.ini", &twice);
+
+    let plan = setup.core.plan(&thirty_two, &game.folders()).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    assert_eq!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::NotInstalled
+    );
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), twice);
+    assert_eq!(game.read(SIDE), recorded);
+    assert!(
+        events
+            .try_iter()
+            .any(|event| event.message.contains("Terrain64Chunks more than once")),
+        "the log says why"
+    );
+    setup
+        .core
+        .uninstall(&game.folders(), &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(game.read(SIDE), recorded);
+
+    // In again, and out, with a file that can be edited: the number is the player's own.
+    game.plant("GraphicsSettingsDX11.ini", &capped);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(game.read(SIDE), recorded);
+    install(&setup, &thirty_two).unwrap();
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), GRAPHICS_INI);
+    assert!(!game.game_root().join(SIDE).exists());
+}
+
+/// A change outside the folders the installer owns is left, and the notice does not put it down to
+/// another mod alone.
+#[test]
+fn the_notice_of_files_left_is_true_for_one_outside_the_claimed_folders() {
+    let setup = setup_with_changed_package(None, |package| {
+        package.file_changes[0].path = "Some Mod/A.lua".to_owned();
+    });
+    let plan = setup
+        .core
+        .plan(&release_2_0(Patch64Choice::newest()), &setup.game.folders())
+        .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    let said: Vec<String> = events
+        .try_iter()
+        .filter(|event| event.heads_up && event.message.contains("left these"))
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].contains("not in a folder this launcher changes"), "{said:?}");
+}
+
 /// Which release is in the game is read from its own description, not out of the words of its
 /// notice; without the description the notice is what there is.
 #[test]
@@ -1114,6 +1218,16 @@ fn the_patchs_server_is_the_program_its_description_lists() {
             .collect(),
     };
     let new = setup_with_changed_package(None, |package| package.zips = vec![zip(false), zip(true)]);
+    install(&new, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(
+        new.core.patch64_servers(&folders_of(&new)),
+        [home(&new).join("PatchServer.exe")]
+    );
+
+    // The folder's name in another case is the same folder.
+    let mut other_case = zip(false);
+    other_case.files = vec![("vp64/PatchServer.exe".to_owned(), sha.clone())];
+    let new = setup_with_changed_package(None, |package| package.zips = vec![other_case]);
     install(&new, &release_2_0(Patch64Choice::newest())).unwrap();
     assert_eq!(
         new.core.patch64_servers(&folders_of(&new)),
@@ -1247,6 +1361,69 @@ fn a_preset_sets_the_options_it_names_and_no_other() {
         .set_patch64_option(&folders, &tree[0].options[1], 0)
         .unwrap();
     assert_eq!(changes(&preset), ["Lamps"]);
+}
+
+/// Back to the shipped options in one write: every line of it or none, where one cannot be written.
+#[test]
+fn the_shipped_options_come_back_in_one_write() {
+    use civ5vp_core::{Patch64Option, Patch64OptionGroup, Patch64OptionKind};
+    let option = |key: &str, installs_as: Option<i32>| Patch64Option {
+        section: "Extras".to_owned(),
+        key: key.to_owned(),
+        title: key.to_owned(),
+        help: String::new(),
+        default: 0,
+        installs_as,
+        min: 0,
+        max: 9,
+        offer: None,
+        kind: Patch64OptionKind::Switch,
+        depth: 1,
+        needs: None,
+        locked: false,
+        main_switch: false,
+    };
+    let tree = |last: &str| {
+        vec![Patch64OptionGroup {
+            section: "Extras".to_owned(),
+            options: vec![option("Lamps", None), option("Rings", Some(4)), option(last, None)],
+        }]
+    };
+    let setup = setup();
+    let folders = setup.game.folders();
+    let changed = "[Extras]\r\nLamps = 1\r\nRings = 7\r\nMoss = 2\r\nTwo Words = 3\r\n";
+    setup.game.plant("VP64Options.ini", changed);
+
+    assert!(
+        setup
+            .core
+            .reset_patch64_options(&folders, &tree("Two Words"))
+            .is_err()
+    );
+    assert_eq!(setup.game.read("VP64Options.ini"), changed, "not half of it");
+
+    let written = setup
+        .core
+        .reset_patch64_options(&folders, &tree("Moss"))
+        .unwrap();
+    let file = setup.game.game_root().join("VP64Options.ini");
+    assert_eq!(
+        written,
+        ["Lamps = 0", "Rings = 4", "Moss = 0"]
+            .map(|line| format!("64-bit patch option: [Extras] {line} in {}", file.display()))
+    );
+    assert_eq!(
+        setup.game.read("VP64Options.ini"),
+        "[Extras]\r\nLamps = 0\r\nRings = 4\r\nMoss = 0\r\nTwo Words = 3\r\n"
+    );
+    assert!(
+        setup
+            .core
+            .reset_patch64_options(&folders, &tree("Moss"))
+            .unwrap()
+            .is_empty(),
+        "nothing left to change"
+    );
 }
 
 /// Before the install an option the file does not set shows what the install will write. A preset

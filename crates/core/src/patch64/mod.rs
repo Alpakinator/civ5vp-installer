@@ -103,6 +103,20 @@ pub struct Patch64Release {
     pub needs_newer_launcher: bool,
 }
 
+impl Patch64Release {
+    /// Whether its options may be changed while the game runs with `in_game` in it: only where it
+    /// takes them there, and is the one in the game (ADR-0048). One label can be made for several
+    /// Vox Populi versions, each with options of its own.
+    pub fn takes_options_in_the_running_game(&self, in_game: Option<&Self>) -> bool {
+        self.package
+            .as_ref()
+            .is_some_and(|package| package.options_live)
+            && in_game.is_some_and(|in_game| {
+                in_game.label == self.label && in_game.vp_release == self.vp_release
+            })
+    }
+}
+
 /// Two labels of the patch by the numbers in them, each run of digits as a number and the text
 /// between as text: `0.1b10` after `0.1b9`, and a hotfix (`0.1b7h1`) after what it fixes.
 fn label_order(a: &str, b: &str) -> std::cmp::Ordering {
@@ -397,4 +411,47 @@ pub struct Patch64ValueChoice {
     pub high: i32,
     /// The patch's words for it: `-1 = automatic (default)`.
     pub caption: String,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_running_game_takes_the_options_of_the_release_in_it_that_says_so() {
+        let release = |label: &str, vp_release: &str, options_live: Option<bool>| Patch64Release {
+            label: label.to_owned(),
+            tag: label.to_owned(),
+            vp_release: vp_release.to_owned(),
+            forty_three_civs: false,
+            asset_name: String::new(),
+            asset_url: String::new(),
+            size: 0,
+            sha256: None,
+            published: String::new(),
+            prerelease: false,
+            profile: None,
+            package: options_live.map(|options_live| {
+                Arc::new(Patch64Package {
+                    options_live,
+                    ..Patch64Package::default()
+                })
+            }),
+            needs_newer_launcher: false,
+        };
+        let live = release("2", "Release-2.0", Some(true));
+        assert!(live.takes_options_in_the_running_game(Some(&live)));
+        for in_game in [
+            None,
+            Some(&release("1", "Release-2.0", Some(true))),
+            Some(&release("2", "Release-1.0", Some(true))),
+        ] {
+            assert!(!live.takes_options_in_the_running_game(in_game), "{in_game:?}");
+        }
+        for says in [None, Some(false)] {
+            let other = release("2", "Release-2.0", says);
+            assert!(!other.takes_options_in_the_running_game(Some(&other)), "{says:?}");
+        }
+    }
 }

@@ -33,7 +33,8 @@ not asked for: this launcher never runs it.
 `config.ini`, the keys earlier releases set, and those that are 1 in the game's own file. The
 built-in list is for the releases without the file. The file is laid in the pack, as
 `VP64/vp64-package.json`, so the switch of the patch that is *in the game* is what goes off, also
-where the next release sets other keys.
+where the next release sets other keys. Where that copy is gone - another installer has replaced the
+folder - a key that only the record of the player's values names goes back by the record.
 
 **The patch's changes to Vox Populi's files are made.** The patch brings fixed copies of some of
 Vox Populi's Lua, XML and text files, made for the DLLs it names. They are placed after Sync and
@@ -51,11 +52,13 @@ No backup is kept: every Sync lays Vox Populi's own files down again, so an inst
 without the changes. What was done is added to `vpproxy.ini` as comment lines, which the patch's
 developers read in a report.
 
-**The terrain setting is capped, as the patch's installer does.** With `Terrain64Chunks` of
-`GraphicsSettingsDX11.ini` above 16 the game builds more terrain than its 32-bit address space
-has room for beside the patch. The install sets 16, records the player's number in
+**The terrain setting is capped, as the patch's installer does.** At the lowest terrain detail the
+game takes `Terrain64Chunks` from `GraphicsSettingsDX11.ini`, where every other level holds it at 16;
+above that, with the patch drawing the map, it runs out of textures and the icons of its interface
+turn black. The install sets 16, records the player's number in
 `vp64-graphics-side.ini`, the file of the patch's helper, and puts it back when the patch leaves. A number
-changed since is the player's and stays. A file that cannot be edited never stops an install.
+changed since is the player's and stays. A file that cannot be edited never stops an install, nor an
+install as 32-bit or an Uninstall: the record then stays, and the next one tries again.
 
 A release can name other settings of that file and other highest values (`switch.graphics_ini`), or
 none. A cap only ever lowers a number. The side file then says which caps it is about, so taking them off needs
@@ -78,8 +81,8 @@ from that folder.
 under the one that names this launcher as the writer. A line that is not a comment is not taken.
 
 **Two small things come from the file too**: the page problems are reported on (`links.issues`),
-which has to be one on GitHub and is only ever a link the player presses, and the number a range
-of values begins with (`offer`).
+which has to be the issues of a repository on GitHub and is only ever a link the player presses,
+and the number a range of values begins with (`offer`).
 
 **A release can say what it is** (`about`): one line of plain text, no address in it, shown on the
 64-bit choice in place of the page's own words, which stay for a release that says nothing. Those
@@ -89,13 +92,15 @@ words name numbers and a state of testing that change with the patch, not with t
 the defines that go on where the source has the header beside them. The list in `flags.rs` is for a
 release without it. The names are held to a file name and to the patch's own `VP64_` prefix, so the
 file can add no other switch to the compiler. With another LLVM than the pinned one nothing is
-compiled and the release's DLL goes in, as after any compile that fails.
+compiled and the release's DLL goes in, as after any compile that fails. The same goes for a
+`dll_build` this launcher cannot read, which is not the same as none.
 
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for
 each, in the file's order, and knows nothing else about them - no name, no number of them. Pressing
 one writes every option that stands otherwise in one write of `VP64Options.ini`, so a running game
-that takes changes sees all or none. No preset is remembered: the file is the truth, as ever. One
+that takes changes sees all or none; so does putting every option back to what the release ships. No
+preset is remembered: the file is the truth, as ever. One
 that names an option the release does not have, one the switch sets, or a value out of an option's
 range is left out whole and the log says why; the release installs all the same.
 
@@ -115,7 +120,7 @@ range is left out whole and the log says why; the release installs all the same.
 - No field of the file can name something to run, a place outside the pack, or an address other
   than the page for reports. One that is not what the format says is left out with a line in the
   log, and the release installs without it.
-- Rule 6 gains `GraphicsSettingsDX11.ini` - one number - and its side file.
+- Rule 6 gains `GraphicsSettingsDX11.ini` - only the numbers held down - and its side file.
 - The options are listed in the file's order, which is not that of the patch's installer pages.
 
 ## Taken in with changes

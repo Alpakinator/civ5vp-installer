@@ -1433,6 +1433,10 @@ impl InstallerApp {
                         .as_ref()
                         .map(|release| release.label.clone())
                         .unwrap_or_default(),
+                    vp_release: installed
+                        .as_ref()
+                        .map(|release| release.vp_release.clone())
+                        .unwrap_or_default(),
                     tree,
                     values,
                     read: Instant::now() + Duration::from_secs(3600),

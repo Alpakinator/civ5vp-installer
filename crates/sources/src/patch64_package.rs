@@ -199,6 +199,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         Err(why) => (Vec::new(), Some(why)),
     };
     let presets = presets(&json["presets"], &options, &mut left_out);
+    let dll_build = dll_build(&json["dll_build"]);
     let package = Patch64Package {
         label: name.label.clone(),
         vp_release: name.vp_release.clone(),
@@ -206,7 +207,8 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
-        dll_build: field("dll_build", dll_build(&json["dll_build"]), &mut left_out),
+        dll_build_unread: dll_build.is_err(),
+        dll_build: field("dll_build", dll_build, &mut left_out),
         about: field("about", about(&json["about"]), &mut left_out),
         issues_page: field(
             "links: issues",
@@ -306,7 +308,7 @@ fn stays_in_its_folder(path: &str) -> bool {
 }
 
 fn is_plain_name(part: &str) -> bool {
-    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
     if part.is_empty()
         || part.ends_with(['.', ' '])
         || part
@@ -322,8 +324,11 @@ fn is_plain_name(part: &str) -> bool {
         .trim_end()
         .to_ascii_lowercase();
     let numbered = ["com", "lpt"].iter().any(|device| {
-        stem.strip_prefix(device)
-            .is_some_and(|rest| rest.len() == 1 && matches!(rest.as_bytes(), [b'1'..=b'9']))
+        // Windows takes the superscript digits for the plain ones here.
+        stem.strip_prefix(device).is_some_and(|rest| {
+            let mut number = rest.chars();
+            matches!(number.next(), Some('1'..='9' | '¹' | '²' | '³')) && number.next().is_none()
+        })
     });
     !DEVICES.contains(&stem.as_str()) && !numbered
 }
@@ -411,7 +416,8 @@ fn package_zip(
             asset_url: url,
             size: package["size"]
                 .as_u64()
-                .filter(|&size| size > 0)
+                // The download is held to this length, and to none at 0.
+                .filter(|size| *size > 0)
                 .ok_or_else(|| format!("size {}", package["size"]))?,
             sha256: sha256(&package["sha256"], "a package")?,
             accepted_dlls,
@@ -451,15 +457,14 @@ fn file_change(change: &Value) -> Result<Patch64FileChange, String> {
         ),
     };
     let why = change["why"].as_str().unwrap_or_default().trim();
+    // Numbers only: they go into a comment line of the proxy's settings.
     let pull_requests = if why.to_ascii_lowercase().starts_with("own") {
         Vec::new()
     } else {
         why.split(',')
             .map(|request| request.trim().trim_start_matches('#').trim().to_owned())
-            // They are written into a settings file, as a comment.
-            .filter(|request| {
-                !request.is_empty() && request.chars().all(|c| c.is_ascii_digit())
-            })
+            .filter(|request| (1..=9).contains(&request.len()))
+            .filter(|request| request.bytes().all(|byte| byte.is_ascii_digit()))
             .collect()
     };
     Ok(Patch64FileChange {
@@ -672,13 +677,18 @@ fn option(entry: &Value) -> Result<Patch64Option, String> {
     let key = text(entry, "key")?.to_owned();
     let section = text(entry, "section")?.to_owned();
     if !is_key(&key) || !is_key(&section) {
-        return Err(format!("option [{section}] {key}"));
+        return Err(format!("option [{section:?}] {key:?}"));
     }
-    let whole = |value: &Value| value.as_i64().and_then(|number| i32::try_from(number).ok());
-    let min = whole(&entry["min"]).unwrap_or(-WIDEST);
-    let max = whole(&entry["max"]).unwrap_or(WIDEST);
-    let (default, shipped) = (&entry["default"], &entry["shipped"]);
     let bad = |what: &str| format!("option {key}: {what}");
+    let whole = |value: &Value| value.as_i64().and_then(|number| i32::try_from(number).ok());
+    // One that says no limit has none; one this cannot read is not the same.
+    let limit = |field: &str, none: i32| match &entry[field] {
+        Value::Null => Ok(none),
+        value => whole(value).ok_or_else(|| bad(&format!("{field} is {value}"))),
+    };
+    let min = limit("min", -WIDEST)?;
+    let max = limit("max", WIDEST)?;
+    let (default, shipped) = (&entry["default"], &entry["shipped"]);
     let mut option = Patch64Option {
         title: text(entry, "title").map_or_else(|_| key.clone(), str::to_owned),
         help: entry["help"]
@@ -818,8 +828,8 @@ fn about(value: &Value) -> Result<Option<String>, String> {
     }
 }
 
-/// The page of a repository's reports on GitHub, for the player to open: nothing here goes
-/// there, and it cannot be a file to download.
+/// The issues of a repository on GitHub, or a page under them, for the player to open: nothing
+/// here goes there. No other page of a repository, as a file can be downloaded from those.
 fn issues_page(value: &Value) -> Result<Option<String>, String> {
     if value.is_null() {
         return Ok(None);
@@ -827,11 +837,12 @@ fn issues_page(value: &Value) -> Result<Option<String>, String> {
     value
         .as_str()
         .filter(|page| page.len() <= PAGE)
+        // Behind the address's own two parts and the repository's two.
+        .filter(|page| page.split('/').nth(5) == Some("issues"))
         .filter(|page| {
             page.strip_prefix("https://github.com/")
                 .is_some_and(|path| {
-                    let parts: Vec<&str> = path.split('/').collect();
-                    parts.len() == 3 && parts[2] == "issues" && parts.iter().all(|part| {
+                    path.split('/').all(|part| {
                         !part.is_empty()
                             && !part.starts_with('.')
                             && part
@@ -841,7 +852,7 @@ fn issues_page(value: &Value) -> Result<Option<String>, String> {
                 })
         })
         .map(|page| Some(page.to_owned()))
-        .ok_or_else(|| format!("{value} is not a page of reports on GitHub"))
+        .ok_or_else(|| format!("{value} is not the issues of a repository on GitHub"))
 }
 
 /// The lines a new options file begins with: comments, so that nothing in them can be a setting.
@@ -903,7 +914,8 @@ fn presets(
 
 fn preset(entry: &Value, options: &[Patch64OptionGroup]) -> Result<Patch64Preset, String> {
     let id = text(entry, "id")?;
-    if !is_key(id) {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if id.len() > 64 || !id.chars().all(plain) {
         return Err(format!("id {id:?}"));
     }
     let mut values = Vec::new();
@@ -1234,6 +1246,9 @@ pub(crate) mod tests {
             (0, "parent", json!("Prefix")),
             (4, "key", json!("Prefix")),
             (0, "key", json!("two words")),
+            (2, "min", json!("-1")),
+            (2, "max", json!(128.5)),
+            (2, "max", json!(4_000_000_000_u32)),
             (2, "default", json!(400)),
             (2, "shipped", json!(400)),
             (2, "values", json!([[0, 400, "too far"]])),
@@ -1259,6 +1274,17 @@ pub(crate) mod tests {
                 "{field} {value}: {keys:?}"
             );
         }
+        // No limit said is none, and words of the file stay on the log's own line.
+        let mut json = sample();
+        json.as_object_mut().unwrap().remove("presets");
+        json["options"][2]["max"] = Value::Null;
+        json["options"][2].as_object_mut().unwrap().remove("min");
+        json["options"][0]["key"] = json!("two\nlines");
+        let described = read_sample(&json).unwrap();
+        let radius = &described.package.options[0].options[1];
+        assert_eq!((radius.min, radius.max), (-WIDEST, WIDEST));
+        assert_eq!(described.left_out, [r#"option ["Renderer"] "two\nlines""#]);
+
         // What needs an option that is left out goes with it, and so does a preset that sets it.
         let mut json = sample();
         json["options"][1]["default"] = json!("on or off");
@@ -1308,6 +1334,24 @@ pub(crate) mod tests {
         json.as_object_mut().unwrap().remove("presets");
         let described = read_sample(&json).unwrap();
         assert!(described.package.presets.is_empty() && described.left_out.is_empty());
+    }
+
+    #[test]
+    fn a_presets_id_can_hold_a_hyphen_and_begin_with_a_digit() {
+        for (id, read) in [
+            ("low-spec".to_owned(), true),
+            ("2026".to_owned(), true),
+            ("_a".to_owned(), true),
+            ("x".repeat(64), true),
+            ("x".repeat(65), false),
+            ("low.spec".to_owned(), false),
+            ("ü".to_owned(), false),
+        ] {
+            let mut json = sample();
+            json["presets"][1]["id"] = json!(id);
+            let presets = read_sample(&json).unwrap().package.presets.clone();
+            assert_eq!(presets.iter().any(|preset| preset.id == id), read, "{id}");
+        }
     }
 
     /// A preset that is not what the format says is left out whole, and nothing else is.
@@ -1391,6 +1435,7 @@ pub(crate) mod tests {
             ("/packages/0/variant", json!("other")),
             ("/packages/0/sha256", json!("123")),
             ("/packages/0/size", json!("big")),
+            ("/packages/0/size", json!(0)),
             ("/packages/0/asset", json!("../x.zip")),
             ("/packages/0/replaces", json!("d3d11.dll")),
             ("/packages/0/x86_dll_kept_as", json!("other.dll")),
@@ -1411,6 +1456,12 @@ pub(crate) mod tests {
             ("/file_changes/0/sha256_before", json!("")),
             ("/file_changes/0/sha256_after", Value::Null),
             ("/file_changes/0/modpack_ui_copy", json!("..\\x.lua")),
+            ("/file_changes/0/modpack_ui_copy", json!("CONIN$")),
+            ("/file_changes/0/modpack_ui_copy", json!("conout$.lua")),
+            ("/file_changes/0/modpack_ui_copy", json!("com9.lua")),
+            ("/file_changes/0/modpack_ui_copy", json!("COM¹.lua")),
+            ("/file_changes/0/modpack_ui_copy", json!("lpt²")),
+            ("/file_changes/0/modpack_ui_copy", json!("lpt³.lua")),
             ("/file_changes_dlls", json!("all")),
             ("/requires/exe_builds", json!([])),
             ("/switch/config_ini/on", json!({})),
@@ -1429,6 +1480,11 @@ pub(crate) mod tests {
                 "{pointer} = {value}"
             );
         }
+        for name in ["com10.lua", "COM¹0.lua", "coming.lua", "con$.lua"] {
+            let mut json = sample();
+            json["file_changes"][0]["modpack_ui_copy"] = json!(name);
+            assert!(read_sample(&json).is_ok(), "{name}");
+        }
         let mut twice = sample();
         let package = twice["packages"][0].clone();
         twice["packages"].as_array_mut().unwrap().push(package);
@@ -1438,6 +1494,23 @@ pub(crate) mod tests {
             "a zip that is not on the release"
         );
         assert!(read("not json", None).is_err());
+    }
+
+    /// What a change is from goes into a comment line of the proxy's settings: numbers only.
+    #[test]
+    fn a_change_names_pull_requests_by_number_only() {
+        for (why, requests) in [
+            ("#1\r\nmode=off", vec![]),
+            ("#13840, 7, #1\r\nmode=off", vec!["13840", "7"]),
+            ("#1234567890, #, 1a, ١", vec![]),
+            ("own change", vec![]),
+            ("", vec![]),
+        ] {
+            let mut json = sample();
+            json["file_changes"][0]["why"] = json!(why);
+            let package = read_sample(&json).unwrap().package;
+            assert_eq!(package.file_changes[0].pull_requests, requests, "{why:?}");
+        }
     }
 
     /// A release can add a package for a choice this installer does not have, and leave out the
@@ -1513,19 +1586,26 @@ pub(crate) mod tests {
         assert_eq!(page_of(Value::Null), (None, 0));
         let page = "https://github.com/someone/some-patch/issues";
         assert_eq!(page_of(json!(page)), (Some(page.to_owned()), 0));
+        let form = format!("{page}/new/choose");
+        assert_eq!(page_of(json!(form)), (Some(form.clone()), 0));
         for wrong in [
             json!(5),
             json!("https://github.com/"),
             json!("http://github.com/someone/patch"),
             json!("https://github.com.example/someone"),
             json!("https://github.com/../x"),
-            json!("https://github.com/someone/patch?go=elsewhere"),
-            json!("https://github.com/a@example.com/b"),
+            json!("https://github.com/someone/patch"),
+            json!("https://github.com/someone/patch/releases/download/v1/setup.exe"),
+            json!("https://github.com/someone/patch/raw/main/setup.exe"),
+            json!("https://github.com/someone/patch/raw/issues/setup.exe"),
+            json!("https://github.com/someone/patch/issues/../raw/main/setup.exe"),
+            json!("https://github.com/someone/patch/issues?go=elsewhere"),
+            json!("https://github.com/a@example.com/b/issues"),
             json!("https://example.com/issues"),
             json!("https://github.com/someone/patch/releases/download/v1/a.exe"),
             json!("file:///C:/x.exe"),
             json!("steam://run/1"),
-            json!(format!("https://github.com/{}", "x".repeat(PAGE))),
+            json!(format!("https://github.com/a/{}/issues", "x".repeat(PAGE))),
         ] {
             assert_eq!(page_of(wrong.clone()), (None, 1), "{wrong}");
         }
@@ -1537,6 +1617,9 @@ pub(crate) mod tests {
             let mut json = sample();
             json["dll_build"] = value;
             let described = read_sample(&json).unwrap();
+            // Said and not read is not the same as not said.
+            let unread = !described.left_out.is_empty();
+            assert_eq!(described.package.dll_build_unread, unread);
             (
                 described.package.dll_build.clone(),
                 described.left_out.len(),
