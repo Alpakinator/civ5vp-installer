@@ -13,6 +13,11 @@
 # authors say what each version changed - its forum thread - shown beside an update as "What
 # is new" (a GitHub mod's releases are shown without it).
 #
+# A mod that changes the game's DLL (it has a folder DllSource) has `dll-mod` in place of
+# `download`: launchers before 2.3 cannot install one, and leave out a mod with no `download`.
+# Its address may be a file of a GitHub repository's latest release:
+# `https://github.com/<owner>/<repository>/releases/latest/download/<file>`.
+#
 # What a download must be - the same for every mod, with nothing here that knows one mod
 # from another. A mod that does not fit is its author's to fix, not the installer's:
 #   - an HTTPS address that needs no account. A GitHub repository, given as
@@ -40,7 +45,7 @@
 # could misread the file; they then keep the list they have.
 
 format = 1
-revision = 8
+revision = 9
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -125,3 +130,11 @@ keywords = map script, world map, real Earth, true start locations, TSL, Miller,
 by = Alpakinator
 id = a86bec37-b6af-46da-a50c-25333a8c9bc4
 download = https://github.com/Alpakinator/Accurate-Earth-for-VP
+
+[globe-for-vp]
+name = Globe for VP
+tags = Congress proposals, Map, New Feature
+keywords = globe, world shape, sphere, planet, round, hexes, pentagons, poles, 64-bit
+by = Alpakinator
+id = 6a3c1f52-9d0e-4b7a-8c41-2f5be07d93a6
+dll-mod = https://github.com/Alpakinator/vp-globe-maps/releases/latest/download/Globe-for-VP.only-for-the-VP-Launcher.vpmod
