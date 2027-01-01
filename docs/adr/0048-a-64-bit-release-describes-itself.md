@@ -33,7 +33,8 @@ not asked for: this launcher never runs it.
 `config.ini`, the keys earlier releases set, and those that are 1 in the game's own file. The
 built-in list is for the releases without the file. The file is laid in the pack, as
 `VP64/vp64-package.json`, so the switch of the patch that is *in the game* is what goes off, also
-where the next release sets other keys.
+where the next release sets other keys. Where that copy is gone - another installer has replaced the
+folder - a key that only the record of the player's values names goes back by the record.
 
 **The patch's changes to Vox Populi's files are made.** The patch brings fixed copies of some of
 Vox Populi's Lua, XML and text files, made for the DLLs it names. They are placed after Sync and

@@ -560,6 +560,41 @@ enum SideProblem {
     Unusable(String),
 }
 
+/// The most keys a side file can add by naming them.
+const SIDE_KEYS: usize = 32;
+
+/// `keys`, and as further former keys those only the side file `side` names. The release that
+/// wrote it may have set a key `keys` does not know, and its own list is gone once another
+/// installer has replaced the pack; the file then says by itself what goes back. One that names
+/// more than [`SIDE_KEYS`] such keys adds none, and is unusable as any with a key not known.
+fn with_recorded_keys(keys: &Patch64SwitchKeys, side: &Path) -> Patch64SwitchKeys {
+    let mut known = keys.clone();
+    let Ok(Some(text)) = read_file(side, CONFIG_MAX_BYTES) else {
+        return known;
+    };
+    for line in lines_lf(&text) {
+        let line = &text[line.begin..line.end];
+        let Some(equals) = line.iter().position(|&byte| byte == b'=') else {
+            continue;
+        };
+        let key = &line[..equals];
+        if !is_key_name(key) || known.all().any(|name| name.as_bytes().eq_ignore_ascii_case(key)) {
+            continue;
+        }
+        if known.former.len() == keys.former.len() + SIDE_KEYS {
+            return keys.clone();
+        }
+        known.former.push(lossy(key));
+    }
+    known
+}
+
+fn is_key_name(name: &[u8]) -> bool {
+    name.first().is_some_and(u8::is_ascii_alphabetic)
+        && name.len() <= 64
+        && name.iter().all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// The player's values, indexed as [`Patch64SwitchKeys::all`]: every one of ours, and a former key where an
 /// older build recorded one.
 fn read_config_side(
@@ -734,12 +769,13 @@ pub(crate) fn config_on(
     config_ini: &Path,
     keys: &Patch64SwitchKeys,
 ) -> Result<SwitchReport, SwitchError> {
+    let side = config_side_path(config_ini);
+    let keys = &with_recorded_keys(keys, &side);
     let config =
         read_config(config_ini, keys).map_err(|problem| config_problem(problem, config_ini))?;
     if let Some(refusal) = repeated_key(&config, config_ini) {
         return Err(refusal);
     }
-    let side = config_side_path(config_ini);
     let (mut recorded, side_existed) = match read_config_side(&side, keys) {
         Ok(values) => (values, true),
         Err(SideProblem::Missing) => (vec![None; keys.count()], false),
@@ -826,12 +862,13 @@ pub(crate) fn config_off(
     config_ini: &Path,
     keys: &Patch64SwitchKeys,
 ) -> Result<SwitchReport, SwitchError> {
+    let side = config_side_path(config_ini);
+    let keys = &with_recorded_keys(keys, &side);
     let config =
         read_config(config_ini, keys).map_err(|problem| config_problem(problem, config_ini))?;
     if let Some(refusal) = repeated_key(&config, config_ini) {
         return Err(refusal);
     }
-    let side = config_side_path(config_ini);
     let recorded = match read_config_side(&side, keys) {
         Ok(values) => values,
         Err(problem) => {
@@ -909,13 +946,15 @@ pub(crate) fn config_off(
 }
 
 pub(crate) fn config_status(config_ini: &Path, keys: &Patch64SwitchKeys) -> SwitchState {
+    let side = config_side_path(config_ini);
+    let keys = &with_recorded_keys(keys, &side);
     let Ok(config) = read_config(config_ini, keys) else {
         return SwitchState::NoFile;
     };
     let ours = (0..keys.ours.len())
         .filter(|&index| config.holds_ours(index))
         .count();
-    match read_config_side(&config_side_path(config_ini), keys) {
+    match read_config_side(&side, keys) {
         Err(SideProblem::Unusable(_)) => SwitchState::Partial,
         // No record: the switch is off. Every key at 1 without one is the patch's settings put
         // there by hand.
@@ -2055,6 +2094,66 @@ DistanceFog = 1\r\nYieldIcons = 1\r\n\r\n[Sound]\r\nVolume = 3\r\n"
         std::fs::write(&files.config, STOCK_CRLF).unwrap();
         std::fs::write(side(&files), "[PlayerValues]\r\nDecal=0\r\n").unwrap();
         assert!(config_on(&files.config, &keys()).is_err());
+    }
+
+    /// A release that set one more key than the list used now: its side file is enough to put
+    /// that key back, by off, and by on for a release without it.
+    #[test]
+    fn a_key_only_the_side_file_names_goes_back() {
+        let mut more = keys();
+        more.ours.extend(["River".to_owned(), "Haze".to_owned()]);
+        let switched_on = || {
+            let files = files();
+            std::fs::write(&files.config, STOCK_CRLF).unwrap();
+            config_on(&files.config, &more).unwrap();
+            let text = lossy(&read(&files.config));
+            assert!(text.contains("River = 1\r\n") && text.contains("Haze = 1\r\n"), "{text}");
+            files
+        };
+        let files = switched_on();
+        let off = config_off(&files.config, &keys()).unwrap();
+        assert_eq!(off.note, None);
+        assert_eq!(lossy(&read(&files.config)), lossy(STOCK_CRLF));
+        assert!(!side(&files).exists());
+
+        let files = switched_on();
+        config_on(&files.config, &keys()).unwrap();
+        let text = lossy(&read(&files.config));
+        assert!(text.contains("River = 0\r\n") && !text.contains("Haze"), "{text}");
+        assert!(text.contains("Decal = 1\r\n"), "{text}");
+        assert_eq!(config_status(&files.config, &keys()), SwitchState::On);
+        config_off(&files.config, &keys()).unwrap();
+        assert_eq!(lossy(&read(&files.config)), lossy(STOCK_CRLF));
+    }
+
+    /// Only a well-formed key is taken on the side file's word, once, and not without end.
+    #[test]
+    fn a_side_file_with_a_key_that_is_none_is_unusable() {
+        let many: String = (0..=SIDE_KEYS).map(|at| format!("Key{at}=0\r\n")).collect();
+        for lines in [
+            "Two Words=0\r\n",
+            "9Lives=0\r\n",
+            "=0\r\n",
+            "River\r\n",
+            "River=\r\n",
+            "River=0\r\nRiver=0\r\n",
+            "River=0\r\nriver=0\r\n",
+            "decal=0\r\n",
+            &format!("{}=0\r\n", "x".repeat(65)),
+            &many,
+        ] {
+            let files = files();
+            std::fs::write(&files.config, STOCK_CRLF).unwrap();
+            config_on(&files.config, &keys()).unwrap();
+            let switched = read(&files.config);
+            let recorded = lossy(&read(&side(&files))) + lines;
+            std::fs::write(side(&files), recorded).unwrap();
+            assert!(config_on(&files.config, &keys()).is_err(), "{lines:?}");
+            let off = config_off(&files.config, &keys()).unwrap();
+            assert!(off.note.unwrap().contains("unusable"), "{lines:?}");
+            assert_eq!(read(&files.config), switched, "{lines:?}");
+            assert!(with_suffix(&side(&files), ".unusable").exists());
+        }
     }
 
     #[test]
