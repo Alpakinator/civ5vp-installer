@@ -92,7 +92,8 @@ words name numbers and a state of testing that change with the patch, not with t
 the defines that go on where the source has the header beside them. The list in `flags.rs` is for a
 release without it. The names are held to a file name and to the patch's own `VP64_` prefix, so the
 file can add no other switch to the compiler. With another LLVM than the pinned one nothing is
-compiled and the release's DLL goes in, as after any compile that fails.
+compiled and the release's DLL goes in, as after any compile that fails. The same goes for a
+`dll_build` this launcher cannot read, which is not the same as none.
 
 **Presets are the release's.** The file can list presets: an id, a title, a line of help and a
 value for each option the preset sets (`null` leaves one to the player). The page has a button for

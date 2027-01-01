@@ -44,6 +44,9 @@ pub struct Patch64Package {
     pub presets: Vec<Patch64Preset>,
     /// How its x64 DLL was compiled, where it says so: for "Compile the DLL myself".
     pub dll_build: Option<Patch64DllBuild>,
+    /// It says so in a way this installer cannot read: a DLL compiled here would be another one
+    /// than the release's, so none is.
+    pub dll_build_unread: bool,
     /// What the 64-bit choice says of it, in the patch's own words; `None` for the page's.
     pub about: Option<String>,
     /// Where its problems are reported, a page on GitHub; `None` for the one known here.

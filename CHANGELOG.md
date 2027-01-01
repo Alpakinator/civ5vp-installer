@@ -34,7 +34,8 @@ publishes binaries for.
 - **"Compile the DLL myself" compiles the 64-bit patch's DLL with the settings its release was
   compiled with**, where the release lists them. The launcher's own list was from an earlier release
   of the patch and did not have the later speed work, so a DLL compiled here was without it. A
-  release made with another compiler than the launcher's gets its own DLL, and the result says so.
+  release made with another compiler than the launcher's, or with settings the launcher cannot read,
+  gets its own DLL, and the result says so.
 - The text on the 64-bit choice is the release's own where it brings one.
 - The game's `Terrain64Chunks` graphics setting is held at 16 while the 64-bit patch is in, as the
   patch's own installer does. At the lowest terrain detail the game takes a higher number from its

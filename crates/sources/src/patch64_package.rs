@@ -199,6 +199,7 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         Err(why) => (Vec::new(), Some(why)),
     };
     let presets = presets(&json["presets"], &options, &mut left_out);
+    let dll_build = dll_build(&json["dll_build"]);
     let package = Patch64Package {
         label: name.label.clone(),
         vp_release: name.vp_release.clone(),
@@ -206,7 +207,8 @@ pub(crate) fn read(text: &str, asset_url: Option<AssetUrl<'_>>) -> Result<Descri
         zips,
         options,
         presets,
-        dll_build: field("dll_build", dll_build(&json["dll_build"]), &mut left_out),
+        dll_build_unread: dll_build.is_err(),
+        dll_build: field("dll_build", dll_build, &mut left_out),
         about: field("about", about(&json["about"]), &mut left_out),
         issues_page: field(
             "links: issues",
@@ -1610,6 +1612,9 @@ pub(crate) mod tests {
             let mut json = sample();
             json["dll_build"] = value;
             let described = read_sample(&json).unwrap();
+            // Said and not read is not the same as not said.
+            let unread = !described.left_out.is_empty();
+            assert_eq!(described.package.dll_build_unread, unread);
             (
                 described.package.dll_build.clone(),
                 described.left_out.len(),

@@ -588,6 +588,37 @@ fn the_64_bit_dll_is_compiled_as_the_release_says() {
     assert_eq!(compiled("0.0.2"), FIXTURE_X64_DLL);
 }
 
+/// A release that says how its DLL is compiled, in a way this installer cannot read, gets its own
+/// DLL: one compiled by the list for a release that says nothing would be another.
+#[test]
+fn a_64_bit_dll_is_not_compiled_by_a_description_that_cannot_be_read() {
+    let setup = setup_with_changed_package(None, |package| package.dll_build_unread = true);
+    let mut configuration = release_2_0(Patch64Choice::newest());
+    configuration.dll_source = DllSource::AlwaysCompile;
+    let plan = setup.core.plan(&configuration, &setup.game.folders()).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    assert_eq!(
+        setup
+            .game
+            .read("MODS/(1) Community Patch/VP64/CvGameCore_Expansion2_x64.dll"),
+        FIXTURE_X64_DLL
+    );
+    let said: Vec<String> = events
+        .try_iter()
+        .filter(|event| event.heads_up)
+        .map(|event| event.message)
+        .collect();
+    assert_eq!(
+        said,
+        ["The 64-bit patch 0.1b5h2 says how its DLL is compiled in a way this launcher cannot \
+          read. The DLL of the release is installed instead."]
+    );
+}
+
 /// A 64-bit DLL that cannot be compiled here does not cost the player the install: the
 /// release's DLL goes in, its pack untouched, and the result says why.
 #[test]

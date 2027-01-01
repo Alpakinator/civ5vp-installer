@@ -714,6 +714,20 @@ impl Core {
                 "patch64: manifest has no built.fork_commit",
             ));
         };
+        if release
+            .package
+            .as_ref()
+            .is_some_and(|package| package.dll_build_unread)
+        {
+            return Err(refusal(
+                format!(
+                    "The 64-bit patch {} says how its DLL is compiled in a way this launcher \
+                     cannot read.",
+                    release.label
+                ),
+                "patch64: dll_build of vp64-package.json left out",
+            ));
+        }
         let identity = self.toolchain_runner.patch64_toolchain_identity();
         let dll_build = release
             .package
