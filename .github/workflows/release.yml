@@ -97,6 +97,11 @@ jobs:
     if: needs.reuse.outputs.run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Without debug information, which the tests print nothing of: with it the test programs
+    # filled the runner's disk and the linker died of it (2027-01-01).
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (pinned by rust-toolchain.toml)
@@ -285,6 +290,11 @@ jobs:
     if: needs.reuse.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 45
+    # Without debug information, which the tests print nothing of: with it the test programs
+    # filled the runner's disk and the linker died of it (2027-01-01).
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (pinned by rust-toolchain.toml)

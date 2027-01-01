@@ -3,9 +3,10 @@
 //! Nothing is asked of GitHub: a server on localhost stands in for it, and Vox Populi comes from
 //! a local git repository with the Release's tag.
 //!
-//! `#[ignore]`d. Each case leaves two games behind, `32-bit` as it is before the patch and
-//! `64-bit`, made the same way and then installed over with the patch: run the patch's own
-//! installer over the first, and the two should hold the same files.
+//! `#[ignore]`d. Each case leaves three games behind, `32-bit` as it is before the patch,
+//! `64-bit`, made the same way and then installed over with the patch, and `back`, 32-bit again
+//! after that, which has to be the first to the byte but for the player's `VP64Options.ini`. Run the patch's own installer over the
+//! first, and the first two should hold the same files.
 //!
 //! ```bash
 //! CIV5VP_PATCH64_RELEASE=/path/to/the/release's/files \
@@ -14,6 +15,8 @@
 //! CIV5VP_TEST_ROOT=/path/to/an/empty/folder \
 //!   cargo test -p civ5vp-installer --test real_patch64_package -- --ignored --nocapture
 //! ```
+//!
+//! `CIV5VP_CASE=modpack-std` makes one of the four cases alone, `CIV5VP_NO_EUI=1` without EUI.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -206,6 +209,23 @@ fn plant_game(at: &Path, build: &KnownExeBuild) -> GameFolders {
     folders
 }
 
+/// Every file under `game` by its path, with its SHA-256.
+fn files_of(game: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+    let (mut folders, mut files) = (vec![game.to_path_buf()], std::collections::BTreeMap::new());
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let sha = civ5vp_core::sha256_hex_of_file(&path).unwrap();
+                files.insert(path.strip_prefix(game).unwrap().to_path_buf(), sha);
+            }
+        }
+    }
+    files
+}
+
 #[test]
 #[ignore = "needs a release of the patch and a clone of Vox Populi on this machine"]
 fn a_release_installs_from_its_package_in_both_forms_and_for_both_dlls() {
@@ -264,14 +284,21 @@ fn a_release_installs_from_its_package_in_both_forms_and_for_both_dlls() {
             ("m43", FortyThreeCivs::Enabled),
         ] {
             let case = root.join(format!("{form}-{variant}"));
-            for (name, with_the_patch) in [("32-bit", false), ("64-bit", true)] {
+            if std::env::var("CIV5VP_CASE").is_ok_and(|only| !case.ends_with(only)) {
+                continue;
+            }
+            for (name, with_the_patch) in [("32-bit", false), ("64-bit", true), ("back", true)] {
                 println!("== {form} {variant} {name}");
                 let folders = plant_game(&case.join(name), build);
                 let mut configuration = InstallConfiguration {
                     source: InstallationSource::UpstreamCache {
                         version: Version::Release(release.vp_release.clone()),
                     },
-                    flavor: Flavor::suggested(),
+                    flavor: if std::env::var_os("CIV5VP_NO_EUI").is_some() {
+                        Flavor::VoxPopuli { eui: civ5vp_core::Eui::Disabled }
+                    } else {
+                        Flavor::suggested()
+                    },
                     forty_three_civs,
                     build_configuration: BuildConfiguration::Release,
                     install_mode,
@@ -306,6 +333,42 @@ fn a_release_installs_from_its_package_in_both_forms_and_for_both_dlls() {
                         label: Some(release.label.clone())
                     }
                 );
+                let fixed = |change: &civ5vp_core::Patch64FileChange| {
+                    let pack = folders.dlc.join("VP_MODPACK");
+                    let mods = match install_mode {
+                        InstallMode::Mods => folders.mods.clone(),
+                        InstallMode::Modpack => pack.join("Mods"),
+                    };
+                    let root = match change.root {
+                        civ5vp_core::Patch64FileRoot::Mods => &mods,
+                        civ5vp_core::Patch64FileRoot::Dlc => &folders.dlc,
+                        civ5vp_core::Patch64FileRoot::Text => &folders.text,
+                    };
+                    let ui = change.modpack_ui_copy.as_ref().map(|name| pack.join("UI").join(name));
+                    [Some(root.join(&change.path)), ui].into_iter().flatten().any(|path| {
+                        path.is_file()
+                            && civ5vp_core::sha256_hex_of_file(&path).unwrap() == change.after
+                    })
+                };
+                let (in_place, not): (Vec<_>, Vec<_>) =
+                    package.file_changes.iter().partition(|change| fixed(change));
+                println!("{} of Vox Populi's files are changed", in_place.len());
+                for change in not {
+                    println!("  not changed: {}", change.path);
+                }
+                if name == "back" {
+                    configuration.patch64 = Patch64Choice::ThirtyTwoBit;
+                    install(&configuration);
+                    let (first, mut again) =
+                        (files_of(&case.join("32-bit")), files_of(&case.join("back")));
+                    assert!(again.remove(Path::new("mg/VP64Options.ini")).is_some());
+                    let differs: Vec<&PathBuf> = first
+                        .keys()
+                        .chain(again.keys())
+                        .filter(|path| first.get(*path) != again.get(*path))
+                        .collect();
+                    assert!(differs.is_empty(), "{differs:?}");
+                }
             }
         }
     }
