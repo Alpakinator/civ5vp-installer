@@ -45,7 +45,7 @@
 # could misread the file; they then keep the list they have.
 
 format = 1
-revision = 9
+revision = 10
 
 [more-wonders]
 name = (overhaul) More Wonders for VP
@@ -133,7 +133,7 @@ download = https://github.com/Alpakinator/Accurate-Earth-for-VP
 
 [globe-for-vp]
 name = Globe for VP
-tags = Congress proposals, Map, New Feature
+tags = Map, New Feature
 keywords = globe, world shape, sphere, planet, round, hexes, pentagons, poles, 64-bit
 by = Alpakinator
 id = 6a3c1f52-9d0e-4b7a-8c41-2f5be07d93a6
