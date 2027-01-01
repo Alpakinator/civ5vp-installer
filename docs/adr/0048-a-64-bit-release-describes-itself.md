@@ -52,11 +52,13 @@ No backup is kept: every Sync lays Vox Populi's own files down again, so an inst
 without the changes. What was done is added to `vpproxy.ini` as comment lines, which the patch's
 developers read in a report.
 
-**The terrain setting is capped, as the patch's installer does.** With `Terrain64Chunks` of
-`GraphicsSettingsDX11.ini` above 16 the game builds more terrain than its 32-bit address space
-has room for beside the patch. The install sets 16, records the player's number in
+**The terrain setting is capped, as the patch's installer does.** At the lowest terrain detail the
+game takes `Terrain64Chunks` from `GraphicsSettingsDX11.ini`, where every other level holds it at 16;
+above that, with the patch drawing the map, it runs out of textures and the icons of its interface
+turn black. The install sets 16, records the player's number in
 `vp64-graphics-side.ini`, the file of the patch's helper, and puts it back when the patch leaves. A number
-changed since is the player's and stays. A file that cannot be edited never stops an install.
+changed since is the player's and stays. A file that cannot be edited never stops an install, nor an
+install as 32-bit or an Uninstall: the record then stays, and the next one tries again.
 
 A release can name other settings of that file and other highest values (`switch.graphics_ini`), or
 none. A cap only ever lowers a number. The side file then says which caps it is about, so taking them off needs
@@ -116,5 +118,5 @@ range is left out whole and the log says why; the release installs all the same.
 - No field of the file can name something to run, a place outside the pack, or an address other
   than the page for reports. One that is not what the format says is left out with a line in the
   log, and the release installs without it.
-- Rule 6 gains `GraphicsSettingsDX11.ini` - one number - and its side file.
+- Rule 6 gains `GraphicsSettingsDX11.ini` - only the numbers held down - and its side file.
 - The options are listed in the file's order, which is not that of the patch's installer pages.

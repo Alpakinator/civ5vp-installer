@@ -1030,6 +1030,54 @@ fn a_release_with_a_package_file_brings_its_changes_to_vox_populi() {
     assert_eq!(game.read("config.ini"), CONFIG_INI);
 }
 
+/// A graphics file that cannot be edited stops neither way out: the patch leaves, the player's own
+/// number stays recorded, and it goes back once the file can be edited.
+#[test]
+fn a_graphics_file_that_cannot_be_put_back_does_not_stop_the_way_out() {
+    const SIDE: &str = "vp64-graphics-side.ini";
+    let capped = GRAPHICS_INI.replace("4096", "16");
+    let twice = format!("{capped}Terrain64Chunks = 16\r\n");
+    let setup = setup_with_package(None);
+    let game = &setup.game;
+    let thirty_two = release_2_0(Patch64Choice::ThirtyTwoBit);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    let recorded = game.read(SIDE);
+    game.plant("GraphicsSettingsDX11.ini", &twice);
+
+    let plan = setup.core.plan(&thirty_two, &game.folders()).unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    setup
+        .core
+        .execute(&plan, &ProgressReporter::to_channel(sender))
+        .unwrap();
+    assert_eq!(
+        setup.core.patch64_status(&game.folders()),
+        Patch64Status::NotInstalled
+    );
+    assert_eq!(game.read("config.ini"), CONFIG_INI);
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), twice);
+    assert_eq!(game.read(SIDE), recorded);
+    assert!(
+        events
+            .try_iter()
+            .any(|event| event.message.contains("Terrain64Chunks more than once")),
+        "the log says why"
+    );
+    setup
+        .core
+        .uninstall(&game.folders(), &ProgressReporter::silent())
+        .unwrap();
+    assert_eq!(game.read(SIDE), recorded);
+
+    // In again, and out, with a file that can be edited: the number is the player's own.
+    game.plant("GraphicsSettingsDX11.ini", &capped);
+    install(&setup, &release_2_0(Patch64Choice::newest())).unwrap();
+    assert_eq!(game.read(SIDE), recorded);
+    install(&setup, &thirty_two).unwrap();
+    assert_eq!(game.read("GraphicsSettingsDX11.ini"), GRAPHICS_INI);
+    assert!(!game.game_root().join(SIDE).exists());
+}
+
 /// Which release is in the game is read from its own description, not out of the words of its
 /// notice; without the description the notice is what there is.
 #[test]

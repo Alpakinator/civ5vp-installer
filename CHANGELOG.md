@@ -17,8 +17,9 @@ publishes binaries for.
 - **The 64-bit patch is installed from the description its releases now carry**
   (`vp64-package.json`): its options show before anything is downloaded, and an install downloads
   the one zip it needs (16 MB) instead of the patch's whole installer. Releases without the
-  description install as before. One made for a newer launcher says so: "Update the launcher to
-  install the 64-bit patch ...", unless the release says its installer will do.
+  description install as before, apart from the graphics setting under "Changed". One made for a
+  newer launcher says so: "Update the launcher to install the 64-bit patch ...", unless the release
+  says its installer will do.
 - **The patch's fixes to Vox Populi's own files come with it**, as with the patch's own installer:
   each only over the file it was made from. A file another mod or a player changed is left alone
   and named.
@@ -36,8 +37,10 @@ publishes binaries for.
   release made with another compiler than the launcher's gets its own DLL, and the result says so.
 - The text on the 64-bit choice is the release's own where it brings one.
 - The game's `Terrain64Chunks` graphics setting is held at 16 while the 64-bit patch is in, as the
-  patch's own installer does: higher values run the game out of memory. Your own number comes back
-  with 32-bit. A release can name another number, another such setting, or none.
+  patch's own installer does. At the lowest terrain detail the game takes a higher number from its
+  settings file, runs out of textures with the patch in, and the icons of its interface turn black;
+  at every other level it uses 16 itself. Your own number comes back with 32-bit. A release can name
+  another number, another such setting, or none; one without a description gets the 16.
 - The 64-bit patch's releases and its issue tracker are read at their new home,
   [VoxPopuliTeam/VP64](https://github.com/VoxPopuliTeam/VP64).
 

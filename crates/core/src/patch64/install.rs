@@ -845,8 +845,20 @@ impl Core {
             return Ok(());
         };
         self.patch64_settings_back(folders, progress)?;
-        if let Some(said) = terrain::cap_off(&files.config_ini).map_err(switch_failure)? {
-            progress.report(Stage::Sync, format!("64-bit patch terrain setting: {said}"));
+        match terrain::cap_off(&files.config_ini) {
+            Ok(Some(said)) => {
+                progress.report(Stage::Sync, format!("64-bit patch terrain setting: {said}"));
+            }
+            Ok(None) => {}
+            // The game runs with the cap too, so the way out does not stop for it.
+            Err(error) => progress.report(
+                Stage::Sync,
+                format!(
+                    "64-bit patch terrain setting: {}. The record of your own number is kept, and \
+                     the next install as 32-bit or Uninstall tries again.",
+                    error.detail
+                ),
+            ),
         }
         Ok(())
     }
